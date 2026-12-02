@@ -1,0 +1,1 @@
+Prepare me for tomorrow's sales call with a fictional logistics prospect. They have 12 dispatchers, spend 6 hours a week copying shipment updates, and want to reduce that to 2 hours. Give me a concise call-prep brief: the time-saving target, three discovery questions, a suggested agenda, and the main unknowns. Use only these supplied facts; no external research is needed.

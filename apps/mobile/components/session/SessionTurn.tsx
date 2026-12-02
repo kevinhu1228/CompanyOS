@@ -179,6 +179,11 @@ interface SessionTurnProps {
    */
   runLabel?: string;
   runTurns?: readonly SessionLogTurn[];
+  /**
+   * The run stands on this person's turn (KRTX-5377): the prompt, the run's row, then this turn's
+   * answer and each report's answer in call order. `runTurns` are the reports after it.
+   */
+  runHosted?: boolean;
   /** Every agent this turn started has reported: its agent rows fold too. */
   foldStartedWork?: boolean;
   /**
@@ -220,6 +225,7 @@ function SessionTurnImpl({
   changeRequestsOf,
   runLabel,
   runTurns,
+  runHosted = false,
   foldStartedWork = false,
   runMember,
 }: SessionTurnProps) {
@@ -593,7 +599,7 @@ function SessionTurnImpl({
 
   // 4. Busy slot — retry display, then the working indicator
   if (
-    !runMember &&
+    runMember !== 'work' &&
     showTurnBusyIndicator({
       working: working && !suppressBusyIndicator,
       hasError: !!turnError,
@@ -639,9 +645,12 @@ function SessionTurnImpl({
     body.push(<SessionChangeRequests key="change-requests" items={changeRequests} onOpen={onOpenChangeRequest} />);
   }
 
-  // 7. Action bar
-  if (!runMember && showTurnActions({ working })) {
-    body.push(<TurnActions key="actions" turn={turn} response={copyText} costInfo={costInfo} sources={sources} />);
+  // 7. Action bar — one per run, once no report of it still works. A hosted run's bar sits under
+  // its last answer and copies that answer.
+  const runWorking = !!runHosted && !!runTurns?.some((member) => member.live);
+  if (!runMember && !runWorking && showTurnActions({ working })) {
+    const lastAnswer = runHosted ? runTurns?.map((member) => member.response?.text.trim() ?? '').findLast(Boolean) : undefined;
+    body.push(<TurnActions key="actions" turn={turn} response={lastAnswer || copyText} costInfo={costInfo} sources={sources} />);
   }
 
   // A run member (KRTX-4732): its report and work in the anchor's fold, or its answer under the row.
@@ -662,41 +671,78 @@ function SessionTurnImpl({
     ) : null;
   }
 
-  // An agent run's anchor (KRTX-4732): one row, then every answer of the run. Opened, the row
-  // shows each other turn's report and work, then this turn's own report, then its work. While
-  // the turn works, its own report stays in view under the row.
   const runFold = !!runLabel;
+  const row = runFold ? (
+    <View className="px-4">
+      <WorkRow label={runLabel} durationMs={null} open={workOpen} onToggle={toggleWork} />
+    </View>
+  ) : null;
+  const member = (part: 'work' | 'answer', turnOfRun: SessionLogTurn) => (
+    <SessionTurn
+      key={`${part}-${turnOfRun.id}`}
+      turn={turnOfRun}
+      runMember={part}
+      sessionStatus={turnOfRun.live ? sessionStatus : undefined}
+      suppressBusyIndicator={turnOfRun.live && suppressBusyIndicator}
+      onScreen={onScreen}
+      changeRequests={part === 'answer' ? changeRequestsOf?.(turnOfRun.id) : undefined}
+      onOpenChangeRequest={onOpenChangeRequest}
+      sessionId={sessionId}
+      permissions={permissions}
+      pendingQuestions={pendingQuestions}
+      agentNames={agentNames}
+      onFileMention={onFileMention}
+      onSessionMention={onSessionMention}
+      onPermissionReply={onPermissionReply}
+      commands={commands}
+    />
+  );
+
+  // A run hosted on this person's turn (KRTX-5377): the prompt, the run's one row, this turn's
+  // answer, then each report in call order: its notice and steps fold under the row, its answer
+  // stays in view. A report still being answered keeps its notice, its live work and its busy
+  // line in view. The busy line and the one action bar close the run.
+  if (runFold && runHosted) {
+    const tail = (node: React.ReactNode) => React.isValidElement(node) && (node.key === 'busy' || node.key === 'actions');
+    const own = body.filter((node) => !tail(node));
+    const end = body.filter(tail);
+    return (
+      <View style={{ gap: TURN_STACK_GAP }}>
+        {userMessage}
+        {row}
+        {own.length > 0 ? (
+          <View className="px-4" style={{ gap: TURN_STACK_GAP }}>
+            {own}
+          </View>
+        ) : null}
+        {runTurns?.map((report) => (
+          <React.Fragment key={report.id}>
+            {/* `display: none` takes no gap: a closed row has no blank rows under it. */}
+            {workMounted || report.live ? (
+              <View style={workOpen || report.live ? RUN_STACK : RUN_STACK_HIDDEN}>{member('work', report)}</View>
+            ) : null}
+            {member('answer', report)}
+          </React.Fragment>
+        ))}
+        {end.length > 0 ? (
+          <View className="px-4" style={{ gap: TURN_STACK_GAP }}>
+            {end}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  // A run left on its own anchor, a report turn with no prompt before it (KRTX-4732): one row,
+  // then every answer of the run. Opened, the row shows each other turn's report and work, then
+  // this turn's own report, then its work. While the turn works, its own report stays in view.
   const noticeInFold = runFold && !working;
-  const runMembers = (part: 'work' | 'answer') =>
-    runFold && runTurns?.length
-      ? runTurns.map((member) => (
-          <SessionTurn
-            key={member.id}
-            turn={member}
-            runMember={part}
-            changeRequests={part === 'answer' ? changeRequestsOf?.(member.id) : undefined}
-            onOpenChangeRequest={onOpenChangeRequest}
-            sessionId={sessionId}
-            permissions={permissions}
-            pendingQuestions={pendingQuestions}
-            agentNames={agentNames}
-            onFileMention={onFileMention}
-            onSessionMention={onSessionMention}
-            onPermissionReply={onPermissionReply}
-            commands={commands}
-          />
-        ))
-      : null;
-  const members = runMembers('work');
-  const answers = runMembers('answer');
+  const members = runFold ? runTurns?.map((report) => member('work', report)) : null;
+  const answers = runFold ? runTurns?.map((report) => member('answer', report)) : null;
 
   return (
     <View style={{ gap: TURN_STACK_GAP }}>
-      {runFold ? (
-        <View className="px-4">
-          <WorkRow label={runLabel} durationMs={null} open={workOpen} onToggle={toggleWork} />
-        </View>
-      ) : null}
+      {row}
       {/* `display: none` takes no gap: a closed run row has no blank rows under it. */}
       {runFold && workMounted ? (
         <View style={workOpen ? RUN_STACK : RUN_STACK_HIDDEN}>

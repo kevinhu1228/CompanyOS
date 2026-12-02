@@ -1,17 +1,9 @@
 # The Convex template: data, server logic, realtime
 
-A Convex backend is a plain Kortix App made from the `convex` template: the
-self-hosted Convex backend image (pinned by digest), its data on a volume, two
-services, and an admins-only dashboard App shown as a tab of it. Nothing about it is
-special to Kortix: every command here works for any App.
-
-Why two Apps: the backend and the dashboard are two different images, and a
-Kortix App runs one image. The Apps page shows them as one: the dashboard is
-the backend's Dashboard tab. The backend runs 24/7 with its volume; the
-dashboard sleeps when idle.
-
-It gives the workspace a transactional database, TypeScript server functions,
-realtime queries, file storage, schedules and search, with Kortix sign-in.
+The `convex` template creates ordinary Apps: a digest-pinned self-hosted backend
+(transactional database, TypeScript functions, realtime, files, schedules, search, Kortix sign-in)
+and an admins-only dashboard tab. Two images require two Apps. The backend runs 24/7
+with a volume and two services; the dashboard sleeps when idle. Standard App commands apply.
 
 ## Launch
 
@@ -81,23 +73,15 @@ key and shows as its own card). Bring it up to date:
 4. Deploy the dashboard: `kortix apps deploy --manifest-app backend-dashboard`.
    The backend needs no redeploy.
 
-## The split
+## Code layout
 
-The UI is a static App (SPA). Every piece of server logic lives in the backend:
-queries, mutations, actions (external APIs, npm, Node), HTTP actions (REST
-endpoints, webhooks on the `site` URL), crons and scheduled jobs. Do not put
-server code in the UI App.
-
-## Where the code lives
-
-The workspace repo, one directory per App, named after its slug:
-`apps/backend/package.json` + `apps/backend/convex/`. Versioned, reviewed, available to
-every session.
+Version backend code in `apps/backend/package.json` + `apps/backend/convex/` for review and reuse across sessions.
+The UI is a static SPA. All server logic belongs here: queries, mutations, actions
+(external APIs/npm/Node), HTTP actions (REST/webhooks on `site`), crons and scheduled jobs.
 
 ## The loop: six steps
 
-Every task on the backend runs these six steps in order. Skip none: step 3
-keeps you from breaking what exists, and step 5 is the proof.
+Run all six steps in order: discover existing behavior before editing; verify beyond push output.
 
 If the App's URL is on `*.apps.localhost`, the workspace runs on a developer's
 local Kortix stack, which this sandbox cannot reach. Write the change, say the

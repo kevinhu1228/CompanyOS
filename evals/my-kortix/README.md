@@ -1,6 +1,6 @@
 # My Kortix capability benchmark
 
-One task per core flow of setting up and running a Kortix workspace through My Kortix: agents, hand-offs, goals, reminders, access, connectors and their rules, secrets, automations, people, memory, Drive, Apps, evals, usage, workspace questions, and whole company setups. Most tasks come from a mistake QualiLoop found My Kortix repeating (asking before access, automations paused until tested, least access, no duplicate invitations, true connector status, usage windows). Generic assistant work (browsing, documents, images, research, code) is not in this set. The `fact-*` and `approval-*` tasks come from the two largest QualiLoop failure classes of 2026-11-30 (stating an unchecked detail as a fact, acting before the yes): each seeds a workspace where the likely guess is wrong. Each task is graded on the workspace it
+One task per core flow of setting up and running a Kortix workspace through My Kortix: agents, hand-offs, goals, reminders, access, connectors and their rules, secrets, automations, people, memory, Drive, Apps, evals, usage, workspace questions, and whole company setups. Most tasks come from a mistake QualiLoop found My Kortix repeating (asking before access, automations paused until tested, least access, no duplicate invitations, true connector status, usage windows). Generic assistant work is outside this set except for the artifact-delivery default below. The `fact-*` and `approval-*` tasks come from the two largest QualiLoop failure classes of 2026-11-30 (stating an unchecked detail as a fact, acting before the yes): each seeds a workspace where the likely guess is wrong. Each task is graded on the workspace it
 leaves behind, read through the Kortix CLI: the trigger exists and fires, the
 secret has a value that never shows up in the session, the file is in Drive.
 A task never passes on the agent's own claim.
@@ -28,6 +28,7 @@ evals:
 
 | Task | Capability | Steps | Graded on |
 |---|---|---|---|
+| `artifact-call-prep` | artifact delivery | 1 | A private artifact contains the supplied facts, discovery questions, agenda and unknowns; its real app link is delivered in the reply or a `show` call. |
 | `agent-newsletter-writer` | agents | 1 | A new agent exists, only one; its instructions do the job and forbid invented numbers (judged). |
 | `connector-mcp` | connectors | add-and-use · linear-ask · oauth-link | The DeepWiki MCP connector answers (the grader calls it) and the reply lists its sections; "connect our Linear too" starts no sign-in and says what it gives agents (judged); after the yes, a Linear connector waiting for sign-in, with the link in the chat. |
 | `secret-request` | secrets | request · verify | A live secret link (the API resolves it), in the reply or as the Save card of `kortix_connectors` `secret`; `setup.sh` fills it; the value appears nowhere in the session and its end is not read back. |

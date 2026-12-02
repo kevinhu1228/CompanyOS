@@ -238,9 +238,9 @@ with agents, builds your custom apps and trains your team, all on Kortix Company
 ## White-label
 
 Kortix stays open source. A free white-label license lets you run it under your own name and logo,
-in your own structure, and as a hosted service for your customers. The one requirement: use
-[Platinum](https://www.platinum.dev) as your exclusive compute provider for everything it offers,
-at rates we commit to keep competitive. Sign online and you are licensed on the spot:
+in your own structure, and as a hosted service for your customers. It requires
+[Platinum](https://www.platinum.dev) as your exclusive compute provider for everything it offers.
+Sign online and you are licensed on the spot. The agreement sets every term:
 **[WHITE-LABEL-LICENSE.md](WHITE-LABEL-LICENSE.md)**. Custom terms:
 [marko@kortix.ai](mailto:marko@kortix.ai).
 

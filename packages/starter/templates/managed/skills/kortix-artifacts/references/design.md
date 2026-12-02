@@ -1,210 +1,101 @@
 # Designing an artifact
 
-Read this before you write the first line of an html artifact, and skim it
-before a doc. Precedence: the user's own words, then the workspace's existing
-design system (a tokens file, a brand skill, existing pages), then this file.
+Read before HTML; skim before a doc. Precedence: user's request, workspace
+visual system, then this guide. Load `kortix-design` for general composition;
+this file owns artifact-specific rendering and delivery constraints.
 
 ## 1. Decide the treatment
 
-Designing is a given. Only the treatment changes.
-
-| Request | Treatment |
+| Content | Treatment |
 |---|---|
-| plan, memo, spec, report, decision record, runbook | **utilitarian**: a doc, or a calm page with a real type scale, considered spacing and a proper palette. No hero, few flourishes. |
-| dashboard, tracker, tool, calculator | **UI**: information design first (section 6). |
-| deck, landing page, launch page, game, an app they keep or share | **editorial**: a distinct identity for this subject (section 7). |
+| plan, memo, spec, report, runbook | utilitarian: doc or calm page; no decorative hero |
+| dashboard, tracker, calculator | UI: summary before detail; controls and state readable at a glance |
+| deck, landing page, game | editorial: subject-specific identity, one strong opening thesis |
 
-Unsure? A well-composed calm page is always acceptable. An over-designed one
-sometimes is not.
+Use real content and one detail specific to this subject. Label missing data
+and examples. Match the user's terms. Every number needs a unit and date.
 
 ## 2. The page contract (html)
 
-The content server serves your files **exactly as written**. Nothing is
-injected. So:
+Files are served unchanged. Include doctype, UTF-8 charset, viewport, title,
+style and body. Gallery/browser title follows SKILL.md naming rules.
 
-- Write a complete document: `<!doctype html>`, `<meta charset="utf-8">`,
-  `<meta name="viewport" content="width=device-width, initial-scale=1">`, a
-  `<title>`, your `<style>`, then the body.
-- **Title:** a name, not a summary (see the naming rules in SKILL.md). It names
-  the page in the gallery and the browser tab.
-- **Sandbox:** the page runs sandboxed. On most deployments it has no origin
-  of its own:
-  - no cookies;
-  - `localStorage` and `sessionStorage` throw, so wrap every read and write in
-    `try/catch` and render correctly without them;
-  - no access to Kortix.
-
-  Use storage only for per-viewer conveniences (a remembered tab), never for
-  data that must persist. Data that must persist goes into the artifact's
-  files.
-- **Libraries:** load from a CDN (cdnjs preferred, jsDelivr, unpkg) with a
-  `<script src>` placed before the inline script that uses it. Pin an exact
-  version (`chart.js/4.4.1`), never `@latest` or a bare name. Use a library
-  only when it does substantial work (charts, a deck engine, syntax
-  highlighting). Fonts: Google Fonts, always with a fallback stack.
-- **Your own files:** images, data and scripts sit in the artifact's folder
-  and load by **relative** path (`cards/7.png`, `data.json` with `fetch`). An
-  artifact is always a folder; `publish` uploads everything in it.
-- **Embeds:** third-party players (YouTube, Vimeo, maps) play only on
-  deployments with a separate content host. Prefer a link with a thumbnail, or
-  put the video file in the folder and use `<video src="media/clip.mp4"
-  controls>`.
-- **No print or PDF button on a page.** Export as PDF is for docs, in the
-  viewer.
-- **Forms** are page UI: handle `submit` in script with `preventDefault()`.
-  Never point `action` at another site or `mailto:`.
-- **Dialogs:** build confirmation steps into the page. Do not rely on
-  `alert`, `confirm` or `prompt`.
-- **Links** to other sites open in a new tab (`target="_blank" rel="noopener"`).
-  Show an email address or phone number as selectable text, not only as a link.
+- Sandboxed: no cookies or Kortix access. Storage may throw; wrap every
+  localStorage/sessionStorage operation and work without it. Store durable
+  data in artifact files, not viewer storage.
+- Assets use relative paths inside the folder; publish uploads that folder.
+- Libraries only for substantial work (charts, slides, highlighting); exact
+  pinned CDN versions, script before its caller. Google Fonts need fallback stacks.
+- Third-party embeds require a separate content host. Prefer thumbnail links
+  or bundled video with controls. No page print/PDF button; doc viewer owns export.
+- Forms handle submit with preventDefault; no external action or mailto.
+  Build confirmation into the page, not alert/confirm/prompt.
+- External links use target="_blank" rel="noopener". Email/phone stay selectable.
 
 ## 3. Responsive and theme
 
-- **Width:** the page works at phone width (~400 px) and on a large screen.
-  The body never scrolls sideways.
-  - Keep a side gutter of at least 16 px on `body` or one outer wrapper.
-  - Rows wrap or stack to one column.
-  - A flex or grid child that holds text, code or a table gets `min-width: 0`.
-  - Only tables, code and diagrams may be wider, each inside its own
-    `overflow-x: auto` box.
-  - `img, video { max-width: 100%; height: auto }`.
-- **Both themes:** the viewer follows the reader's system theme.
-  - Define every color as a token on `:root` (the light values), and redefine
-    the tokens only in `@media (prefers-color-scheme: dark) { :root { … ;
-    color-scheme: dark } }`.
-  - Style components through the tokens, never with a literal color that reads
-    in one theme only.
-  - Give `body` an explicit token background.
-  - A design that deliberately commits to one look may stay single-theme: then
-    set the background and every color explicitly.
-- **Fit:** a one-screen app uses `height: 100%` on `html` and `body`, not
-  `100vh`.
+Work at ~400px and large desktop; no body horizontal scroll. Keep 16px minimum
+outer gutter; rows wrap/stack; text/table/code grid children have min-width:0.
+Only tables, code and diagrams may scroll horizontally in their own overflow
+box. Images/video: max-width:100%; height:auto. One-screen tools use 100%
+html/body height, not 100vh.
+
+Define light colors in :root, dark overrides in prefers-color-scheme with
+color-scheme:dark. Components read tokens; body gets an explicit background.
+A deliberate single-theme design must explicitly set all backgrounds/colors.
 
 ## 4. Fundamentals for every artifact
 
-- **Ground it in the subject.** Name one subject, its reader and the page's
-  single job. Include at least one detail only this subject would have: its
-  real units, its document conventions, its terms of art. Real content only:
-  real numbers with units and dates, never lorem ipsum. Missing data? Say so on
-  the page.
-- **Plan in tokens, in the file.** Before the page, write the plan as the
-  `:root` block at the top of the `<style>`:
-  - 4–6 named color tokens;
-  - font tokens for 2+ roles (a display face used with restraint, a body face,
-    a utility face for data);
-  - a one-line layout comment.
+Before HTML, write :root with 4–6 named colors, fonts for 2+ roles (display,
+body, utility as needed), and a layout comment. Derive later choices from it.
+In chat describe design in at most one sentence.
 
-  Derive every later color and type decision from those tokens. In your reply,
-  one plain sentence on the direction is the most to say about the design.
-- **Type.** Keep running text near 65 characters per line. Keep to one type
-  scale. Give headings `text-wrap: balance` and uppercase labels a little
-  letter-spacing. Use `font-variant-numeric: tabular-nums` where digits line
-  up.
-- **Neutrals.** Choose them deliberately: a grey with a slight bias toward the
-  accent, or pure white or near-black chosen on purpose.
-- **Spacing.** Use flex or grid with `gap` for sibling groups, not
-  per-element margins.
-- **Repeated elements.** Cards in a row, label/value pairs and badges share
-  edges, baselines and padding. Pick a column count the items fill. Clipped
-  text is a bug: let it wrap or scroll in its own box.
-- **Cards by role.** Border, fill, radius and shadow set off the one element
-  that needs it. The same radius and shadow on every block flattens the
-  hierarchy. Open with big-number tiles only when those numbers are the point.
-- **Charts to scale.**
-  - One scale places marks, ticks and labels, and every label names a value
-    the chart reaches.
-  - Chart text uses the theme tokens.
-  - Keep labels clear of marks and inside the bounds, and give every SVG shape
-    an explicit fill.
-  - Take one look at a chart of real numbers before you publish.
-- **Complete at rest.** Everything meant to be read is visible once the page
-  loads, with no scroll trigger and nothing waiting at `opacity: 0`. Size a
-  hero to its content. A tool opens in a realistic working state: the user's
-  data, or example rows clearly marked as examples.
-- **Structure is information.** Numbering (01 / 02 / 03), eyebrows and
-  dividers must encode something true. Number only a real sequence.
-- **Build cleanly.**
-  - Close every element and double-quote attributes.
-  - Give keyboard focus a visible state, and respect `prefers-reduced-motion`.
-  - Give each form control a stable `id`.
-  - Watch selector specificity, so a class rule does not undo your section
-    spacing.
-  - Use Canvas for generative graphics instead of long hand-written SVG paths.
+- Running text ~65 characters wide; one type scale; balanced headings,
+  tracked uppercase labels, tabular numerals for aligned figures.
+- Deliberate neutrals; flex/grid gap for groups. Repeated items align edges,
+  baselines and padding; column count fits items. Wrap/scroll clipped text.
+- Use borders, fills, radius and shadow to encode hierarchy, not on every
+  block alike. Big-number tiles only when those numbers are the point.
+- Charts share one honest scale for marks/ticks/labels, use theme text,
+  keep labels clear/in bounds and SVG fills explicit. Inspect real data once.
+- Content visible at rest: no opacity:0/scroll reveal; content-sized hero;
+  tools start with real data or clearly labeled examples.
+- Number only a real sequence; eyebrows/dividers encode real information.
+- Close tags, quote attributes, visible keyboard focus, reduced-motion support,
+  stable control ids; check specificity. Canvas replaces decorative SVG paths.
 
 ## 5. Copy
 
-Words are design material.
-
-- Write from the reader's side: name things by what people recognize
-  ("notifications", not "webhook config").
-- Use active voice. A control says exactly what happens ("Publish"), and its
-  result says it happened ("Published").
-- An error says what went wrong and how to fix it, with no apology.
-- Prefer specific to clever.
-- Avoid these devices: dash-set asides, "not X, but Y" framing,
-  colon-then-reveal sentences, scare quotes, and stock phrases ("worth
-  noting").
+Use reader-recognizable names, active voice and precise control/result labels.
+Errors state cause and remedy. No dash asides, not-X-but-Y framing,
+colon reveals, scare quotes or stock filler.
 
 ## 6. Dashboards and tools
 
-A UI page is scanned and operated, not read top to bottom.
-
-- Put the summary before the detail.
-- Encode state in form as well as numbers (a pill, a chip, a severity stripe),
-  so what needs attention shows at a glance.
-- Semantic color (good / warning / critical) is separate from the accent.
-- Give sparklines and charts the care you give type: a faint grid, an
-  emphasized endpoint.
-- Controls look like controls.
+Summary precedes detail. State uses shape/text as well as numbers; semantic
+status colors are separate from accent. Charts get a faint grid and clear
+endpoint; controls look operable.
 
 ## 7. Editorial pages
 
-The reader expects a distinct point of view.
-
-- **Review the plan first.** Check the token plan against the subject. Revise
-  any part that reads like the default for any similar page, then build
-  exactly the revised plan.
-- **The opener states the thesis:** the most characteristic thing in the
-  subject's world (a headline, an image, a live demo).
-- **Typography** carries the personality: a deliberate display and body
-  pairing, not the families you would use anywhere else.
-- **Motion** is one orchestrated moment rather than scattered effects. Often
-  less.
-- **Put the boldness in one place** and keep everything around it quiet.
-- **Avoid the generated-design defaults** unless the user asks for them:
-  - cream background, serif display and terracotta accent;
-  - near-black with one acid-green pop;
-  - a purple-to-blue gradient hero;
-  - Inter or Space Grotesk as the safe face;
-  - emoji as section markers;
-  - everything centered;
-  - the same large radius on every box.
+Review the token plan against this subject before building. Lead with its
+characteristic headline/image/demo. Choose display/body pairing deliberately;
+one orchestrated motion at most. Concentrate boldness in one place.
+Avoid generated defaults unless requested: cream/serif/terracotta,
+black/acid-green, purple-blue gradient, default Inter/Space Grotesk,
+emoji section markers, all-centered layout, identical large radii everywhere.
 
 ## 8. Docs
 
-A doc is Markdown that Kortix renders with one stylesheet, so the craft is
-structure and words:
-
-- One `# Title`, then the answer in the first paragraph.
-- Short paragraphs, one idea each.
-- Use a table for any comparison of 3+ attributes, and task lists (`- [ ]`)
-  for next steps.
-- Draw diagrams in ` ```mermaid ` fences (see `diagrams.md`).
-- Put images and videos in `media/` next to `index.md` and reference them
-  relatively: `![Funnel](media/funnel.png)`,
-  `<video src="media/demo.mp4" controls></video>`.
-- No HTML layout, CSS or scripts. Need charts or layout? Make an html
-  artifact.
+One title then answer first; short one-idea paragraphs. Tables for 3+ attribute
+comparisons, task lists for next steps, Mermaid fences for diagrams. Media
+lives beside index.md under media/ with relative links. No HTML layout/CSS/scripts;
+use HTML for charts or layout.
 
 ## 9. Check once, then publish
 
-1. Publish, or save into the existing artifact.
-2. Look once. `kortix artifacts open <id>` prints a signed `view` URL.
-   - With a browser: open it once at desktop and at phone width, and fix what
-     you see in one pass.
-   - Without one: fetch the URL and the files it references, and check for
-     `200`.
-3. Stop there. Further polish is for the user to ask for.
-
-A page whose point is logic (dates, money, scoring) may get one run of its
-function on a sample input before you publish.
+Publish or update existing artifact. `kortix artifacts open <id>` returns a
+signed view URL: inspect desktop and phone once and fix in one pass. Without
+a browser, fetch it and referenced assets and verify 200. Logic-heavy pages
+may run one sample input first. Stop after this check; further polish needs
+a user request.

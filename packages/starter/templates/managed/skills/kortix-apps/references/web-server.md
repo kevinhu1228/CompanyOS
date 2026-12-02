@@ -1,10 +1,7 @@
 # Server web Apps
 
-A server App (a Dockerfile or an OCI image) runs in its own machine. It has a
-run mode (always on or on demand). Use one only
-when the App needs its own server process, native packages, or custom
-runtime behavior. Data and server logic for a UI belong in a Convex backend App
-(convex.md), not here.
+Use a Dockerfile/OCI server App only for a custom process, native packages or runtime behavior.
+UI data and server logic belong in a Convex backend (convex.md). Choose always-on or on-demand.
 
 | Source | Deploy |
 | --- | --- |
@@ -55,14 +52,8 @@ pay (event `app_stopped_unfunded`). The run mode decides what bills:
 - **On demand:** billed only while the App is awake.
 - **Always on:** the machine bills 24/7, with or without traffic.
 
-The CLI prints a line such as `Runs 24/7 on 1 vCPU / 2 GB`; tell the user the
-run mode, never a price. To use less compute, use `--on-demand` or a smaller
-machine (`kortix apps set <slug> --memory-gb 1`, applied at the next deploy).
-
-```bash
-kortix apps deploy apps/api --slug api --type dockerfile --on-demand \
-  --command '["node","server.js"]' --port 3000
-```
+Report the CLI's run mode (for example `Runs 24/7 on 1 vCPU / 2 GB`), never a price.
+Reduce compute with `--on-demand` or `kortix apps set <slug> --memory-gb 1` (next deploy).
 
 Change the mode later without a redeploy:
 `kortix apps set <slug> --on-demand|--always-on`. Keep-alive applies the change within 5 minutes. `kortix apps set` writes

@@ -174,5 +174,90 @@ describe('the repair credential', () => {
     );
     expect(result.outcome).toBe('converged');
     expect(decodeScript(calls.execs[0])).toContain("REPAIR_TOKEN=''");
+    expect(calls.released).toBe(0);
   });
+
+  test('rotation rejection releases the minted credential without executing', async () => {
+    const calls: Calls = { execs: [], released: 0 };
+    const failure = new Error('rotation refused');
+    await expect(bootstrapLegacyRuntime(input(), deps({
+      rotateKortixToken: async () => { throw failure; },
+    }, calls))).rejects.toBe(failure);
+    expect(calls.execs).toHaveLength(0);
+    expect(calls.released).toBe(1);
+  });
+
+  test('failed exec reconciliation preserves its error and releases the credential', async () => {
+    const calls: Calls = { execs: [], released: 0 };
+    const failure = new Error('commit refused');
+    const reconciled: Array<boolean | null> = [];
+    await expect(bootstrapLegacyRuntime(input(), deps({
+      rotateKortixToken: async () => 'kortix_pat_rotated_synthetic',
+      exec: async (command) => {
+        calls.execs.push(command);
+        throw new Error('exec refused');
+      },
+      commitKortixToken: async (_token, rotated) => {
+        reconciled.push(rotated);
+        throw failure;
+      },
+    }, calls))).rejects.toBe(failure);
+    expect(reconciled).toEqual([null]);
+    expect(calls.execs).toHaveLength(1);
+    expect(calls.released).toBe(1);
+  });
+
+  test('a null mint falls back without fabricating a release', async () => {
+    const calls: Calls = { execs: [], released: 0 };
+    const result = await bootstrapLegacyRuntime(input(), deps({ mintRepairToken: async () => null }, calls));
+    expect(result.outcome).toBe('converged');
+    expect(decodeScript(calls.execs[0])).toContain("REPAIR_TOKEN=''");
+    expect(calls.released).toBe(0);
+  });
+
+  test('release rejection does not replace success or a rotation error', async () => {
+    for (const failsRotation of [false, true]) {
+      const calls: Calls = { execs: [], released: 0 };
+      const failure = new Error('rotation refused');
+      const logs: string[] = [];
+      const operation = bootstrapLegacyRuntime(input(), deps({
+        mintRepairToken: async () => ({
+          secret: REPAIR_SECRET,
+          release: async () => { calls.released += 1; throw new Error('revoke refused'); },
+        }),
+        rotateKortixToken: async () => {
+          if (failsRotation) throw failure;
+          return null;
+        },
+        log: (message) => { logs.push(message); },
+      }, calls));
+      if (failsRotation) await expect(operation).rejects.toBe(failure);
+      else expect((await operation).outcome).toBe('converged');
+      expect(calls.released).toBe(1);
+      expect(logs).toContain('repair credential release failed');
+    }
+  });
+
+
+  test('successful exec followed by a rejected commit still releases once', async () => {
+    const calls: Calls = { execs: [], released: 0 };
+    const failure = new Error('commit refused');
+    await expect(bootstrapLegacyRuntime(input(), deps({
+      rotateKortixToken: async () => 'kortix_pat_rotated_synthetic',
+      commitKortixToken: async () => { throw failure; },
+    }, calls))).rejects.toBe(failure);
+    expect(calls.execs).toHaveLength(1);
+    expect(calls.released).toBe(1);
+  });
+
+  test('preparation failure releases once without executing', async () => {
+    const calls: Calls = { execs: [], released: 0 };
+    const result = await bootstrapLegacyRuntime(input(), deps({
+      entrypointSource: () => { throw new Error('preparation refused'); },
+    }, calls));
+    expect(result.outcome).toBe('failed');
+    expect(calls.execs).toHaveLength(0);
+    expect(calls.released).toBe(1);
+  });
+
 });

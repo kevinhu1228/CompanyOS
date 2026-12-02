@@ -41,7 +41,7 @@ export function ProjectPromoCards({
   onOpenComputer: () => void;
   /** Absent when Kortix in Chrome is off for this workspace. */
   onOpenChrome?: () => void;
-  /** Absent where the host has no download dialog. */
+  /** Absent where the host has no download surface. */
   onOpenDownloadApp?: () => void;
 }) {
   const t = useTranslations('sidebar');

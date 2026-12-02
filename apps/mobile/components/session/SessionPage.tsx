@@ -1436,7 +1436,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // The working turn (`live`) and the prompts the agent has not reached yet
   // (`queued`), while the session works. Only the working turn reads the
   // session status.
-  const workingTurnId = turns.find((turn) => turn.live)?.id ?? null;
+  // The row that draws the working turn: a report hosted on a person's prompt draws there (KRTX-5377).
+  const liveTurnId = turns.find((turn) => turn.live)?.id ?? null;
+  const workingTurnId = liveTurnId ? (agentRunLayout.anchorOf.get(liveTurnId) ?? liveTurnId) : null;
   // Stable by content, so rows do not re-render on every stream delta.
   const pendingTurnIdList = useShallowStableArray(
     useMemo(() => (isBusy ? turns.filter((turn) => turn.queued).map((turn) => turn.id) : EMPTY_IDS), [isBusy, turns]),
@@ -2187,14 +2189,16 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const renderTurn = useCallback(
     ({ item, index }: { item: SessionLogTurn; index: number }) => {
       const id = item.id;
-      const isWorkingTurn = item.live;
+      const runProps = agentRunLayout.propsOf(id);
+      // A hosted run's report that still works draws inside this row (KRTX-5377).
+      const isWorkingTurn = item.live || (!!runProps.runHosted && !!runProps.runTurns?.some((turn) => turn.live));
       // Web: a failed compaction attempt with a later compaction turn is
       // history — it keeps its row (stable keys, layout) but renders nothing.
       const suppressed =
         lastCompactionTurnIndex > index &&
         isSuppressedFailedCompaction({
           compaction: item.compaction,
-          isTurnWorking: isWorkingTurn,
+          isTurnWorking: item.live,
           turnIndex: index,
           lastCompactionTurnIndex,
         });
@@ -2210,7 +2214,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           {suppressed || absorbed ? null : (
           <SessionTurn
             turn={item}
-            {...agentRunLayout.propsOf(id)}
+            {...runProps}
             sessionStatus={isWorkingTurn ? sessionStatus : undefined}
             suppressBusyIndicator={isWorkingTurn && suppressWorkingBusy}
             sessionId={sessionId}
@@ -2234,7 +2238,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
             stoppedBy={stoppedByOf(id)}
             onScreen={isWorkingTurn ? workingTurnOnScreen : true}
             changeRequests={changesByTurn.get(id)}
-            changeRequestsOf={agentRunLayout.propsOf(id).runTurns ? changeRequestsOf : undefined}
+            changeRequestsOf={runProps.runTurns ? changeRequestsOf : undefined}
             onOpenChangeRequest={openChangeRequest}
           />
           )}

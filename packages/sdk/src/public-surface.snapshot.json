@@ -865,6 +865,7 @@
     "heldMessages",
     "hiddenNotificationKinds",
     "holdSessionPrompts",
+    "hostAgentRuns",
     "humanizeReviewActionPath",
     "humanizeSearchQuery",
     "humanizeToolName",

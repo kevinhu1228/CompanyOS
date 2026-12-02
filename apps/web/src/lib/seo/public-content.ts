@@ -218,7 +218,7 @@ const MARKETING_RECORDS: PublicContentRecord[] = [
     slug: 'white-label',
     title: 'White-label: your AI product on Platinum.dev compute',
     description:
-      'Fork Kortix, put your brand on it, and sell it as your own product. The license is free. The one requirement is that your compute runs on Platinum.dev.',
+      'Fork Kortix, put your brand on it, and sell it as your own product. The license is free. It requires that your compute runs on Platinum.dev.',
     htmlPath: '/white-label',
     markdownPath: '/markdown/white-label.md',
   },

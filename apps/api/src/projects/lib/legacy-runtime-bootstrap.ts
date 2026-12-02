@@ -1355,46 +1355,48 @@ async function runBootstrapScript(
       }),
     );
   };
-  // Token rotation only where the box's own environment is what the daemon
-  // boots from (Platinum: /etc/environment via pt-init). Daytona hands
-  // the daemon its env from the provider on every start, so a rotated secret
-  // in the box would diverge from what the daemon actually runs with.
-  const kortixToken =
-    strategy === 'pt-app' ? ((await deps.rotateKortixToken?.()) ?? undefined) : undefined;
-  const commitToken = async (rotatedOnBox: boolean | null) => {
-    if (!kortixToken) return;
-    await deps.commitKortixToken?.(kortixToken, rotatedOnBox);
-  };
   try {
-    execResult = await deps.exec(
-      bootstrapExecCommand(
-        renderLegacyBootstrapScript({
-          relaunch: strategy,
-          entrypointSource: deps.entrypointSource?.() ?? undefined,
-          kortixToken,
-          repairToken: repair?.secret,
-        }),
-      ),
-      LEGACY_BOOTSTRAP_EXEC_TIMEOUT_MS,
-    );
-  } catch (error) {
-    const message = errorMessage(error);
-    await commitToken(null);
-    await releaseRepair();
-    return {
-      result: await finishBootstrap(
-        attempt,
-        'failed',
-        { error: `exec: ${message}`.slice(0, 500) },
-        'failed',
-        'provider exec failed',
-      ),
+    // Token rotation only where the box's own environment is what the daemon
+    // boots from (Platinum: /etc/environment via pt-init). Daytona hands
+    // the daemon its env from the provider on every start, so a rotated secret
+    // in the box would diverge from what the daemon actually runs with.
+    const kortixToken =
+      strategy === 'pt-app' ? ((await deps.rotateKortixToken?.()) ?? undefined) : undefined;
+    const commitToken = async (rotatedOnBox: boolean | null) => {
+      if (!kortixToken) return;
+      await deps.commitKortixToken?.(kortixToken, rotatedOnBox);
     };
+    try {
+      execResult = await deps.exec(
+        bootstrapExecCommand(
+          renderLegacyBootstrapScript({
+            relaunch: strategy,
+            entrypointSource: deps.entrypointSource?.() ?? undefined,
+            kortixToken,
+            repairToken: repair?.secret,
+          }),
+        ),
+        LEGACY_BOOTSTRAP_EXEC_TIMEOUT_MS,
+      );
+    } catch (error) {
+      const message = errorMessage(error);
+      await commitToken(null);
+      return {
+        result: await finishBootstrap(
+          attempt,
+          'failed',
+          { error: `exec: ${message}`.slice(0, 500) },
+          'failed',
+          'provider exec failed',
+        ),
+      };
+    }
+    const report = parseScriptReport(execResult);
+    await commitToken(report ? report.token_rotated === true : null);
+    return { execResult, report };
+  } finally {
+    await releaseRepair();
   }
-  await releaseRepair();
-  const report = parseScriptReport(execResult);
-  await commitToken(report ? report.token_rotated === true : null);
-  return { execResult, report };
 }
 
 /** Act on the script's report: fail, defer, stage, or wait for the relaunched daemon to converge. */
