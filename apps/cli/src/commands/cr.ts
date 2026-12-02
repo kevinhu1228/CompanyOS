@@ -47,6 +47,8 @@ Subcommands:
   diff <cr> [--no-color] [--json]        Show the CR's unified diff.
   open --head <ver> [--base <ver>]       Open a new CR.
        --title "<text>" [--description "<text>"]
+                                         Prints what happens next: merged
+                                         automatically, or waits for a person.
   merge <cr> [--message "<text>"]        Merge an open CR into its base. A merge
         [--allow-secrets]                that adds what looks like a key or token
                                          is refused (409, file:line and rule);
@@ -147,6 +149,34 @@ export async function runCr(argv: string[]): Promise<number> {
 
 /** An argument error: one line and a help pointer on stderr, exit 2 (the full help is long). */
 const argError: ReportArgError = (message) => fail(`${message}. Run \`kortix cr --help\`.`);
+
+/**
+ * The one line that says what happens to a change request next. An agent reads
+ * it right after `cr open`, so it never has to wait or ask a person to
+ * approve a request that already merged. `null` when the row has nothing to
+ * say (closed, or `cr show` on a request that auto-merge never touched).
+ */
+function crOutcomeLine(cr: ChangeRequest, opts: { opened: boolean }): string | null {
+  const base = displayBranch(cr.base_ref);
+  const held = cr.auto_merge?.status === 'held' ? cr.auto_merge : null;
+  if (cr.status === 'merged') {
+    if (cr.merge_mode === 'auto' || cr.auto_merge?.status === 'merged') return `Merged automatically into ${base}.`;
+    return opts.opened ? `Merged into ${base}.` : null;
+  }
+  if (cr.status !== 'open') return null;
+  if (held?.retryable) {
+    return `Not merged yet. ${held.reason ?? 'Auto-merge could not finish.'} It is checked again on the next push.`;
+  }
+  if (held) {
+    return `Waits for a person to review and merge it.${held.reason ? ` ${held.reason}` : ''}`;
+  }
+  return opts.opened ? 'Waits for a person to review and merge it.' : null;
+}
+
+function printOutcome(cr: ChangeRequest, opts: { opened: boolean }): void {
+  const line = crOutcomeLine(cr, opts);
+  if (line) process.stdout.write(`  ${line}\n`);
+}
 
 function statusBadge(s: ChangeRequestStatus): string {
   if (s === 'open') return `${C.green}● open${C.reset}`;
@@ -283,7 +313,9 @@ async function crShow(ref: string | undefined, opts: CtxOpts, json = false): Pro
 
   process.stdout.write('\n');
   process.stdout.write(`  ${C.bold}#${cr.number}${C.reset}  ${cr.title}\n`);
-  process.stdout.write(`  ${statusBadge(cr.status)}\n\n`);
+  process.stdout.write(`  ${statusBadge(cr.status)}\n`);
+  if (cr.auto_merge) printOutcome(cr, { opened: false });
+  process.stdout.write('\n');
   if (cr.description) {
     process.stdout.write(`  ${cr.description.replace(/\n/g, '\n  ')}\n\n`);
   }
@@ -373,8 +405,10 @@ async function crOpen(argv: string[], opts: CtxOpts): Promise<number> {
     `\n  ${C.green}✓${C.reset} Opened ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
   );
   process.stdout.write(
-    `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n\n`,
+    `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n`,
   );
+  printOutcome(created, { opened: true });
+  process.stdout.write('\n');
 
   process.stdout.write(`  ${await changeRequestWebUrl(ctx, created.cr_id)}\n\n`);
 
