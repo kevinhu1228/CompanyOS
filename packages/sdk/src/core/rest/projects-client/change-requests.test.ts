@@ -1,6 +1,6 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
-import { listChangeRequests, updateChangeRequest } from './change-requests';
+import { listChangeRequests, openChangeRequest, updateChangeRequest, type ChangeRequest } from './change-requests';
 
 let calls: { url: string; method: string; body: unknown }[] = [];
 let nextResponse: { status: number; body: unknown } = { status: 200, body: {} };
@@ -40,4 +40,32 @@ test('listChangeRequests sends limit and cursor and returns next_cursor', async 
   const page = await listChangeRequests('P1', 'all', { limit: 100, cursor: '101' });
   expect(calls[0].url).toBe('http://test.local/workspaces/P1/change-requests?status=all&limit=100&cursor=101');
   expect(page.next_cursor).toBe('51');
+});
+
+// Config Volume P1.3: a change request an agent opens may merge by itself.
+// The response says how it merged, or why it stays open.
+test('openChangeRequest returns the auto-merge outcome typed: merge_mode and auto_merge', async () => {
+  const autoMerge: NonNullable<ChangeRequest['auto_merge']> = {
+    status: 'held',
+    code: 'MANIFEST_INVALID',
+    reason: 'kortix.yaml is invalid. It stays open for a person to review and merge.',
+    agent: 'builder',
+    head_commit_sha: 'abc123',
+    checked_at: '2026-12-02T00:00:00.000Z',
+  };
+  nextResponse = { status: 201, body: { cr_id: 'cr-2', status: 'open', auto_merge: autoMerge } };
+  const held = await openChangeRequest('P1', { title: 'Change', head_ref: 'session-1' });
+  const heldStatus: 'merged' | 'held' | undefined = held.auto_merge?.status;
+  expect(heldStatus).toBe('held');
+  expect(held.auto_merge?.code).toBe('MANIFEST_INVALID');
+  expect(held.merge_mode).toBeUndefined();
+
+  nextResponse = {
+    status: 201,
+    body: { cr_id: 'cr-3', status: 'merged', merge_mode: 'auto', auto_merge: { ...autoMerge, status: 'merged', code: null, reason: null, head_commit_sha: null } },
+  };
+  const merged = await openChangeRequest('P1', { title: 'Change', head_ref: 'session-2' });
+  const mode: 'manual' | 'auto' | undefined = merged.merge_mode;
+  expect(mode).toBe('auto');
+  expect(merged.auto_merge?.reason).toBeNull();
 });

@@ -37,6 +37,23 @@ export interface ChangeRequest {
   /** A closed request's replacement: the next request opened for the same
    *  branch, when the caller may read it. Absent on older servers. */
   superseded_by?: { cr_id: string; number: number } | null;
+  /** `'auto'` when the request merged by itself (the project flag
+   *  `change_request_automerge` and the agent's `project.config.automerge`).
+   *  Absent on a request a person merged, an open one, and older servers. */
+  merge_mode?: 'manual' | 'auto';
+  /** The outcome of auto-merge for a request an agent session opened: merged,
+   *  or held open with the check that needs a person (`code`, `reason`).
+   *  Absent when auto-merge did not run (flag off, opened outside a session)
+   *  and on older servers. */
+  auto_merge?: {
+    status: 'merged' | 'held';
+    code: string | null;
+    reason: string | null;
+    agent: string | null;
+    /** The head commit a held request was checked at; null when merged. */
+    head_commit_sha: string | null;
+    checked_at: string;
+  };
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;
