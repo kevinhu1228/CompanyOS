@@ -17,6 +17,9 @@ const ORIGINAL_ENV = { ...process.env };
 let tmp: string;
 let server: ReturnType<typeof Bun.serve> | null = null;
 let created: Record<string, unknown> = {};
+/** The answers of GET <cr>, one per read; the last repeats. Empty: `created`. */
+let reads: Array<Record<string, unknown>> = [];
+let getCalls = 0;
 
 function changeRequest(extra: Record<string, unknown>) {
   return {
@@ -59,7 +62,9 @@ function startServer(): string {
         return Response.json({ files_changed: 1, files: [], additions: 1, deletions: 0 });
       }
       if (url.pathname === `${base}/change-requests/${CR_ID}` && req.method === 'GET') {
-        return Response.json({ change_request: changeRequest(created) });
+        getCalls += 1;
+        const answer = reads.length > 0 ? reads[Math.min(getCalls - 1, reads.length - 1)] : created;
+        return Response.json({ change_request: changeRequest(answer) });
       }
       if (url.pathname === `${base}/change-requests/${CR_ID}/merge-preview`) {
         return Response.json({
@@ -100,7 +105,7 @@ function writeConfig(apiBase: string): string {
   return path;
 }
 
-async function runCli(args: string[], configFile: string) {
+async function runCli(args: string[], configFile: string, extraEnv: Record<string, string> = {}) {
   const env: Record<string, string | undefined> = {
     ...process.env,
     KORTIX_NO_UPDATE_CHECK: '1',
@@ -108,6 +113,7 @@ async function runCli(args: string[], configFile: string) {
     FORCE_COLOR: '0',
     KORTIX_DISABLE_SANDBOX_ENV_FILE: '1',
     KORTIX_CONFIG_FILE: configFile,
+    ...extraEnv,
   };
   for (const key of [
     'KORTIX_API_URL',
@@ -171,14 +177,14 @@ const ROWS: Array<{ name: string; response: Record<string, unknown>; line: strin
     line: 'Not merged. Merge conflicts detected. Fix it and push: the push checks it again.',
   },
   {
-    name: 'held, a detected key waits for a person',
-    response: { ...held('CR_SECRET_DETECTED', 'A key was found in notes.md:2.') },
-    line: 'Waits for a person to review and merge it. A key was found in notes.md:2.',
-  },
-  {
     name: 'held, the agent lacks the permission',
     response: { ...held('CR_AUTOMERGE_NOT_PERMITTED', 'Agent "curator" does not hold "project.config.automerge".') },
     line: 'Waits for a person to review and merge it. Agent "curator" does not hold "project.config.automerge".',
+  },
+  {
+    name: 'held, a detected key is fixed by the author',
+    response: { ...held('CR_SECRET_DETECTED', 'notes.md:2 adds what looks like a key.') },
+    line: 'Not merged. notes.md:2 adds what looks like a key. Fix it and push: the push checks it again.',
   },
   { name: 'held with an unknown code and no reason', response: { ...held('SOMETHING_NEW', null as unknown as string) }, line: 'Waits for a person to review and merge it.' },
   { name: 'open, auto-merge never ran', response: {}, line: 'Waits for a person to review and merge it.' },
@@ -190,6 +196,8 @@ describe('kortix cr open and cr show print what happens next', () => {
     tmp = mkdtempSync(join(tmpdir(), 'kortix-cr-outcome-'));
     process.env = { ...ORIGINAL_ENV };
     created = {};
+    reads = [];
+    getCalls = 0;
   });
   afterEach(() => {
     server?.stop(true);
@@ -212,6 +220,53 @@ describe('kortix cr open and cr show print what happens next', () => {
       else expect(lines.some((l) => /^(Merged|Not merged|Waits for a person)/.test(l))).toBe(false);
     });
   }
+
+  // A check of the request runs after a push. The CLI reads the request again until it ends, so the agent reads
+  // the result of its own push. KORTIX_CLI_CR_CHECK_* shorten the 1 s interval and the 20 s deadline.
+  const FAST = { KORTIX_CLI_CR_CHECK_POLL_MS: '20', KORTIX_CLI_CR_CHECK_DEADLINE_MS: '600' };
+  const checking = { auto_merge: { status: 'checking', code: null, reason: null, agent: 'worker', head_commit_sha: null, checked_at: AT } };
+  const mergedAuto = ROWS[0]!.response;
+
+  test('show waits for a running check: checking twice, then merged', async () => {
+    reads = [checking, checking, mergedAuto];
+    const r = await runCli(['cr', 'show', CR_ID, '--workspace', PROJECT], writeConfig(startServer()), FAST);
+    expect(r.code).toBe(0);
+    expect(r.stdout.split('\n').map((l) => l.trim())).toContain('Merged automatically into main.');
+    expect(getCalls).toBe(3);
+  });
+
+  test('show waits for a running check: checking, then a hold prints the hold line', async () => {
+    reads = [checking, held('MANIFEST_INVALID', 'kortix.yaml is invalid.')];
+    const r = await runCli(['cr', 'show', CR_ID, '--workspace', PROJECT], writeConfig(startServer()), FAST);
+    expect(r.code).toBe(0);
+    expect(r.stdout.split('\n').map((l) => l.trim())).toContain('Not merged. kortix.yaml is invalid. Fix it and push: the push checks it again.');
+  });
+
+  test('a check that never ends prints the still-being-checked line with the number after the deadline, exit 0', async () => {
+    reads = [checking];
+    const started = Date.now();
+    const r = await runCli(['cr', 'show', CR_ID, '--workspace', PROJECT], writeConfig(startServer()), FAST);
+    expect(r.code).toBe(0);
+    expect(r.stdout.split('\n').map((l) => l.trim())).toContain('Not merged yet. It is still being checked: run kortix cr show 7 again.');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(600);
+  });
+
+  test('open waits the same way when the create answer says checking', async () => {
+    created = checking;
+    reads = [checking, mergedAuto];
+    const r = await runCli(OPEN, writeConfig(startServer()), FAST);
+    expect(r.code).toBe(0);
+    expect(outcomeLines(r.stdout)).toEqual(['Merged automatically into main.']);
+  });
+
+  test('--json prints the last read of a request that was checking', async () => {
+    reads = [checking, mergedAuto];
+    const r = await runCli(['cr', 'show', CR_ID, '--workspace', PROJECT, '--json'], writeConfig(startServer()), FAST);
+    expect(r.code).toBe(0);
+    const payload = JSON.parse(r.stdout);
+    expect(payload.change_request.status).toBe('merged');
+    expect(payload.change_request.auto_merge.status).toBe('merged');
+  });
 
   test('open --json prints the request in the shape show --json prints', async () => {
     created = { ...held('MANIFEST_INVALID', 'kortix.yaml is invalid.') };

@@ -78,8 +78,9 @@ change request (CR) is the only way to the default branch. Do every step:
    shows **Review**. Name `kortix cr merge <n>` only to a CLI or channel user.
    - `Merged …`: the change is live in new sessions and, when idle, in running
      ones. Report it. Ask nobody to approve it.
-   - `Not merged. … Fix it and push`: fix it on your branch and push. Then run
-     `kortix cr show <n>` once to read the new line.
+   - `Not merged. … Fix it and push`: fix it on your branch and push (a detected
+     key: the `CR_SECRET_DETECTED` rule below). Then run `kortix cr show <n>`
+     once: it waits for the check and prints the new line.
    - `Not merged yet. …`: nothing to fix. Go on with other work or end the turn.
    - `Waits for a person …`: tell the user the reason in one line. End the turn.
    - `kortix cr diff <n>` shows your diff. Empty: push again; use the same CR.

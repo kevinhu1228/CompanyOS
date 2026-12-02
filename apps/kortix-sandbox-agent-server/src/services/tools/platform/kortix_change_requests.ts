@@ -217,6 +217,20 @@ async function get(id: string, context: PlatformToolContext) {
   )
 }
 
+/**
+ * The request as the API answers after a merge or a close, so `status` never sits
+ * next to an older `auto_merge`. When that read fails or still shows the old
+ * state, the earlier read keeps its fields except `merge_mode` and `auto_merge`,
+ * which described the open request.
+ */
+async function after(id: string, status: 'merged' | 'closed', cr: ChangeRequestRow, context: PlatformToolContext) {
+  const read = await cliJson<ShowAnswer>(['cr', 'show', id, '--json'], context)
+  const fresh = 'error' in read ? undefined : read.value.change_request
+  if (fresh?.status === status) return summary(fresh, new Map())
+  const { merge_mode: _mode, auto_merge: _auto, ...kept } = summary(cr, new Map())
+  return { ...kept, status }
+}
+
 async function merge(id: string, message: string, context: PlatformToolContext) {
   const read = await show(id, 'merge', context)
   if ('failed' in read) return read.failed
@@ -236,7 +250,7 @@ async function merge(id: string, message: string, context: PlatformToolContext) 
       subtitle: also.length > 0 ? `${also.join(', ')} merged with it: their changes were part of it.` : 'The change is in the project now.',
       links: [{ label: 'Review', href: reviewHref(context, cr) }],
     },
-    { ...summary(cr, new Map()), status: 'merged', also_merged: also },
+    { ...(await after(id, 'merged', cr, context)), also_merged: also },
   )
 }
 
@@ -253,7 +267,7 @@ async function close(id: string, context: PlatformToolContext) {
     TOOL,
     'close',
     { title: `Closed ${label(cr)} ${cr.title ?? ''}`.trim(), subtitle: 'Nothing was merged. It can be reopened in Review.', links: [{ label: 'Review', href: reviewHref(context, cr) }] },
-    { ...summary(cr, new Map()), status: 'closed', closed: true },
+    { ...(await after(id, 'closed', cr, context)), closed: true },
   )
 }
 
@@ -264,7 +278,7 @@ export default {
     'One page, newest first, each with its number, title, author and status; `truncated: true` and a `next_cursor` mean more exist); ' +
     '`get` (id: its summary, how many files it changes, and whether it can merge); `merge` (id, optional message); `close` (id: closes it without merging). ' +
     'id is the number ("3" or "#3") or the cr_id. ' +
-    'Merging and closing change the project for everyone: first say what will merge or close, ask once, and merge only after the person agreed in this conversation. ' +
+    'Merging and closing change the project for everyone: first say what will merge or close, ask once, and merge only after the person agreed in this conversation, unless the person already said yes to this change. ' +
     'To make a change, hand it to an agent that has the project files: it opens the change request.',
   parameters: {
     type: 'object',

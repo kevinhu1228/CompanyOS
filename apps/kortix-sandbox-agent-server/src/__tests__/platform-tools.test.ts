@@ -972,7 +972,27 @@ console.log(JSON.stringify({ change_requests: rowsOut, next_cursor: rest.length 
     expect(merged.data).toMatchObject({ number: 3, status: 'merged', also_merged: ['#4', '#5'] })
     const refused = await run('kortix_change_requests', { action: 'merge', id: '4' })
     expect(refused.error).toEqual({ kind: 'invalid', message: 'Change request #4 is closed: only an open one merges.' })
-    expect(argvs()).toEqual(['cr show 3 --json', 'cr merge 3 --message=- tidy up', 'cr show 4 --json'])
+    expect(argvs()).toEqual(['cr show 3 --json', 'cr merge 3 --message=- tidy up', 'cr show 3 --json', 'cr show 4 --json'])
+  })
+
+  test('merge and close return what the API answers for the merged or closed request, never an older auto_merge', async () => {
+    const heldBlock = '"auto_merge":{"status":"held","code":"MANIFEST_INVALID","reason":"kortix.yaml is invalid.","agent":"worker","head_commit_sha":"abc","checked_at":"2026-10-30T09:01:00.000Z"}'
+    const open = CR.replace('"status":"open"', `"status":"open",${heldBlock}`)
+    const mergedByApi = CR.replace('"status":"open"', '"status":"merged","merge_mode":"manual"')
+    const closedByApi = CR.replace('"status":"open"', '"status":"closed"')
+    // `cr show` answers the open request first (the read before the action), the settled one after it.
+    const flip = join(bin, 'flip')
+    fakeKortix(`'cr show 3 --json') if [ -f ${JSON.stringify(flip)} ]; then echo '{"change_request":${mergedByApi},"merge_preview":null}'; else echo '{"change_request":${open},"merge_preview":{"can_merge":true,"conflicts":[]}}'; fi ;;
+  'cr merge 3') touch ${JSON.stringify(flip)}; echo 'Merged CR #3 (fast-forward) abc1234' ;;
+  'cr show 5 --json') if [ -f ${JSON.stringify(flip)} ]; then echo '{"change_request":${closedByApi.replace('"number":3', '"number":5')},"merge_preview":null}'; else echo '{"change_request":${open.replace('"number":3', '"number":5')},"merge_preview":null}'; fi ;;
+  'cr close 5') touch ${JSON.stringify(flip)}; echo 'Closed CR #5' ;;`)
+    const merged = await run('kortix_change_requests', { action: 'merge', id: '3' })
+    expect(merged.data).toMatchObject({ status: 'merged', merge_mode: 'manual' })
+    expect((merged.data as Record<string, unknown>).auto_merge).toBeUndefined()
+    rmSync(flip, { force: true })
+    const closed = await run('kortix_change_requests', { action: 'close', id: '5' })
+    expect(closed.data).toMatchObject({ status: 'closed', closed: true })
+    expect((closed.data as Record<string, unknown>).auto_merge).toBeUndefined()
   })
 
   test('close: closes an open one; a refusal names who can grant it', async () => {

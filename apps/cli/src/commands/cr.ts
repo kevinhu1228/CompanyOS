@@ -154,10 +154,35 @@ const argError: ReportArgError = (message) => fail(`${message}. Run \`kortix cr 
 /**
  * `auto_merge.code` values the author clears by pushing a fix: the request is
  * checked again on every push. An unknown code prints the safe line "Waits for
- * a person". `CR_SECRET_DETECTED` is not here: a later commit does not clear a
- * detected key, so that request waits for a person.
+ * a person". `CR_SECRET_DETECTED` is here because the API tells the author to
+ * remove the key from every commit and force-push; the push is checked again.
  */
-const AUTHOR_FIXES = new Set(['MANIFEST_INVALID', 'MERGE_CONFLICT']);
+const AUTHOR_FIXES = new Set(['MANIFEST_INVALID', 'MERGE_CONFLICT', 'CR_SECRET_DETECTED']);
+
+/** A check runs 1 to 5 s. The CLI reads the request again every second, for at most 20 s. The env values are test seams. */
+const CHECK_POLL_MS = () => Number(process.env.KORTIX_CLI_CR_CHECK_POLL_MS) || 1000;
+const CHECK_DEADLINE_MS = () => Number(process.env.KORTIX_CLI_CR_CHECK_DEADLINE_MS) || 20_000;
+
+const isChecking = (cr: ChangeRequest) => cr.status === 'open' && cr.auto_merge?.status === 'checking';
+
+/**
+ * While a check of the request runs (`auto_merge.status` `checking`), read it
+ * again until the status changes or the deadline passes. The agent reads the
+ * result of its own push and never polls by itself. The last read is returned.
+ */
+async function waitForCheck(ctx: NonNullable<Awaited<ReturnType<typeof resolveProjectContext>>>, first: ChangeRequest): Promise<ChangeRequest> {
+  let cr = first;
+  const deadline = Date.now() + CHECK_DEADLINE_MS();
+  while (isChecking(cr) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, CHECK_POLL_MS()));
+    try {
+      cr = (await ctx.client.get<{ change_request: ChangeRequest }>(`/workspaces/${ctx.projectId}/change-requests/${cr.cr_id}`)).change_request;
+    } catch {
+      break; // the read failed: print what the last read said
+    }
+  }
+  return cr;
+}
 
 /**
  * The one line that says what happens to a change request next, and so what
@@ -171,6 +196,7 @@ function crOutcomeLine(cr: ChangeRequest): string | null {
       : `Merged into ${base}.`;
   }
   if (cr.status !== 'open') return null;
+  if (isChecking(cr)) return `Not merged yet. It is still being checked: run kortix cr show ${cr.number} again.`;
   const held = cr.auto_merge?.status === 'held' ? cr.auto_merge : null;
   const reason = held?.reason ? ` ${held.reason}` : '';
   if (held?.retryable) return `Not merged yet.${reason} It is checked again on the next push.`;
@@ -312,8 +338,9 @@ async function crLs(argv: string[], opts: CtxOpts, json = false): Promise<number
 async function crShow(ref: string | undefined, opts: CtxOpts, json = false): Promise<number> {
   const ctx = await resolveProjectContext(opts);
   if (!ctx) return 1;
-  const cr = await resolveCr(ctx, ref);
-  if (!cr) return 1;
+  const found = await resolveCr(ctx, ref);
+  if (!found) return 1;
+  const cr = await waitForCheck(ctx, found);
 
   if (json) {
     emitJson(await crJsonPayload(ctx, cr));
@@ -410,6 +437,7 @@ async function crOpen(argv: string[], opts: CtxOpts, json = false): Promise<numb
   } catch (err) {
     return surfaceApiError(err);
   }
+  created = await waitForCheck(ctx, created);
 
   if (json) {
     emitJson(await crJsonPayload(ctx, created));

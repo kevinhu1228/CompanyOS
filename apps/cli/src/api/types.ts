@@ -470,7 +470,8 @@ export interface ChangeRequest {
   /** What auto-merge did with a request an agent session opened. Absent when it
    *  did not run (flag off, a person opened it) and on an older API. */
   auto_merge?: {
-    status: 'merged' | 'held';
+    /** `checking`: a check of the request is running now; `code` and `reason` are null. */
+    status: 'merged' | 'held' | 'checking';
     code: string | null;
     reason: string | null;
     /** A hold that is checked again on the next push, not a hold for a person. */
