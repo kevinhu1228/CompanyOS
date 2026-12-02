@@ -955,16 +955,17 @@ flow(
       await ctx.step("`builder` pushes the fix through the Git proxy → the open change request merges by itself, with no merge call; main has the file", async () => {
         await writeFile(w.path("kortix.yaml"), manifest);
         await w.pushBranch("fix: manifest");
-        // The proxy runs auto-merge after the push answers: poll the read-back.
-        const deadline = Date.now() + 30_000;
+        // The proxy runs auto-merge after the push answers: poll the read-back
+        // (it says `checking` while the run holds the request).
+        const deadline = Date.now() + 10_000;
         let status = "";
         while (Date.now() < deadline) {
           const r = await w.readCr(held!.cr_id);
           status = r.json<{ change_request: Cr }>().change_request.status;
           if (status === "merged") break;
-          await new Promise((resolve) => setTimeout(resolve, 500));
+          await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (status !== "merged") throw new Error(`still ${status} 30 s after the push`);
+        if (status !== "merged") throw new Error(`still ${status} 10 s after the push`);
         (await w.readCr(held!.cr_id)).status(200).body().has("$.change_request.merge_mode", "auto").has("$.change_request.auto_merge.status", "merged");
         if ((await w.mainFile("notes-fixed.md")) !== "fixed on the next push\n") throw new Error("main lacks notes-fixed.md");
       });

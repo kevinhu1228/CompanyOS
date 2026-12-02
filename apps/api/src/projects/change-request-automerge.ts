@@ -26,9 +26,11 @@
  * a person (`retryable: false`), or a transient failure that the next push
  * checks again (`retryable: true`).
  *
- * One automatic run per request at a time (a lease in `metadata`). A push
- * that arrives during a run leaves its head for the holder, which checks
- * again (at most `MAX_RUNS` runs).
+ * One automatic run per request at a time (a lease in `metadata`; the request
+ * serves `auto_merge.status: "checking"` while it is held). A run checks the
+ * commit it was started for, or a newer branch tip that contains it. A push
+ * that arrives during a run leaves its head for the holder, which checks that
+ * head next. Runs, adopted heads and retries together: at most `MAX_RUNS`.
  *
  * A person outside a session never auto-merges. With the flag off nothing here
  * runs and nothing is recorded.
@@ -50,6 +52,7 @@ import {
   openChangeRequestsOfSessionBranch,
   recordAutoMergeHeld,
   releaseAutoMergeLease,
+  renewAutoMergeLease,
   takeAutoMergeLease,
   takeAutoMergePendingHead,
   type AutoMergeRecord,
@@ -80,7 +83,7 @@ export const AUTOMERGE_DAILY_LIMIT = 100;
 
 /** A run holds its request's lease this long; a run that dies frees it on expiry. */
 const LEASE_TTL_MS = 60_000;
-/** Runs one lease holder makes when pushes arrive during its run. */
+/** Checks one lease holder makes: the first, adopted heads and retries together. */
 const MAX_RUNS = 3;
 /** After a push: the waits before the 2 more attempts of a transient hold. */
 const PUSH_RETRY_DELAYS_MS = [1_000, 3_000] as const;
@@ -99,8 +102,6 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   CR_AUTOMERGE_FAILED,
 ]);
 
-const PERSON_MERGES = 'It stays open for a person to review and merge.';
-const NEXT_PUSH = 'Nothing was merged. It runs again on the next push to its branch.';
 
 /**
  * The create route waits this long for its inline run, of the 25 s request
@@ -121,6 +122,12 @@ let sleep: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms);
 /** Tests: replace the wait between push attempts. */
 export function setAutoMergeSleepForTests(fn: ((ms: number) => Promise<unknown>) | null): void {
   sleep = fn ?? ((ms) => Bun.sleep(ms));
+}
+
+let renewLease = renewAutoMergeLease;
+/** Tests: replace the lease renewal (to make it fail). */
+export function setAutoMergeRenewForTests(fn: typeof renewAutoMergeLease | null): void {
+  renewLease = fn ?? renewAutoMergeLease;
 }
 
 /** The session that pushed or opened the request, as the request authenticated it. */
@@ -148,9 +155,7 @@ async function automergeGate(project: ProjectRow, session: AutoMergeSession): Pr
         ok: false,
         code: CR_AUTOMERGE_NOT_PERMITTED,
         agent,
-        reason:
-          `Agent "${agentGrant.agent}" is not granted "${AUTOMERGE}" in kortix.yaml, so its change request does not merge by itself. ` +
-          `${PERSON_MERGES} To let it merge by itself, add "${AUTOMERGE}" to the agent's kortix_permissions.`,
+        reason: `Agent "${agentGrant.agent}" is not granted "${AUTOMERGE}" in kortix.yaml.`,
       };
     }
     if (!(await ceiling())) {
@@ -158,9 +163,7 @@ async function automergeGate(project: ProjectRow, session: AutoMergeSession): Pr
         ok: false,
         code: CR_AUTOMERGE_NOT_PERMITTED,
         agent,
-        reason:
-          `The role bound to agent "${agentGrant.agent}" does not hold "${AUTOMERGE}", so its change request does not merge by itself. ` +
-          `${PERSON_MERGES} A workspace admin can add it to the agent's role in Settings.`,
+        reason: `The role bound to agent "${agentGrant.agent}" does not hold "${AUTOMERGE}".`,
       };
     }
     return { ok: true, mergedBy: credential.serviceAccountId, agent };
@@ -174,8 +177,7 @@ async function automergeGate(project: ProjectRow, session: AutoMergeSession): Pr
         ok: false,
         code: CR_AUTOMERGE_NOT_PERMITTED,
         agent,
-        reason:
-          `The person who started this session does not hold "${AUTOMERGE}", so the change request does not merge by itself. ${PERSON_MERGES}`,
+        reason: `The person who started this session, or its grant, does not hold "${AUTOMERGE}".`,
       };
     }
     return { ok: true, mergedBy: actor.userId, agent };
@@ -184,7 +186,7 @@ async function automergeGate(project: ProjectRow, session: AutoMergeSession): Pr
     ok: false,
     code: CR_AUTOMERGE_AGENT_UNGOVERNED,
     agent,
-    reason: `The agent of this session has no grant in kortix.yaml, so its change request does not merge by itself. ${PERSON_MERGES}`,
+    reason: `The agent of this session has no grant in kortix.yaml, so it cannot hold "${AUTOMERGE}".`,
   };
 }
 
@@ -192,40 +194,50 @@ function record(status: AutoMergeRecord['status'], fields: Omit<AutoMergeRecord,
   return { status, ...fields, checked_at: new Date().toISOString() };
 }
 
-/** What a person reads on a hold. A transient hold never quotes the refusal. */
+/**
+ * The cause of a hold, one sentence. `retryable` says whether it runs again;
+ * each client frames it. A transient hold never quotes the refusal (a git
+ * failure can name the remote URL).
+ */
 function holdReason(code: string, body: Record<string, unknown>, cr: ChangeRequestRow, expectedHeadSha: string | null): string {
   if (code === 'CR_HEAD_NOT_PUSHED' && expectedHeadSha) {
-    return `The pushed commit ${expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}" yet, so auto-merge did not check it. ${NEXT_PUSH}`;
+    return `The pushed commit ${expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}".`;
   }
-  if (RETRYABLE_CODES.has(code)) {
-    return `Auto-merge could not finish checking change request #${cr.number} (${code}). ${NEXT_PUSH}`;
-  }
+  if (code === 'CR_MERGE_FAILED') return 'The merge failed in git.';
+  if (code === 'CR_HEAD_MOVED') return `Branch "${cr.headRef}" moved while it was checked.`;
+  if (code === 'CR_GOVERNANCE_UNVERIFIED' || code === 'MANIFEST_UNREADABLE') return `The change on branch "${cr.headRef}" could not be read.`;
+  if (RETRYABLE_CODES.has(code)) return 'Auto-merge stopped on an unexpected error.';
   const error = typeof body.error === 'string' ? body.error : typeof body.message === 'string' ? body.message : 'The merge was refused.';
-  return `${error} ${PERSON_MERGES}`;
+  return error;
 }
 
 interface RunInput {
   project: ProjectRow;
   cr: ChangeRequestRow;
   session: AutoMergeSession;
+  /** The lease this run holds: every record it writes requires it. */
+  token: string;
   expectedHeadSha: string | null;
   notifyOriginSession?: () => boolean;
 }
 
 type RunResult =
   | { kind: 'done'; row: ChangeRequestRow | null }
-  | { kind: 'held'; row: ChangeRequestRow | null; retryable: boolean; checkedHead: string | null };
+  | { kind: 'held'; row: ChangeRequestRow | null; retryable: boolean };
 
 /** One check-and-merge of a request this run holds the lease of. Never throws. */
 async function runOnce(input: RunInput): Promise<RunResult> {
-  const { project, cr, session, expectedHeadSha } = input;
+  const { project, cr, session, expectedHeadSha, token } = input;
   const agentName = session.agentGrant?.agent ?? null;
   const hold = async (code: string, reason: string, agent: string | null, headSha: string | null): Promise<RunResult> => {
     const retryable = RETRYABLE_CODES.has(code);
+    // A pushed commit not on the branch says nothing about the change: a hold
+    // that needs a person stays, the branch still holds what it describes.
     const row =
-      (await recordAutoMergeHeld(cr.crId, record('held', { code, reason, agent, head_commit_sha: headSha, retryable }))) ??
-      (await getCrById(cr.crId, project.projectId));
-    return { kind: 'held', row, retryable, checkedHead: headSha };
+      (await recordAutoMergeHeld(cr.crId, record('held', { code, reason, agent, head_commit_sha: headSha, retryable }), token, {
+        keepFinalHold: code === 'CR_HEAD_NOT_PUSHED',
+      })) ?? (await getCrById(cr.crId, project.projectId));
+    return { kind: 'held', row, retryable };
   };
   try {
     const gate = await automergeGate(project, session);
@@ -237,7 +249,7 @@ async function runOnce(input: RunInput): Promise<RunResult> {
     if ((await countAutoMergesSince(project.projectId, new Date(Date.now() - 24 * 60 * 60 * 1000))) >= AUTOMERGE_DAILY_LIMIT) {
       return await hold(
         CR_AUTOMERGE_DAILY_LIMIT,
-        `This workspace reached ${AUTOMERGE_DAILY_LIMIT} automatic merges in 24 hours, so this change request does not merge by itself. ${PERSON_MERGES}`,
+        `This workspace reached ${AUTOMERGE_DAILY_LIMIT} automatic merges in 24 hours.`,
         gate.agent,
         null,
       );
@@ -290,11 +302,13 @@ export async function autoMergeChangeRequest(input: {
   project: ProjectRow;
   cr: ChangeRequestRow;
   session: AutoMergeSession;
-  /** After a push: the commit the push wrote. The checks must read it. */
+  /** After a push: the commit the push wrote. The checks must read it, or a newer tip that contains it. */
   expectedHeadSha?: string | null;
   retries?: 'none' | 'push';
   /** Read when a merge lands: false skips the origin session's merge notice. */
   notifyOriginSession?: () => boolean;
+  /** Called once this run holds the lease: the request now serves `checking`. */
+  onLeaseTaken?: () => void;
 }): Promise<ChangeRequestRow | null> {
   const { project, cr, session } = input;
   if (!resolveFeatureFlag(project.metadata, 'change_request_automerge')) return null;
@@ -304,33 +318,57 @@ export async function autoMergeChangeRequest(input: {
   try {
     if (!(await takeAutoMergeLease(cr.crId, token, LEASE_TTL_MS))) {
       // Another run holds it: leave this head for that run, record nothing.
-      if (input.expectedHeadSha) await noteAutoMergePendingHead(cr.crId, input.expectedHeadSha).catch(() => {});
-      return null;
+      // When the holder released meanwhile, nobody would check this head:
+      // take the lease and run, once.
+      if (!input.expectedHeadSha) return null;
+      if (await noteAutoMergePendingHead(cr.crId, input.expectedHeadSha)) return null;
+      if (!(await takeAutoMergeLease(cr.crId, token, LEASE_TTL_MS))) return null;
     }
   } catch {
     return null;
   }
+  input.onLeaseTaken?.();
+  const last = await runHoldingLease(input, token);
+  // The row as the caller should serve it: without this run's lease.
+  const released = await releaseAutoMergeLease(cr.crId, token).catch(() => null);
+  return released ?? last;
+}
+
+/** The runs of one lease holder; the row the last run left. Never throws. */
+async function runHoldingLease(
+  input: Parameters<typeof autoMergeChangeRequest>[0],
+  token: string,
+): Promise<ChangeRequestRow | null> {
+  const { project, cr, session } = input;
+  let last: ChangeRequestRow | null = null;
   try {
     const delays = input.retries === 'push' ? [...PUSH_RETRY_DELAYS_MS] : [];
     let expectedHeadSha = input.expectedHeadSha ?? null;
-    let runs = 0;
-    for (;;) {
-      runs += 1;
-      const result = await runOnce({ project, cr, session, expectedHeadSha, notifyOriginSession: input.notifyOriginSession });
-      if (result.kind === 'done') return result.row;
-      const pending = await takeAutoMergePendingHead(cr.crId, token).catch(() => null);
-      if (pending && pending !== result.checkedHead && runs < MAX_RUNS) {
-        // A push arrived during this run: check what it wrote.
-        expectedHeadSha = pending;
-      } else if (result.retryable && delays.length > 0) {
+    for (let runs = 1; ; runs += 1) {
+      const result = await runOnce({ project, cr, session, token, expectedHeadSha, notifyOriginSession: input.notifyOriginSession });
+      last = result.row;
+      if (result.kind === 'done' || runs >= MAX_RUNS) return last;
+      // A push arrived during this run: check what it wrote next.
+      let pending = await takeAutoMergePendingHead(cr.crId, token);
+      if (!(pending && pending !== expectedHeadSha)) {
+        if (!result.retryable || delays.length === 0) return last;
         await sleep(delays.shift()!);
-      } else {
-        return result.row;
+        if (!(await renewLease(cr.crId, token, LEASE_TTL_MS))) return last;
+        pending = await takeAutoMergePendingHead(cr.crId, token);
+      } else if (!(await renewLease(cr.crId, token, LEASE_TTL_MS))) {
+        return last;
       }
-      await takeAutoMergeLease(cr.crId, token, LEASE_TTL_MS);
+      if (pending && pending !== expectedHeadSha) expectedHeadSha = pending;
     }
-  } finally {
-    await releaseAutoMergeLease(cr.crId, token).catch(() => {});
+  } catch (error) {
+    // A lease or record write failed between runs: the request stays as the
+    // last run left it, and the next push checks it again.
+    logger.warn('[cr-automerge] run stopped', {
+      projectId: project.projectId,
+      cr: cr.number,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return last;
   }
 }
 

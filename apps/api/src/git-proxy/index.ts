@@ -55,6 +55,7 @@ import { fetchUpstreamBuffered } from './upstream';
 import { auth, makeOpenApiApp } from '../openapi';
 import { loadGitProject } from '../projects/lib/git';
 import { afterBodyEnds } from './after-body';
+import { resolveFeatureFlag } from '../feature-flags/registry';
 import { MAX_CHECKED_PUSH_BYTES, autoMergeAfterPush, pushedManifestRefusal, pushedManifestSyntaxError } from '../projects/surface';
 import { refreshMirror, runGit } from '../projects/git/mirror';
 import { createHash } from 'node:crypto';
@@ -359,13 +360,23 @@ async function forwardAuthorized(
     })();
   }
 
-  // Auto-merge reads the pushed refs only after the client read the whole
-  // answer: a 2xx status comes before the per-ref result, and a refused ref
-  // still answers 200. Its run checks that the pushed commit is the branch tip.
-  const answer = pushAnswered
-    ? afterBodyEnds(res.body, () => autoMergePushedChangeRequests(auth, pushedRefs))
-    : res.body;
-  return new Response(answer, { status: res.status, headers: respHeaders });
+  // Auto-merge reads the pushed refs only after the upstream answer ended: a
+  // 2xx status comes before the per-ref result, and a refused ref still
+  // answers 200. Its run checks that the branch holds the pushed commit. Only
+  // a session's push to a project with the flag on is wrapped; every other
+  // answer passes through untouched.
+  if (
+    pushAnswered &&
+    auth.principal.kind === 'session' &&
+    pushedRefs.length > 0 &&
+    resolveFeatureFlag(auth.project.metadata, 'change_request_automerge')
+  ) {
+    return new Response(afterBodyEnds(res.body, () => autoMergePushedChangeRequests(auth, pushedRefs)), {
+      status: res.status,
+      headers: respHeaders,
+    });
+  }
+  return new Response(res.body, { status: res.status, headers: respHeaders });
 }
 
 /**
@@ -406,7 +417,7 @@ export function movesDefaultBranch(updates: readonly RefUpdate[], defaultBranch:
  * import: `projects/lib` is a heavy graph this module does not load eagerly.
  */
 /**
- * A session pushed its branch and the client read the whole answer: an open
+ * A session pushed its branch and the upstream answer ended: an open
  * change request it opened from that branch merges by itself when auto-merge
  * applies (projects/change-request-automerge.ts). Fire-and-forget: the answer
  * never waits for a merge. A person's push never auto-merges.

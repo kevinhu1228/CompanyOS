@@ -3,7 +3,8 @@
  *
  *   - the create route waits for its run only within its budget; past it the
  *     answer is the row as it stands, and the run merges in the background;
- *   - a hold a person resolved by merging is not served afterwards;
+ *   - a hold a person resolved by merging is not served afterwards, and the
+ *     internal metadata keys are never served;
  *   - at most AUTOMERGE_DAILY_LIMIT automatic merges per project in 24 hours.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
@@ -45,14 +46,15 @@ afterAll(async () => {
 });
 
 describe('the create route budget', () => {
-  test('past the budget the answer is the row as it stands; the run merges it in the background', async () => {
+  test('past the budget the answer is the row as it stands, checking; the run merges it in the background', async () => {
     const builder = await world.session('builder', world.MANAGER);
     expect(builder.credential.kind).toBe('agent_session');
     world.pushBranch(builder.branch, { 'notes/budget.md': 'background\n' });
-    setCreateAutomergeBudgetForTests(1);
+    setCreateAutomergeBudgetForTests(0);
 
     const body = await open(builder.secret, builder.branch);
     expect(body.status).toBe('open');
+    expect(body.auto_merge).toMatchObject({ status: 'checking', code: null, reason: null });
     const deadline = Date.now() + 8_000;
     while ((await world.row(body.number)).status !== 'merged' && Date.now() < deadline) await Bun.sleep(100);
     const row = await world.row(body.number);
@@ -70,6 +72,12 @@ describe('a hold a person resolved', () => {
     expect(body.auto_merge?.code).toBe('CR_AUTOMERGE_NOT_PERMITTED');
 
     const manager = await world.personToken(world.MANAGER);
+    // The internal keys stay internal: the hold is the top-level field only.
+    const held = (await world.get(`${crs()}/${body.cr_id}`, manager)) as { change_request: { metadata: Record<string, unknown>; auto_merge?: unknown } };
+    expect(Object.keys((await world.row(body.number)).metadata as object)).toEqual(expect.arrayContaining(['auto_merge', 'auto_merge_origin']));
+    for (const key of ['auto_merge', 'auto_merge_lease', 'auto_merge_origin']) expect(Object.keys(held.change_request.metadata)).not.toContain(key);
+    expect(held.change_request.auto_merge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_NOT_PERMITTED' });
+
     const merged = await world.post(`${crs()}/${body.number}/merge`, manager, {});
     expect(merged.status, await merged.clone().text()).toBe(200);
     const read = (await world.get(`${crs()}/${body.cr_id}`, manager)) as { change_request: Record<string, unknown> };
@@ -77,6 +85,19 @@ describe('a hold a person resolved', () => {
     expect(Object.keys(read.change_request)).not.toContain('auto_merge');
     expect(Object.keys(read.change_request)).not.toContain('merge_mode');
     expect((read.change_request.metadata as Record<string, unknown>).auto_merge).toBeUndefined();
+  });
+
+  test('a request with none of the internal keys serves its metadata as stored', async () => {
+    const manager = await world.personToken(world.MANAGER);
+    const branch = `person-${crypto.randomUUID().slice(0, 8)}`;
+    world.pushBranch(branch, { 'notes/person.md': 'person\n' });
+    const body = await open(manager, branch);
+    const asked = await world.post(`${crs()}/${body.cr_id}/request-changes`, manager, { feedback: 'Name the file.' });
+    expect(asked.status, await asked.clone().text()).toBe(200);
+    const stored = (await world.row(body.number)).metadata;
+    const read = (await world.get(`${crs()}/${body.cr_id}`, manager)) as { change_request: { metadata: unknown } };
+    expect(read.change_request.metadata).toEqual(stored);
+    expect(read.change_request.metadata).toHaveProperty('requested_changes');
   });
 });
 
@@ -106,7 +127,7 @@ describe('the daily brake', () => {
     const body = await open(builder.secret, builder.branch);
     expect(body.status).toBe('open');
     expect(body.auto_merge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_DAILY_LIMIT' });
-    expect(body.auto_merge!.reason).toContain('for a person');
+    expect((body.auto_merge as { retryable?: boolean }).retryable).toBe(false);
     expect(world.tip('main')).toBe(mainBefore);
   });
 });

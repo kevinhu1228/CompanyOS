@@ -2828,14 +2828,17 @@ export const ChangeRequestSchema = z.object({
    *  Absent when auto-merge never ran for the request. */
   auto_merge: z
     .object({
-      status: z.enum(['merged', 'held']),
+      /** `merged`: it merged by itself. `held`: it stays open; `code` and
+       *  `reason` say why. `checking`: an automatic run holds it right now;
+       *  `code` and `reason` are null and `retryable` is absent. */
+      status: z.enum(['merged', 'held', 'checking']),
       /** `CR_AUTOMERGE_NOT_PERMITTED`, `CR_AUTOMERGE_AGENT_UNGOVERNED`,
        *  `CR_AUTOMERGE_DAILY_LIMIT`, or the
        *  merge route's own refusal code (`CR_SECRET_DETECTED`,
        *  `MANIFEST_INVALID`, `MERGE_CONFLICT`, a permission denial's code, …).
        *  Null when merged. */
       code: z.string().nullable(),
-      /** What a person reads and can act on. Null when merged. */
+      /** The cause, one sentence; each client frames it. Null when merged or checking. */
       reason: z.string().nullable(),
       /** The agent that opened the request. */
       agent: z.string().nullable(),

@@ -1,8 +1,8 @@
 /**
- * Run `onEnd` once the client has read the whole `body`: a receive-pack answer
- * streams the per-ref result after its headers, so a 2xx status alone does not
- * mean every ref landed. A body the client abandons never runs `onEnd`; a
- * missing body runs it on the next tick.
+ * Run `onEnd` once the upstream `body` has ended and its last chunk is handed
+ * on: a receive-pack answer streams the per-ref result after its headers, so
+ * a 2xx status alone does not mean every ref landed. A body that is cancelled
+ * or errors never runs `onEnd`; a missing body runs it on the next tick.
  */
 export function afterBodyEnds(
   body: ReadableStream<Uint8Array> | null,

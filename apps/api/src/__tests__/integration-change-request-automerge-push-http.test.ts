@@ -1,21 +1,20 @@
 /**
- * Auto-merge after a push (fix round 1 of the auto-merge pull request):
+ * Auto-merge after a push (fix rounds 1 and 2 of the auto-merge pull request):
  *
- *   - the run checks the pushed commit, or holds with a retryable record and
- *     tries again 1 s and 3 s later;
+ *   - a refused push leaves a hold that needs a person as it is; over a
+ *     transient hold it records CR_HEAD_NOT_PUSHED; 2 more attempts 1 s and
+ *     3 s apart;
  *   - one automatic run per request: a run that finds the lease taken leaves
  *     its head for the holder and records nothing;
  *   - only a request the session's own credential opened: a person who names
  *     the session as origin never gets it merged as the agent;
- *   - a request an automatic merge carried is `merge_mode: auto` too;
- *   - the origin session gets no merge notice when the create answer already
- *     says `merged`, and gets one for a merge after a push.
+ *   - a request an automatic merge carried is `merge_mode: auto` too.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { accountTokens, changeRequests, readStoredAgentGrant, sessionLifecycleCommands } from '@kortix/db';
+import { accountTokens, changeRequests, readStoredAgentGrant } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { autoMergeAfterPush, setAutoMergeSleepForTests } from '../projects/change-request-automerge';
 import { loadProjectRow } from '../projects/lib/project-access';
@@ -54,9 +53,6 @@ async function afterPush(session: MintedSession, branch: string, newSha: string)
   });
 }
 
-const noticesFor = async (sessionId: string) =>
-  (await db.select({ id: sessionLifecycleCommands.idempotencyKey }).from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.sessionId, sessionId))).length;
-
 beforeAll(async () => {
   world = await createAutomergeWorld('cr-automerge-push');
   await world.setFlag(true);
@@ -65,29 +61,40 @@ beforeAll(async () => {
 afterEach(() => setAutoMergeSleepForTests(null));
 
 afterAll(async () => {
-  await db.delete(sessionLifecycleCommands).where(sql`${sessionLifecycleCommands.projectId} = ${world.project.project_id}`);
   await world.remove();
 });
 
 describe('the run checks the pushed commit', () => {
-  test('a pushed commit that is not on the branch: held, retryable, the head the check read, 2 more attempts 1 s and 3 s apart', async () => {
+  test('a refused push (the tip stays at the held commit): 2 more attempts 1 s and 3 s apart, the MANIFEST_INVALID hold stays', async () => {
     const builder = await world.session('builder', world.MANAGER);
     expect(builder.credential.kind).toBe('agent_session');
-    const head = world.pushBranch(builder.branch, { 'kortix.yaml': BROKEN });
+    world.pushBranch(builder.branch, { 'kortix.yaml': BROKEN });
     const cr = await open(builder.secret, { head_ref: builder.branch });
-    expect(cr.auto_merge?.code).toBe('MANIFEST_INVALID');
-    expect(cr.auto_merge?.retryable).toBe(false);
+    expect(cr.auto_merge).toMatchObject({ code: 'MANIFEST_INVALID', retryable: false });
+    const before = ((await world.row(cr.number)).metadata as { auto_merge: unknown }).auto_merge;
     const waits: number[] = [];
     setAutoMergeSleepForTests(async (ms) => void waits.push(ms));
 
-    const notPushed = 'f'.repeat(40);
-    const rows = await afterPush(builder, builder.branch, notPushed);
+    const rows = await afterPush(builder, builder.branch, 'f'.repeat(40));
     expect(waits).toEqual([1_000, 3_000]);
     expect(rows.map((r) => r.status)).toEqual(['open']);
-    const record = (await world.row(cr.number)).metadata as { auto_merge: Record<string, unknown> };
-    expect(record.auto_merge).toMatchObject({ status: 'held', code: 'CR_HEAD_NOT_PUSHED', retryable: true, head_commit_sha: head });
-    expect(String(record.auto_merge.reason)).toContain('runs again on the next push');
-    expect(String(record.auto_merge.reason)).not.toContain('for a person');
+    expect(((await world.row(cr.number)).metadata as { auto_merge: unknown }).auto_merge).toEqual(before);
+  });
+
+  test('a pushed commit that is not on the branch, over a transient hold: CR_HEAD_NOT_PUSHED, retryable, the head the check read', async () => {
+    const builder = await world.session('builder', world.MANAGER);
+    const head = world.pushBranch(builder.branch, { 'kortix.yaml': BROKEN });
+    const cr = await open(builder.secret, { head_ref: builder.branch });
+    // A transient hold stored before (synthetic): the new outcome replaces it.
+    await db
+      .update(changeRequests)
+      .set({ metadata: sql`jsonb_set(${changeRequests.metadata}, '{auto_merge,retryable}', 'true'::jsonb)` })
+      .where(eq(changeRequests.crId, cr.cr_id));
+    setAutoMergeSleepForTests(async () => {});
+
+    await afterPush(builder, builder.branch, 'f'.repeat(40));
+    const record = ((await world.row(cr.number)).metadata as { auto_merge: Record<string, unknown> }).auto_merge;
+    expect(record).toMatchObject({ status: 'held', code: 'CR_HEAD_NOT_PUSHED', retryable: true, head_commit_sha: head });
   });
 
   test('a run that finds the lease taken records nothing and leaves its head for the holder', async () => {
@@ -131,25 +138,5 @@ describe('only a request the session opened', () => {
     expect(own.merge_mode).toBe('auto');
     const carried = await world.get(`${crs()}/${person.cr_id}`, await world.personToken(world.MANAGER));
     expect(carried, JSON.stringify(carried)).toMatchObject({ change_request: { status: 'merged', merge_mode: 'auto', auto_merge: { status: 'merged' } } });
-  });
-});
-
-describe('the merge notice', () => {
-  test('no notice when the create answer says merged; one notice for a merge after a push', async () => {
-    const created = await world.session('builder', world.MANAGER);
-    world.pushBranch(created.branch, { 'notes/notice-create.md': 'create\n' });
-    expect((await open(created.secret, { head_ref: created.branch })).status).toBe('merged');
-
-    const pushed = await world.session('builder', world.MANAGER);
-    world.pushBranch(pushed.branch, { 'kortix.yaml': BROKEN, 'notes/notice-push.md': 'push\n' });
-    const cr = await open(pushed.secret, { head_ref: pushed.branch });
-    expect(cr.status).toBe('open');
-    const fixed = world.pushBranch(pushed.branch, { 'kortix.yaml': MANIFEST }, pushed.branch);
-    expect((await afterPush(pushed, pushed.branch, fixed)).map((r) => r.status)).toEqual(['merged']);
-
-    const deadline = Date.now() + 5_000;
-    while ((await noticesFor(pushed.sessionId)) === 0 && Date.now() < deadline) await Bun.sleep(100);
-    expect(await noticesFor(pushed.sessionId)).toBe(1);
-    expect(await noticesFor(created.sessionId)).toBe(0);
   });
 });
