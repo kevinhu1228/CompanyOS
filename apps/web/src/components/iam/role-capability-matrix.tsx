@@ -292,7 +292,7 @@ export function RoleCapabilityMatrix({
                           disabled={disabled}
                           aria-label={entry.action}
                         />
-                        <span className="truncate" title={entry.action}>
+                        <span className="truncate" title={`${entry.label}\n${entry.action}`}>
                           {entry.label}
                         </span>
                       </label>
