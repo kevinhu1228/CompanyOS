@@ -717,9 +717,11 @@ const FLAGS: readonly FeatureFlagDef[] = [
     catalogHidden: true,
     enforcement: 'behavioral',
     enforcementNote:
-      'BEHAVIORAL, but NO FEATURE CODE READS THE FLAG YET. ' + GENERIC_SURFACES_NOTE + ' Auto-merge will run only ' +
-      'when this flag is on for the project AND the agent holds project.config.automerge. The reader for change ' +
-      'requests is plan task P1.3; the same flag gates auto-merge on the config volume (plan task P4.4) until it graduates.',
+      'BEHAVIORAL. ' + GENERIC_SURFACES_NOTE + ' On: a change request an agent session opens merges by itself, at ' +
+      'create and after each push through the Git proxy, when the agent holds project.config.automerge ' +
+      '(projects/change-request-automerge.ts), and giving an agent that action needs a caller who holds it ' +
+      '(agent config save and change request merge). Off: none of this runs and responses carry no auto_merge field. ' +
+      'The same flag gates auto-merge on the config volume (plan task P4.4) until it graduates.',
   },
   {
     key: 'agent_authenticator',

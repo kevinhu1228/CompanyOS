@@ -1,5 +1,6 @@
 import { ManifestWriteRefusedError } from '../manifest-io';
 import { grantNewlyHolds } from '../agents/automerge-grant';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { configCommitMessage } from '../lib/config-commit-message';
 // Agent-config CRUD — the dashboard "agent builder" surface.
 //
@@ -539,10 +540,15 @@ export function registerAgentConfigRoutes(): void {
       // An agent grants only what it holds (iam/agent-grant-ceiling.ts).
       await assertNoGrantEscalation(c, projectId, grantsByAgent(extractAgents(manifest)), grantsByAgent(parsedCheck));
       // `project.config.automerge` lets the agent's change requests merge with
-      // no review. A save after which the agent newly holds it (an entry, a
-      // group wildcard, or `*` / `all`) needs a caller, person or agent, who
-      // holds it. A save that leaves what it holds unchanged asks nothing.
-      if (grantNewlyHolds(new Map(grantBefore ? [[agentName, grantBefore]] : []), new Map(grantAfter ? [[agentName, grantAfter]] : []), PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)) {
+      // no review where the project flag `change_request_automerge` is on.
+      // There, a save after which the agent newly holds it (an entry, a group
+      // wildcard, or `*` / `all`) needs a caller, person or agent, who holds
+      // it. A save that leaves what it holds unchanged asks nothing. Flag off:
+      // no rule, the action does nothing there.
+      if (
+        resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge') &&
+        grantNewlyHolds(new Map(grantBefore ? [[agentName, grantBefore]] : []), new Map(grantAfter ? [[agentName, grantAfter]] : []), PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)
+      ) {
         await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE);
       }
 

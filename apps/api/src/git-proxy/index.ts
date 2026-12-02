@@ -54,6 +54,7 @@ import {
 import { fetchUpstreamBuffered } from './upstream';
 import { auth, makeOpenApiApp } from '../openapi';
 import { loadGitProject } from '../projects/lib/git';
+import { afterBodyEnds } from './after-body';
 import { MAX_CHECKED_PUSH_BYTES, autoMergeAfterPush, pushedManifestRefusal, pushedManifestSyntaxError } from '../projects/surface';
 import { refreshMirror, runGit } from '../projects/git/mirror';
 import { createHash } from 'node:crypto';
@@ -290,9 +291,9 @@ async function forwardAuthorized(
   // fails the push, and each is idempotent, so a push that did not move the tip
   // costs nothing. Session-start remains the on-demand fallback for projects
   // that never push.
-  if (suffix === '/git-receive-pack' && res.status >= 200 && res.status < 300) {
+  const pushAnswered = suffix === '/git-receive-pack' && res.status >= 200 && res.status < 300;
+  if (pushAnswered) {
     notifyPushedBranches(projectId, pushedRefs);
-    autoMergePushedChangeRequests(auth, pushedRefs);
     void (async () => {
       try {
         const gitProject = await loadGitProject({ row: auth.project });
@@ -358,7 +359,13 @@ async function forwardAuthorized(
     })();
   }
 
-  return new Response(res.body, { status: res.status, headers: respHeaders });
+  // Auto-merge reads the pushed refs only after the client read the whole
+  // answer: a 2xx status comes before the per-ref result, and a refused ref
+  // still answers 200. Its run checks that the pushed commit is the branch tip.
+  const answer = pushAnswered
+    ? afterBodyEnds(res.body, () => autoMergePushedChangeRequests(auth, pushedRefs))
+    : res.body;
+  return new Response(answer, { status: res.status, headers: respHeaders });
 }
 
 /**
@@ -399,11 +406,10 @@ export function movesDefaultBranch(updates: readonly RefUpdate[], defaultBranch:
  * import: `projects/lib` is a heavy graph this module does not load eagerly.
  */
 /**
- * A session pushed its branch: an open change request it opened from that
- * branch merges by itself when auto-merge applies
- * (projects/change-request-automerge.ts). Fire-and-forget: the push already
- * landed, and its answer never waits for a merge. A person's push never
- * auto-merges.
+ * A session pushed its branch and the client read the whole answer: an open
+ * change request it opened from that branch merges by itself when auto-merge
+ * applies (projects/change-request-automerge.ts). Fire-and-forget: the answer
+ * never waits for a merge. A person's push never auto-merges.
  */
 function autoMergePushedChangeRequests(auth: Extract<GitProxyAuth, { ok: true }>, updates: readonly RefUpdate[]): void {
   if (updates.length === 0 || auth.principal.kind !== 'session') return;

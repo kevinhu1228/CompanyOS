@@ -10,8 +10,10 @@
  * (Strix, staging promotion #9016, 2026-10-03). People are bounded the same way
  * by `assertWriterMayAssign` in IAM.
  *
- * Every path that writes an agent grant calls `assertNoGrantEscalation` with
- * the grants before and after the write. Only ADDED items are checked:
+ * Every path that writes an agent grant checks the grants before and after
+ * the write: a route through `assertNoGrantEscalation`
+ * (`middleware/agent-grant-ceiling.ts`), the change request merge service
+ * through `assertNoGrantEscalationBy` here. Only ADDED items are checked:
  * narrowing or removing an agent is always allowed. Humans and sessions that
  * borrow a human's authority are not affected.
  */

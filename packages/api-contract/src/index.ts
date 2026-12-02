@@ -2829,7 +2829,8 @@ export const ChangeRequestSchema = z.object({
   auto_merge: z
     .object({
       status: z.enum(['merged', 'held']),
-      /** `CR_AUTOMERGE_NOT_PERMITTED`, `CR_AUTOMERGE_AGENT_UNGOVERNED`, or the
+      /** `CR_AUTOMERGE_NOT_PERMITTED`, `CR_AUTOMERGE_AGENT_UNGOVERNED`,
+       *  `CR_AUTOMERGE_DAILY_LIMIT`, or the
        *  merge route's own refusal code (`CR_SECRET_DETECTED`,
        *  `MANIFEST_INVALID`, `MERGE_CONFLICT`, a permission denial's code, …).
        *  Null when merged. */
@@ -2842,6 +2843,11 @@ export const ChangeRequestSchema = z.object({
        *  own `head_commit_sha` is the commit that landed. */
       head_commit_sha: z.string().nullable(),
       checked_at: z.string(),
+      /** True on a transient hold (`CR_HEAD_NOT_PUSHED`, `CR_HEAD_MOVED`,
+       *  `CR_GOVERNANCE_UNVERIFIED`, `MANIFEST_UNREADABLE`, `CR_MERGE_FAILED`,
+       *  `CR_AUTOMERGE_FAILED`): the next push to the branch checks it again.
+       *  False when it needs a person. Absent on older records. */
+      retryable: z.boolean().optional(),
     })
     .optional(),
 });

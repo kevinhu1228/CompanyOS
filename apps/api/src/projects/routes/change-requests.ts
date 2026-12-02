@@ -10,6 +10,7 @@ import {
   decodeChangeRequestCursor,
   getCrById,
   insertChangeRequest,
+  AUTO_MERGE_ORIGIN_KEY,
   listChangeRequestsForProject,
   recordRequestedChange,
   serializeChangeRequest,
@@ -32,7 +33,8 @@ import {
 } from '../lib/access';
 import { assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { actorOf } from '../../iam/actor';
-import { autoMergeChangeRequest } from '../change-request-automerge';
+import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
 import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
@@ -334,6 +336,13 @@ export function registerChangeRequestsRoutes(): void {
         );
       }
 
+      // Auto-merge applies only to a request the session's own credential
+      // opened while the flag is on: the marker is that proof. A person who
+      // names a session as the origin never gets it.
+      const automergeOrigin =
+        actorIsSession && originSessionId && resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge')
+          ? originSessionId
+          : null;
       // Atomically allocate the next per-project number and insert, retrying
       // on a unique-constraint collision (only happens under racing opens).
       const inserted = await insertChangeRequest({
@@ -347,6 +356,7 @@ export function registerChangeRequestsRoutes(): void {
         baseCommitSha: baseSha,
         originSessionId,
         createdBy: loaded.userId,
+        ...(automergeOrigin ? { metadata: { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } } : {}),
       });
       if (!inserted) return c.json({ error: 'Failed to allocate CR number' }, 500);
 
@@ -354,21 +364,37 @@ export function registerChangeRequestsRoutes(): void {
       // `change_request_automerge` on, a request this agent session opened
       // merges now when the agent holds `project.config.automerge`, or stays
       // open with `auto_merge.reason`. Flag off, or a person outside a
-      // session: null, and the response is the row as inserted.
-      const afterAutoMerge =
-        actorIsSession && originSessionId
-          ? await autoMergeChangeRequest({
-              project: loaded.row,
-              cr: inserted,
-              headSha,
-              session: {
-                actor: await actorOf(c, loaded.row.accountId),
-                agentGrant: getAgentGrant(c),
-                sessionId: originSessionId,
-                authType: c.get('authType') as string | undefined,
-              },
-            })
-          : null;
+      // session: null, and the response is the row as inserted. The run gets
+      // `CREATE_AUTOMERGE_BUDGET_MS` of the request deadline; past it the
+      // answer is the row as it stands and the run finishes in the background
+      // (its lease keeps a push from starting a second one). The session gets
+      // no merge notice when this answer already says `merged`.
+      let afterAutoMerge: typeof inserted | null = null;
+      if (automergeOrigin) {
+        let answered = false;
+        const run = autoMergeChangeRequest({
+          project: loaded.row,
+          cr: inserted,
+          session: {
+            actor: await actorOf(c, loaded.row.accountId),
+            agentGrant: getAgentGrant(c),
+            sessionId: automergeOrigin,
+            authType: c.get('authType') as string | undefined,
+          },
+          retries: 'none',
+          notifyOriginSession: () => answered,
+        });
+        const outcome = await Promise.race([
+          run.then((row) => ({ row })),
+          Bun.sleep(createAutomergeBudgetMs()).then(() => null),
+        ]);
+        if (outcome) {
+          afterAutoMerge = outcome.row;
+        } else {
+          answered = true;
+          afterAutoMerge = await getCrById(inserted.crId, projectId);
+        }
+      }
 
       return c.json(serializeChangeRequest(afterAutoMerge ?? inserted), 201);
     },

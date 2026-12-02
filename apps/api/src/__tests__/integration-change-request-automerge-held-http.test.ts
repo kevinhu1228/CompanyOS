@@ -45,6 +45,7 @@ beforeEach(async () => {
 describe('a check that needs a person keeps the request open and names the check', () => {
   async function heldBy(files: Record<string, string>, prepare?: (branch: string) => void) {
     const builder = await world.session('builder', world.MANAGER);
+    expect(builder.credential.kind).toBe('agent_session');
     world.pushBranch(builder.branch, files);
     prepare?.(builder.branch);
     const mainBefore = world.tip('main');

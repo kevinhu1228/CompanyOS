@@ -54,7 +54,22 @@ export interface AutoMergeRecord {
   /** The head commit a held check read. Null when merged: the row's own head commit landed. */
   head_commit_sha: string | null;
   checked_at: string;
+  /**
+   * True when the hold is transient (the change could not be read, the head
+   * moved, the pushed commit was not on the branch yet, the merge failed): the
+   * next push to the branch checks it again. False when it needs a person.
+   */
+  retryable?: boolean;
 }
+
+/**
+ * The metadata keys auto-merge owns on a row. `auto_merge_origin` marks a
+ * request the session's own credential opened while the flag was on: the only
+ * requests a push merges. `auto_merge_lease` keeps one automatic run per
+ * request at a time.
+ */
+export const AUTO_MERGE_ORIGIN_KEY = 'auto_merge_origin';
+const AUTO_MERGE_LEASE_KEY = 'auto_merge_lease';
 
 /** The stored record, or null for a row auto-merge never touched (or a malformed one). */
 export function autoMergeRecordOf(row: Pick<ChangeRequestRow, 'metadata'>): AutoMergeRecord | null {
@@ -68,6 +83,7 @@ export function autoMergeRecordOf(row: Pick<ChangeRequestRow, 'metadata'>): Auto
     agent: text(raw.agent),
     head_commit_sha: text(raw.head_commit_sha),
     checked_at: text(raw.checked_at) ?? '',
+    ...(typeof raw.retryable === 'boolean' ? { retryable: raw.retryable } : {}),
   };
 }
 
@@ -100,9 +116,10 @@ export function serializeChangeRequest(
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     // Optional, and only where auto-merge ran: a project with the flag off
-    // answers exactly what it answered before.
+    // answers exactly what it answered before. A hold describes an open
+    // request only: once a person merged or closed it, the hold is history.
     ...(row.status === 'merged' && autoMerge?.status === 'merged' ? { merge_mode: 'auto' as const } : {}),
-    ...(autoMerge ? { auto_merge: autoMerge } : {}),
+    ...(autoMerge && (autoMerge.status === 'merged' || row.status === 'open') ? { auto_merge: autoMerge } : {}),
   };
 }
 
@@ -235,13 +252,19 @@ export function recordChangeRequestMerge(
   >,
   metadataPatch?: Record<string, unknown>,
 ): Promise<TransitionResult<ChangeRequestRow>> {
-  const metadata = metadataPatch
-    ? { metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify(metadataPatch)}::jsonb` }
-    : {};
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.merge, {
     where: eq(changeRequests.crId, crId),
-    set: { ...set, ...metadata, closedAt: null, closedBy: null, updatedAt: new Date() },
+    set: { ...set, metadata: mergedMetadata(metadataPatch), closedAt: null, closedBy: null, updatedAt: new Date() },
   });
+}
+
+/**
+ * A merged row's metadata: the auto-merge lease and an earlier hold are gone
+ * (the merge decided), and `patch` is added. A merge without auto-merge keys
+ * keeps every other key exactly.
+ */
+function mergedMetadata(patch?: Record<string, unknown>): SQL {
+  return sql`(coalesce(${changeRequests.metadata}, '{}'::jsonb) - ${AUTO_MERGE_LEASE_KEY}::text - 'auto_merge'::text) || ${JSON.stringify(patch ?? {})}::jsonb`;
 }
 
 /**
@@ -261,7 +284,85 @@ export async function recordAutoMergeHeld(crId: string, record: AutoMergeRecord)
   return row ?? null;
 }
 
-/** The open requests `sessionId` opened from branch `headRef`, oldest first. */
+/**
+ * Take (or renew) the auto-merge lease of an open request for `ttlMs`: one
+ * atomic UPDATE. False when another run holds an unexpired lease, or the
+ * request is not open.
+ */
+export async function takeAutoMergeLease(crId: string, token: string, ttlMs: number): Promise<boolean> {
+  const lease = JSON.stringify({ token, expires_at: new Date(Date.now() + ttlMs).toISOString() });
+  const rows = await db
+    .update(changeRequests)
+    .set({ metadata: sql`jsonb_set(coalesce(${changeRequests.metadata}, '{}'::jsonb), ${`{${AUTO_MERGE_LEASE_KEY}}`}::text[], ${lease}::jsonb)` })
+    .where(
+      and(
+        eq(changeRequests.crId, crId),
+        eq(changeRequests.status, 'open'),
+        sql`(
+          ${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} is null
+          or (${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')::timestamptz < now()
+          or ${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'token' = ${token}
+        )`,
+      ),
+    )
+    .returning({ crId: changeRequests.crId });
+  return rows.length > 0;
+}
+
+/** A run that found the lease taken leaves the head it was asked to check for the holder. */
+export async function noteAutoMergePendingHead(crId: string, headSha: string): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({
+      metadata: sql`jsonb_set(${changeRequests.metadata}, ${`{${AUTO_MERGE_LEASE_KEY},pending_head}`}::text[], to_jsonb(${headSha}::text))`,
+    })
+    .where(and(eq(changeRequests.crId, crId), sql`${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} is not null`));
+}
+
+/** The head another run asked for while `token` held the lease; cleared as it is read. */
+export async function takeAutoMergePendingHead(crId: string, token: string): Promise<string | null> {
+  const [row] = await db
+    .select({ pending: sql<string | null>`${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'pending_head'` })
+    .from(changeRequests)
+    .where(and(eq(changeRequests.crId, crId), sql`${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'token' = ${token}`));
+  if (!row?.pending) return null;
+  await db
+    .update(changeRequests)
+    .set({ metadata: sql`${changeRequests.metadata} #- ${`{${AUTO_MERGE_LEASE_KEY},pending_head}`}::text[]` })
+    .where(and(eq(changeRequests.crId, crId), sql`${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'token' = ${token}`));
+  return row.pending;
+}
+
+/** Release the lease `token` holds, whatever the request's status. */
+export async function releaseAutoMergeLease(crId: string, token: string): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({ metadata: sql`${changeRequests.metadata} - ${AUTO_MERGE_LEASE_KEY}::text` })
+    .where(and(eq(changeRequests.crId, crId), sql`${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'token' = ${token}`));
+}
+
+/** Automatic merges in `projectId` since `since` (the daily brake, change-request-automerge.ts). */
+export async function countAutoMergesSince(projectId: string, since: Date): Promise<number> {
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(changeRequests)
+    .where(
+      and(
+        eq(changeRequests.projectId, projectId),
+        eq(changeRequests.status, 'merged'),
+        gt(changeRequests.mergedAt, since),
+        sql`${changeRequests.metadata} -> 'auto_merge' ->> 'status' = 'merged'`,
+      ),
+    );
+  return row?.count ?? 0;
+}
+
+/**
+ * The open requests `sessionId` opened from branch `headRef`, oldest first:
+ * only those its own credential opened while the flag was on
+ * (`auto_merge_origin`). A request a person opened that names the session as
+ * its origin is never one of them.
+ */
 export function openChangeRequestsOfSessionBranch(
   projectId: string,
   headRef: string,
@@ -275,6 +376,7 @@ export function openChangeRequestsOfSessionBranch(
         eq(changeRequests.projectId, projectId),
         eq(changeRequests.headRef, headRef),
         eq(changeRequests.originSessionId, sessionId),
+        sql`${changeRequests.metadata} ->> ${AUTO_MERGE_ORIGIN_KEY} = ${sessionId}`,
         eq(changeRequests.status, 'open'),
       ),
     )
@@ -316,6 +418,8 @@ export async function markChangeRequestsLanded(input: {
   exceptCrId: string;
   mergedBy: string;
   merge: { merge_commit_sha: string; base_sha_before: string };
+  /** An automatic merge's record: a request it carried merged the same way. */
+  metadataPatch?: Record<string, unknown>;
   resolveLanded: (headRefs: string[]) => Promise<Map<string, string>>;
 }): Promise<ChangeRequestRef[]> {
   const open = await db
@@ -346,6 +450,7 @@ export async function markChangeRequestsLanded(input: {
         mergeCommitSha: input.merge.merge_commit_sha,
         headCommitSha: tip,
         baseCommitSha: input.merge.base_sha_before,
+        metadata: mergedMetadata(input.metadataPatch),
         updatedAt: new Date(),
       })
       .where(and(eq(changeRequests.crId, row.crId), eq(changeRequests.status, 'open')))
