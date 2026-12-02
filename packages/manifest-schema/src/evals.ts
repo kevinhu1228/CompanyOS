@@ -343,6 +343,7 @@ export function validateEvals(
     issues.push({ path, message: 'must be a table: suite name → job config. Example: `evals: { smoke: { tasks: evals/tasks } }`.', severity: 'error' });
     return;
   }
+  const declared = agents ? new Set(agents) : null;
   for (const suite of readEvalSuites(node)) {
     const where = `${path}.${suite.name}`;
     if (!SLUG_RE.test(suite.name)) {
@@ -353,7 +354,7 @@ export function validateEvals(
     }
     if (!agents) continue;
     ((suite.config.agents as Array<{ name: string }> | undefined) ?? []).forEach((agent, i) => {
-      if (agent.name === 'oracle' || agent.name === 'nop' || agent.name === 'default' || agents.includes(agent.name)) return;
+      if (agent.name === 'oracle' || agent.name === 'nop' || agent.name === 'default' || declared!.has(agent.name)) return;
       issues.push({
         path: `${where}.agents[${i}].name`,
         message: `"${agent.name}" is not an agent of this project. Agents: ${[...agents, 'oracle', 'nop'].join(', ')}.`,

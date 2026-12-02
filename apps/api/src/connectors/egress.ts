@@ -85,7 +85,7 @@ export function createConnectorEgressFetch(options: ConnectorEgressOptions = {})
 }
 
 /** The body as UTF-8 text; rejects once it passes `maxBytes`, without buffering the rest. */
-async function readCapped(res: Response, maxBytes: number): Promise<string> {
+export async function readCapped(res: Response, maxBytes: number): Promise<string> {
   const tooLarge = () => new Error(`upstream_response_too_large: the upstream answer exceeds ${maxBytes} bytes`);
   if (Number(res.headers.get('content-length')) > maxBytes) {
     await res.body?.cancel().catch(() => {});

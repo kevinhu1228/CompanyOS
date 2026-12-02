@@ -56,6 +56,12 @@ mock.module('../git', () => ({
   invalidateProjectMirror: () => {},
 }));
 
+// The batched prompt-file fetch comes from `../git/files`, not the barrel
+// above. Real, it ran git against the fixture project: three resolver tests
+// waited ~5 s each. Spread the real module so its other exports stay.
+const realFiles = await import('../git/files');
+mock.module('../git/files', () => ({ ...realFiles, prefetchRepoFiles: async () => undefined }));
+
 const {
   CompileAgentConfigError,
   PromptFilesTooLargeError,
@@ -68,6 +74,7 @@ const {
   manifestPiPackages,
   resolveCompiledAgentConfigForSession,
   resolveSelectedAgentConfigForSession,
+  __resetCompiledAtCommitForTests,
 } = await import('./compile-agent-config');
 type CompiledAgents = ReturnType<typeof compileAgentConfig>;
 
@@ -632,6 +639,29 @@ describe('the session resolvers read every prompt file at the session ref', () =
     expect(compiled.agent.lead!.prompt).toBe('Lead.');
     expect(compiled.commands).toBeUndefined();
     expect(compiled.manifest_issues).toEqual([expect.objectContaining({ path: 'commands.weekly.prompt_file', severity: 'error' })]);
+  });
+});
+
+describe('a compile at a commit compiled before', () => {
+  test('neither parses nor validates kortix.yaml again (KRTX-5222)', async () => {
+    __resetCompiledAtCommitForTests();
+    const commit = 'c'.repeat(40);
+    manifestFile = { path: 'kortix.yaml', content: 'default_agent: lead\nagents:\n  lead:\n    prompt: Lead.\n    tools: all\n', commit } as typeof manifestFile;
+    mdFileContent = {};
+    const seen: Array<Record<string, unknown>> = [];
+    const onManifest = (raw: Record<string, unknown>) => seen.push(raw);
+    const full = await resolveCompiledAgentConfigForSession(PROJECT, 'main', { onManifest });
+    const selected = await resolveSelectedAgentConfigForSession(PROJECT, 'lead', 'main', { onManifest });
+    // One commit holds one file: text that no longer parses shows that nothing parses it.
+    manifestFile = { ...manifestFile!, content: 'agents: [unclosed' };
+    expect(await resolveCompiledAgentConfigForSession(PROJECT, 'main', { onManifest })).toBe(full);
+    expect(await resolveSelectedAgentConfigForSession(PROJECT, 'lead', 'main', { onManifest })).toBe(selected);
+    expect(JSON.parse(full!).agent.lead.prompt).toBe('Lead.');
+    // The session still learns the manifest: the object the first compile applied.
+    expect(seen).toHaveLength(4);
+    expect(seen[2]).toBe(seen[0]);
+    expect(seen[3]).toBe(seen[1]);
+    __resetCompiledAtCommitForTests();
   });
 });
 

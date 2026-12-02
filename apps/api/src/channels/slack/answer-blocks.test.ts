@@ -295,6 +295,12 @@ describe('inline styles', () => {
   test('<br> in text is a line break', () => {
     expect(sectionOf('a<br>b')).toEqual([t('a\nb')]);
   });
+
+  test('an HTML block loses every tag, also one that a single pass would leave', () => {
+    const out = JSON.stringify(render('<div>\n<<a>script>alert(1)<</a>/script>\n</div>').blocks);
+    expect(out).not.toMatch(/<\/?[a-z]/i);
+    expect(out).toContain('alert(1)');
+  });
 });
 
 // ── Slack tokens ─────────────────────────────────────────────────────────────

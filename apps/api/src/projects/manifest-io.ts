@@ -9,6 +9,8 @@ import {
   isTable,
   manifestCandidatePaths,
   parseManifestText,
+  parseYamlDocument,
+  parseYamlText,
   renderManifest,
   rewriteManifestText,
   serializeManifestObject,
@@ -17,7 +19,7 @@ import {
   validateManifest,
 } from '@kortix/manifest-schema';
 import { isDeepStrictEqual } from 'node:util';
-import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from 'yaml';
+import { stringify as stringifyYaml } from 'yaml';
 import { type GitBackedProject, type MirrorRefresh, findLastGoodManifestCommit, readManifestFromRepo, resolveRemoteBranchTip } from './git';
 import type { ManifestFallback, ParsedManifest } from './trigger-types';
 
@@ -402,7 +404,8 @@ function triggersKeyLineStart(text: string, from: number): number | null {
  *  CLI's renderYamlSequenceItem emits. Continuation lines carry two extra
  *  spaces for the `- ` marker. Ends with a newline. */
 function renderTriggerEntry(entry: Record<string, unknown>, indent: string): string {
-  const lines = stringifyYaml(entry).trimEnd().split('\n');
+  // Never an alias: kortix.yaml's readers refuse one.
+  const lines = stringifyYaml(entry, { aliasDuplicateObjects: false }).trimEnd().split('\n');
   return lines.map((line, i) => `${indent}${i === 0 ? '- ' : '  '}${line}\n`).join('');
 }
 
@@ -449,7 +452,7 @@ function spliceTriggerEntriesIntoYaml(
       wanted.set(slug, entry);
     }
 
-    const doc = parseDocument(source);
+    const doc = parseYamlDocument(source);
     const seq = doc.get('triggers', true) as YamlSeqView | undefined;
     if (!seq || !Array.isArray(seq.items) || !seq.range) {
       // No `triggers:` sequence to splice into: a trigger-less manifest
@@ -540,8 +543,8 @@ function spliceTriggerEntriesIntoYaml(
  *  only change comment preservation, never data. */
 function dataVerified(desired: Record<string, unknown>, text: string): string | null {
   try {
-    const written = canonicalize(parseYaml(text));
-    const expected = canonicalize(parseYaml(stringifyYaml(desired)));
+    const written = canonicalize(parseYamlText(text));
+    const expected = canonicalize(parseYamlText(stringifyYaml(desired)));
     return isDeepStrictEqual(written, expected) ? text : null;
   } catch {
     return null;

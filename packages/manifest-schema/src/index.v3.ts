@@ -136,7 +136,10 @@ export function excludedNamesV3(value: unknown): string[] | null {
  */
 export function grantedNamesV3(value: unknown, universe: readonly string[]): string[] {
   const excluded = excludedNamesV3(value);
-  if (excluded) return universe.filter((name) => !excluded.includes(name));
+  if (excluded) {
+    const out = new Set(excluded);
+    return universe.filter((name) => !out.has(name));
+  }
   const grant = resolveGrantSet(value, 'none');
   return grant === 'all' ? [...universe] : grant === 'none' ? [] : grant;
 }
@@ -762,8 +765,10 @@ function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, iss
       enabled: block.enabled !== false,
     });
   }
+  // The agents any agent may start: built once, so the check grows with the agents, not agents × agents.
+  const pool = new Set([...agents].filter(([, scan]) => scan.enabled && scan.mode !== 'primary').map(([name]) => name));
   for (const [name, entry] of Object.entries(node)) {
-    if (agents.has(name)) validateAgentBlockV3(name, entry, `${path}.${name}`, registry, agents, issues);
+    if (agents.has(name)) validateAgentBlockV3(name, entry, `${path}.${name}`, registry, pool, issues);
   }
   return agents;
 }
@@ -773,7 +778,8 @@ function validateAgentBlockV3(
   entry: unknown,
   where: string,
   registry: RegistryV3,
-  agents: AgentScanV3,
+  /** The declared, enabled agents of mode `subagent` or `all`. */
+  pool: ReadonlySet<string>,
   issues: ManifestIssue[],
 ): void {
   if (!isTable(entry)) {
@@ -838,8 +844,7 @@ function validateAgentBlockV3(
   validateNamedGrantV3(entry.skills, `${where}.skills`, 'skills', registry.skills, issues, true);
   validateNamedGrantV3(entry.commands, `${where}.commands`, 'commands', registry.commands, issues);
   validateNamedGrantV3(entry.extensions, `${where}.extensions`, 'extensions', registry.extensions, issues, true);
-  const subagents = new Set([...agents].filter(([other, scan]) => other !== name && scan.enabled && scan.mode !== 'primary').map(([other]) => other));
-  validateNamedGrantV3(entry.subagents, `${where}.subagents`, 'subagents', subagents, issues);
+  validateNamedGrantV3(entry.subagents, `${where}.subagents`, 'subagents', { has: (other) => other !== name && pool.has(other) }, issues);
 
   // Kortix governance: the v2 rules.
   validateGrantList(entry.connectors, `${where}.connectors`, 'connectors', issues, false);
@@ -853,7 +858,7 @@ function validateAgentBlockV3(
  * A grant of registered names: `"*"` (alias `all`), `none`, or a list where each name is
  * registered. `excludable` also takes `{ exclude: [names] }`.
  */
-function validateNamedGrantV3(value: unknown, where: string, label: string, known: Set<string>, issues: ManifestIssue[], excludable = false): void {
+function validateNamedGrantV3(value: unknown, where: string, label: string, known: { has(name: string): boolean }, issues: ManifestIssue[], excludable = false): void {
   let names: unknown = value;
   if (excludable && isTable(value)) {
     if (Object.keys(value).length !== 1 || !Array.isArray(value.exclude) || value.exclude.some((name) => typeof name !== 'string' || !name.trim())) {

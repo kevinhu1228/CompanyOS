@@ -20,7 +20,8 @@
  * named (`RETIRED_*_KEYS` in `./index.v3.ts`).
  */
 
-import { type Document, isMap, isScalar, isSeq, type Node, type Pair, parseDocument, Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
+import { type Document, isMap, isScalar, isSeq, type Node, type Pair, Scalar, type YAMLMap, type YAMLSeq } from 'yaml';
+import { parseYamlDocument, TOO_LARGE, yamlTextValue } from './yaml-text';
 import { DEPRECATED_KORTIX_PERMISSION_ALIASES, EVERY_GRANT, EVERY_GRANT_KEYS, isEveryGrant, LEGACY_SANDBOX_KEYS, RETIRED_KORTIX_TOOLS } from './constants';
 
 export interface Deprecation {
@@ -541,7 +542,7 @@ export function applyDeprecations(doc: Document): AppliedFix[] {
  * (`keepUnchangedLines`).
  */
 export function fixManifestText(text: string, options: { canonical?: boolean } = {}): { text: string; fixed: AppliedFix[] } {
-  const doc = parseDocument(text);
+  const doc = parseYamlDocument(text);
   if (doc.errors.length > 0) return { text, fixed: [] };
   const rewrites = options.canonical ? CANONICAL_REWRITES : [];
   const fixed = [...applyDeprecations(doc), ...rewrites.flatMap((rewrite) => rewrite.apply(doc).map((path) => ({ id: rewrite.id, path })))];
@@ -560,11 +561,11 @@ export function fixManifestText(text: string, options: { canonical?: boolean } =
  */
 export function rewriteManifestText(source: string, desired: Record<string, unknown>): string | null {
   const healed = fixManifestText(source).text;
-  const doc = parseDocument(healed);
+  const doc = parseYamlDocument(healed);
   if (doc.errors.length > 0 || !isMap(doc.contents)) return null;
   syncNode(doc, doc.contents, desired);
   const text = keepUnchangedLines(healed, doc.toString({ lineWidth: 0, flowCollectionPadding: false }));
-  const read = parseDocument(text);
+  const read = parseYamlDocument(text);
   if (read.errors.length > 0 || !sameData(read.toJS(), desired)) return null;
   return text;
 }
@@ -623,40 +624,57 @@ function syncNode(doc: Document, node: unknown, value: unknown): unknown {
 /** A line without the whitespace the YAML renderer may change in a line it did not edit: runs, and space beside `[]{},:`. */
 const lineShape = (line: string) => line.replace(/\s+/g, ' ').replace(/ ?([[\]{},:]) ?/g, '$1').trim();
 
+/** The cells the line-pairing table may hold: 4 Mi (16 MiB). Past it, `rendered` is returned unchanged. */
+const MAX_LINE_PAIRS = 4 * 1024 * 1024;
+
 /**
  * `rendered` with each line that matches an original line, apart from
  * whitespace, put back as the original wrote it: a heal changes only the lines
  * it rewrites, not comment spacing or list indentation. The lines are paired
- * in order (longest common subsequence). When the result does not read as
- * `rendered` does, `rendered` is returned.
+ * in order (longest common subsequence). Equal lines at both ends pair at
+ * once, so the table covers only the lines between: an edit changes a few
+ * lines of a long file. A middle past `MAX_LINE_PAIRS` cells, and a result
+ * that does not read as `rendered` does, return `rendered`.
  */
 function keepUnchangedLines(original: string, rendered: string): string {
   const a = original.split('\n');
   const b = rendered.split('\n');
   const as = a.map(lineShape);
   const bs = b.map(lineShape);
-  // ponytail: O(n·m) table; a manifest is at most a few thousand lines.
-  const lcs = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) {
-    for (let j = b.length - 1; j >= 0; j--) {
-      lcs[i]![j] = as[i] === bs[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  let head = 0;
+  while (head < a.length && head < b.length && as[head] === bs[head]) head++;
+  let tail = 0;
+  while (tail < a.length - head && tail < b.length - head && as[a.length - 1 - tail] === bs[b.length - 1 - tail]) tail++;
+  const n = a.length - head - tail;
+  const m = b.length - head - tail;
+  // The table is one array of (n + 1) × (m + 1) cells: the bound is on what it allocates.
+  const width = m + 1;
+  if ((n + 1) * width > MAX_LINE_PAIRS) return rendered;
+  const lcs = new Uint32Array((n + 1) * width);
+  const cell = (i: number, j: number) => lcs[i * width + j]!;
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      lcs[i * width + j] = as[head + i] === bs[head + j] ? cell(i + 1, j + 1) + 1 : Math.max(cell(i + 1, j), cell(i, j + 1));
     }
   }
-  const out: string[] = [];
+  const out = a.slice(0, head);
   let i = 0;
   let j = 0;
-  while (j < b.length) {
-    if (i < a.length && as[i] === bs[j]) {
-      out.push(a[i]!);
+  while (j < m) {
+    if (i < n && as[head + i] === bs[head + j]) {
+      out.push(a[head + i]!);
       i++;
       j++;
-    } else if (i < a.length && lcs[i + 1]![j]! >= lcs[i]![j + 1]!) i++;
-    else out.push(b[j++]!);
+    } else if (i < n && cell(i + 1, j) >= cell(i, j + 1)) i++;
+    else out.push(b[head + j++]!);
   }
+  for (let k = a.length - tail; k < a.length; k++) out.push(a[k]!);
   const merged = out.join('\n');
   const read = (yaml: string) => {
-    const parsed = parseDocument(yaml);
-    return parsed.errors.length > 0 ? null : JSON.stringify(parsed.toJS());
+    const parsed = parseYamlDocument(yaml);
+    if (parsed.errors.length > 0) return null;
+    const value = yamlTextValue(parsed);
+    return value === TOO_LARGE ? null : JSON.stringify(value.value);
   };
   return read(merged) !== null && read(merged) === read(rendered) ? merged : rendered;
 }

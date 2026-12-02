@@ -56,12 +56,23 @@ export async function getDictationInfo(projectId: string): Promise<DictationInfo
 }
 
 /**
+ * A `Blob` of this realm, or an object that implements `Blob` without
+ * extending it: Expo's `File` (`expo-file-system`), which `expo/fetch` reads.
+ */
+function isBlob(audio: Blob | NativeFilePart): audio is Blob {
+  return audio instanceof Blob || typeof (audio as Partial<Blob>).arrayBuffer === "function";
+}
+
+/**
  * Transcribe one recorded clip (`POST /workspaces/:id/dictation`) and charge
- * the workspace credits for it. Takes a `Blob` (web, desktop) or, on React
- * Native, a device file by `uri`. A refusal throws `ApiError` with the
- * server's `code`: `insufficient_credits` (402), `budget_exceeded` (402),
- * `dictation_unavailable` / `dictation_busy` / `dictation_failed` (503),
- * `rate_limit_exceeded` (429), `unsupported_audio` (415), `empty_audio` (400).
+ * the workspace credits for it. Takes a `Blob`: a browser `Blob` (web,
+ * desktop) or, on Expo, the clip as an `expo-file-system` `File`. A device
+ * file by `uri` is for a React Native host on the classic fetch only:
+ * `expo/fetch` (Expo SDK 56+) refuses a uri part. A refusal throws `ApiError`
+ * with the server's `code`: `insufficient_credits` (402), `budget_exceeded`
+ * (402), `dictation_unavailable` / `dictation_busy` / `dictation_failed`
+ * (503), `rate_limit_exceeded` (429), `unsupported_audio` (415),
+ * `empty_audio` (400).
  */
 export async function transcribeDictation(
   projectId: string,
@@ -69,10 +80,10 @@ export async function transcribeDictation(
   options: TranscribeDictationOptions = {},
 ): Promise<DictationTranscript> {
   const form = new FormData();
-  if (audio instanceof Blob) {
+  if (isBlob(audio)) {
     form.append("audio", audio, dictationFileName(audio.type));
   } else {
-    // React Native's FormData streams a device file from its uri.
+    // The classic React Native fetch streams a device file from its uri.
     form.append("audio", {
       uri: audio.uri,
       name: audio.name,

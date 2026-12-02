@@ -3,7 +3,6 @@
 import { ProjectAppsNavItem } from './footer/project-apps-nav';
 import { ProjectCalendarNavItem } from './footer/project-calendar-nav';
 import { ProjectGoalsNavItem } from './footer/project-goals-nav';
-import { ProjectArtifactsNavItem } from './footer/project-artifacts-nav';
 import { ProjectFilesNavItem } from './footer/project-files-nav';
 import { ProjectReviewNavItem } from './footer/project-review-nav';
 import { PinnableRow, type PinnablePage } from './rail-pins';
@@ -32,8 +31,11 @@ import { adminPath } from '../../lib/routes';
  * `review` is first: it is the one row that counts what waits on you (change
  * requests, agent questions, approvals), as Review is first in the Spaces
  * list and a top row of the mobile drawer.
+ *
+ * `apps` is the one library of Apps and artifacts (KRTX-5370): its page has a
+ * tab per type, so there is no Artifacts row beside it.
  */
-const NAV_ROWS = ['review', 'customize', 'files', 'apps', 'calendar', 'goals', 'artifacts'] as const;
+const NAV_ROWS = ['review', 'customize', 'files', 'apps', 'calendar', 'goals'] as const;
 type NavRowId = (typeof NAV_ROWS)[number];
 
 /** `review={false}`: the host shows the Review row elsewhere (`chat` on: first in `ProjectSpacesNav`). */
@@ -157,7 +159,5 @@ function NavItem({ id, projectId, counts }: { id: NavRowId; projectId: string; c
       return <ProjectCalendarNavItem projectId={projectId} />;
     case 'goals':
       return <ProjectGoalsNavItem projectId={projectId} />;
-    case 'artifacts':
-      return <ProjectArtifactsNavItem projectId={projectId} />;
   }
 }

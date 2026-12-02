@@ -1600,7 +1600,6 @@
   "sidebar": {
     "goals": "Objetivos",
     "evals": "Evals",
-    "artifacts": "Artefatos",
     "referAndEarn": "Indicar e Ganhar",
     "referralShareTitle": "Indicar Amigos",
     "referralShareSubtitle": "Ganhe 400 créditos",
@@ -1689,7 +1688,6 @@
       "pinTab": "Mostrar aba",
       "unpinTab": "Ocultar aba",
       "appsEmpty": "Ainda não há apps",
-      "artifactsEmpty": "Ainda não há artefatos",
       "goalsEmpty": "Ainda não há metas",
       "searchGoals": "Buscar metas",
       "noMatches": "Nenhum resultado"
@@ -1945,7 +1943,6 @@
     "drive": "Drive",
     "repo": "Repo",
     "searchApps": "Pesquisar apps",
-    "searchArtifacts": "Pesquisar artefatos",
     "appsNoMatches": "Nenhum resultado",
     "spaces": {
       "channels": "Canais",

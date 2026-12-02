@@ -493,6 +493,23 @@ const EXTERNAL_CAPTURE_API_ENV: Readonly<Record<string, string>> = {
 };
 
 /**
+ * Config archives in external mode: the same store as the project snapshots,
+ * read from the operator's KORTIX_PROJECT_SNAPSHOT_S3_* values in .env, under
+ * the `config-releases/` prefix. No snapshot bucket = no archive cache: the API
+ * warns at boot and rebuilds every archive from its Git mirror. Retention
+ * stays 0: the snapshot bucket's expiry rule owns it, and the documented grant
+ * has no s3:DeleteObject (references/self-host.md in the kortix-capture skill).
+ */
+const EXTERNAL_CONFIG_ARCHIVE_API_ENV: Readonly<Record<string, string>> = {
+  KORTIX_CONFIG_ARCHIVE_S3_BUCKET: '${KORTIX_PROJECT_SNAPSHOT_S3_BUCKET:-}',
+  KORTIX_CONFIG_ARCHIVE_S3_REGION: '${KORTIX_PROJECT_SNAPSHOT_S3_REGION:-}',
+  KORTIX_CONFIG_ARCHIVE_S3_ENDPOINT: '${KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT:-}',
+  KORTIX_CONFIG_ARCHIVE_S3_FORCE_PATH_STYLE: '${KORTIX_PROJECT_SNAPSHOT_S3_FORCE_PATH_STYLE:-false}',
+  KORTIX_CONFIG_ARCHIVE_S3_ACCESS_KEY_ID: '${KORTIX_PROJECT_SNAPSHOT_S3_ACCESS_KEY_ID:-}',
+  KORTIX_CONFIG_ARCHIVE_S3_SECRET_ACCESS_KEY: '${KORTIX_PROJECT_SNAPSHOT_S3_SECRET_ACCESS_KEY:-}',
+};
+
+/**
  * The stateless app-tier services the auto-updater rolls start-first. Kept in
  * one place so the replica/port topology below and updater.sh agree on the
  * exact same service set.
@@ -787,6 +804,8 @@ export function renderFullDockerCompose(composeProject: string, options: RenderC
       for (const key of Object.keys(apiEnv)) {
         if (key.startsWith('KORTIX_PROJECT_SNAPSHOT_')) delete apiEnv[key];
       }
+      // Config archives follow the snapshots to that store.
+      Object.assign(apiEnv, EXTERNAL_CONFIG_ARCHIVE_API_ENV);
       api.environment = apiEnv;
       if (isRecord(api.depends_on)) {
         const dependencies = { ...api.depends_on };

@@ -366,8 +366,10 @@ test('sidebar_rail on, desktop: the rail holds Home and More (Search only with a
   expect(links[0]!.textContent).toBe('spaces.review');
 });
 
-// The pages this harness serves (Drive and Apps need a platform that stores files and an apps list).
-const PAGE_HREFS = ['review', 'admin', 'calendar', 'goals', 'artifacts'].map((page) => `/workspaces/synthetic-project/${page}`);
+// The pages this harness serves (Drive needs a platform that stores files). Apps is the library of
+// Apps and artifacts (KRTX-5370): it shows where Artifacts are on, and there is no Artifacts row.
+const PAGE_HREFS = ['review', 'admin', 'calendar', 'goals', 'apps'].map((page) => `/workspaces/synthetic-project/${page}`);
+const ARTIFACTS_HREF = '/workspaces/synthetic-project/artifacts';
 const linkedHrefs = (scope: ParentNode | null) =>
   scope ? [...scope.querySelectorAll('a[href]')].map((a) => a.getAttribute('href') ?? '') : [];
 
@@ -377,6 +379,7 @@ test('sidebar_rail off: every page is a row of the one sidebar', async () => {
   expect(document.querySelector('nav[aria-label="navigation"]')).toBeNull();
   const rows = linkedHrefs(document.querySelector('[data-slot="sidebar-inner"]'));
   for (const href of PAGE_HREFS) expect(rows).toContain(href);
+  expect(rows).not.toContain(ARTIFACTS_HREF);
 });
 
 test('sidebar_rail on: every page stays reachable, Customize on the rail and the rest in its More menu', async () => {
@@ -392,6 +395,7 @@ test('sidebar_rail on: every page stays reachable, Customize on the rail and the
   await act(async () => rail?.querySelector<HTMLButtonElement>('button[aria-label="more"]')?.click());
   // The More menu is portaled out of the rail: the rail plus the open menu are the whole navigation.
   for (const href of PAGE_HREFS) expect(linkedHrefs(document)).toContain(href);
+  expect(linkedHrefs(document)).not.toContain(ARTIFACTS_HREF);
 });
 
 test('sidebar_rail on: the pin on a More row puts that page on the rail above More, and the pin again takes it off', async () => {

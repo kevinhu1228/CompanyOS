@@ -45,6 +45,38 @@ test("sends a recorded clip as multipart `audio` with its surface, and returns t
   expect(seen?.get("surface")).toBe("desktop");
 });
 
+test("a file that is a Blob by interface only (Expo's `File`) goes into the form as itself, never as a uri part", async () => {
+  // Expo SDK 56+ replaces React Native's fetch with `expo/fetch`, which reads a
+  // form part that has `bytes()` and throws "Unsupported FormDataPart
+  // implementation" for a `{ uri, name, type }` part: no clip reached the server.
+  const appended: unknown[][] = [];
+  class RecordingFormData {
+    append(...args: unknown[]) {
+      appended.push(args);
+    }
+  }
+  const originalFormData = globalThis.FormData;
+  globalThis.FormData = RecordingFormData as unknown as typeof FormData;
+  globalThis.fetch = (async () => Response.json({ text: "open the session", seconds: 4, credits: 0.0667 })) as unknown as typeof fetch;
+  const deviceFile = {
+    uri: "file:///docs/ExpoAudio/clip.m4a",
+    name: "clip.m4a",
+    type: "audio/mp4",
+    size: 4,
+    bytes: async () => new Uint8Array([0, 0, 0, 0x20]),
+    arrayBuffer: async () => new Uint8Array([0, 0, 0, 0x20]).buffer,
+  };
+  try {
+    const result = await transcribeDictation(projectId, deviceFile as unknown as Blob, { surface: "mobile" });
+    expect(result.text).toBe("open the session");
+  } finally {
+    globalThis.FormData = originalFormData;
+  }
+  const audio = appended.find(([field]) => field === "audio");
+  expect(audio?.[1]).toBe(deviceFile);
+  expect(audio?.[2]).toBe("dictation.m4a");
+});
+
 test("names a clip after its container, so the server reads it whatever the host's type", () => {
   expect(dictationFileName("audio/webm;codecs=opus")).toBe("dictation.webm");
   expect(dictationFileName("audio/mp4")).toBe("dictation.m4a");

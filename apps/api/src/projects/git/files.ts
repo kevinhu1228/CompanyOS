@@ -4,6 +4,7 @@
 import {
   parseLegacyToml,
   convertLegacyManifestAsync,
+  ManifestImportError,
   type ManifestImportReader,
   type ResolvedManifest,
   MANIFEST_IMPORTS_KEY,
@@ -13,6 +14,7 @@ import {
   parseManifestText,
   resolveManifestImports,
   serializeManifestObject,
+  YAML_TEXT_MAX_CHARS,
 } from '@kortix/manifest-schema';
 import { HTTPException } from 'hono/http-exception';
 import { validateRef } from '../git-ref';
@@ -714,11 +716,17 @@ export async function readManifestFromRepo(
   // Read imports at the commit the root was read at, not the branch name: a
   // push landing between the two reads would otherwise mix two revisions.
   await prefetchDeclaredImports(repoPath, commit ?? treeRef, rootRaw);
+  // The root's text counts toward the characters the root and its imports may hold together.
   const imports = await resolveManifestImports(
-    { path: winner, raw: rootRaw, revision },
+    { path: winner, raw: rootRaw, revision, text: shown.stdout },
     gitManifestImportReader(repoPath, commit ?? treeRef),
   );
-  const merged = { ...found, content: serializeManifestObject(imports.raw), imports };
+  const content = serializeManifestObject(imports.raw);
+  // Every reader parses `content` or reads `imports.raw`: past the parse bound, none of them reads it.
+  if (content.length > YAML_TEXT_MAX_CHARS) {
+    throw new ManifestImportError(`${winner} with its imports merged holds more than ${YAML_TEXT_MAX_CHARS.toLocaleString('en-US')} characters, the most Kortix reads`);
+  }
+  const merged = { ...found, content, imports };
   return legacyFrom ? convertLegacyRead(merged, legacyFrom, repoPath, commit ?? treeRef, imports.raw) : merged;
 }
 

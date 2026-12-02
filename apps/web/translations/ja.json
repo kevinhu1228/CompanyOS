@@ -1600,7 +1600,6 @@
   "sidebar": {
     "goals": "ゴール",
     "evals": "Evals",
-    "artifacts": "アーティファクト",
     "referAndEarn": "紹介して獲得",
     "referralShareTitle": "友達を紹介",
     "referralShareSubtitle": "400クレジット獲得",
@@ -1689,7 +1688,6 @@
       "pinTab": "タブを表示",
       "unpinTab": "タブを非表示",
       "appsEmpty": "まだアプリはありません",
-      "artifactsEmpty": "まだアーティファクトはありません",
       "goalsEmpty": "まだ目標はありません",
       "searchGoals": "目標を検索",
       "noMatches": "一致するものはありません"
@@ -1945,7 +1943,6 @@
     "drive": "ドライブ",
     "repo": "Repo",
     "searchApps": "アプリを検索",
-    "searchArtifacts": "アーティファクトを検索",
     "appsNoMatches": "一致するものはありません",
     "spaces": {
       "channels": "チャンネル",

@@ -213,8 +213,8 @@ next request for that config tree rebuilds it from the Git mirror. This is
 the same pattern already proven in prod by the project-snapshot S3 store,
 which shares the bucket and task-role grant.
 
-A positive `KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT` (dev/staging use `0`
-too; the local/self-host default is `20`) makes the API actively delete older
+A positive `KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT` (dev/staging and
+self-host use `0` too; the local default is `20`) makes the API actively delete older
 archives of a project after each publish — that path needs
 `s3:DeleteObject`, which prod's task role intentionally does not have.
 Do not raise this above `0` in prod without also granting that permission.

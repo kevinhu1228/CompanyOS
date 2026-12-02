@@ -8,7 +8,8 @@
  * and booleans, so this uses the real YAML parser (already a dependency of
  * apps/api), not a flat-string reader.
  */
-import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
+import { stringify as stringifyYaml } from 'yaml';
+import { parseYamlText } from '@kortix/manifest-schema';
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*\r?\n?([\s\S]*)$/;
 
@@ -30,7 +31,7 @@ export function parseAgentMarkdown(content: string): ParsedAgentMarkdown {
   const [, frontmatterText, rest] = match;
   let frontmatter: Record<string, unknown> = {};
   try {
-    const parsed: unknown = parseYaml(frontmatterText);
+    const parsed: unknown = parseYamlText(frontmatterText);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       frontmatter = parsed as Record<string, unknown>;
     }

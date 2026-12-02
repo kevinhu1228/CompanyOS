@@ -135,7 +135,7 @@ export function ProjectSidebar({
   const spacesHref = groupsOn ? (uiRoutes().sessionSpaces?.(projectId) ?? null) : null;
   const spacesOpen = !!spacesHref && !!pathname && (pathname === spacesHref || pathname.startsWith(`${spacesHref}/`));
   const showingSpaces = railed && !showingSettings && (peeking ? peekSection === 'spaces' : spacesOpen);
-  // Apps, Artifacts, Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
+  // Apps (with the artifacts), Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
   const showingPage: RailPanelPage | null =
     railed && !showingSettings && !showingSpaces
       ? peeking
@@ -143,7 +143,7 @@ export function ProjectSidebar({
         : railPanelPageOf(projectId, pathname)
       : null;
   const pageLabel =
-    showingPage === 'apps' ? tI18nComplete.raw('text89dd748442c1') : showingPage === 'artifacts' ? t('artifacts') : showingPage === 'goals' ? t('goals') : '';
+    showingPage === 'apps' ? tI18nComplete.raw('text89dd748442c1') : showingPage === 'goals' ? t('goals') : '';
   // New space, from the Spaces title row (rail only).
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   // Chat on, rail: the panel shows the chats or the sessions.
@@ -540,7 +540,7 @@ export function ProjectSidebar({
                     session list sits below them, closed by default: every
                     session the viewer runs, threads included. */}
                 {/* Spaces on: Review and the Spaces are the only things up
-                    top. Everything else (Customize, Drive, Apps, Artifacts,
+                    top. Everything else (Customize, Drive, Apps,
                     the session list) waits in "More" at the bottom. */}
                 {railed && chatTab === 'sessions' ? (
                   <ProjectSessionList projectId={projectId} hideSpaces filterSlot={sessionsFilterSlot} />

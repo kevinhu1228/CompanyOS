@@ -32,7 +32,7 @@ import { ProjectPageHeader, PROJECT_ACTIONS, useProjectCan } from '@kortix/ui/wo
 import { useLocale, useTranslations } from '@/i18n/use-translations';
 
 import { useDebounce, cn } from '@kortix/ui';
-import { createAppAccessSession, type App } from '@kortix/sdk';
+import { ApiError, createAppAccessSession, type App } from '@kortix/sdk';
 import { useAppAccess, useArtifacts, useProjectApps, useProjectTriggers } from '@kortix/sdk/react';
 import {
   HardDrivesIcon,
@@ -237,6 +237,13 @@ export function AppsView({
     LIBRARY_TABS.map((key) => [key, key === 'all' ? 1 : kindCount(key)]),
   ) as Record<LibraryTab, number>;
   const loading = apps.isLoading || (!agentGrant && (artifacts.isLoading || (serverSearch && searched.isLoading)));
+  // Apps and artifacts are separate read leaves (`project.app.read`,
+  // `project.artifact.read`): on the project page a 403 on one leaves that kind
+  // out, and the other still lists. The agent editor's pane lists Apps only.
+  const failed = (query: { isError: boolean; error: unknown }) =>
+    query.isError && (!!agentGrant || !(query.error instanceof ApiError && query.error.status === 403));
+  const appsFailed = failed(apps);
+  const artifactsFailed = !agentGrant && failed(artifactQuery);
   const shownBackground = showApps ? background : [];
   const hasApps = (apps.data?.length ?? 0) > 0 || (artifacts.data?.length ?? 0) > 0;
   // Open or closed is the reader's call and survives a reload. Until they
@@ -326,18 +333,18 @@ export function AppsView({
     <>
           {loading ? (
             view === 'list' ? <AppListSkeleton /> : <AppGridSkeleton columns={gridColumns} />
-          ) : apps.isError || (!agentGrant && artifactQuery.isError) ? (
+          ) : appsFailed || artifactsFailed ? (
             <ErrorState
               size="sm"
               title={tI18nComplete.raw('text17168ad2af4a')}
-              description={((apps.error ?? artifactQuery.error) as Error).message}
+              description={(appsFailed ? apps.error : artifactQuery.error)?.message}
               action={
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    if (apps.isError) void apps.refetch();
-                    if (artifactQuery.isError) void artifactQuery.refetch();
+                    if (appsFailed) void apps.refetch();
+                    if (artifactsFailed) void artifactQuery.refetch();
                   }}
                 >
                   {tI18nComplete.raw('text942087cc2d41')}

@@ -1600,7 +1600,6 @@
   "sidebar": {
     "goals": "目标",
     "evals": "Evals",
-    "artifacts": "工件",
     "referAndEarn": "推荐赚取",
     "referralShareTitle": "推荐好友",
     "referralShareSubtitle": "获得 400 积分",
@@ -1689,7 +1688,6 @@
       "pinTab": "显示标签页",
       "unpinTab": "隐藏标签页",
       "appsEmpty": "还没有应用",
-      "artifactsEmpty": "还没有制品",
       "goalsEmpty": "还没有目标",
       "searchGoals": "搜索目标",
       "noMatches": "没有匹配项"
@@ -1945,7 +1943,6 @@
     "drive": "云盘",
     "repo": "Repo",
     "searchApps": "搜索应用",
-    "searchArtifacts": "搜索工件",
     "appsNoMatches": "无匹配项",
     "spaces": {
       "channels": "频道",

@@ -805,7 +805,7 @@ function renderTokens(tokens: Token[], ctx: Ctx, allowTable: boolean): void {
         const raw = unslot(t.raw, ctx.slots).trim();
         if (raw && !/^<!--[\s\S]*-->$/.test(raw)) {
           if (ctx.para.length) ctx.para.push(textEl('\n\n', {}));
-          ctx.para.push(...textElements(raw.replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, ''), {}, ctx.slots));
+          ctx.para.push(...textElements(stripTags(raw.replace(/<br\s*\/?>/gi, '\n')), {}, ctx.slots));
         }
         break;
       }
@@ -819,6 +819,16 @@ function renderTokens(tokens: Token[], ctx: Ctx, allowTable: boolean): void {
     }
   }
   flushPara(ctx);
+}
+
+/** Remove HTML tags until none is left: one pass turns `<<a>script>` into `<script>`. */
+function stripTags(text: string): string {
+  let out = text;
+  for (let previous = ''; out !== previous; ) {
+    previous = out;
+    out = out.replace(/<\/?[a-z][^>]*>/gi, '');
+  }
+  return out;
 }
 
 const jsonSize = (v: unknown) => JSON.stringify(v).length;

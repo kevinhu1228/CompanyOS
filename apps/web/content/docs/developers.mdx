@@ -931,9 +931,25 @@ Kortix refuses to write a file with an error, an unknown key included: `kortix s
 | An agent or a trigger | That agent or trigger is off. A session that names the agent fails with an error that names the issue. A trigger that is off does not fire. |
 | A connector, App, skill, tool, command, extension, space or sandbox template | That entry is not available. |
 | `project` or `default_agent` | The key takes its default. |
-| Any other key (`env`, `sandbox`, `policy`, `policies`, `approvals`, `imports`, `builtin_agents`), a YAML syntax error, or an unknown `kortix_version` | No workspace agent runs. My Kortix runs when the file sets `builtin_agents.my_kortix: true`, so that it can fix the file. |
+| Any other key (`env`, `sandbox`, `policy`, `policies`, `approvals`, `imports`, `builtin_agents`), a YAML syntax error, an unknown `kortix_version`, or a file past a [limit](#limits) | No workspace agent runs. My Kortix runs when the file sets `builtin_agents.my_kortix: true`, so that it can fix the file. |
 
 Each rule takes access away. No error gives an agent more than the file grants.
+
+### Limits
+
+Kortix reads `kortix.yaml` for every session, so the file has a size limit:
+
+| What | Limit |
+| --- | --- |
+| `kortix.yaml` and every file it imports, together | 1,048,576 characters |
+| YAML anchors and aliases (`&name`, `*name`) | None: write each value out in full |
+| `agents`, `commands`, `environments` | 250 entries each. The older `sandboxes` and `sandbox.templates` count toward `environments`. |
+| `skills`, `connectors`, `apps` | 500 entries each |
+| `tools`, `triggers` | 1,000 entries each |
+| `extensions`, `spaces` | 100 entries each |
+| Issues in one check | 5,000. The check stops at the limit. |
+
+A file past a limit works like a file with a YAML syntax error: no workspace agent runs. `kortix validate` names the limit. The limits are far above what real workspaces use.
 
 ### Older formats
 

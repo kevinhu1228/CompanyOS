@@ -29,6 +29,8 @@
  */
 
 import { parseManifestText } from './format';
+import { collectionLimitIssues } from './limits';
+import { YAML_TEXT_MAX_CHARS, yamlValueChars, yamlValueTooLargeMessage } from './yaml-text';
 
 export const MANIFEST_IMPORTS_KEY = 'imports';
 
@@ -177,12 +179,17 @@ const ALL_IMPORTABLE_KEYS: readonly ImportableKey[] = [
 /**
  * Resolve `imports:` for a parsed root manifest. A root without `imports`
  * returns immediately and never calls the reader, so projects that do not use
- * the feature pay nothing.
+ * the feature pay nothing. The root's `text` and every imported file hold at
+ * most `YAML_TEXT_MAX_CHARS` characters together: past it, `ManifestImportError`.
+ * `memo` keeps each import path's YAML files and each file's parse for a
+ * later call on the same files.
  */
 export function resolveManifestImportsSync(
   root: ManifestSourceFile,
   reader: ManifestImportReaderSync,
+  memo: ResolveMemo = { listed: new Map(), parsed: new Map() },
 ): ResolvedManifest {
+  const { parsed } = memo;
   const files: ManifestSourceFile[] = [root];
   const origins = emptyOrigins();
   if (!hasManifestImports(root.raw)) {
@@ -197,6 +204,7 @@ export function resolveManifestImportsSync(
   const lists: Record<string, unknown[]> = {};
   const maps: Record<string, Record<string, unknown>> = {};
   const visited = new Set<string>([root.path]);
+  let chars = root.text?.length ?? 0;
 
   const mergeFile = (file: ManifestSourceFile) => {
     // A `tools` key selects the Kortix tools, so an empty one in any file
@@ -225,10 +233,7 @@ export function resolveManifestImportsSync(
   const visit = (file: ManifestSourceFile, stack: string[]): void => {
     mergeFile(file);
     for (const importPath of declaredImports(file.path, file.raw)) {
-      const listed = reader
-        .list(importPath)
-        .filter((entry) => YAML_FILE_RE.test(entry.path))
-        .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      const listed = yamlFilesAt(reader, importPath, memo.listed);
       if (listed.length === 0) {
         throw new ManifestImportError(
           `${file.path}: import "${importPath}" matches no .yaml or .yml file`,
@@ -251,13 +256,20 @@ export function resolveManifestImportsSync(
             `imports resolve to more than ${MAX_IMPORT_FILES} files — narrow the imported directories`,
           );
         }
-        let raw: Record<string, unknown>;
+        let raw = parsed.get(entry.path);
         let text: string;
         try {
           text = reader.read(entry.path);
-          raw = parseManifestText(text);
+          chars += text.length;
+          if (chars > YAML_TEXT_MAX_CHARS) throw new ImportsTooLarge();
+          if (!raw) parsed.set(entry.path, (raw = parseManifestText(text)));
         } catch (error) {
           if (error instanceof ImportReadPending) throw error;
+          if (error instanceof ImportsTooLarge) {
+            throw new ManifestImportError(
+              `${root.path} and its imports hold more than ${YAML_TEXT_MAX_CHARS.toLocaleString('en-US')} characters, the most Kortix reads`,
+            );
+          }
           throw new ManifestImportError(
             `${entry.path}: ${error instanceof Error ? error.message : String(error)}`,
           );
@@ -293,8 +305,46 @@ export function resolveManifestImportsSync(
     if (lists[key]) merged[key] = lists[key];
     else if (maps[key]) merged[key] = maps[key];
   }
+  // Each file is bounded on its own; the merged document is bounded too.
+  if (yamlValueChars(merged, YAML_TEXT_MAX_CHARS) > YAML_TEXT_MAX_CHARS) {
+    throw new ManifestImportError(`${root.path} and its imports read as ${yamlValueTooLargeMessage(YAML_TEXT_MAX_CHARS).replace(/^the file reads as /, '')}`);
+  }
+  const [over] = collectionLimitIssues(merged);
+  if (over) throw new ManifestImportError(`${root.path} and its imports: \`${over.path}\` ${over.message}`);
   return { raw: merged, files, origins };
 }
+
+/** What one resolve keeps across `resolveManifestImports`' passes. */
+interface ResolveMemo {
+  /** Import path → the YAML files it names, in path order. */
+  listed: Map<string, Array<{ path: string; revision?: string | null }>>;
+  /** File path → its parse. */
+  parsed: Map<string, Record<string, unknown>>;
+}
+
+/**
+ * The YAML files `importPath` names, in path order, filtered and sorted once
+ * per resolve. A directory of more YAML files than one resolve may merge
+ * (`MAX_IMPORT_FILES`) is refused before the sort.
+ */
+function yamlFilesAt(
+  reader: ManifestImportReaderSync,
+  importPath: string,
+  listed: ResolveMemo['listed'],
+): Array<{ path: string; revision?: string | null }> {
+  const hit = listed.get(importPath);
+  if (hit) return hit;
+  const files = reader.list(importPath).filter((entry) => YAML_FILE_RE.test(entry.path));
+  if (files.length > MAX_IMPORT_FILES) {
+    throw new ManifestImportError(`import "${importPath}" matches more than ${MAX_IMPORT_FILES} .yaml or .yml files — narrow the imported directories`);
+  }
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  listed.set(importPath, files);
+  return files;
+}
+
+/** Thrown when the files read pass `YAML_TEXT_MAX_CHARS`. Never escapes this module. */
+class ImportsTooLarge extends Error {}
 
 /** Thrown by the caching reader below to suspend a synchronous resolve until
  *  one more `list`/`read` result has been fetched. Never escapes this module. */
@@ -311,7 +361,8 @@ class ImportReadPending extends Error {
  * `resolveManifestImportsSync` over an asynchronous store (git in the API).
  * ONE implementation of the merge rules: the synchronous resolver runs against
  * a cache, suspends on the first miss, the miss is fetched, and it runs again.
- * Each pass is an in-memory merge of at most `MAX_IMPORT_FILES` small documents.
+ * Each pass is an in-memory merge of at most `MAX_IMPORT_FILES` documents; each
+ * file is parsed once, in the pass that first reads it.
  */
 export async function resolveManifestImports(
   root: ManifestSourceFile,
@@ -319,6 +370,7 @@ export async function resolveManifestImports(
 ): Promise<ResolvedManifest> {
   const lists = new Map<string, Array<{ path: string; revision?: string | null }>>();
   const texts = new Map<string, string>();
+  const memo: ResolveMemo = { listed: new Map(), parsed: new Map() };
   const cached: ManifestImportReaderSync = {
     list(path) {
       const hit = lists.get(path);
@@ -333,7 +385,7 @@ export async function resolveManifestImports(
   };
   for (;;) {
     try {
-      return resolveManifestImportsSync(root, cached);
+      return resolveManifestImportsSync(root, cached, memo);
     } catch (error) {
       if (!(error instanceof ImportReadPending)) throw error;
       if (error.kind === 'list') lists.set(error.path, await reader.list(error.path));

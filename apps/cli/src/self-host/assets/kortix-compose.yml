@@ -89,20 +89,25 @@ services:
       # regardless of what `kortix self-host configure`/`env set` writes —
       # exactly the bug this fixes (billing used to be hard-pinned "false"
       # here no matter what .env said).
-      # Config archives go through the API's
-      # one object store, pointed at Supabase Storage's S3 PROTOCOL endpoint
-      # with the key pair the `storage` service already holds — no new secret,
-      # and no drift when `kortix self-host env rotate` regenerates the pair.
-      # The bucket is created by database migration, never at runtime.
-      # The endpoint is the INTERNAL kong host, so the archive route streams
-      # the bytes through this API instead of redirecting a sandbox at a
-      # hostname it cannot resolve.
-      KORTIX_CONFIG_ARCHIVE_S3_BUCKET: kortix-config-releases
-      KORTIX_CONFIG_ARCHIVE_S3_REGION: local
-      KORTIX_CONFIG_ARCHIVE_S3_ENDPOINT: http://supabase-kong:8000/storage/v1/s3
+      # Config archives (the config release cache) share the project snapshot
+      # bucket of the bundled MinIO, under the `config-releases/` prefix (the
+      # API default of KORTIX_CONFIG_ARCHIVE_S3_PREFIX), as prod shares its
+      # snapshot bucket. Not Supabase Storage's S3 endpoint: Storage verifies a
+      # signature against the host of its STORAGE_PUBLIC_URL, and this API
+      # signs for supabase-kong:8000, so every request there answered 403
+      # SignatureDoesNotMatch. MinIO verifies the host the request is sent to.
+      # The API creates the bucket with a 30-day expiry rule (project
+      # snapshots), which owns retention: 0 = the API never deletes, as on prod.
+      # The endpoint is internal, so the archive route streams the bytes
+      # through this API. External mode points these keys at the operator's
+      # snapshot store instead (renderFullDockerCompose() in compose-assets.ts).
+      KORTIX_CONFIG_ARCHIVE_S3_BUCKET: kortix-project-snapshots
+      KORTIX_CONFIG_ARCHIVE_S3_REGION: us-east-1
+      KORTIX_CONFIG_ARCHIVE_S3_ENDPOINT: http://capture-store:9000
       KORTIX_CONFIG_ARCHIVE_S3_FORCE_PATH_STYLE: "true"
-      KORTIX_CONFIG_ARCHIVE_S3_ACCESS_KEY_ID: ${S3_PROTOCOL_ACCESS_KEY_ID}
-      KORTIX_CONFIG_ARCHIVE_S3_SECRET_ACCESS_KEY: ${S3_PROTOCOL_ACCESS_KEY_SECRET}
+      KORTIX_CONFIG_ARCHIVE_S3_ACCESS_KEY_ID: ${CAPTURE_STORE_ROOT_USER}
+      KORTIX_CONFIG_ARCHIVE_S3_SECRET_ACCESS_KEY: ${CAPTURE_STORE_ROOT_PASSWORD}
+      KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT: ${KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT:-0}
       # Kortix Capture. Devices upload to the bundled S3-compatible store
       # (`capture-store` below) with short-lived credentials this API issues
       # through the store's STS (POST /v1/capture/credentials), each scoped to

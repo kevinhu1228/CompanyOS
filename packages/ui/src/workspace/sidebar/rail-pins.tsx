@@ -3,7 +3,6 @@
 import { useFeatureFlag } from '@kortix/sdk/react';
 import {
   CalendarBlankIcon,
-  CardsThreeIcon,
   FoldersIcon,
   GitPullRequestIcon,
   GlobeSimpleIcon,
@@ -21,19 +20,20 @@ import { uiRoutes } from '../../lib/routes';
 import { cn } from '../../lib/utils';
 import { useUiPathname } from '../../providers/ui-provider';
 import { useAppsRowVisible } from './footer/project-apps-nav';
-import { useArtifactsRowVisible } from './footer/project-artifacts-nav';
 import { useGoalsRowVisible } from './footer/project-goals-nav';
+import { isRailPanelPage, railPanelPageOf } from './rail-page-panel';
 
 /** The pages of the rail's More menu a person can pin to the rail. Customize has its own rail button. */
-export const PINNABLE_PAGES = ['review', 'files', 'apps', 'calendar', 'goals', 'artifacts'] as const;
+export const PINNABLE_PAGES = ['review', 'files', 'apps', 'calendar', 'goals'] as const;
 export type PinnablePage = (typeof PINNABLE_PAGES)[number];
 
 /**
- * The pages on the rail before a person pins or unpins anything: Review, Apps
- * and Artifacts are the pages people reach for, and behind More they were not
- * found. A person who changes the pins keeps their own list (an empty one too).
+ * The pages on the rail before a person pins or unpins anything: Review and
+ * Apps (the library of Apps and artifacts) are the pages people reach for, and
+ * behind More they were not found. A person who changes the pins keeps their
+ * own list (an empty one too).
  */
-export const DEFAULT_RAIL_PINS: readonly PinnablePage[] = ['review', 'apps', 'artifacts'];
+export const DEFAULT_RAIL_PINS: readonly PinnablePage[] = ['review', 'apps'];
 
 // v2: the defaults (Review, Apps, Artifacts) came with v2, so every person starts once from them.
 const storageKey = (projectId: string) => `kortix:rail-pins:v2:${projectId}`;
@@ -52,9 +52,10 @@ function parsePins(raw: string): PinnablePage[] {
   if (raw === UNSET) return [...DEFAULT_RAIL_PINS];
   try {
     const list: unknown = JSON.parse(raw);
-    return Array.isArray(list)
-      ? list.filter((id): id is PinnablePage => (PINNABLE_PAGES as readonly unknown[]).includes(id))
-      : [];
+    if (!Array.isArray(list)) return [];
+    // A pin of the Artifacts page, now part of Apps (KRTX-5370), is a pin of Apps.
+    const ids = new Set(list.map((id: unknown) => (id === 'artifacts' ? 'apps' : id)));
+    return [...ids].filter((id): id is PinnablePage => (PINNABLE_PAGES as readonly unknown[]).includes(id));
   } catch {
     return [];
   }
@@ -178,21 +179,12 @@ function usePinnedGoals(projectId: string): PinnedPage {
   return { href, label: t('goals'), icon: <TargetIcon /> };
 }
 
-function usePinnedArtifacts(projectId: string): PinnedPage {
-  const t = useTranslations('sidebar');
-  const visible = useArtifactsRowVisible(projectId);
-  const href = uiRoutes().artifacts(projectId);
-  if (!visible || !href) return null;
-  return { href, label: t('artifacts'), icon: <CardsThreeIcon /> };
-}
-
 const PINNED_HOOKS: Record<PinnablePage, (projectId: string) => PinnedPage> = {
   review: usePinnedReview,
   files: usePinnedFiles,
   apps: usePinnedApps,
   calendar: usePinnedCalendar,
   goals: usePinnedGoals,
-  artifacts: usePinnedArtifacts,
 };
 
 /**
@@ -212,6 +204,9 @@ export function PinnedRailItem({
   const pathname = useUiPathname();
   if (!page) return null;
   const path = page.href.split('?')[0]!;
-  const current = !!pathname && (pathname === path || pathname.startsWith(`${path}/`));
+  // Apps and Goals: the panel's own rule, so Apps is current on an artifact too.
+  const current = isRailPanelPage(id)
+    ? railPanelPageOf(projectId, pathname) === id
+    : !!pathname && (pathname === path || pathname.startsWith(`${path}/`));
   return <>{render(page, current)}</>;
 }

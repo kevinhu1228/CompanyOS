@@ -811,9 +811,13 @@ const envSchema = z.object({
   //   dev/staging/prod: the environment's S3 bucket, credentials from the AWS
   //     SDK default chain (the ECS task role). Point the prefix somewhere
   //     distinct when the bucket is shared with project snapshots.
-  //   local/preview/self-host: Supabase Storage's S3 PROTOCOL endpoint
+  //   self-host: the project snapshot store (the bundled MinIO, or the
+  //     operator's snapshot bucket in external mode), the same way.
+  //   local: Supabase Storage's S3 PROTOCOL endpoint
   //     (`<supabase>/storage/v1/s3`) with the S3 protocol key pair, bucket
-  //     `kortix-config-releases` (created by database migration).
+  //     `kortix-config-releases` (created by database migration). A Storage
+  //     with STORAGE_PUBLIC_URL set verifies every signature against that
+  //     host, so an endpoint on another hostname answers 403.
   // Unset ⇒ validateEnv() warns and every archive request rebuilds from the
   // Git mirror.
   KORTIX_CONFIG_ARCHIVE_S3_BUCKET: optStr,

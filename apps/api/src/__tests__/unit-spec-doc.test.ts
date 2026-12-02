@@ -61,6 +61,14 @@ describe('parseSpecDocument', () => {
     expect(() => parseSpecDocument('{ this: is: not: valid', SRC)).toThrow(new RegExp(SRC.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   });
 
+  test('a YAML spec over 10 Mi characters is not parsed; a JSON one of that size is', () => {
+    const big = `openapi: 3.0.0\ninfo:\n  description: "${'x'.repeat(10 * 1024 * 1024)}"\n`;
+    const started = performance.now();
+    expect(() => parseSpecDocument(big, SRC)).toThrow(/not valid JSON or YAML/);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    expect(parseSpecDocument(JSON.stringify({ openapi: '3.0.0', info: { description: 'x'.repeat(10 * 1024 * 1024) } }), SRC).openapi).toBe('3.0.0');
+  });
+
   test('round-trips JSON and YAML to the same object', () => {
     const fromJson = parseSpecDocument('{"a":1,"b":["x","y"]}', SRC);
     const fromYaml = parseSpecDocument('a: 1\nb:\n  - x\n  - y\n', SRC);

@@ -13,7 +13,7 @@
  *    from that commit and served like step 4. Anything else is 404.
  * 3. In the mirror: the store presigns a download URL. Public host: `302` to
  *    it. Loopback or private host: stream the stored bytes. A cloud sandbox
- *    reaches neither local Supabase at 127.0.0.1 nor a self-host `supabase-kong`.
+ *    reaches neither local Supabase at 127.0.0.1 nor a self-host `capture-store`.
  * 4. In the mirror, but store failure or missing object: build from the
  *    mirror, stream it, and `putIfAbsent` it.
  *

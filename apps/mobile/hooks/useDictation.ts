@@ -6,8 +6,8 @@
  *   shared value, so the composer never re-renders per sample.
  * - The clip is recorded straight into the document directory and kept until
  *   its words are in the composer (`lib/session/dictation-clips.ts`).
- * - `finish()` stops, uploads the clip (`transcribeDictation`, billed 1 credit
- *   per minute from the workspace credits), writes the text after what was
+ * - `finish()` stops, uploads the clip as an Expo `File` (`transcribeDictation`,
+ *   billed 1 credit per minute from the workspace credits), writes the text after what was
  *   typed (`dictationDraft`), and only then deletes the clip.
  * - A failed upload, a closed screen or a killed app keeps the clip:
  *   `pending` lists it, `retry()` sends it again, `discard()` deletes it.
@@ -21,6 +21,7 @@
  * older than the route, hides the mic.
  */
 import * as React from 'react';
+import { File } from 'expo-file-system';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AppState, Linking } from 'react-native';
 import { router } from 'expo-router';
@@ -227,11 +228,12 @@ export function useDictation({
           if (await isDictationConsumed(uri)) { teardown(); return; }
           const file = await FileSystem.getInfoAsync(uri);
           if (!file.exists || ('size' in file && file.size === 0)) throw new Error('The saved recording is no longer on this phone.');
-          ({ text } = await transcribeDictation(
-            pid,
-            { uri, name: 'dictation.m4a', type: 'audio/mp4' },
-            { surface: 'mobile', signal: abort.signal }
-          ));
+          // An Expo `File`, never a `{ uri }` part: `expo/fetch` reads the file's
+          // bytes and refuses a React Native uri part ("Unsupported FormDataPart").
+          ({ text } = await transcribeDictation(pid, new File(uri), {
+            surface: 'mobile',
+            signal: abort.signal,
+          }));
         } catch (error) {
           // Cancelled or unmounted meanwhile: the clip stays on disk.
           if (session.current !== s) return;

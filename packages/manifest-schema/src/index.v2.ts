@@ -525,6 +525,7 @@ export function validateTriggerAgentRefsV2(
   issues: ManifestIssue[],
 ): void {
   if (!Array.isArray(node)) return;
+  const declared = new Set(agentNames);
   node.forEach((entry, i) => {
     if (!isTable(entry)) return;
     const run = isTable(entry.run) ? entry.run : entry;
@@ -540,7 +541,7 @@ export function validateTriggerAgentRefsV2(
     }
     const name = run.agent.trim();
     // `default` is the runtime's "the default agent" sentinel; `mykortix` (and its old `meta`) is My Kortix.
-    if (!agentNames.includes(name) && name !== 'default' && !isMyKortixAgentName(name)) {
+    if (!declared.has(name) && name !== 'default' && !isMyKortixAgentName(name)) {
       issues.push({
         path: where,
         message: `agent "${name}" does not match any declared agent in \`agents\`; omit it to run \`default_agent\`.`,

@@ -14,7 +14,7 @@
  */
 
 import { parse as parseToml } from 'smol-toml';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText, YAML_TEXT_MAX_CHARS, yamlTextTooLargeMessage } from './yaml-text';
 import { EVERY_GRANT, EVERY_GRANT_KEYS, isEveryGrant, KORTIX_TOOL_NAMES, kortixToolRef, REGISTRY_NAME_RE, selectedKortixTools } from './constants';
 import { fixManifestText } from './deprecations';
 import { parseManifestText, serializeManifestObject } from './format';
@@ -74,9 +74,27 @@ export function legacyFormatOf(raw: unknown): 1 | 2 | null {
   return version === 1 || version === '1' ? 1 : version === 2 || version === '2' ? 2 : null;
 }
 
-/** Parse a `kortix.toml`. Throws the TOML syntax error. */
+/**
+ * Parse a `kortix.toml`. Throws the TOML syntax error, and for text past
+ * `YAML_TEXT_MAX_CHARS` (the bound of every manifest read) throws before it
+ * parses anything.
+ */
 export function parseLegacyToml(text: string): Table {
+  if (text.length > YAML_TEXT_MAX_CHARS) throw new Error(yamlTextTooLargeMessage(YAML_TEXT_MAX_CHARS));
   return table(parseToml(text)) ?? {};
+}
+
+/** A Markdown file's frontmatter block (`---` lines) and the text after it. */
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
+
+/**
+ * The text after a Markdown file's frontmatter, without parsing the
+ * frontmatter: the body `splitFrontmatter` returns. A file without
+ * frontmatter is all body.
+ */
+export function frontmatterBody(text: string): string {
+  const match = FRONTMATTER_RE.exec(text);
+  return match ? match[2]!.replace(/^\s*\n/, '') : text;
 }
 
 /**
@@ -85,11 +103,11 @@ export function parseLegacyToml(text: string): Table {
  * `loose` says so.
  */
 export function splitFrontmatter(text: string): { frontmatter: Table; body: string; loose?: true } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/.exec(text);
+  const match = FRONTMATTER_RE.exec(text);
   if (!match) return { frontmatter: {}, body: text };
   const body = match[2]!.replace(/^\s*\n/, '');
   try {
-    return { frontmatter: table(parseYaml(match[1]!)) ?? {}, body };
+    return { frontmatter: table(parseYamlText(match[1]!)) ?? {}, body };
   } catch {
     const frontmatter: Table = {};
     for (const line of match[1]!.split(/\r?\n/)) {

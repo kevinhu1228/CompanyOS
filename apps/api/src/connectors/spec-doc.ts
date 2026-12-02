@@ -3,7 +3,7 @@
  * fetch from a URL or read from the repo). Kept dependency-free (only the `yaml`
  * parser) so it's unit-testable in isolation from the sync sweep + DB.
  */
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from '@kortix/manifest-schema';
 
 /**
  * Typed error for a spec source that could not be loaded: the fetch failed (a
@@ -20,6 +20,9 @@ export class SpecLoadError extends Error {}
 export function isSpecLoadError(err: unknown): err is SpecLoadError {
   return err instanceof SpecLoadError;
 }
+
+/** The characters a YAML spec may hold: 10 Mi, as many as one repository read returns. */
+const SPEC_YAML_MAX_CHARS = 10 * 1024 * 1024;
 
 /**
  * Parse a spec document from raw text into an object. Specs show up in several
@@ -56,9 +59,10 @@ export function parseSpecDocument(raw: string, source: string): any {
     doc = JSON.parse(text);
   } catch {
     try {
-      // maxAliasCount (yaml's default of 100) guards against billion-laughs
-      // alias expansion from a hostile remote spec.
-      doc = parseYaml(text);
+      // A YAML spec is parsed on the API's event loop: at most
+      // SPEC_YAML_MAX_CHARS (the 10 MiB a repository read returns), its
+      // aliases bounded by `parseYamlText`. A JSON spec takes the native path above.
+      doc = parseYamlText(text, { maxChars: SPEC_YAML_MAX_CHARS });
     } catch (e) {
       parseErr = e as Error;
     }

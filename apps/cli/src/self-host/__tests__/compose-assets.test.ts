@@ -19,6 +19,7 @@ import {
   writeOfficialSupabaseDockerAssets,
   writeSupabaseVendorAssets,
 } from '../compose-assets.ts';
+import { servicesForKeys } from '../secrets-registry.ts';
 
 describe('Kortix Capture store', () => {
   type Rendered = { services: Record<string, { image?: string; ports?: string[]; environment?: Record<string, string>; depends_on?: Record<string, { condition?: string }>; volumes?: string[]; mem_limit?: string }>; volumes: Record<string, unknown> };
@@ -123,6 +124,54 @@ describe('project snapshots in the bundled store', () => {
     const caddyfile = renderCaddyfile({ captureStoreExternal: true });
     expect(caddyfile).not.toContain('@snapshots');
     expect(caddyfile).not.toContain('kortix-project-snapshots');
+  });
+
+  test('config archives share the snapshot bucket of the bundled MinIO, never Supabase Storage', () => {
+    const env = apiEnv();
+    expect(env).toMatchObject({
+      KORTIX_CONFIG_ARCHIVE_S3_BUCKET: env.KORTIX_PROJECT_SNAPSHOT_S3_BUCKET,
+      KORTIX_CONFIG_ARCHIVE_S3_ENDPOINT: env.KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT,
+      KORTIX_CONFIG_ARCHIVE_S3_REGION: env.KORTIX_PROJECT_SNAPSHOT_S3_REGION,
+      KORTIX_CONFIG_ARCHIVE_S3_FORCE_PATH_STYLE: 'true',
+      KORTIX_CONFIG_ARCHIVE_S3_ACCESS_KEY_ID: '${CAPTURE_STORE_ROOT_USER}',
+      KORTIX_CONFIG_ARCHIVE_S3_SECRET_ACCESS_KEY: '${CAPTURE_STORE_ROOT_PASSWORD}',
+      // The bucket's 30-day expiry rule owns retention, as on prod.
+      KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT: '${KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT:-0}',
+    });
+    // Storage verifies the signed host against STORAGE_PUBLIC_URL, not supabase-kong.
+    expect(JSON.stringify(env)).not.toContain('/storage/v1/s3');
+    expect(env).not.toHaveProperty('KORTIX_CONFIG_ARCHIVE_S3_PREFIX');
+  });
+
+  test('an external capture store moves config archives to the operator’s snapshot store', () => {
+    const env = apiEnv({ captureStoreExternal: true });
+    expect(env).toMatchObject({
+      KORTIX_CONFIG_ARCHIVE_S3_BUCKET: '${KORTIX_PROJECT_SNAPSHOT_S3_BUCKET:-}',
+      KORTIX_CONFIG_ARCHIVE_S3_REGION: '${KORTIX_PROJECT_SNAPSHOT_S3_REGION:-}',
+      KORTIX_CONFIG_ARCHIVE_S3_ENDPOINT: '${KORTIX_PROJECT_SNAPSHOT_S3_ENDPOINT:-}',
+      KORTIX_CONFIG_ARCHIVE_S3_FORCE_PATH_STYLE: '${KORTIX_PROJECT_SNAPSHOT_S3_FORCE_PATH_STYLE:-false}',
+      KORTIX_CONFIG_ARCHIVE_S3_ACCESS_KEY_ID: '${KORTIX_PROJECT_SNAPSHOT_S3_ACCESS_KEY_ID:-}',
+      KORTIX_CONFIG_ARCHIVE_S3_SECRET_ACCESS_KEY: '${KORTIX_PROJECT_SNAPSHOT_S3_SECRET_ACCESS_KEY:-}',
+      KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT: '${KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT:-0}',
+    });
+    expect(JSON.stringify(env)).not.toContain('capture-store');
+  });
+});
+
+describe('a domain change restarts every service that reads a URL derived from it', () => {
+  type Rendered = { services: Record<string, { environment?: Record<string, string> }> };
+  const DERIVED = /\$\{(SUPABASE_PUBLIC_URL|API_EXTERNAL_URL|SITE_URL|PUBLIC_URL)\}/;
+
+  test('KORTIX_DOMAIN covers each service whose environment reads SUPABASE_PUBLIC_URL, API_EXTERNAL_URL, SITE_URL or PUBLIC_URL', () => {
+    const { services } = parse(renderFullDockerCompose('kortix-test', { domainConfigured: true })) as Rendered;
+    const readers = Object.entries(services)
+      .filter(([, service]) => Object.values(service.environment ?? {}).some((value) => DERIVED.test(String(value))))
+      .map(([name]) => name)
+      .sort();
+    // Storage keeps STORAGE_PUBLIC_URL until it is recreated: a stale one fails every S3 signature.
+    expect(readers).toEqual(expect.arrayContaining(['supabase-auth', 'supabase-storage', 'supabase-studio', 'supabase-functions', 'frontend']));
+    const restarted = servicesForKeys(['KORTIX_DOMAIN']);
+    expect(readers.filter((name) => !restarted.includes(name))).toEqual([]);
   });
 });
 

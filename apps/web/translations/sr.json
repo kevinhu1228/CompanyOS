@@ -1600,7 +1600,6 @@
   "sidebar": {
     "goals": "Ciljevi",
     "evals": "Evals",
-    "artifacts": "Артефакти",
     "referAndEarn": "Препоручи и заради",
     "referralShareTitle": "Препоручите пријатеље",
     "referralShareSubtitle": "Освојите 400 кредита",
@@ -1689,7 +1688,6 @@
       "pinTab": "Прикажи картицу",
       "unpinTab": "Сакриј картицу",
       "appsEmpty": "Još nema aplikacija",
-      "artifactsEmpty": "Još nema artefakata",
       "goalsEmpty": "Još nema ciljeva",
       "searchGoals": "Pretraži ciljeve",
       "noMatches": "Nema rezultata"
@@ -1945,7 +1943,6 @@
     "drive": "Диск",
     "repo": "Repo",
     "searchApps": "Pretraži aplikacije",
-    "searchArtifacts": "Pretraži artefakte",
     "appsNoMatches": "Nema rezultata",
     "spaces": {
       "channels": "Канали",

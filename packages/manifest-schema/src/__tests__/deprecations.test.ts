@@ -142,7 +142,8 @@ describe('every-grant-star', () => {
     expect(fixManifestText('agents:\n  a:\n    prompt: x\n    tools: all # every tool\n', { canonical: true }).text).toBe('agents:\n  a:\n    prompt: x\n    tools: "*" # every tool\n');
     const anchored = fixManifestText('agents:\n  a:\n    prompt: x\n    tools: &every all\n    skills: *every\n', { canonical: true });
     expect(anchored.text).toBe('agents:\n  a:\n    prompt: x\n    tools: &every "*"\n    skills: *every\n');
-    expect((parseManifestText(anchored.text).agents as Record<string, Record<string, unknown>>).a!.skills).toBe('*');
+    // A reader refuses the alias (`YAML_ALIAS_MESSAGE`): the library resolves an alias by walking the document.
+    expect(() => parseManifestText(anchored.text)).toThrow(/does not read YAML aliases \(\*name\).* at line 5, column 13/);
   });
 
   test('validate does not warn about `all`, and a reader keeps it', () => {

@@ -8,6 +8,7 @@ import { qk } from '../../../../../packages/sdk/src/react/query-keys';
 import { resolve } from 'node:path';
 import { uiSourcePath } from '@/test-utils/read-source';
 import { TooltipProvider } from '@kortix/ui/tooltip';
+import { ApiError, type Artifact } from '@kortix/sdk';
 
 const root = resolve(import.meta.dir, '../..');
 
@@ -71,6 +72,25 @@ mock.module('@kortix/ui/internal/lib/use-project-can', () => ({
 // The detail modal is outside the empty-inventory path under test.
 mock.module('./app-detail', () => ({ AppDetailModal: () => null }));
 
+// The page lists two inventories behind two read leaves (`project.app.read`,
+// `project.artifact.read`). A test names the status one of them answers with;
+// the other comes from the seeded cache, so the real request never runs.
+const failing: { apps?: number; artifacts?: number } = {};
+const REST = '../../../../../packages/sdk/src/core/rest/projects-client';
+const realAppsRest = { ...(await import('../../../../../packages/sdk/src/core/rest/projects-client/apps')) };
+mock.module(`${REST}/apps`, () => ({
+  ...realAppsRest,
+  listApps: (id: string) => (failing.apps ? Promise.reject(new ApiError('Request failed', { status: failing.apps })) : realAppsRest.listApps(id)),
+}));
+const realArtifactsRest = { ...(await import('../../../../../packages/sdk/src/core/rest/projects-client/artifacts')) };
+mock.module(`${REST}/artifacts`, () => ({
+  ...realArtifactsRest,
+  listArtifacts: (...args: Parameters<typeof realArtifactsRest.listArtifacts>) =>
+    failing.artifacts
+      ? Promise.reject(new ApiError('Request failed', { status: failing.artifacts }))
+      : realArtifactsRest.listArtifacts(...args),
+}));
+
 const navModule = await import('@kortix/ui/workspace/sidebar/footer/project-apps-nav');
 const viewModule = await import('./apps-view');
 let mounted: Root | undefined;
@@ -80,6 +100,72 @@ afterEach(() => {
   mounted = undefined;
   client?.clear();
   win.document.body.replaceChildren();
+  delete failing.apps;
+  delete failing.artifacts;
+});
+
+/** The sidebar's Apps row and the Apps page, mounted over `queryClient`, once every request has settled. */
+async function mountAppsPage(queryClient: QueryClient) {
+  client = queryClient;
+  const host = win.document.createElement('div');
+  win.document.body.append(host);
+  const root = createRoot(host as unknown as Element);
+  mounted = root;
+  await act(async () => {
+    root.render(React.createElement(QueryClientProvider, { client: queryClient },
+      React.createElement(TooltipProvider, null,
+        React.createElement('ul', { 'data-testid': 'sidebar' }, React.createElement(navModule.ProjectAppsNavItem, { projectId })),
+        React.createElement(viewModule.AppsView, { projectId }),
+      ),
+    ));
+  });
+  // A failing inventory rejects on a later tick.
+  await act(async () => {
+    await new Promise((settle) => setTimeout(settle, 0));
+  });
+  return host;
+}
+
+/** A flagless project's cache: its row, and whichever inventories `seed` lists. */
+function projectCache(seed: { apps?: []; artifacts?: Artifact[] }) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  queryClient.setQueryData(qk.project.detail(projectId), { project: { project_id: projectId, experimental: {} } });
+  queryClient.setQueryData(qk.project.summary(projectId), { project_id: projectId, experimental: {} });
+  if (seed.apps) queryClient.setQueryData(qk.project.apps(projectId), seed.apps);
+  if (seed.artifacts) queryClient.setQueryData(qk.project.artifactList(projectId, JSON.stringify({ scope: 'all', limit: 200 })), seed.artifacts);
+  return queryClient;
+}
+
+const doc: Artifact = {
+  artifact_id: 'art-1', folder_id: null, project_id: projectId, title: 'Launch plan', description: null, type: 'doc', kind: 'doc',
+  path: 'artifacts/launch-plan', entry: 'index.md', visibility: 'project', shared_with_user_ids: [], pinned: false,
+  created_by: { user_id: 'u1', name: 'Synthetic Person', email: null, avatar_url: null }, created_by_session_id: null,
+  can_manage: false, view_url: 'https://files.example.test/launch-plan', web_url: 'https://app.example.test/a/art-1',
+  public_url: null, public_content_url: null, created_at: '2026-10-07T00:00:00.000Z', updated_at: '2026-10-07T00:00:00.000Z',
+};
+
+// App read and artifact read are separate leaves (KRTX-5370): the one Apps
+// row leads every reader of either kind to this page, so a caller denied one
+// inventory still gets the other, and a real failure still says so.
+test('a reader denied App read still sees the artifacts they may read', async () => {
+  failing.apps = 403;
+  const host = await mountAppsPage(projectCache({ artifacts: [doc] }));
+  expect(host.textContent).toContain('Launch plan');
+  expect(host.textContent).not.toContain('Failed to load Apps');
+});
+
+test('a reader denied artifact read still sees the Apps page', async () => {
+  failing.artifacts = 403;
+  const host = await mountAppsPage(projectCache({ apps: [] }));
+  expect(host.textContent).toContain('Apps you publish will show up here');
+  expect(host.textContent).not.toContain('Failed to load Apps');
+});
+
+test('an App inventory that fails for another reason still shows the error', async () => {
+  failing.apps = 500;
+  const host = await mountAppsPage(projectCache({ artifacts: [doc] }));
+  expect(host.textContent).toContain('Failed to load Apps');
+  expect(host.textContent).not.toContain('Launch plan');
 });
 
 for (const [name, experimental] of [
@@ -88,25 +174,13 @@ for (const [name, experimental] of [
 ] as const) {
   test(`${name} project renders the real Apps link and product empty state without a gate or switch`, async () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-    client = queryClient;
     queryClient.setQueryData(qk.project.detail(projectId), { project: { project_id: projectId, experimental } });
     // Flags come from the bare project row (`useFeatureFlag`).
     queryClient.setQueryData(qk.project.summary(projectId), { project_id: projectId, experimental });
     queryClient.setQueryData(qk.project.apps(projectId), []);
     // The page also lists artifacts: none here.
     queryClient.setQueryData(qk.project.artifactList(projectId, JSON.stringify({ scope: 'all', limit: 200 })), []);
-    const host = win.document.createElement('div');
-    win.document.body.append(host);
-    const root = createRoot(host as unknown as Element);
-    mounted = root;
-    await act(async () => {
-      root.render(React.createElement(QueryClientProvider, { client: queryClient },
-        React.createElement(TooltipProvider, null,
-          React.createElement('ul', { 'data-testid': 'sidebar' }, React.createElement(navModule.ProjectAppsNavItem, { projectId })),
-          React.createElement(viewModule.AppsView, { projectId }),
-        ),
-      ));
-    });
+    const host = await mountAppsPage(queryClient);
     const link = host.querySelector('[data-testid="sidebar"] a');
     expect(link?.getAttribute('href')).toBe(`/workspaces/${projectId}/apps`);
     expect(link?.textContent).toBe('Apps');

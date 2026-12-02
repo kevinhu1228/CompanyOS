@@ -65,8 +65,23 @@ mock.module('expo-audio', () => ({
   useAudioRecorder: () => recorder,
 }));
 
+// ── Expo's file object (`expo-file-system`): what `expo/fetch` sends as a form part ──
+class ExpoFile {
+  constructor(readonly uri: string) {}
+  get type() {
+    return 'audio/mp4';
+  }
+  async bytes() {
+    return new Uint8Array(files.get(this.uri) ?? 0);
+  }
+  async arrayBuffer() {
+    return (await this.bytes()).buffer;
+  }
+}
+mock.module('expo-file-system', () => ({ File: ExpoFile }));
+
 // ── The SDK upload: each call waits for the test to answer it ───────────────
-type Upload = { uri: string; resolve: (text: string) => void; reject: (error: unknown) => void; signal?: AbortSignal };
+type Upload = { uri: string; audio: unknown; resolve: (text: string) => void; reject: (error: unknown) => void; signal?: AbortSignal };
 const uploads: Upload[] = [];
 /** The nth upload the hook started; a missing one fails the test here. */
 function upload(n: number): Upload {
@@ -80,6 +95,7 @@ mock.module('@kortix/sdk', () => ({
     new Promise((resolve, reject) => {
       uploads.push({
         uri: audio.uri,
+        audio,
         resolve: (text) => resolve({ text, seconds: takeMillis / 1000, credits: 1 }),
         reject,
         signal: options.signal,
@@ -235,6 +251,17 @@ describe('useDictation keeps the recording until its words are in the composer',
     expect(onDiskAtInsert).toEqual([1]);
     expect(files.has(clip)).toBe(false);
     expect(dictation.pending).toEqual([]);
+  });
+
+  test('the clip is uploaded as an Expo file that expo/fetch can send, never as a React Native uri part', async () => {
+    // expo/fetch (Expo SDK 56+) throws "Unsupported FormDataPart implementation"
+    // for a `{ uri, name, type }` part: before this, no take reached the server.
+    await mount();
+    await recordAndFinish(15_000);
+    const sent = upload(0).audio;
+    expect(sent).toBeInstanceOf(ExpoFile);
+    expect((sent as ExpoFile).uri).toBe(upload(0).uri);
+    expect((sent as ExpoFile).uri.startsWith(`${CLIP_DIR}dictation-${USER}-${PROJECT}-`)).toBe(true);
   });
 
   test('a network failure keeps the clip; Retry, long after the toast is gone, sends the same clip and inserts once', async () => {

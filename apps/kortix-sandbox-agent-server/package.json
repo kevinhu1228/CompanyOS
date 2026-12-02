@@ -49,11 +49,13 @@
   "overrides": {
     "undici": "8.12.2",
     "@hono/node-server": "2.1.6",
-    "eslint>minimatch": "11.0.1",
-    "@eslint/config-array>minimatch": "11.0.1",
-    "@eslint/eslintrc>minimatch": "11.0.1",
-    "@earendil-works/pi-coding-agent>minimatch": "11.0.1",
-    "@typescript-eslint/typescript-estree>minimatch": "11.0.1"
+    "eslint>minimatch": "11.0.10",
+    "@eslint/config-array>minimatch": "11.0.10",
+    "@eslint/eslintrc>minimatch": "11.0.10",
+    "@earendil-works/pi-coding-agent>minimatch": "11.0.10",
+    "@typescript-eslint/typescript-estree>minimatch": "11.0.10",
+    "cross-spawn": "7.1.0",
+    "ws": "8.23.1"
   },
   "patchedDependencies": {
     "undici@8.12.2": "../../patches/undici@8.12.2.patch",

@@ -1558,7 +1558,7 @@ flow(
       });
 
       await ctx.step("the picker finds the SSO member by part of the email; one character → 400", async () => {
-        const r = await sa.get("/v1/admin/api/instance-admins/candidates", { query: { q: member.email!.slice(0, 24) } });
+        const r = await sa.get("/v1/admin/api/instance-admins/candidates", { query: { q: member.email!.split("@")[0]!.slice(-12) } });
         r.status(200);
         const found = r.json<{ users: Array<{ user_id: string; sso: boolean; email_trusted: boolean; is_admin: boolean }> }>().users;
         const row = found.find((u) => u.user_id === member.userId);
