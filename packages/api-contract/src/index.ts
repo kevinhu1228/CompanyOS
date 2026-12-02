@@ -2824,8 +2824,10 @@ export const ChangeRequestSchema = z.object({
   merge_mode: z.enum(['manual', 'auto']).optional(),
   /** What auto-merge decided, when it ran: the project flag
    *  `change_request_automerge` is on and an agent session opened the
-   *  request. `held` keeps it open for a person; `code` and `reason` say why.
-   *  Absent when auto-merge never ran for the request. */
+   *  request. `held` keeps it open; `code` and `reason` say why, and
+   *  `retryable` whether the next push checks it again. `checking` while a
+   *  run holds it. Absent when auto-merge never ran for the request, and the
+   *  internal `metadata` keys of auto-merge are never served. */
   auto_merge: z
     .object({
       /** `merged`: it merged by itself. `held`: it stays open; `code` and
