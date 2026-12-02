@@ -47,8 +47,9 @@ Subcommands:
   diff <cr> [--no-color] [--json]        Show the CR's unified diff.
   open --head <ver> [--base <ver>]       Open a new CR.
        --title "<text>" [--description "<text>"]
-                                         Prints what happens next: merged
-                                         automatically, or waits for a person.
+                                         Prints what happens to it next.
+                                         With --json, prints the CR as
+                                         show --json does.
   merge <cr> [--message "<text>"]        Merge an open CR into its base. A merge
         [--allow-secrets]                that adds what looks like a key or token
                                          is refused (409, file:line and rule);
@@ -124,7 +125,7 @@ export async function runCr(argv: string[]): Promise<number> {
     case 'open':
     case 'new':
     case 'create':
-      return crOpen(rest, ctxOpts);
+      return crOpen(rest, ctxOpts, json);
     case 'merge':
       return crMerge(rest, ctxOpts);
     case 'merge-preview':
@@ -151,31 +152,50 @@ export async function runCr(argv: string[]): Promise<number> {
 const argError: ReportArgError = (message) => fail(`${message}. Run \`kortix cr --help\`.`);
 
 /**
- * The one line that says what happens to a change request next. An agent reads
- * it right after `cr open`, so it never has to wait or ask a person to
- * approve a request that already merged. `null` when the row has nothing to
- * say (closed, or `cr show` on a request that auto-merge never touched).
+ * `auto_merge.code` values the author clears by pushing a fix: the request is
+ * checked again on every push. An unknown code prints the safe line "Waits for
+ * a person". `CR_SECRET_DETECTED` is not here: a later commit does not clear a
+ * detected key, so that request waits for a person.
  */
-function crOutcomeLine(cr: ChangeRequest, opts: { opened: boolean }): string | null {
+const AUTHOR_FIXES = new Set(['MANIFEST_INVALID', 'MERGE_CONFLICT']);
+
+/**
+ * The one line that says what happens to a change request next, and so what
+ * the agent does next. `null` for a closed request.
+ */
+function crOutcomeLine(cr: ChangeRequest): string | null {
   const base = displayBranch(cr.base_ref);
-  const held = cr.auto_merge?.status === 'held' ? cr.auto_merge : null;
   if (cr.status === 'merged') {
-    if (cr.merge_mode === 'auto' || cr.auto_merge?.status === 'merged') return `Merged automatically into ${base}.`;
-    return opts.opened ? `Merged into ${base}.` : null;
+    return cr.merge_mode === 'auto' || cr.auto_merge?.status === 'merged'
+      ? `Merged automatically into ${base}.`
+      : `Merged into ${base}.`;
   }
   if (cr.status !== 'open') return null;
-  if (held?.retryable) {
-    return `Not merged yet. ${held.reason ?? 'Auto-merge could not finish.'} It is checked again on the next push.`;
-  }
-  if (held) {
-    return `Waits for a person to review and merge it.${held.reason ? ` ${held.reason}` : ''}`;
-  }
-  return opts.opened ? 'Waits for a person to review and merge it.' : null;
+  const held = cr.auto_merge?.status === 'held' ? cr.auto_merge : null;
+  const reason = held?.reason ? ` ${held.reason}` : '';
+  if (held?.retryable) return `Not merged yet.${reason} It is checked again on the next push.`;
+  if (held?.code && AUTHOR_FIXES.has(held.code)) return `Not merged.${reason} Fix it and push: the push checks it again.`;
+  return `Waits for a person to review and merge it.${reason}`;
 }
 
-function printOutcome(cr: ChangeRequest, opts: { opened: boolean }): void {
-  const line = crOutcomeLine(cr, opts);
+function printOutcome(cr: ChangeRequest): void {
+  const line = crOutcomeLine(cr);
   if (line) process.stdout.write(`  ${line}\n`);
+}
+
+/** What `--json` prints for one request, on `show` and on `open`. */
+async function crJsonPayload(ctx: NonNullable<Awaited<ReturnType<typeof resolveProjectContext>>>, cr: ChangeRequest) {
+  let merge_preview: ChangeRequestMergePreview | null = null;
+  if (cr.status === 'open') {
+    try {
+      merge_preview = await ctx.client.get<ChangeRequestMergePreview>(
+        `/workspaces/${ctx.projectId}/change-requests/${cr.cr_id}/merge-preview`,
+      );
+    } catch {
+      merge_preview = null;
+    }
+  }
+  return { change_request: cr, merge_preview, url: await changeRequestWebUrl(ctx, cr.cr_id) };
 }
 
 function statusBadge(s: ChangeRequestStatus): string {
@@ -295,26 +315,16 @@ async function crShow(ref: string | undefined, opts: CtxOpts, json = false): Pro
   const cr = await resolveCr(ctx, ref);
   if (!cr) return 1;
 
-  const url = await changeRequestWebUrl(ctx, cr.cr_id);
   if (json) {
-    let merge_preview: ChangeRequestMergePreview | null = null;
-    if (cr.status === 'open') {
-      try {
-        merge_preview = await ctx.client.get<ChangeRequestMergePreview>(
-          `/workspaces/${ctx.projectId}/change-requests/${cr.cr_id}/merge-preview`,
-        );
-      } catch {
-        merge_preview = null;
-      }
-    }
-    emitJson({ change_request: cr, merge_preview, url });
+    emitJson(await crJsonPayload(ctx, cr));
     return 0;
   }
+  const url = await changeRequestWebUrl(ctx, cr.cr_id);
 
   process.stdout.write('\n');
   process.stdout.write(`  ${C.bold}#${cr.number}${C.reset}  ${cr.title}\n`);
   process.stdout.write(`  ${statusBadge(cr.status)}\n`);
-  if (cr.auto_merge) printOutcome(cr, { opened: false });
+  printOutcome(cr);
   process.stdout.write('\n');
   if (cr.description) {
     process.stdout.write(`  ${cr.description.replace(/\n/g, '\n  ')}\n\n`);
@@ -355,7 +365,7 @@ async function crShow(ref: string | undefined, opts: CtxOpts, json = false): Pro
   return 0;
 }
 
-async function crOpen(argv: string[], opts: CtxOpts): Promise<number> {
+async function crOpen(argv: string[], opts: CtxOpts, json = false): Promise<number> {
   let headRef: string | undefined;
   let baseRef: string | undefined;
   let title: string | undefined;
@@ -401,16 +411,19 @@ async function crOpen(argv: string[], opts: CtxOpts): Promise<number> {
     return surfaceApiError(err);
   }
 
-  process.stdout.write(
-    `\n  ${C.green}✓${C.reset} Opened ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
-  );
-  process.stdout.write(
-    `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n`,
-  );
-  printOutcome(created, { opened: true });
-  process.stdout.write('\n');
-
-  process.stdout.write(`  ${await changeRequestWebUrl(ctx, created.cr_id)}\n\n`);
+  if (json) {
+    emitJson(await crJsonPayload(ctx, created));
+  } else {
+    process.stdout.write(
+      `\n  ${C.green}✓${C.reset} Opened ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
+    );
+    process.stdout.write(
+      `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n`,
+    );
+    printOutcome(created);
+    process.stdout.write('\n');
+    process.stdout.write(`  ${await changeRequestWebUrl(ctx, created.cr_id)}\n\n`);
+  }
 
   // A CR whose head tip equals base shows "No changes detected" in the
   // dashboard and can't be applied — by far the most common cause is a

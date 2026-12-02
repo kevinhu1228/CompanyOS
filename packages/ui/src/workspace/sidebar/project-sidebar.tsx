@@ -92,8 +92,8 @@ export function ProjectSidebar({
    */
   help?: ReactNode;
   /**
-   * Opens the host's Download app dialog. Without it, the footer has no
-   * Download app row.
+   * Opens the host's download surface (the Kortix web app: Apps and
+   * extensions). Without it, the promo cards have no desktop or phone app slide.
    */
   onOpenDownloadApp?: () => void;
   /**

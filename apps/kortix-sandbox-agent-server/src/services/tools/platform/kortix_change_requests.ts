@@ -1,6 +1,6 @@
 /**
- * kortix_change_requests: the project's change requests, a proposed change to
- * the project files that waits for someone to approve it. List them one
+ * kortix_change_requests: the project's change requests, a change to the
+ * project files that is open until it merges or closes. List them one
  * bounded page at a time (`limit`, `cursor` → `next_cursor`),
  * read one (its summary, how many files it changes, and whether it can merge),
  * merge one once the person agreed, or close one. An agent with the project
@@ -28,6 +28,10 @@ interface ChangeRequestRow {
   created_at?: string
   merged_at?: string | null
   closed_at?: string | null
+  /** `'auto'` when the request merged by itself. Absent otherwise and on an older API. */
+  merge_mode?: 'manual' | 'auto'
+  /** What auto-merge did with it: merged, or held with `code`, `reason` and `retryable`. Absent when it did not run. */
+  auto_merge?: { status: 'merged' | 'held'; code: string | null; reason: string | null; retryable?: boolean; [key: string]: unknown }
 }
 
 /** `kortix cr show --json`: the request, and for an open one whether it can merge. */
@@ -66,6 +70,8 @@ function summary(cr: ChangeRequestRow, names: Map<string, string>) {
     into: branch(cr.base_ref),
     session_id: cr.origin_session_id ?? null,
     opened_at: cr.created_at ?? null,
+    ...(cr.merge_mode ? { merge_mode: cr.merge_mode } : {}),
+    ...(cr.auto_merge ? { auto_merge: cr.auto_merge } : {}),
   }
 }
 
@@ -253,7 +259,7 @@ async function close(id: string, context: PlatformToolContext) {
 
 export default {
   description:
-    "The project's change requests: a proposed change to the project files, waiting for someone to approve it. " +
+    "The project's change requests: a change to the project files, open until it merges or closes. " +
     'Actions: `list` (status: open (default) | merged | closed | all; limit: page size, default 50, at most 100; cursor: the next_cursor of the previous page. ' +
     'One page, newest first, each with its number, title, author and status; `truncated: true` and a `next_cursor` mean more exist); ' +
     '`get` (id: its summary, how many files it changes, and whether it can merge); `merge` (id, optional message); `close` (id: closes it without merging). ' +

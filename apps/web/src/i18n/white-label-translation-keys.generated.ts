@@ -1,7 +1,6 @@
 // Generated from the white-label user-visible UI catalog.
 export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
-  'A fixed term, committed volumes, dedicated capacity or other terms. Email marko@kortix.ai.':
-    'text2a4e4f838b60',
+  'A fixed term, committed volumes or other terms. Email marko@kortix.ai.': 'textbb874f0bcb2d',
   'A free default, and custom terms when you need them.': 'textd0b5d8d1bbd8',
   'A managed agent cloud under your own name, sold to your own customers on your own contracts.':
     'textfcbf10d768da',
@@ -19,7 +18,6 @@ export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
     'texta7c470c3529d',
   'Ask for custom terms': 'text08f3c151d323',
   'Build your own AI product on Kortix.': 'textd8e2b67ec496',
-  'Competitive rates': 'text2a64b1f9ed34',
   Cost: 'text204a5eb2cd28',
   'Create an API key in the Platinum.dev dashboard. Access is by request today: email marko@kortix.ai from the address you signed with.':
     'text0d9fbe256201',
@@ -30,8 +28,8 @@ export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Every sandbox your product starts runs on Platinum.dev, from the day you sign.':
     'text627ed481fbae',
   'Everything is yours to change. The compute is ours.': 'text26878b22f02b',
-  'Fork Kortix, put your brand on it, and sell it as your own: a vertical AI product, a wrapper, or a whole cloud business. The license is free. The one requirement is that your compute runs on Platinum.dev.':
-    'text03d3a96b6cf0',
+  'Fork Kortix, put your brand on it, and sell it as your own: a vertical AI product, a wrapper, or a whole cloud business. The license is free. It requires that your compute runs on Platinum.dev.':
+    'text0a1035fc3cd8',
   'Get Platinum.dev access': 'text90b061967dcb',
   'Get a license': 'textfab19d39124b',
   'How it works': 'text9c870aa6e5e9',
@@ -41,21 +39,18 @@ export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
     'text115bdf31a28d',
   'Kortix gives you the agents, the sandboxes, the connectors and the repo underneath. You bring the market, the brand and the front end.':
     'textb475d38fb868',
-  'Kortix may end the default agreement with notice. You then have up to 90 days to move existing customers. After that, the open-source terms apply as they do to everyone.':
-    'textbb34416ac186',
+  'Kortix may end the default agreement at any time with notice. Unless it ends for an uncured breach, you then have up to 90 days to move existing customers. After that, the open-source terms apply as they do to everyone.':
+    'text0bc3f2d22368',
   'Kortix underneath, your interface and your plans on top. Your customers see one product: yours.':
     'textb1629a8ab76f',
   'One branded platform you ship to every client, instead of rebuilding the same AI plumbing per client.':
     'textc94580aeea9a',
   'One horizontal platform. Your vertical product on top.': 'text2e0d589bc9e9',
-  'One requirement, stated in full. Nothing else in the agreement restricts what you build.':
-    'text98bf8b3add9b',
+  'The main terms, in short. The full agreement is the binding text.': 'text4c9a199bcb9a',
   'One supplier': 'text44e2b28a8efa',
   'Platinum.dev': 'textfb791d3beeee',
-  'Platinum.dev commits to rates that are competitive with comparable providers. Show us a lower rate for a comparable service, and Kortix matches it or releases you for that service.':
-    'text2d530fb254cc',
-  'Platinum.dev is the compute floor under Kortix. As long as your product runs on it, build any wrapper or cloud business you want.':
-    'text07c5fdb5b6da',
+  'Platinum.dev is the compute floor under Kortix, and the compute your white-label product runs on.':
+    'text78cb1c202d3d',
   'Point your Kortix at Platinum.dev and rebrand': 'text7c12a9200d91',
   'Read the agreement': 'text41b257b886b2',
   'Read the full agreement': 'text750572bf5eb7',
@@ -71,7 +66,8 @@ export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'The agreement': 'textf01f31b2f2aa',
   'The deal': 'text0cc627256465',
   'The default runs until either side ends it. You may leave at any time.': 'texta8e9bf810c3f',
-  'The license is free. You pay Platinum.dev only for the compute you use.': 'textfb5760f93135',
+  "The license is free. You pay Platinum.dev's rates for the compute you use, under Platinum.dev's terms.":
+    'text2a7e107e1f58',
   'The license is in force the moment you sign. Your product, your brand, our compute.':
     'text9dbb9295e8bf',
   'The one thing you need from us is compute.': 'textc897764874f9',
@@ -80,10 +76,10 @@ export const WHITE_LABEL_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'The whole product, open source: read it, fork it, audit it.': 'textca045660b259',
   'Three steps, and no call with us unless you want custom terms.': 'text0d68dc7a9ba1',
   'Vertical AI': 'text31122808c69c',
-  'Volumes, runners, AI compute and inference join the agreement as Platinum.dev offers them and Kortix uses them.':
-    'textaa51b8a57281',
-  'Volumes, runners, AI compute and inference move to Platinum.dev once it offers them and Kortix uses them. You get 90 days to move.':
-    'text7a6b878dd5f1',
+  'Volumes, runners, AI compute and inference join the agreement once Platinum.dev offers them, Kortix uses them and Kortix gives you written notice.':
+    'text45a4c954ef2f',
+  'Volumes, runners, AI compute and inference move to Platinum.dev once it offers them, Kortix uses them and Kortix gives you written notice. You get 90 days from the notice to move.':
+    'textf4997b832f01',
   'What you can build': 'text81ce7be09e9d',
   'What you commit to': 'text87d30f096dd2',
   'What you get': 'text41a1acbef296',

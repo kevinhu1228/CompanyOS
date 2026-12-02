@@ -164,6 +164,39 @@ const ROWS: V1Row[] = [
   ),
 ];
 
+/**
+ * KRTX-4975: one colleague reports back three times after one prompt, and each report does work.
+ * With "Fold finished work" on (Appearance), the run reads as one "Worked for" line, not one per report.
+ */
+const ENGINEER = '4975e000-0b7c-4000-8000-2f1e00000000';
+const idleReport = (mid: string, created: number, last: string, reply: string): V1Row[] => [
+  {
+    info: baseInfo(mid, created),
+    parts: [
+      textPart(
+        mid,
+        peerMessagePromptText({ kind: 'idle_notice', from: 'engineer', fromShortId: ENGINEER.slice(0, 8), messageId: `m_${mid}`, summary: last, text: `engineer finished its turn and is idle.\n\nIts last answer: ${last}` }),
+        true,
+      ),
+    ],
+  },
+  { info: assistantInfo(`${mid}-reply`, mid, created + 400, created + 40_000), parts: [toolPart(`${mid}-reply`, 1, 'bash', 'Read the report', { command: `cat ${mid}.md` }, 'ok'), textPart(`${mid}-reply`, reply)] },
+];
+const REPORT_ROWS: V1Row[] = [
+  { info: baseInfo('msg_fix', T0), parts: [textPart('msg_fix', 'The panel shifts when the sidebar opens. Fix it and add a regression test.')] },
+  {
+    info: assistantInfo('msg_fix_reply', 'msg_fix', T0 + 1_000, T0 + 35_000),
+    parts: [
+      toolPart('msg_fix_reply', 1, 'bash', 'Open the screenshot', { command: 'ls output/' }, 'screenshot.png'),
+      toolPart('msg_fix_reply', 2, 'agent', 'Reproduce and fix the panel shift', { subagent_type: 'engineer', description: 'Reproduce and fix the panel shift', prompt: 'Reproduce the panel shift, fix it, add a regression test.' }, `task_id: ${ENGINEER}`, { sessionId: ENGINEER }),
+      textPart('msg_fix_reply', 'Engineering is reproducing the shift. I will report back with the fix and the test results.'),
+    ],
+  },
+  ...idleReport('msg_eng_1', T0 + 118_000, 'Reproduced: the panel shifts 12 px.', 'Engineering reproduced the shift: 12 px when the sidebar opens.'),
+  ...idleReport('msg_eng_2', T0 + 190_000, 'Fixed the width calculation.', 'The fix is in: the panel keeps its width.'),
+  ...idleReport('msg_eng_3', T0 + 300_000, 'Regression test added, 14 pass.', 'Done. The regression test passes, 14 of 14.'),
+];
+
 /** The same run while it is still going: two of the three colleagues have reported. */
 const LIVE_ROWS: V1Row[] = ROWS.slice(0, ROWS.findIndex((row) => row.info.id === 'msg_report_anchor'));
 
@@ -250,6 +283,7 @@ export default function NoticeFoldPage() {
   useEffect(() => seed(), []);
   const turns = useMemo(() => sessionLogTurns(sessionLogOfV1Rows(SESSION_ID, SESSION_ID, ROWS).threads[0]!), []);
   const liveTurns = useMemo(() => sessionLogTurns(sessionLogOfV1Rows(SESSION_ID, SESSION_ID, LIVE_ROWS).threads[0]!), []);
+  const reportTurns = useMemo(() => sessionLogTurns(sessionLogOfV1Rows(SESSION_ID, SESSION_ID, REPORT_ROWS).threads[0]!), []);
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -264,6 +298,7 @@ export default function NoticeFoldPage() {
         </header>
         <Transcript title="Settled" turns={turns} />
         <Transcript title="Live · two of three reported" turns={liveTurns} />
+        <Transcript title="Reports · one colleague reports three times (KRTX-4975: one line with Fold finished work on)" turns={reportTurns} />
       </div>
     </QueryClientProvider>
   );

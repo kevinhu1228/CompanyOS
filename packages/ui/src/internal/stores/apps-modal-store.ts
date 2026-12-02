@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 
-/** "Apps and extensions" dialog: any trigger (account menu, sidebar row, `?apps=1`) opens the one mounted in the project sidebar. */
+/** "Apps and extensions" dialog: any trigger (workspace menu, help menu, sidebar promo cards, `?apps=1`) opens the one mounted in the project sidebar. */
 interface AppsModalState {
   open: boolean;
   setOpen: (open: boolean) => void;

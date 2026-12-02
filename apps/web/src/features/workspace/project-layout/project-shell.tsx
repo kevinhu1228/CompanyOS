@@ -26,8 +26,8 @@ import { useDesktopShell } from '@kortix/ui/internal/layout/sidebar-opener';
 import { openCommandPalette } from '@kortix/ui/internal/layout/open-command-palette';
 import { ProjectSidebar } from '@kortix/ui/workspace';
 import { HelpMenu } from '@/features/layout/help-menu/help-menu';
+import { useAppsModalStore } from '@kortix/ui/internal/stores/apps-modal-store';
 import { WorkspaceSwitcher } from '@/features/workspace/project-sidebar/workspace-switcher';
-import { DownloadModal } from '@/features/marketing/download/download-modal';
 import { SettingsPanel } from '@/features/workspace/settings/settings-panel';
 import {
   isAccountGraduatedSection,
@@ -84,6 +84,13 @@ interface ProjectShellProps {
  * the shell is gated behind client auth, so the provider never renders during
  * SSR and this cannot cause a hydration mismatch.
  */
+/**
+ * The sidebar's Download app and phone app cards open Apps and extensions,
+ * the app's one download surface (KRTX-5116). Module-level, so the sidebar
+ * gets one stable callback.
+ */
+const openAppsModal = () => useAppsModalStore.getState().setOpen(true);
+
 function readSidebarOpenCookie(): boolean | undefined {
   if (typeof document === 'undefined') return undefined;
   return parseSidebarStateCookie(document.cookie);
@@ -211,11 +218,6 @@ export function ProjectShell({ projectId, initialSidebarOpen, children }: Projec
     }
   }, []);
 
-  // The sidebar's Download app row opens this; a stable callback keeps the
-  // sidebar from re-rendering on every shell render.
-  const [downloadOpen, setDownloadOpen] = useState(false);
-  const openDownloadApp = useCallback(() => setDownloadOpen(true), []);
-
   // New-session navigation opens the project composer. The first send creates
   // the durable session.
   const newSession = useNewProjectSession(projectId);
@@ -267,9 +269,9 @@ export function ProjectShell({ projectId, initialSidebarOpen, children }: Projec
           <ProjectSidebar
             projectId={projectId}
             menu={<WorkspaceSwitcher projectId={projectId} />}
-            help={<HelpMenu onOpenDownloadApp={openDownloadApp} />}
+            help={<HelpMenu />}
             onOpenSearch={openCommandPalette}
-            onOpenDownloadApp={openDownloadApp}
+            onOpenDownloadApp={openAppsModal}
             settingsHost={WORKSPACE_SETTINGS_RAIL_HOST}
           />
         }
@@ -283,9 +285,6 @@ export function ProjectShell({ projectId, initialSidebarOpen, children }: Projec
         </div>
 
         <SettingsPanel projectId={projectId} />
-
-        {/* Outside the sidebar: on a phone the sidebar sheet unmounts its rows. */}
-        <DownloadModal open={downloadOpen} onOpenChange={setDownloadOpen} />
 
         {/* Drive uploads report here, on every page of the project, so a batch
             started in one folder still shows its progress after the user moves

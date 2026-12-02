@@ -848,6 +848,22 @@ describe('kortix_change_requests', () => {
     })
   })
 
+  test('get and list carry merge_mode and auto_merge as the CLI prints them', async () => {
+    const autoMerge = '{"status":"held","code":"MANIFEST_INVALID","reason":"kortix.yaml is invalid.","agent":"worker","head_commit_sha":"abc","checked_at":"2026-10-30T09:01:00.000Z"}'
+    const held = CR.replace('"status":"open"', `"status":"open","auto_merge":${autoMerge}`)
+    const merged = CR.replace('"status":"open"', '"status":"merged","merge_mode":"auto"')
+    fakeKortix(`'cr ls --status=all --limit=50 --json') echo '{"change_requests":[${held},${merged}],"next_cursor":null}' ;;
+  'cr show 3 --json') echo '{"change_request":${held},"merge_preview":null}' ;;
+  'cr diff 3 --json') echo '{"patch":""}' ;;
+  ${ROSTER}`)
+    const listed = await run('kortix_change_requests', { action: 'list', status: 'all' })
+    const rows = (listed.data as { change_requests: Array<Record<string, unknown>> }).change_requests
+    expect(rows[0]!.auto_merge).toEqual(JSON.parse(autoMerge))
+    expect(rows[1]!.merge_mode).toBe('auto')
+    const got = await run('kortix_change_requests', { action: 'get', id: '3' })
+    expect((got.data as Record<string, unknown>).auto_merge).toEqual(JSON.parse(autoMerge))
+  })
+
   /** A fake `kortix cr ls` over `total` merged change requests, newest first, as the real CLI pages them. */
   function pagedCrList(total: number, honorsLimit: boolean, titlePad = 0) {
     const rows = join(bin, 'rows.json')

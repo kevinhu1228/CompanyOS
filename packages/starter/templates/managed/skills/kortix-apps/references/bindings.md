@@ -1,15 +1,11 @@
 # Apps that use other Apps
 
-An App can **use** other Apps of the same workspace. The link does two things:
+`uses` links Apps within one workspace. New Apps have no links.
 
-1. **Sign-in tokens.** Code in the App gets a token for an App it uses
-   (`/_kortix/token?audience=<slug>`, sign-in.md). For any other App it gets
-   `403 app_not_linked`.
-2. **The bindings mount.** `/_kortix/apps/<slug>/*` on the App's own origin
-   reaches the used App's endpoint, HTTP and WebSocket, with the prefix
-   removed. App code needs one origin, no CORS and no build-time URL.
-
-A new App uses none.
+| Link grants | Contract |
+| --- | --- |
+| Sign-in tokens | `/_kortix/token?audience=<slug>` (sign-in.md); unlinked audiences return `403 app_not_linked`. |
+| Browser binding | Same-origin `/_kortix/apps/<slug>/*` proxies HTTP/WebSocket, stripping the prefix; no CORS or build-time URL. |
 
 ## Set the links
 
@@ -76,11 +72,9 @@ sign-in.md): its own URL is public.
 
 ## What stays on the used App's own host
 
-The binding is for App code in the browser. `/_kortix/apps/<slug>/*` reaches
-the used App's `http` service and `/_kortix/apps/<slug>--<service>/*` another of
-its services; a service with `access: admins` is never bound
-(`403 app_binding_forbidden`). These keep the used App's own URLs
-(`app.services[].url`):
+Browser paths: `<slug>` selects `http`; `<slug>--<service>` selects another service.
+`admins` services are never bound (`403 app_binding_forbidden`).
+These clients use the target's own URL (`app.services[].url`):
 
 - The Convex CLI (`npx convex …` with `CONVEX_SELF_HOSTED_URL` = the App URL).
 - File storage URLs that Convex makes (`ctx.storage.getUrl`): they name the

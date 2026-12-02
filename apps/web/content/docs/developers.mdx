@@ -210,7 +210,7 @@ On the Credits plan or Enterprise, a session runs on the platform default model.
 
 A change request proposes to merge the session branch into the default branch (`main` in a new workspace). Kortix does not open a change request by itself.
 
-The Kortix skill `kortix-system` tells an agent to push, open one with `kortix cr open`, and wait. If the agent did not open one, ask it to, or open it yourself:
+The Kortix skill `kortix-system` tells an agent to push, open one with `kortix cr open`, read the outcome line the command prints, and act on it: report a merge, or tell you why the request waits for a person. If the agent did not open one, ask it to, or open it yourself:
 
 ```sh
 kortix cr open --head <session_id> --session <session_id> --title "Weekly status report skill"

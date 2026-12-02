@@ -25,9 +25,9 @@ const MOBILE_MARKS: Record<MobileOs, CardRow['Mark']> = {
 };
 
 /**
- * The Desktop card, the Mobile card, the Chrome extension and the Terminal block. The /download page
- * and the in-app Download App modal both render THIS, so the two surfaces stay
- * one design.
+ * The Desktop card, the Mobile card, the Chrome extension and the Terminal block of the public
+ * /download page. In the app, Apps and extensions is the download surface and
+ * links here for every installer (KRTX-5116).
  *
  * `sizes` is optional: the page resolves installer sizes from GitHub on the
  * server, the modal does not. A missing size drops out of the meta line.

@@ -6,10 +6,11 @@ import { createElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
-import { sessionLogAgentRuns, sessionLogOfV1Rows, sessionLogTurns } from '@kortix/sdk';
+import { hostAgentRuns, sessionLogAgentRuns, sessionLogOfV1Rows, sessionLogTurns } from '@kortix/sdk';
 
 import { TranscriptTurnRow } from '../index';
-import { hostAgentRuns } from './agent-run-props';
+import { sessionTurnDurationMs } from './session-turn-meta-rows';
+import { useUserPreferencesStore } from '../../internal/stores/user-preferences-store';
 
 /**
  * KRTX-4732, the run fold: a person's agents report back as one unit. KRTX-5238: the run's row
@@ -87,7 +88,7 @@ const byId = new Map(turns.map((turn) => [turn.id, turn]));
 const anchor = byId.get('r3')!;
 const run = layout.runs.get('r3')!;
 const runTurns = run.turns.slice(0, -1).map((id) => byId.get(id)!);
-const hosted = hostAgentRuns(turns, layout);
+const hosted = hostAgentRuns(turns, layout, sessionTurnDurationMs);
 const launch = byId.get('launch')!;
 const hostedRun = hosted.runs.get('launch')!;
 const hostedTurns = hostedRun?.turns.map((id) => byId.get(id)!) ?? [];
@@ -132,7 +133,7 @@ describe('agent runs (KRTX-4732)', () => {
     const turn = (id: string, internal: boolean, queued = false) =>
       ({ id, internal, queued, live: false, user: { ...turns[0]!.user, message_id: id }, assistant: [] }) as unknown as (typeof turns)[number];
     const list = [turn('launch', false), turn('later', false), turn('report', true, true)];
-    const out = hostAgentRuns(list, { runs: new Map(), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() });
+    const out = hostAgentRuns(list, { runs: new Map(), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() }, sessionTurnDurationMs);
     // The newest person's turn holds it: the report reads after the message sent before it.
     expect([...out.runs.keys()]).toEqual(['later']);
     expect(out.runs.get('later')!.turns).toEqual(['report']);
@@ -141,7 +142,7 @@ describe('agent runs (KRTX-4732)', () => {
     // Placed, the SDK's run lands on the same host: the report does not move.
     const placed = [turn('launch', false), turn('later', false), turn('report', true)];
     const run = { anchor: 'report', turns: ['report'], agents: 1, started: 1, reported: 1, durationMs: null, live: true, stopped: false };
-    const next = hostAgentRuns(placed, { runs: new Map([['report', run]]), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() });
+    const next = hostAgentRuns(placed, { runs: new Map([['report', run]]), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() }, sessionTurnDurationMs);
     expect([...next.runs.keys()]).toEqual(['later']);
     expect(next.runs.get('later')!.turns).toEqual(['report']);
   });
@@ -151,7 +152,7 @@ describe('agent runs (KRTX-4732)', () => {
       ({ id, internal, queued, live: false, user: { ...turns[0]!.user, message_id: id }, assistant: [] }) as unknown as (typeof turns)[number];
     const list = [turn('launch', false), turn('waiting', false, true)];
     const layoutIn = { runs: new Map(), absorbed: new Set<string>(), anchorOf: new Map(), settledLaunches: new Set<string>() };
-    expect(hostAgentRuns(list, layoutIn)).toBe(layoutIn);
+    expect(hostAgentRuns(list, layoutIn, sessionTurnDurationMs)).toBe(layoutIn);
   });
 
   test('a report turn that asks the person joins the run it follows, never a row of its own (KRTX-5238)', () => {
@@ -160,7 +161,7 @@ describe('agent runs (KRTX-4732)', () => {
       ({ id, internal, live: false, user: { ...turns[0]!.user, message_id: id }, assistant: [] }) as unknown as (typeof turns)[number];
     const list = [turn('p', false), turn('r1', true), turn('ask', true), turn('r3', true)];
     const run = (id: string) => ({ anchor: id, turns: [id], agents: 1, started: 2, reported: 1, durationMs: 1000, live: false, stopped: false });
-    const out = hostAgentRuns(list, { runs: new Map([['r1', run('r1')], ['r3', run('r3')]]), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() });
+    const out = hostAgentRuns(list, { runs: new Map([['r1', run('r1')], ['r3', run('r3')]]), absorbed: new Set(), anchorOf: new Map(), settledLaunches: new Set() }, sessionTurnDurationMs);
     expect([...out.runs.keys()]).toEqual(['p']);
     expect(out.runs.get('p')!.turns).toEqual(['r1', 'ask', 'r3']);
     expect([...out.absorbed].sort()).toEqual(['ask', 'r1', 'r3']);
@@ -256,5 +257,93 @@ describe('agent runs (KRTX-4732)', () => {
     expect(draftVisible()).toBe(true);
     await act(async () => { mounted!.update(render(true)); });
     expect(draftVisible()).toBe(true);
+  });
+});
+
+/**
+ * KRTX-4975: an agent reported back three times after one prompt, and with "Fold finished work" on
+ * every report drew its own "Worked for" line under the answer. The run reads as one piece of work:
+ * one line over the prompt's work and every report's, the run's whole time; every answer stays open.
+ */
+describe('one "Worked for" line per run (KRTX-4975)', () => {
+  const sh = (mid: string, n: number) => tool(mid, n, 'bash', { command: `echo ${mid}` });
+  const reportRows: V1MessageRow[] = [
+    userRow('ask', 'Fix the synthetic panel shift.', min(0)),
+    {
+      info: assistantInfo('ask-a', 'ask', min(0), min(0.5)),
+      parts: [
+        sh('ask-a', 1),
+        tool('ask-a', 2, 'agent', { description: 'Reproduce the shift', subagent_type: 'engineer' }, { sessionId: child(7) }),
+        textPart('ask-a', 'Engineering is on it.'),
+      ],
+    } as V1MessageRow,
+    ...[1, 2, 3].flatMap((n): V1MessageRow[] => [
+      userRow(`n${n}`, subagentNotice(7), min(n * 2), true),
+      { info: assistantInfo(`n${n}-a`, `n${n}`, min(n * 2), min(n * 2 + 1)), parts: [sh(`n${n}-a`, 1), textPart(`n${n}-a`, `Update ${n} is in.`)] } as V1MessageRow,
+    ]),
+  ];
+  const reportTurns = sessionLogTurns(sessionLogOfV1Rows('p', 'rs', reportRows).threads[0]!);
+  const reportLayout = hostAgentRuns(reportTurns, sessionLogAgentRuns(reportTurns), sessionTurnDurationMs);
+  const ask = reportTurns[0]!;
+  const askRun = reportLayout.runs.get(ask.id)!;
+  const reportById = new Map(reportTurns.map((turn) => [turn.id, turn]));
+  const askMembers = askRun.turns.map((id) => reportById.get(id)!);
+
+  const setFold = (fold: boolean) => useUserPreferencesStore.setState((s) => ({ preferences: { ...s.preferences, foldFinishedWork: fold } }));
+  afterEach(() => setFold(false));
+  const folds = () => mounted!.root.findAll((node) => node.type === 'button' && node.props['data-testid'] === 'turn-work-fold');
+  const textOf = (node: ReturnType<typeof folds>[number] | string): string => (typeof node === 'string' ? node : node.children.map(textOf).join(''));
+  const hidden = (text: string) =>
+    mounted!.root
+      .findAll((node) => node.type === 'div' && typeof node.props.className === 'string' && /(^| )hidden( |$)/.test(node.props.className))
+      .some((node) => textOf(node).includes(text));
+  const mount = async (agentRun = askRun, working = false) => {
+    await act(async () => {
+      mounted = create(
+        <QueryClientProvider client={new QueryClient()}>
+          <TranscriptTurnRow {...base(ask)} agentRun={agentRun} runTurns={askMembers} isWorkingTurn={working} sessionWorking={working} />
+        </QueryClientProvider>,
+      );
+    });
+  };
+
+  test('the fixture: three reports after one prompt, hosted on it', () => {
+    expect([...reportLayout.runs.keys()]).toEqual(['ask']);
+    expect(askRun.turns).toEqual(['n1', 'n2', 'n3']);
+  });
+
+  test('fold on: one closed line for the run, its whole time; every answer stays open', async () => {
+    setFold(true);
+    await mount();
+    expect(folds()).toHaveLength(1);
+    expect(textOf(folds()[0]!)).toBe('Worked for 7m');
+    expect(folds()[0]!.props['aria-expanded']).toBe(false);
+    for (const text of ['Engineering is on it.', 'Update 1 is in.', 'Update 2 is in.', 'Update 3 is in.']) expect(hidden(text)).toBe(false);
+    // The reports' own steps fold with the prompt's.
+    const steps = ['Ran a command, asked a helper agent', 'echo n1-a', 'echo n2-a', 'echo n3-a'];
+    for (const step of steps) expect(hidden(step)).toBe(true);
+    // Opened, the line shows the work of the prompt and of every report.
+    await act(async () => folds()[0]!.props.onClick());
+    expect(folds()).toHaveLength(1);
+    for (const step of steps) expect(hidden(step)).toBe(false);
+  });
+
+  test('fold on, while the run works: no line, nothing folds', async () => {
+    setFold(true);
+    await mount({ ...askRun, live: true, durationMs: null });
+    expect(folds()).toHaveLength(0);
+    expect(hidden('echo n1-a')).toBe(false);
+  });
+
+  test('fold on, while the prompt\'s own turn works: no line, nothing folds', async () => {
+    setFold(true);
+    await mount(askRun, true);
+    expect(folds()).toHaveLength(0);
+    expect(hidden('echo n1-a')).toBe(false);
+  });
+
+  test('fold off: no line at all', async () => {
+    await mount();
+    expect(folds()).toHaveLength(0);
   });
 });

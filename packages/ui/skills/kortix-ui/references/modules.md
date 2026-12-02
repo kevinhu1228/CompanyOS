@@ -9,8 +9,10 @@ themselves. Any other block that reads a workspace needs both around it: `Kortix
 Deep paths (`@kortix/ui/internal/*`, `@kortix/ui/<module>/<path>`) exist only for the files in
 `scripts/deep-exports.json` and carry no semver: import the entry.
 
-Each example compiled with `tsc --noEmit` in a Vite + React 19 app that installed the packed tarballs,
-and rendered against a live API with 0 console errors (terminal and side panel inside `SessionWorkspace`).
+Examples are render-body snippets (imports shown). Supply the props named in each section
+and call hooks inside a React component; separate screens are not simultaneous mounts.
+The original full-component examples were checked in Vite + React 19 with packed tarballs
+and a live API (0 console errors; terminal/panel inside `SessionWorkspace`).
 `src/skill.test.ts` fails when an entry exports a name this file does not list.
 
 ## `@kortix/ui/icons`
@@ -22,14 +24,7 @@ Props: each glyph takes SVG props.
 ```tsx
 import { Button } from '@kortix/ui';
 import { Close } from '@kortix/ui/icons';
-
-export function CloseButton({ onClose }: { onClose: () => void }) {
-  return (
-    <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}>
-      <Close />
-    </Button>
-  );
-}
+<Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><Close /></Button>
 ```
 
 Names: `Close`, `Copy`, `SidebarGlyph`, `SolidRightArrow`
@@ -43,15 +38,8 @@ and a palette; `normalizeCustomWallpaper` and `normalizePresetOverrides` clean a
 Props: `ThemeScope`: `theme`, `className`, any `div` prop. `themeToCss(theme, selector?)`. Every key: `theming.md`.
 
 ```tsx
-import { ThemeScope, type KortixTheme } from '@kortix/ui/theme';
-import type { ReactNode } from 'react';
-
-const preview: KortixTheme = { light: { blue: '#7c3aed', ring: '#7c3aed' }, radius: '1rem' };
-
-// One subtree in another brand; its dialogs and menus portal into the same theme.
-export function Preview({ children }: { children: ReactNode }) {
-  return <ThemeScope theme={preview} className="bg-background">{children}</ThemeScope>;
-}
+import { ThemeScope } from '@kortix/ui/theme';
+<ThemeScope theme={{ light: { blue: '#7c3aed', ring: '#7c3aed' }, radius: '1rem' }} className="bg-background">{children}</ThemeScope>
 ```
 
 Names: `THEME_COLOR_VARS`, `themeToCss`, `themeToCssVars`, `KortixTheme`, `ThemeColor`, `ThemeColors`, `ThemeCssVars`, `ThemeDurationStep`, `ThemeEasing`, `ThemeShadowStep`, `ThemeTextStep`, `ThemeScope`, `ThemeScopeProps`, `DEFAULT_WALLPAPER_ID`, `WALLPAPERS`, `getWallpaperById`, `Wallpaper`, `getSelectableWallpaper`, `PickerWallpaper`, `PickerWallpaperId`, `GRADIENT_PRESETS`, `GRADIENT_PATTERNS`, `GRADIENT_FINISHES`, `GRADIENT_MIN_COLORS`, `GRADIENT_MAX_COLORS`, `GradientConfig`, `GradientPattern`, `GradientFinish`, `GradientWallpaperId`, `gradientColors`, `CUSTOM_PALETTES`, `CUSTOM_COLOR_PRESETS`, `DEFAULT_CUSTOM_WALLPAPER`, `CustomWallpaperConfig`, `customGradientConfig`, `normalizeCustomWallpaper`, `nextCustomColor`, `randomCustomColors`, `randomCustomWallpaper`, `PresetOverride`, `PresetOverrides`, `normalizePresetOverrides`, `presetWithOverride`, `DEFAULT_WALLPAPER_OPACITY`, `OPACITY_LIMITS`
@@ -64,12 +52,8 @@ Props: `useTranslations(namespace)` returns `t` (`t.rich`, `t.markup`, `t.raw`, 
 
 ```tsx
 import { useLocale, useTranslations } from '@kortix/ui/i18n';
-
-// The same catalog the components read: your UiProvider i18n, or bundled English.
-export function Untitled() {
-  const t = useTranslations('sidebar');
-  return <span lang={useLocale()}>{t('sessionList.empty')}</span>;
-}
+const t = useTranslations('sidebar');
+<span lang={useLocale()}>{t('sessionList.empty')}</span>
 ```
 
 Names: `createTranslator`, `UiI18nHost`, `localizeUiCatalog`, `translateUiCatalogText`, `useLocalizedUiCatalog`, `UiMessages`, `defaultUiMessages`, `UiUseTranslations`, `UiTranslator`, `useTranslations`, `useLocale`
@@ -82,11 +66,7 @@ Props: `UnifiedMarkdown`: `content`, `trust` (`'agent'` for model text), `varian
 
 ```tsx
 import { UnifiedMarkdown } from '@kortix/ui/markdown';
-
-// trust: who wrote it. 'agent' text is not your own HTML.
-export function Answer({ text }: { text: string }) {
-  return <UnifiedMarkdown content={text} trust="agent" />;
-}
+<UnifiedMarkdown content={text} trust="agent" />
 ```
 
 Code outside markdown: `CodeHighlight` (`code`, `language`) draws one highlighted block without the markdown parser; `INLINE_CODE` is the class string of an inline code chip.
@@ -104,11 +84,7 @@ Props: none to mount: `UnifiedMarkdown` with `genui` renders `openui` fences as 
 ```tsx
 import { mayHoldGenui } from '@kortix/ui/genui';
 import { UnifiedMarkdown } from '@kortix/ui/markdown';
-
-// GenUI fences render inside UnifiedMarkdown with `genui`; mayHoldGenui is a cheap pre-check.
-export function Reply({ text }: { text: string }) {
-  return <UnifiedMarkdown content={text} trust="agent" genui className={mayHoldGenui(text) ? 'min-h-24' : undefined} />;
-}
+<UnifiedMarkdown content={text} trust="agent" genui className={mayHoldGenui(text) ? 'min-h-24' : undefined} />
 ```
 
 Names: `GenuiFenceBoundary`, `GenuiTelemetryContext`, `GenuiTelemetryScope`, `GenuiPending`, `genuiComponents`, `GenuiMessageBlock`, `GenuiBlock`, `copyGenuiText`, `genuiCopyText`, `mayHoldGenui`, `useGenuiCopyMessages`, `GenuiForceEnabledContext`, `useGenuiEnabled`
@@ -121,15 +97,7 @@ Props: `DiffView`: `patch` (a unified diff of one file), or `before` + `after` (
 
 ```tsx
 import { DiffView } from '@kortix/ui/diff';
-
-export function ConfigDiff() {
-  return (
-    <DiffView
-      before={{ name: 'config.yaml', contents: 'mode: draft\n' }}
-      after={{ name: 'config.yaml', contents: 'mode: live\n' }}
-    />
-  );
-}
+<DiffView before={{ name: 'config.yaml', contents: 'mode: draft\n' }} after={{ name: 'config.yaml', contents: 'mode: live\n' }} />
 ```
 
 Names: `DiffView`
@@ -142,15 +110,10 @@ Props: `ChangeList`: `entries` (`ChangeEntry[]`), `layout` (`'unified'` or `'spl
 
 ```tsx
 import { ChangeList, useChangeExpansion, type ChangeEntry } from '@kortix/ui/changes';
-
-// `patch` is one file's unified diff with its headers, as `git diff` prints it.
 const patch = '--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-Draft\n+Live\n';
 const entries: ChangeEntry[] = [{ path: 'README.md', kind: 'modified', additions: 1, deletions: 1, patch }];
-
-export function Changes() {
-  const { expanded, setRow } = useChangeExpansion(entries);
-  return <ChangeList entries={entries} layout="unified" expanded={expanded} onRowOpenChange={setRow} />;
-}
+const { expanded, setRow } = useChangeExpansion(entries);
+<ChangeList entries={entries} layout="unified" expanded={expanded} onRowOpenChange={setRow} />
 ```
 
 Names: `ChangeList`, `ChangeSummary`, `DiffLayoutToggle`, `ExpandAllButton`, `useChangeExpansion`, `CHANGE_KIND`, `DIFF_LAYOUT_LABEL`, `PROPOSED_CHANGE_STATE`, `changeKind`, `diffViewportClass`, `entryFromCommitFile`, `entryFromVcsFile`, `fileCount`, `initiallyExpanded`, `proposedChangeTimeline`, `shouldReseedExpansion`, `splitPath`, `splitUnifiedPatch`, `totalChanges`, `ChangeEntry`, `ChangeKind`, `ChangeTotals`, `DiffLayout`, `ProposedChangeStatus`
@@ -166,21 +129,8 @@ Props: `ProjectFilesView` (`@kortix/ui/workspace`): `projectId`. It fills its pa
 ```tsx
 import { FilePreviewHost } from '@kortix/ui/files';
 import { ProjectFilesView } from '@kortix/ui/workspace';
-
-// The project's git-backed files: browse, open any file in the viewer.
-// The parent sets the height.
-export function Files({ projectId }: { projectId: string }) {
-  return (
-    <div className="h-dvh">
-      <ProjectFilesView projectId={projectId} />
-    </div>
-  );
-}
-
-// Once per page that has no side panel: file opens show in a dialog here.
-export function PreviewHost() {
-  return <FilePreviewHost />;
-}
+<div className="h-dvh"><ProjectFilesView projectId={projectId} /></div>
+<FilePreviewHost /> // Once on pages without a side panel.
 ```
 
 Names: `saveDriveFile`, `useDismissDriveConflict`, `useDriveAvailability`, `useDriveConflicts`, `useDriveFolder`, `useFolderAccess`, `useFolderPrincipals`, `useInvalidateDrives`, `useProjectDrive`, `useShareFolder`, `useUnshareFolder`, `FilesStoreProvider`, `getFileIcon`, `FilePreviewHost`, `ChangeRequestDetailDialog`, `DiffRenderer`, `DriveExplorer`, `DriveUploadTray`, `FileExplorerPage`, `FileThumbnail`, `ProjectFilesProvider`, `useProjectContext`, `FileExplorerSourceProvider`, `ExplorerQueryResult`, `FileExplorerSource`, `gitRefExplorerSource`, `useChangeRequestRecovery`, `changeRequestKeys`, `openChangeRequestListQuery`, `useChangeRequestDiff`, `useChangeRequestMergePreview`, `useCloseChangeRequest`, `useMergeChangeRequest`, `useRequestChangesOnChangeRequest`, `useSelectedVersion`, `workspaceFileSource`, `useWorkspaceSearch`, `SandboxFileExplorer`, `CodeEditor` (the CodeMirror editor, loaded as its own chunk on first render). Files storage: `DriveStorageSummary` (a workspace's storage against its limit, with folder-mount warnings), `StorageMeter`, `StorageNotice`, `StorageTone`, `storageTone`, `formatStorageBytes`, `useDriveUsage`, `useDriveLimitMessage` (the readable message of a storage refusal), `useFolderMountNotice`. Drive URLs: `drivePathToParam`, `drivePathFromParam` (the folder in view as Drive's `?path=` value; the caller's own folder is `~`), `driveUrlWithPath`
@@ -195,11 +145,7 @@ Props: `FileViewer`: `content`, `fileName`, optional `path`, `onClose`, `refresh
 
 ```tsx
 import { FileViewer } from '@kortix/ui/file-viewer';
-
-// Text you already hold, rendered by kind (markdown, code, csv, ...).
-export function Note({ text }: { text: string }) {
-  return <FileViewer content={text} fileName="notes.md" />;
-}
+<FileViewer content={text} fileName="notes.md" />
 ```
 
 Names: `FileContentRenderer`, `FileContentRendererProps`, `FilePreviewModal`, `FilePreviewModalProps`, `FilePreviewState`, `FileSourceProvider`, `useFileSource`, `BinaryBlobResult`, `FileContent`, `FileContentResult`, `FilePatch`, `FilePatchHunk`, `FileSource`, `HtmlPreview`, `PreviewFitProvider`, `isUsableIntrinsicSize`, `SaveAsPdfButton`, `framePolicy`, `getFileCategory`, `getLanguageFromExt`, `FileCategory`, `FrameContent`, `FramePolicy`, `FileViewer`, `ShowCarouselItem`, `FileAnnotationsProvider`, `useFileAnnotations`
@@ -210,19 +156,11 @@ Source: `src/terminal/index.ts`. The session terminal (one ambient shell per ses
 
 Mount: Inside a mounted `useSession` (the PTY client comes from `@kortix/sdk/react`).
 
-Props: `SessionTerminal`: `sessionId` (runtime id), `projectId`, `projectSessionId`, `hidden`.
+Props: `SessionTerminal`: `sessionId` (from `useSession(...).runtimeSessionId`), `projectId`, `projectSessionId`, `hidden`.
 
 ```tsx
 import { SessionTerminal } from '@kortix/ui/terminal';
-
-// The session's shell. runtimeSessionId comes from useSession(...).runtimeSessionId.
-export function Shell(props: { runtimeSessionId: string; projectId: string; sessionId: string }) {
-  return (
-    <div className="h-96">
-      <SessionTerminal sessionId={props.runtimeSessionId} projectId={props.projectId} projectSessionId={props.sessionId} />
-    </div>
-  );
-}
+<div className="h-96"><SessionTerminal sessionId={runtimeSessionId} projectId={projectId} projectSessionId={sessionId} /></div>
 ```
 
 Names: `SessionTerminal`, `shouldPaintFatalCard`, `shouldPaintTerminalCard`
@@ -237,11 +175,7 @@ Props: `BrowserLanding`: `projectId`, `recents`, `onOpen(url)`, `empty`. `Sessio
 
 ```tsx
 import { BrowserLanding } from '@kortix/ui/browser';
-
-// The browser tab's start page: recent URLs, open one.
-export function Start({ projectId, onOpen }: { projectId: string; onOpen: (url: string) => void }) {
-  return <BrowserLanding projectId={projectId} recents={[]} onOpen={onOpen} />;
-}
+<BrowserLanding projectId={projectId} recents={[]} onOpen={onOpen} />
 ```
 
 Names: `BrowserLanding`, `SessionBrowser`
@@ -254,10 +188,7 @@ Props: `AppPreview`: `app`, `url`, `interactive`, `className`.
 
 ```tsx
 import { isKortixAppUrl } from '@kortix/ui/apps';
-
-export function AppLink({ url }: { url: string }) {
-  return <a href={url}>{isKortixAppUrl(url) ? 'Open App' : url}</a>;
-}
+<a href={url}>{isKortixAppUrl(url) ? 'Open App' : url}</a>
 ```
 
 Names: `AppPreview`, `AppPreviewOverlay`, `PREVIEW_SPINNER_DELAY_MS`, `PREVIEW_TILE_ASPECT`, `PREVIEW_VIEWPORT_HEIGHT`, `PREVIEW_VIEWPORT_WIDTH`, `framePlacement`, `previewScale`, `scheduleSlowPreview`, `ensureFrame`, `frameKey`, `framesKeepAlive`, `pruneFrames`, `reloadFrame`, `ANONYMOUS_MODES`, `DEPLOYMENT_COPY`, `appCan`, `appCommand`, `appHost`, `appStatus`, `appTabLabel`, `cardPreviewApp`, `childApps`, `deployNotice`, `gridApps`, `localizedAppCopy`, `isKortixAppUrl`
@@ -272,12 +203,8 @@ Props: `ArtifactFrame`: `frameKey` (`artifactFrameKey(artifact, version)`), `src
 
 ```tsx
 import { parseArtifactUrl } from '@kortix/ui/artifacts';
-
-// A link to an artifact opens it in your viewer; any other link stays a link.
-export function ArtifactLink({ url }: { url: string }) {
-  const artifact = parseArtifactUrl(url);
-  return <a href={url}>{artifact ? `Artifact ${artifact.artifactId}` : url}</a>;
-}
+const artifact = parseArtifactUrl(url);
+<a href={url}>{artifact ? `Artifact ${artifact.artifactId}` : url}</a>
 ```
 
 Names: `ARTIFACT_FRAME_ALLOW`, `ARTIFACT_FRAME_PREFIX`, `ARTIFACT_IFRAME_SANDBOX`, `artifactFrameKey`, `parseArtifactUrl`, `printArtifact` (a doc's print view in a hidden frame: Export as PDF), `ArtifactFrame`, `ensureArtifactFrame`, `ArtifactPanelPreview`, `ShowArtifactCard`
@@ -294,19 +221,11 @@ Props: `ComposerChatInput`: `projectId`, `onSend(text, files, options, attachmen
 import { KortixProjectProvider } from '@kortix/sdk/react';
 import { SessionIdsProvider } from '@kortix/ui';
 import { ComposerChatInput } from '@kortix/ui/composer';
-
-// The composer alone, before a session exists: you decide what a send does.
-// Outside SessionThread / SessionWorkspace / ProjectHome, mount the two scopes
-// they mount for you: the SDK's project (model catalog) and the UI's ids.
-export function Ask({ projectId, onAsk }: { projectId: string; onAsk: (text: string) => void }) {
-  return (
-    <KortixProjectProvider projectId={projectId}>
-      <SessionIdsProvider projectId={projectId}>
-        <ComposerChatInput projectId={projectId} onSend={(text) => onAsk(text)} />
-      </SessionIdsProvider>
-    </KortixProjectProvider>
-  );
-}
+<KortixProjectProvider projectId={projectId}>
+  <SessionIdsProvider projectId={projectId}>
+    <ComposerChatInput projectId={projectId} onSend={(text) => onAsk(text)} />
+  </SessionIdsProvider>
+</KortixProjectProvider>
 ```
 
 Names: `ComposerAboveCard`, `ComposerCard`, `AgentSelector`, `agentDisplayLabel`, `captureAttachmentSubmission`, `runComposerSend`, `AttachmentSubmission`, `COMMAND_CHIP_ATTRIBUTE`, `COMMAND_CHIP_LABEL_ATTRIBUTE`, `COMMAND_CHIP_SELECTOR`, `COMMAND_CHIP_VALUE`, `draftWillRunCommand`, `planCommandAttachments`, `planUnresolvedCommandChip`, `readCommandChipLabel`, `COMPOSER_INPUT_SLOT_CLASS`, `COMPOSER_SHELL_CLASS`, `Composer`, `ComposerChatInput`, `ComposerOptions`, `ComposerDropZone`, `ComposerUnderbar`, `DraftScope`, `ComposerEditor`, `ComposerEditorHandle`, `baseExtensions`, `MentionChip`, `MentionNode`, `baseSuggestion`, `MenuController`, `ReasoningEffortSelector`, `SessionChatInput`, `SessionChatInputProps`, `useFirstPromptPreviewStore`, `useSessionComposerPrefillStore`, `createSubmitLatch`, `AttachedFile`
@@ -325,14 +244,10 @@ Props:
 ```tsx
 import { useSession } from '@kortix/sdk/react';
 import { SessionThread } from '@kortix/ui/session';
-
-// The whole thread of one session; the parent sets the height.
-export function Chat({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  return <SessionThread session={useSession(projectId, sessionId)} hideHeader className="h-dvh" />;
-}
+<SessionThread session={useSession(projectId, sessionId)} hideHeader className="h-dvh" />
 ```
 
-Names: `SessionThread`, `SessionThreadProps`, `UserMessage`, `ThrottledMarkdown`, `UnifiedMarkdown`, `UnifiedMarkdownProps`, `ToolPartRenderer`, `ToolRegistry`, `BasicToolProps`, `ToolComponent`, `ToolProps`, `BasicTool`, `GenericTool`, `SessionChatInput`, `SessionChatInputProps`, `AgentSelector`, `ModelSelector`, `ModelSelectorProps`, `ModelReasoningControls`, `SessionPermissionPrompt`, `QuestionPrompt`, `QuestionPromptHandle`, `TurnErrorDisplay`, `SessionBusyIndicator`, `SessionStartingLoader`, `SessionStatus`, `UNTITLED_SESSION_LABEL`, `getSessionDisplayTitle`, `groupChangeRequestsBySession`, `hasSessionAwaitingTitle`, `isAwaitingTitle`, `projectSessionsRefetchInterval`, `resolveSessionListViewState`, `sessionLastActivityAt`, `sessionTitleHasLanded`, `shortRelative`, `sortSessionsByLastActivity`, `starterSectionOf`, `SessionDeleteModal`, `isLegacyMigratedSession`, `matchesSourceFilters`, `matchesStatusFilters`, `sessionDisplayLabel`, `sessionSource`, `SessionSourceFilter`, `useRenameSession`, `useSessionListActions`, `CompactModal`, `ProviderFailureRecovery`, `useModelConnectionGate`, `ApprovalAgentContext`, `ApprovalDecisionActions`, `ApprovalParameters`, `approvalReviewable`, `useApprovalWaitingText`, `SessionApprovalNotice`, `createScopedSession`, `SandboxLoadingBoundary`, `SessionNoticeBanner`, `SessionConnectingBanner`, `ChatMinimap`, `SessionChat`, `useAgentRunLayout`, `AgentRunLayout`, `AgentRunRowProps`, `SessionTurn`, `TranscriptTurnRow`, `TurnAssistantBlock`, `ToolSurfaceContext`, `partOutcome`, `ToolOutcomeContext`, `ToolOutputFallback`, `ServicePreviewActions`, `ServicePreviewState`, `ServicePreviewViewport`, `ToolActivateContext`, `TurnLiveContext`, `ActivityBurst`, `PlanCard`, `TurnViewport`, `ATTACHMENT_TILE_CAP`, `BUBBLE_SURFACE`, `ChannelOrigin`, `UserMessageBubble`, `mergeSentAttachments`, `normalizeAttachments`, `planAttachmentGrid`, `ChannelMessage`, `NormalizedAttachment`
+Names: `SchedulingPauseNotice`, `SessionSchedulingPauseCard`, `SessionSchedulingPauseCardProps`, `schedulingPauseNotice`, `SessionThread`, `SessionThreadProps`, `UserMessage`, `ThrottledMarkdown`, `UnifiedMarkdown`, `UnifiedMarkdownProps`, `ToolPartRenderer`, `ToolRegistry`, `BasicToolProps`, `ToolComponent`, `ToolProps`, `BasicTool`, `GenericTool`, `SessionChatInput`, `SessionChatInputProps`, `AgentSelector`, `ModelSelector`, `ModelSelectorProps`, `ModelReasoningControls`, `SessionPermissionPrompt`, `QuestionPrompt`, `QuestionPromptHandle`, `TurnErrorDisplay`, `SessionBusyIndicator`, `SessionStartingLoader`, `SessionStatus`, `UNTITLED_SESSION_LABEL`, `getSessionDisplayTitle`, `groupChangeRequestsBySession`, `hasSessionAwaitingTitle`, `isAwaitingTitle`, `projectSessionsRefetchInterval`, `resolveSessionListViewState`, `sessionLastActivityAt`, `sessionTitleHasLanded`, `shortRelative`, `sortSessionsByLastActivity`, `starterSectionOf`, `SessionDeleteModal`, `isLegacyMigratedSession`, `matchesSourceFilters`, `matchesStatusFilters`, `sessionDisplayLabel`, `sessionSource`, `SessionSourceFilter`, `useRenameSession`, `useSessionListActions`, `CompactModal`, `ProviderFailureRecovery`, `useModelConnectionGate`, `ApprovalAgentContext`, `ApprovalDecisionActions`, `ApprovalParameters`, `approvalReviewable`, `useApprovalWaitingText`, `SessionApprovalNotice`, `createScopedSession`, `SandboxLoadingBoundary`, `SessionNoticeBanner`, `SessionConnectingBanner`, `ChatMinimap`, `SessionChat`, `useAgentRunLayout`, `AgentRunLayout`, `AgentRunRowProps`, `SessionTurn`, `TranscriptTurnRow`, `TurnAssistantBlock`, `ToolSurfaceContext`, `partOutcome`, `ToolOutcomeContext`, `ToolOutputFallback`, `ServicePreviewActions`, `ServicePreviewState`, `ServicePreviewViewport`, `ToolActivateContext`, `TurnLiveContext`, `ActivityBurst`, `PlanCard`, `TurnViewport`, `ATTACHMENT_TILE_CAP`, `BUBBLE_SURFACE`, `ChannelOrigin`, `UserMessageBubble`, `mergeSentAttachments`, `normalizeAttachments`, `planAttachmentGrid`, `ChannelMessage`, `NormalizedAttachment`
 
 ## `@kortix/ui/session-panel`
 
@@ -344,19 +259,9 @@ Props: `SessionPanelProvider`: `sessionId` (runtime id), `projectId`, `projectSe
 
 ```tsx
 import { ActionPanel, SessionPanelProvider } from '@kortix/ui/session-panel';
-
-// The side panel on its own, beside your own thread layout.
-export function Panel(props: { runtimeSessionId: string; projectId: string; sessionId: string }) {
-  return (
-    <SessionPanelProvider
-      sessionId={props.runtimeSessionId}
-      projectId={props.projectId}
-      projectSessionId={props.sessionId}
-    >
-      <ActionPanel />
-    </SessionPanelProvider>
-  );
-}
+<SessionPanelProvider sessionId={runtimeSessionId} projectId={projectId} projectSessionId={sessionId}>
+  <ActionPanel />
+</SessionPanelProvider>
 ```
 
 Names: `ActionPanel`, `AdvancedPanel`, `DiffDialog`, `EasyPanel`, `openSessionQuickView`, `SessionAudit`, `useSessionAudit`, `SessionFiles`, `SessionChanges`, `SessionPanelContext`, `SessionPanelProvider`, `useOptionalSessionPanel`, `SessionPanelValue`, `collectAllToolCalls`, `latestRunMessages`, `deriveRunOutcome`
@@ -380,25 +285,10 @@ Props:
 import { useSession } from '@kortix/sdk/react';
 import { SidebarProvider } from '@kortix/ui/sidebar';
 import { ProjectHome, ProjectSessionList, SessionWorkspace } from '@kortix/ui/workspace';
-
-// Thread plus the resizable side panel (files, viewer, terminal, browser, changes).
-export function Session({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  return <SessionWorkspace session={useSession(projectId, sessionId)} />;
-}
-
-// The project home composer: sending creates the session and opens it.
-export function Home({ projectId }: { projectId: string }) {
-  return <ProjectHome projectId={projectId} beforeSend={async () => {}} />;
-}
-
-// Kortix's session list; it links to /workspaces/<id>/sessions/<sessionId>.
-export function Sessions({ projectId }: { projectId: string }) {
-  return (
-    <SidebarProvider>
-      <ProjectSessionList projectId={projectId} />
-    </SidebarProvider>
-  );
-}
+// Separate screens:
+<SessionWorkspace session={useSession(projectId, sessionId)} />
+<ProjectHome projectId={projectId} beforeSend={async () => {}} />
+<SidebarProvider><ProjectSessionList projectId={projectId} /></SidebarProvider>
 ```
 
 Goals (behind the `goals` flag): `GoalStatusBadge` (a goal's status), `GoalHealthDot` (green running, orange needs attention, grey closed), `useGoalIssueText` (one sentence per health issue), `goalProgress` (met and total criteria), `goalOpenAsks` (asks waiting on a person), `goalNeedsYou` (an open ask or a health issue), `formatGoalTime` (the reminders time format), `goalHref` (the goal's page, or null), `useGoalClock` (the current time, re-read every 30 s), `goalNeedsAttention` (a health issue no person was asked about), `goalLastWake` (when the goal last woke), `goalAssignedTo` (the goal is for this person), `useGoalPerson` (who a goal is for, by name), `useStartGoal` (starts a goal: a session that writes GOAL.md), `goalPaused` (the goal is paused), `useGoalStateText` (a goal state's label), `goalIconState` and `goalStatusIconState` (the `GoalIconState` of a goal or a status), `GoalStatusIcon` (that state's icon), `GoalCriteriaProgress` (met criteria, optionally as a ring), `GoalPersonChip` (the person a goal is for), `goalNextWake` (when the goal wakes next, or null while paused or waiting), `useGoalBlockedNextStep` (the next step a person takes for a blocked goal), `goalCriteriaStatus` (criteria reported met, verified by the verifier, and the total).
@@ -419,10 +309,7 @@ Props: `AccessDialog`: `open`, `onOpenChange`, `accountId`, `scope`, `mode`. `Ac
 
 ```tsx
 import { AccessRow } from '@kortix/ui/access';
-
-export function Member({ name, role }: { name: string; role: string }) {
-  return <AccessRow title={name} meta={role} />;
-}
+<AccessRow title={name} meta={role} />
 ```
 
 Names: `AccessDialog`, `AccessRow`, `PrincipalPicker`, `RoleSelect`
@@ -437,15 +324,7 @@ Props: every page takes `projectId`; `AgentPage` also takes `agentName`.
 
 ```tsx
 import { ConnectorsPage, SecretsPage } from '@kortix/ui/customize';
-
-export function ProjectSetup({ projectId }: { projectId: string }) {
-  return (
-    <>
-      <ConnectorsPage projectId={projectId} />
-      <SecretsPage projectId={projectId} />
-    </>
-  );
-}
+<><ConnectorsPage projectId={projectId} /><SecretsPage projectId={projectId} /></>
 ```
 
 Names: `AgentPage`, `AgentsPage`, `ConnectorsPage`, `ModelsPage`, `ProjectSettingsPage`, `SecretsPage`, `CapabilityPageShell`, `SkillsPage`, `TriggersPage`
