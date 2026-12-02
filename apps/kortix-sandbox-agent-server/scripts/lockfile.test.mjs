@@ -43,7 +43,8 @@ test('the image Bun installs the standalone daemon with its frozen lockfile', { 
         cwd, encoding: 'utf8', timeout: 30_000,
       });
       assert.equal(resolved.status, 0, resolved.stderr);
-      assert.equal(resolved.stdout.trim(), '11.0.1', `${parent} must use the scoped minimatch override`);
+      // The pin is read from the overrides, so a patched minimatch never needs a test edit.
+      assert.equal(resolved.stdout.trim(), manifest.overrides[`${parent}>minimatch`], `${parent} must use the scoped minimatch override`);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

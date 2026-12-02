@@ -1380,6 +1380,14 @@
         "sidebar_rail": {
           "name": "Barre d'icônes latérale",
           "description": "Sur ordinateur, une barre d'icônes fixe se place à côté de la barre latérale : Accueil, Rechercher et Plus en haut ; Aide, Personnaliser et le bouton du panneau en bas. Plus liste toutes les autres pages, et l'épingle d'une ligne place cette page sur la barre. Panneau réduit, survoler Accueil, Espaces ou Personnaliser affiche le panneau sur cette liste."
+        },
+        "config_volume": {
+          "name": "Volume de configuration",
+          "description": "La configuration de cet espace de travail (kortix.yaml, agents/, skills/) vit sur un volume Platinum versionné au lieu de git. Kortix l'active, un espace de travail à la fois."
+        },
+        "change_request_automerge": {
+          "name": "Fusion automatique des demandes de modification",
+          "description": "Une demande de modification d'un agent qui détient la permission `project.config.automerge` fusionne d'elle-même au lieu d'attendre une revue. Kortix l'active, un espace de travail à la fois."
         }
       },
       "channelsSwitch": {

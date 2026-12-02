@@ -152,6 +152,10 @@ export type FeatureFlagKey =
   | 'platinum_cache'
   /** Sidebar rail: a fixed icon rail (Home, Search, More) beside the sidebar panel on desktop. Client-only, off by default. */
   | 'sidebar_rail'
+  /** Config volume: the workspace's config (kortix.yaml, agents/, skills/) lives on one versioned Platinum volume instead of git. Operator-only, off by default; no feature code reads it yet. */
+  | 'config_volume'
+  /** Change-request auto-merge: an agent that holds `project.config.automerge` has its change merged by itself. Operator-only, off by default; no feature code reads it yet. */
+  | 'change_request_automerge'
   /** @deprecated Withdrawn — agents messaging people left the product. The API no longer lists, resolves, or accepts it. Removed in the next major. */
   | 'human_messaging';
 
@@ -220,6 +224,8 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'review_swipe',
   'platinum_cache',
   'sidebar_rail',
+  'config_volume',
+  'change_request_automerge',
 ] as const;
 
 /**
@@ -248,7 +254,7 @@ export interface FeatureFlagView {
    */
   default_enabled?: boolean;
   /**
-   * True for an internal-only flag (none since `workspace_volume` graduated on 2026-11-23). The
+   * True for an internal-only flag (`config_volume` and `change_request_automerge` today). The
    * catalog lists one only while it is on, so agents and people can see it.
    * Only a Kortix platform operator can change it: `PATCH /features` answers
    * `403` with `feature_operator_only`. Absent on servers older than this field.

@@ -270,9 +270,70 @@ describe('PATCH /v1/projects/:projectId/features', () => {
   });
 });
 
-// No flag is internal-only (catalogHidden) since `workspace_volume` graduated
-// (2026-11-23), so the PATCH `feature_operator_only` refusal has no subject. The
-// operator route below writes any registered flag.
+// `config_volume` and `change_request_automerge` are internal-only
+// (catalogHidden): `PATCH` refuses them to a project manager and the operator
+// route writes them. No code reads either flag yet.
+describe('operator-only flags: config_volume and change_request_automerge', () => {
+  // `config_volume` is available only with a Platinum key and without the kill
+  // switch: pin both so a developer's apps/api/.env.local does not change the result.
+  const saved = { platinumKey: config.PLATINUM_API_KEY, configVolumes: config.KORTIX_CONFIG_VOLUMES };
+  beforeAll(() => {
+    config.PLATINUM_API_KEY = 'pt_synthetic_feature_flag_toggle';
+    config.KORTIX_CONFIG_VOLUMES = '';
+  });
+  afterAll(() => {
+    config.PLATINUM_API_KEY = saved.platinumKey;
+    config.KORTIX_CONFIG_VOLUMES = saved.configVolumes;
+  });
+
+  function put(body: unknown) {
+    return app.request(`/v1/admin/api/projects/${PROJECT}/features`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${operatorSecret}`, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  }
+  async function readProject() {
+    const res = await app.request(`/v1/projects/${PROJECT}`, { headers: { Authorization: `Bearer ${secret}` } });
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  for (const feature of ['config_volume', 'change_request_automerge']) {
+    test(`${feature}: a project manager's PATCH is 403 feature_operator_only; the operator's PUT is 200 and reads back; the Settings list shows it only while on`, async () => {
+      for (const enabled of [true, false, null]) {
+        const refused = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature, enabled }));
+        expect(refused.status).toBe(403);
+        expect(await refused.json()).toMatchObject({ code: 'feature_operator_only' });
+      }
+      expect(await storedOverrides(PROJECT)).toBeUndefined();
+      const before = await readProject();
+      expect(before.experimental[feature]).toBe(false);
+      expect(before.experimental_features.map((f: { key: string }) => f.key)).not.toContain(feature);
+
+      const on = await put({ feature, enabled: true });
+      expect(on.status).toBe(200);
+      expect(await on.json()).toMatchObject({ project_id: PROJECT, feature, override: true, enabled: true });
+      expect(await storedOverrides(PROJECT)).toEqual({ [feature]: true });
+      const afterOn = await readProject();
+      expect(afterOn.experimental[feature]).toBe(true);
+      expect(afterOn.experimental_features.find((f: { key: string }) => f.key === feature)).toMatchObject({
+        enabled: true,
+        overridden: true,
+        operator_only: true,
+      });
+
+      const off = await put({ feature, enabled: null });
+      expect(off.status).toBe(200);
+      expect(await off.json()).toMatchObject({ override: null, enabled: false });
+      expect(await storedOverrides(PROJECT)).toBeUndefined();
+      const afterOff = await readProject();
+      expect(afterOff.experimental[feature]).toBe(false);
+      expect(afterOff.experimental_features.map((f: { key: string }) => f.key)).not.toContain(feature);
+    });
+  }
+});
+
 describe('PUT /v1/admin/api/projects/:id/features', () => {
   function put(projectId: string, body: unknown, bearer: string) {
     return app.request(`/v1/admin/api/projects/${projectId}/features`, {

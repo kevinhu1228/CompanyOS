@@ -24,6 +24,7 @@ export * from './memory';
 export * from './goals';
 export * from './evals';
 export * from './calendar';
+export * from './config-change';
 export * from './wire-values';
 
 /** Loose JSON object — jsonb metadata/config columns surfaced as-is. */
@@ -79,6 +80,8 @@ export const FeatureFlagMapSchema = z.object({
   review_swipe: z.boolean(),
   platinum_cache: z.boolean(),
   sidebar_rail: z.boolean(),
+  config_volume: z.boolean(),
+  change_request_automerge: z.boolean(),
 });
 export type FeatureFlagMap = z.infer<typeof FeatureFlagMapSchema>;
 

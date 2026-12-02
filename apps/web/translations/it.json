@@ -1380,6 +1380,14 @@
         "sidebar_rail": {
           "name": "Barra di icone laterale",
           "description": "Su desktop, una barra di icone fissa si trova accanto alla barra laterale: Home, Cerca e Altro in alto; Aiuto, Personalizza e il pulsante del pannello in basso. Altro elenca tutte le altre pagine, e la puntina su una riga mette quella pagina sulla barra. Con il pannello compresso, passare il mouse su Home, Spazi o Personalizza mostra il pannello su quell'elenco."
+        },
+        "config_volume": {
+          "name": "Volume di configurazione",
+          "description": "La configurazione di questo spazio di lavoro (kortix.yaml, agents/, skills/) risiede su un volume Platinum versionato invece che in git. Kortix la attiva, uno spazio di lavoro alla volta."
+        },
+        "change_request_automerge": {
+          "name": "Unione automatica delle richieste di modifica",
+          "description": "Una richiesta di modifica di un agente con il permesso `project.config.automerge` viene unita da sola invece di aspettare una revisione. Kortix la attiva, uno spazio di lavoro alla volta."
         }
       },
       "channelsSwitch": {

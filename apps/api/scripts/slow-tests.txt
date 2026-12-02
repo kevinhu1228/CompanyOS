@@ -5,6 +5,8 @@
 src/projects/routes/session-config-probe-budget.test.ts
 src/config-releases/builder.test.ts
 src/projects/git/files.test.ts
+src/projects/config-source/git.test.ts
+src/projects/config-source/git-writer.test.ts
 src/projects/routes/session-prompts.test.ts
 src/projects/routes/session-stream.test.ts
 src/__tests__/unit-platinum-snapshot-size.test.ts

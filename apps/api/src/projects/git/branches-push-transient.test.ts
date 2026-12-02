@@ -5,6 +5,7 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import * as triggers from '../lib/config-convergence-triggers';
 import { commitMultipleFilesToBranch } from './branches';
 import {
   classifyGitError,
@@ -254,6 +255,36 @@ describe('commit push — transient retry', () => {
         .then((text) => text.trim().split('\n').length);
       expect(attempts).toBe(1);
     } finally {
+      if (previousCacheDir === undefined) delete process.env.KORTIX_GIT_CACHE_DIR;
+      else process.env.KORTIX_GIT_CACHE_DIR = previousCacheDir;
+    }
+  });
+
+  test('a push that landed but reported a transient failure still announces the moved branch', async () => {
+    const { remote, project } = await makeFixture();
+    const previousCacheDir = process.env.KORTIX_GIT_CACHE_DIR;
+    const notify = spyOn(triggers, 'notifyBaseBranchMoved').mockImplementation(() => {});
+
+    try {
+      const repoPath = await refreshMirror(project, true);
+      // Every attempt delivers the commit, then fails like GitHub's RPC 404.
+      await installPrePushHook(
+        repoPath,
+        `#!/bin/sh\nwhile read _ sha ref _; do git --git-dir="${repoPath}" push --no-verify origin "$sha:$ref" >/dev/null 2>&1; done\necho "error: RPC failed; HTTP 404 curl 22 The requested URL returned error: 404" >&2\nexit 1\n`,
+      );
+      const revision = await git(['--git-dir', remote, 'rev-parse', 'refs/heads/main:kortix.yaml']);
+
+      const result = await commitMultipleFilesToBranch(project, {
+        files: [{ path: 'kortix.yaml', content: 'connectors:\n  - slug: landed\n    provider: http\n' }],
+        message: 'add connector landed',
+        expectedFileRevision: { path: 'kortix.yaml', sha: revision, candidatePaths: ['kortix.yaml', 'kortix.yml'] },
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(await git(['--git-dir', remote, 'rev-parse', 'refs/heads/main'])).toBe(result.commitSha);
+      expect(notify).toHaveBeenCalledWith(project.projectId, 'main', 'api-write');
+    } finally {
+      notify.mockRestore();
       if (previousCacheDir === undefined) delete process.env.KORTIX_GIT_CACHE_DIR;
       else process.env.KORTIX_GIT_CACHE_DIR = previousCacheDir;
     }

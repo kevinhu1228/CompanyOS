@@ -169,7 +169,8 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
   // Archived projects are read-only: reject BEFORE the write. The old order
   // (update, then 404 on archived) committed the metadata mutation anyway.
   if (loaded.row.status === 'archived') return c.json({ error: 'Not found' }, 404);
-  // An internal-only flag (`catalogHidden`; none today) changes what
+  // An internal-only flag (`catalogHidden`: `config_volume` and
+  // `change_request_automerge` today) changes what
   // the platform records, so Kortix decides it: only a platform operator
   // writes it, never a project admin and never an agent session. An operator
   // acting in a customer project through impersonation passes (`userId`
