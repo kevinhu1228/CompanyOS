@@ -22,7 +22,8 @@
  * - `sessionLogRetrying`: `hasRetryingAssistantTurn` over a thread (the busy state's input).
  * - `subAgentCalls`: `getChildSessionToolParts` (a sub-agent row's calls, from its thread).
  * - `sessionLogAgentRuns`, `sessionLogAgentRunLabel`, `isSessionLogAgentNotice` (`./agent-runs.ts`): the reports a
- *   person's agents send back, folded into one row over the answer (KRTX-4732), new.
+ *   person's agents send back, folded into one row over the answer (KRTX-4732), new. `hostAgentRuns`
+ *   moves each run onto the person's prompt that started it (KRTX-5238).
  * - `sessionLogThreadMetrics`: a thread's cost, message counts and token totals (the context modal).
  * - `isSessionLogRestoreNote`, `sessionLogHarnessSwitches`, `sessionLogRestoreNotice`,
  *   `sessionLogReferencedTexts`, `sessionLogWithFullTexts`, `sessionLogFullTextAction`, `sessionLogFullTextPlan` (P5.6, `./history.ts`): a session's
@@ -48,6 +49,7 @@ export {
   type SessionLogTurnWorkSplit,
 } from './blocks';
 export {
+  hostAgentRuns,
   isSessionLogAgentNotice,
   sessionLogAgentRunLabel,
   sessionLogAgentRuns,

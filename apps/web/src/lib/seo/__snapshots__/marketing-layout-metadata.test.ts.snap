@@ -135,7 +135,7 @@ exports[`public marketing layouts resolve their route metadata compliance resolv
       "zh": "https://kortix.com/zh/compliance",
     },
   },
-  "description": "0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream. SOC 2 Type I verified.",
+  "description": "SAML 2.0 single sign-on, SCIM 2.0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream.",
   "openGraph": {
     "alternateLocale": [
       "de_DE",
@@ -147,7 +147,7 @@ exports[`public marketing layouts resolve their route metadata compliance resolv
       "es_ES",
       "sr_RS",
     ],
-    "description": "0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream. SOC 2 Type I verified.",
+    "description": "SAML 2.0 single sign-on, SCIM 2.0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream.",
     "images": [
       {
         "alt": "Kortix CompanyOS – the open-source operating system for your company",
@@ -166,7 +166,7 @@ exports[`public marketing layouts resolve their route metadata compliance resolv
   "twitter": {
     "card": "summary_large_image",
     "creator": "@kortix",
-    "description": "0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream. SOC 2 Type I verified.",
+    "description": "SAML 2.0 single sign-on, SCIM 2.0 directory sync, roles and groups, approval rules you set, and an audit log you can export or stream.",
     "images": [
       "/banner.png",
     ],
@@ -889,7 +889,7 @@ exports[`public marketing layouts resolve their route metadata white-label resol
       "zh": "https://kortix.com/zh/white-label",
     },
   },
-  "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. The one requirement is that your compute runs on Platinum.dev.",
+  "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. It requires that your compute runs on Platinum.dev.",
   "openGraph": {
     "alternateLocale": [
       "de_DE",
@@ -901,7 +901,7 @@ exports[`public marketing layouts resolve their route metadata white-label resol
       "es_ES",
       "sr_RS",
     ],
-    "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. The one requirement is that your compute runs on Platinum.dev.",
+    "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. It requires that your compute runs on Platinum.dev.",
     "images": [
       {
         "alt": "Kortix CompanyOS – the open-source operating system for your company",
@@ -920,7 +920,7 @@ exports[`public marketing layouts resolve their route metadata white-label resol
   "twitter": {
     "card": "summary_large_image",
     "creator": "@kortix",
-    "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. The one requirement is that your compute runs on Platinum.dev.",
+    "description": "Fork Kortix, put your brand on it, and sell it as your own product. The license is free. It requires that your compute runs on Platinum.dev.",
     "images": [
       "/banner.png",
     ],

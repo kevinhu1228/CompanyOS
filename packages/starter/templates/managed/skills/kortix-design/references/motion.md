@@ -175,21 +175,6 @@ Reduced motion means less movement, not less feedback.
   opacity-only variants and skips `layout` and height animations.
 - A looping animation has a pause control.
 
-## 6. Review checklist
+## 6. Review
 
-1. Passes the frequency gate. No motion on keyboard actions or the command palette.
-2. Has a one-word purpose. Data UI does not move for style.
-3. Easing: `--ease-out` for enter/exit, `--ease-in-out` for on-screen moves, `ease` for hover, `linear` for progress. No `ease-in`.
-4. UI ≤300ms (drawer ~500ms), exit ≈ 75–80% of enter.
-5. Enter starts at `scale(0.95–0.97)` + `opacity: 0`, never `scale(0)`.
-6. Anchored surfaces grow from the trigger; modals from center.
-7. Every pressable element compresses to 0.97 on press.
-8. Hover motion is gated to fine pointers and has a focus equivalent.
-9. Rapid clicks blend; nothing queues or jumps.
-10. Only `transform`/`opacity` animate. No `transition: all`.
-11. Scroll effects use timelines or IntersectionObserver and play once.
-12. Reduced motion removes movement and keeps the fades.
-13. Exits mirror entrances.
-14. Stagger is 30–80ms and never blocks input.
-15. Springs default to `bounce: 0`.
-16. One easing and duration token set per project, not five near-identical hand-written curves.
+Verify every gate/value above: frequency/purpose, keyboard instant actions, tokenized easing/timing, enter/exit/origin, press/focus/hover, interruptibility, performance, reduced motion, stagger and zero-bounce chrome. Rapid-click test must blend without queued motion or locked input.

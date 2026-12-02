@@ -13,19 +13,22 @@ import { WHITE_LABEL_TRANSLATION_KEYS } from '@/i18n/white-label-translation-key
  * Voice rules: the `kortix-brand` skill. Never name a license — "open source"
  * and stop. Say "sandbox", never "container". No price, no invented number.
  *
- * ACCURACY GATE — the source of truth is `WHITE-LABEL-LICENSE.md` at the
- * repository root (the Exclusive Compute Agreement). Every term below restates
- * it; change the agreement first, then this file.
+ * ACCURACY GATE: `WHITE-LABEL-LICENSE.md` at the repository root (the
+ * Exclusive Compute Agreement) is the binding text. This page summarizes a few
+ * of its terms and points to it for the rest. Never edit the agreement to make
+ * this page true; when they disagree, fix this page.
  *
- *  1. The license is free. Its one requirement is Platinum.dev as exclusive
- *     compute for every service Platinum.dev offers: sandboxes today; volumes,
- *     runners, AI compute and inference once offered and used by Kortix, with
- *     90 days to move (agreement §3).
+ *  1. The license is free and requires Platinum.dev as exclusive compute for
+ *     every service Platinum.dev offers: sandboxes today; volumes, runners, AI
+ *     compute and inference once offered and used by Kortix, with 90 days to
+ *     move from Kortix's written notice (agreement §3.3). Never "the one requirement" or "nothing else
+ *     restricts you": §§5, 6 and 10 set other obligations.
  *  2. Kortix may end the default agreement at any time with notice. The
- *     partner then has up to 90 days to move existing customers (§11).
- *  3. Rates: a commitment to competitive rates, with match-or-release (§4).
- *     NOT "the most affordable" and NOT "cheaper than nearly everyone": no row
- *     in `claims.md` backs a superlative, so the page does not say it.
+ *     partner then has up to 90 days to move existing customers, except after
+ *     an uncured breach (§11.3 to §11.5).
+ *  3. Rates: no rate, price-match or release promise on this page (Marko,
+ *     2026-12-01). No "most affordable" or "cheaper than": no row in
+ *     `claims.md` backs a superlative.
  *  4. Platinum.dev sandboxes are hardware-isolated microVMs (`claims.md`,
  *     isolation rule). No boot-time number: the kit bans latency claims.
  *  5. Platinum.dev signup is closed today. Access is by request, so step 2 says
@@ -47,7 +50,7 @@ export const ENV_LINES = [
 export const hero = {
   eyebrow: 'White-label',
   title: 'Build your own AI product on Kortix.',
-  sub: 'Fork Kortix, put your brand on it, and sell it as your own: a vertical AI product, a wrapper, or a whole cloud business. The license is free. The one requirement is that your compute runs on Platinum.dev.',
+  sub: 'Fork Kortix, put your brand on it, and sell it as your own: a vertical AI product, a wrapper, or a whole cloud business. The license is free. It requires that your compute runs on Platinum.dev.',
   ctaPrimary: 'Sign the agreement',
   ctaPrimaryHref: SIGN_URL,
   ctaSecondary: 'How it works',
@@ -101,7 +104,7 @@ export const scenarios = {
 export const deal = {
   eyebrow: 'The deal',
   title: 'Everything is yours to change. The compute is ours.',
-  sub: 'One requirement, stated in full. Nothing else in the agreement restricts what you build.',
+  sub: 'The main terms, in short. The full agreement is the binding text.',
   get: {
     title: 'What you get',
     items: [
@@ -115,7 +118,7 @@ export const deal = {
     title: 'What you commit to',
     items: [
       'Every sandbox your product starts runs on Platinum.dev, from the day you sign.',
-      'Volumes, runners, AI compute and inference move to Platinum.dev once it offers them and Kortix uses them. You get 90 days to move.',
+      'Volumes, runners, AI compute and inference move to Platinum.dev once it offers them, Kortix uses them and Kortix gives you written notice. You get 90 days from the notice to move.',
       'You keep the copyright and license notices in the source. Your customers never need to see Kortix.',
     ],
   },
@@ -124,7 +127,7 @@ export const deal = {
 export const platinum = {
   eyebrow: 'Platinum.dev',
   title: 'The one thing you need from us is compute.',
-  sub: 'Platinum.dev is the compute floor under Kortix. As long as your product runs on it, build any wrapper or cloud business you want.',
+  sub: 'Platinum.dev is the compute floor under Kortix, and the compute your white-label product runs on.',
   rows: [
     {
       id: 'sandboxes',
@@ -134,12 +137,7 @@ export const platinum = {
     {
       id: 'services',
       k: 'Every new service',
-      v: 'Volumes, runners, AI compute and inference join the agreement as Platinum.dev offers them and Kortix uses them.',
-    },
-    {
-      id: 'rates',
-      k: 'Competitive rates',
-      v: 'Platinum.dev commits to rates that are competitive with comparable providers. Show us a lower rate for a comparable service, and Kortix matches it or releases you for that service.',
+      v: 'Volumes, runners, AI compute and inference join the agreement once Platinum.dev offers them, Kortix uses them and Kortix gives you written notice.',
     },
     {
       id: 'billing',
@@ -181,7 +179,7 @@ export const terms = {
     {
       id: 'cost',
       k: 'Cost',
-      v: 'The license is free. You pay Platinum.dev only for the compute you use.',
+      v: "The license is free. You pay Platinum.dev's rates for the compute you use, under Platinum.dev's terms.",
     },
     {
       id: 'term',
@@ -191,12 +189,12 @@ export const terms = {
     {
       id: 'ending',
       k: 'If Kortix ends it',
-      v: 'Kortix may end the default agreement with notice. You then have up to 90 days to move existing customers. After that, the open-source terms apply as they do to everyone.',
+      v: 'Kortix may end the default agreement at any time with notice. Unless it ends for an uncured breach, you then have up to 90 days to move existing customers. After that, the open-source terms apply as they do to everyone.',
     },
     {
       id: 'custom',
       k: 'Custom agreements',
-      v: 'A fixed term, committed volumes, dedicated capacity or other terms. Email marko@kortix.ai.',
+      v: 'A fixed term, committed volumes or other terms. Email marko@kortix.ai.',
     },
   ],
   readLabel: 'Read the full agreement',

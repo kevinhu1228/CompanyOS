@@ -169,6 +169,15 @@ describe('agentDelegationAllowed (spec §2.2: child session from an agent sessio
     expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'coordinator', onBehalfOfUserId: null, humanMayRunTarget: false })).toBe(true);
     expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'vault', onBehalfOfUserId: null, humanMayRunTarget: true })).toBe(false);
   });
+  test('with no human: also an agent the parent names in its explicit subagents list (KRTX-5366)', () => {
+    const named = { parentAgent: 'coordinator', onBehalfOfUserId: null, humanMayRunTarget: false, parentSubagents: ['reviewer'] };
+    expect(agentDelegationAllowed({ ...named, target: 'reviewer' })).toBe(true);
+    expect(agentDelegationAllowed({ ...named, target: 'vault' })).toBe(false);
+    expect(agentDelegationAllowed({ ...named, target: 'coordinator' })).toBe(true);
+  });
+  test('a person-backed session ignores the subagents list: only the person decides', () => {
+    expect(agentDelegationAllowed({ parentAgent: 'coordinator', target: 'reviewer', onBehalfOfUserId: 'u1', humanMayRunTarget: false, parentSubagents: ['reviewer'] })).toBe(false);
+  });
 });
 
 describe('agentEffectiveAllows (the helper surfaces outside authorize call)', () => {

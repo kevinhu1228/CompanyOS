@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { SessionLogBlock, SessionLogMessage, ToolCallBlock } from '../types';
-import { isSessionLogAgentNotice, sessionLogAgentRunLabel, sessionLogAgentRuns } from './agent-runs';
+import { hostAgentRuns, isSessionLogAgentNotice, sessionLogAgentRunLabel, sessionLogAgentRuns } from './agent-runs';
 import type { SessionLogTurn } from './turn';
 
 // Synthetic values only. The notice texts are what the API writes:
@@ -534,5 +534,46 @@ describe('sessionLogAgentRuns', () => {
     expect(layout.runs.size).toBe(0);
     expect(layout.absorbed.size).toBe(0);
     expect(layout.settledLaunches.size).toBe(0);
+  });
+});
+
+describe('hostAgentRuns (KRTX-5238, KRTX-5377)', () => {
+  // One agent that reports back three times: each later notice is a run of its own in the SDK.
+  const ask = turn({ id: 'ask', prompt: 'Draft the post.', start: 0, end: 0.1, blocks: [call('a1', 'agent', { sessionId: child(1) })] });
+  const list = [ask, report('r1', subagentNotice(1), 2), report('r2', subagentNotice(1), 3), report('r3', subagentNotice(1), 5)];
+  /** The host app's own turn time: here the prompt to the end of its reply. */
+  const span = (t: SessionLogTurn) => Date.parse(t.assistant.at(-1)!.completed_at!) - Date.parse(t.user.created_at);
+
+  test('the runs move onto the prompt as one run, timed from the prompt to the last answer', () => {
+    const layout = sessionLogAgentRuns(list);
+    expect([...layout.runs.keys()]).toEqual(['r1', 'r2', 'r3']);
+    const hosted = hostAgentRuns(list, layout, span);
+    expect([...hosted.runs.keys()]).toEqual(['ask']);
+    const run = hosted.runs.get('ask')!;
+    expect(run.turns).toEqual(['r1', 'r2', 'r3']);
+    expect([...hosted.absorbed]).toEqual(['r1', 'r2', 'r3']);
+    expect(hosted.anchorOf.get('r3')).toBe('ask');
+    // 09:00 to 09:05:06.
+    expect(run.durationMs).toBe(5.1 * 60_000);
+    expect(sessionLogAgentRunLabel(run)).toBe('Worked for 5m 6s · 1 agent');
+  });
+
+  test('the prompt\'s own time is the host app\'s measure (web leaves out the waits for the person)', () => {
+    // The three runs take 5m (09:00:06 to 09:05:06); the host app says the prompt's turn worked 1s.
+    const run = hostAgentRuns(list, sessionLogAgentRuns(list), () => 1000).runs.get('ask')!;
+    expect(run.durationMs).toBe(5 * 60_000 + 1000);
+    // A prompt whose time is unknown adds nothing.
+    expect(hostAgentRuns(list, sessionLogAgentRuns(list), () => null).runs.get('ask')!.durationMs).toBe(5 * 60_000);
+  });
+
+  test('a run with no prompt before it keeps its own anchor', () => {
+    const reports = list.slice(1);
+    const layout = sessionLogAgentRuns(reports);
+    expect([...hostAgentRuns(reports, layout, span).runs.keys()]).toEqual([...layout.runs.keys()]);
+  });
+
+  test('a transcript with no run and no waiting report is returned as it is', () => {
+    const layout = sessionLogAgentRuns([ask]);
+    expect(hostAgentRuns([ask], layout, span)).toBe(layout);
   });
 });

@@ -46,7 +46,7 @@ export function socialMetadata(title: string, description: string | undefined, u
  *  a word boundary. */
 export function metaDescription(description: string | undefined, max = 155): string | undefined {
   if (!description || description.length <= max) return description;
-  const sentences = description.match(/[^.!?]+[.!?]+(?=\s|$)/g) ?? [description];
+  const sentences = description.match(/.+?[.!?]+(?=\s|$)/g) ?? [description];
   let out = '';
   for (const sentence of sentences) {
     const next = (out + sentence).trim();

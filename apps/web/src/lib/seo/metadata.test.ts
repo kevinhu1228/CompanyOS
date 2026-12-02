@@ -82,6 +82,14 @@ describe('metaDescription', () => {
     expect(out).toEndWith('word…');
   });
 
+  test('keeps a sentence whole when a dotted name sits inside it', () => {
+    const text =
+      'Forken Sie Kortix, versehen Sie es mit Ihrer Marke und verkaufen Sie es als eigenes Produkt. Die Lizenz ist kostenlos. Sie setzt voraus, dass Ihre Rechenleistung auf Platinum.dev läuft.';
+    expect(metaDescription(text)).toBe(
+      'Forken Sie Kortix, versehen Sie es mit Ihrer Marke und verkaufen Sie es als eigenes Produkt. Die Lizenz ist kostenlos.',
+    );
+  });
+
   test('returns short text unchanged', () => {
     expect(metaDescription('Short.')).toBe('Short.');
   });

@@ -196,6 +196,8 @@ export const WORKSPACE_KEY_CLASSES = {
     'config_release_failures',
     'config_release_heads',
     'config_releases',
+    // A workspace's config volume (Config Volume Plan P3.1, 2026-12-02).
+    'config_volumes',
     'connector_project_policies',
     'connector_project_settings',
     'connector_sync_fences',

@@ -133,9 +133,10 @@ function grantListKey(list: string[] | 'all' | undefined): string {
 }
 
 /**
- * The same collapse for `apps`, whose ABSENT value means none (not all — see
- * `agentMayOpenApp`). A null grant carries no App restriction at all, which is
- * its own key. Lowercased, because the gate compares App slugs lowercase.
+ * The same collapse for `apps` and `subagents`, whose ABSENT value means none
+ * (not all — see `agentMayOpenApp`, `agentDelegationAllowed`). A null grant
+ * carries no App restriction at all, which is its own key. Lowercased, because
+ * the gate compares App slugs lowercase.
  */
 function grantAppsKey(apps: string[] | 'all' | undefined): string {
   if (apps === 'all' || apps?.includes('*')) return '*all*';
@@ -182,6 +183,7 @@ export function agentGrantDiffers(
     grantListKey(sessionGrant?.permissions) !== grantListKey(requestedGrant?.permissions) ||
     grantAppsKey(sessionGrant?.apps) !== grantAppsKey(requestedGrant?.apps) ||
     policySetsKey(sessionGrant?.policySets) !== policySetsKey(requestedGrant?.policySets) ||
+    grantAppsKey(sessionGrant?.subagents) !== grantAppsKey(requestedGrant?.subagents) ||
     // The agent's name is authority too: My Kortix's `secrets: all` delivers
     // egress and broker handles (secrets/strategy.ts `myKortixDeliversHandles`),
     // so a switch between agents with equal lists must re-mint the token.

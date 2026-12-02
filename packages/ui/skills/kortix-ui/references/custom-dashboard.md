@@ -1,24 +1,17 @@
 # Build a custom dashboard or App on @kortix/sdk + @kortix/ui
 
-A React host with your own chrome around Kortix's whole session experience: a workspace list, a
-sidebar with Kortix's session list, the workspace home composer, the session workspace (thread plus
-side panel with files, viewer, terminal, browser), a workspace Files page, a company theme and a custom
-tool row. Every sample below is a file of one Vite 8 + React 19 + react-router 7 app that installed
-`@kortix/sdk` and `@kortix/ui` from their packed tarballs. It passed `tsc --noEmit` and `vite build`,
-and ran against a live Kortix API: workspace list, a prompt from the home composer, the session opening,
-the tool rows (the custom one included), the reply, the file in the side panel, the Files page and its
-viewer, 0 console errors.
+Vite 8 + React 19 + react-router 7 host: workspace list, session sidebar, home composer,
+thread with side panel (files, viewer, terminal, browser), Files page, theme and custom tool row.
+These files were checked together using packed SDK/UI tarballs: `tsc --noEmit`, `vite build`,
+and the section 10 live-API browser flow (0 console errors).
 
 ## Rules
 
-1. **No raw `fetch` to the Kortix API.** Read with `@kortix/sdk/react` hooks, write with the
-   `kortix` client. If the SDK lacks a call, the SDK gets it; the host never hand-rolls it.
-2. **One client per host.** Call `createKortix` once, at module scope.
-3. **`useSession(projectId, sessionId)` owns the session**: start, the sandbox, the live stream,
-   the transcript. Pass its result to `SessionWorkspace` or `SessionThread`. Never write a transport.
-4. **Compose the modules, never fork them.** Your chrome goes around them; your brand goes in the theme.
-5. **Never put an API key in the bundle.** `getToken` reads it at call time: a sign-in token, a
-   key the person pastes, or a same-origin proxy that adds it on the server.
+- Read through `@kortix/sdk/react`, write through the client; missing calls belong in the SDK, never raw `fetch`.
+- One module-scope `createKortix` per host. `useSession(projectId, sessionId)` owns start, sandbox, stream and transcript;
+  pass its result to `SessionWorkspace` / `SessionThread`, never implement transport.
+- Compose modules; theme them, never fork.
+- Never bundle an API key. `getToken` reads sign-in/user-entered credentials at call time, or use a server-side same-origin proxy.
 
 ## 1. Install
 
@@ -28,11 +21,8 @@ npm i @openuidev/lang-core@0.3.1 zod   # optional peers of @kortix/sdk; the thre
 npm i tw-animate-css tailwind-scrollbar tailwind-scrollbar-hide   # Tailwind v4 hosts only
 ```
 
-`@kortix/ui` and `@kortix/sdk` carry the Kortix release version: install the same version of each.
-The module entries this guide uses (`session`, `workspace`, `files`, `theme`) need 0.14.4 or later.
-Inside `kortix-ai/CompanyOS`, use `"workspace:*"`.
-Without `@openuidev/lang-core`, `vite build` fails with `Missing export` in `@kortix/sdk/dist/genui`.
-Name `react@19 react-dom@19`: `@kortix/ui` needs React 19.
+Use matching SDK/UI versions, ≥0.14.4 for these module entries; `"workspace:*"` inside CompanyOS.
+React 19 is required. Without `@openuidev/lang-core`, Vite fails with `Missing export` in `@kortix/sdk/dist/genui`.
 
 Server rendering: the entries that render sessions or files (`session`, `composer`, `session-panel`,
 `workspace`, `files`, `file-viewer`, `markdown`, `genui`, `customize`) import CSS (KaTeX and others)
@@ -197,8 +187,7 @@ pass stable objects (module scope):
 | `useViewerId` | no viewer: a one-person session names nobody, and a stopped turn never says "Stopped by" | a hook that returns the signed-in Kortix user's id (the owner of the token the SDK sends). A session several people write in needs it to name the other senders |
 | `useViewer`, `updateViewerMetadata` | `{ id }` from `useViewerId`; preferences stay in this browser | a hook that returns the signed-in user (`id`, `email`, `metadata` with `name`, `full_name`, `avatar_url`); a function that saves profile fields, so UI preferences follow the user across devices |
 
-A Next.js host passes `next/link` and `{ useRouter, usePathname, useSearchParams, useParams }` from
-`next/navigation` unchanged.
+Next.js: pass `next/link` and the four hooks from `next/navigation` unchanged.
 
 ## 5. The workspace shell
 
@@ -221,17 +210,16 @@ import {
   SidebarRail,
 } from '@kortix/ui/sidebar';
 import { ProjectSessionList } from '@kortix/ui/workspace';
-import { FolderSimpleIcon, NavigationArrowIcon, SquaresFourIcon } from '@phosphor-icons/react';
 import { Link, Outlet, useLocation, useParams } from 'react-router-dom';
 
-// Every workspace page: your sidebar chrome around Kortix's session list.
+// Workspace shell.
 export function ProjectShell() {
   const { projectId = '', sessionId } = useParams();
   const { pathname } = useLocation();
   const nav = [
-    { to: `/workspaces/${projectId}`, label: 'New session', icon: NavigationArrowIcon },
-    { to: `/workspaces/${projectId}/files`, label: 'Files', icon: FolderSimpleIcon },
-    { to: '/', label: 'All workspaces', icon: SquaresFourIcon },
+    { to: `/workspaces/${projectId}`, label: 'New session' },
+    { to: `/workspaces/${projectId}/files`, label: 'Files' },
+    { to: '/', label: 'All workspaces' },
   ];
   return (
     <SessionIdsProvider projectId={projectId} sessionId={sessionId}>
@@ -241,13 +229,10 @@ export function ProjectShell() {
           <SidebarContent className="min-h-0">
             <SidebarGroup className="py-0">
               <SidebarMenu>
-                {nav.map(({ to, label, icon: Icon }) => (
+                {nav.map(({ to, label }) => (
                   <SidebarMenuItem key={to}>
                     <SidebarMenuButton asChild isActive={pathname === to}>
-                      <Link to={to}>
-                        <Icon />
-                        <span>{label}</span>
-                      </Link>
+                      <Link to={to}>{label}</Link>
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 ))}
@@ -269,16 +254,14 @@ export function ProjectShell() {
 }
 ```
 
-`ProjectSessionList` needs a `SidebarProvider` above it. `ProjectSidebar` (`@kortix/ui/workspace`)
-is Kortix's whole sidebar, account and billing controls included; a host with its own chrome
-composes the list as above.
+`ProjectSessionList` requires `SidebarProvider`. For Kortix's whole sidebar (account/billing included),
+use `ProjectSidebar` from `@kortix/ui/workspace`; otherwise compose the list.
 
 ## 6. The pages
 
 ```tsx
 // src/pages.tsx
 import { useProjects, useSession } from '@kortix/sdk/react';
-import { Card, CardContent, CardHeader, CardTitle } from '@kortix/ui';
 import Loading from '@kortix/ui/loading';
 import { ProjectFilesView, ProjectHome, SessionWorkspace } from '@kortix/ui/workspace';
 import { Link, useParams } from 'react-router-dom';
@@ -288,19 +271,8 @@ export function ProjectsPage() {
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 p-8">
       <h1 className="text-lg font-medium">Acme Agents</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>Projects</CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-1">
-          {projects.isLoading && <Loading />}
-          {projects.data?.map((project) => (
-            <Link key={project.project_id} to={`/workspaces/${project.project_id}`} className="hover:bg-accent rounded-md px-2 py-1.5">
-              {project.name}
-            </Link>
-          ))}
-        </CardContent>
-      </Card>
+      {projects.isLoading && <Loading />}
+      {projects.data?.map((p) => <Link key={p.project_id} to={`/workspaces/${p.project_id}`}>{p.name}</Link>)}
     </main>
   );
 }
@@ -325,13 +297,13 @@ export function FilesPage() {
 }
 ```
 
-- `ProjectHome` sends by itself: it creates the session with the prompt and navigates to it.
-  `beforeSend` gates the send (throw to refuse); `onSend` replaces it.
-- `SessionWorkspace` is the thread plus the resizable side panel. Tool rows, clickable paths and the
-  header's Files, Terminal and Browser buttons open in the panel. `key={sessionId}` remounts it per session.
-- `ProjectFilesView` is the workspace's git-backed files: folders, files, history, and a viewer for
-  any file kind. A live session's own workspace is the panel's Files view.
-- The parent sets the height of each screen (`SidebarInset className="h-dvh min-h-0"`).
+| Screen | Behavior |
+| --- | --- |
+| `ProjectHome` | Creates/navigates to the prompted session. `beforeSend` throws to refuse; `onSend` replaces sending. |
+| `SessionWorkspace` | Thread + resizable panel; tool paths and header Files/Terminal/Browser open there. `key={sessionId}` remounts per session. |
+| `ProjectFilesView` | Git-backed folders/files/history and any-kind viewer; live session files belong in the panel. |
+
+Parent sets screen height (`SidebarInset className="h-dvh min-h-0"`).
 
 ## 7. Routes
 
@@ -441,12 +413,11 @@ function ShellRow({ call }: ToolProps) {
 ToolRegistry.register('bash', ShellRow);
 ```
 
-- Import the file once at the entry (`import './shell-row'`). Never list it as side-effect-free.
-- `call` is the session-log tool call: `name`, `kind`, `input`, `status` (`pending`, `running`,
-  `complete`, `error`), `result.content` (text and attachment parts), `result.is_error`.
-- `BasicTool` draws the standard row: the running state, the duration and the disclosure come from
-  the thread. `GenericTool` is the default row for any tool.
-- A tool from another harness falls back to its kind: `shell` calls draw the `bash` row.
+Import `./shell-row` once at entry; never mark it side-effect-free.
+`call`: `name`, `kind`, `input`, `status` (`pending|running|complete|error`),
+`result.content` (text/attachments), `result.is_error`.
+`BasicTool` gets running state/duration/disclosure from the thread; `GenericTool` is the fallback.
+Other harness tools fall back by kind (`shell` → `bash`).
 
 ## 9. Compose your own layout
 

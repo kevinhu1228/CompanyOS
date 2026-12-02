@@ -1,21 +1,19 @@
 # Vocabulary
 
-Use the exact term in plans, `DESIGN.md`, code names and replies. When the
-user describes a concept loosely, name it, then build it. Confusable pairs
-are written "A vs B".
+Use these terms in plans, `DESIGN.md`, code and replies; name loose user concepts before building. "A vs B" distinguishes confusable terms.
 
 ## Type
 
-- **Kerning vs tracking:** space between one specific pair of letters, versus uniform letter-spacing across a run of text.
+- **Kerning vs tracking:** pair-specific spacing vs uniform letter-spacing.
 - **Leading:** distance between lines (`line-height`).
 - **Measure:** line length in characters; 60–75 is comfortable for prose.
-- **Type scale:** the fixed set of sizes a product may use, usually from a ratio.
+- **Type scale:** fixed product sizes, usually ratio-based.
 - **x-height / cap height:** height of lowercase letters / of capitals. A large x-height makes a face look bigger at the same px.
 - **Baseline:** the line glyphs sit on.
 - **Tabular vs proportional figures:** equal-width digits for columns and changing numbers, versus natural-width digits for prose.
 - **Optical size:** glyph design tuned for a size range (the `opsz` axis; text vs display cuts).
-- **Variable font:** one file that covers a continuous range on axes (weight, width, optical size).
-- **Font stack:** the ordered fallback list; a matched fallback reduces layout shift.
+- **Variable font:** one file, continuous weight/width/optical-size axes.
+- **Font stack:** ordered fallbacks; matched metrics reduce layout shift.
 - **Widow vs orphan:** a short last line alone at the end of a paragraph, versus a line stranded at the top of a new column. Usage varies; describe the case.
 - **Rag:** the uneven edge of left-aligned text.
 - **Truncation vs line clamp:** cut to one line with an ellipsis, versus limit to N lines.
@@ -23,18 +21,18 @@ are written "A vs B".
 
 ## Layout
 
-- **Hierarchy:** ranking elements by importance through size, weight, color and position.
+- **Hierarchy:** importance through size/weight/color/position.
 - **Focal point:** the element the eye lands on first.
-- **Negative space:** empty area that groups, separates and directs attention.
-- **Gap vs margin:** space the parent sets between children, versus space one element sets around itself.
+- **Negative space:** empty area grouping/separating/directing attention.
+- **Gap vs margin:** parent-set inter-child space vs element-set surrounding space.
 - **Inset vs gap:** padding inside a component, versus space between items.
-- **Gutter vs layout margin:** space between grid columns, versus space between content and the viewport edge.
+- **Gutter vs layout margin:** inter-column space vs content-to-viewport space.
 - **Alignment edge:** a shared line elements snap to.
 - **Optical alignment:** placement that looks centered rather than measures centered.
 - **Concentric radius:** inner radius = outer radius − padding, so nested curves run parallel.
 - **Full-bleed:** content that runs to the viewport edges.
 - **Safe area:** the screen region clear of notches and home indicators.
-- **Breakpoint vs container query:** a layout change at a viewport width, versus at a parent component's width.
+- **Breakpoint vs container query:** viewport-width change vs parent-width change.
 - **Layout shift:** content jumping after load; prevented by reserving space.
 - **Above the fold:** visible without scrolling.
 - **Stacking context:** a layer group that isolates its children's `z-index`.
@@ -44,7 +42,7 @@ are written "A vs B".
 ## Surface and color
 
 - **Surface:** a filled container plane: page, card, popover, sheet.
-- **Elevation:** perceived height of a surface, shown by shadow (light) or lightness (dark).
+- **Elevation:** perceived height: shadow in light mode, lightness in dark.
 - **Scrim:** a semi-transparent layer behind an overlay or under text on an image.
 - **Hairline:** a 1px divider.
 - **Well:** a slightly recessed, tinted area that groups content without a card.
@@ -56,26 +54,26 @@ are written "A vs B".
 - **OKLCH vs HSL:** a perceptually even color space, versus one where equal lightness values look unequal.
 - **Gamut (sRGB vs P3):** the range of colors a display can show; P3 is wider.
 - **Contrast ratio vs Lc:** the WCAG luminance ratio, versus APCA's perceptual, size-aware score.
-- **Alpha vs opacity:** transparency of one color, versus of a whole element and its children.
+- **Alpha vs opacity:** color transparency vs whole-element/children transparency.
 - **Opacity 0 vs `visibility: hidden` vs `display: none`:** invisible but still clickable and in layout, versus in layout but inert, versus removed from layout and assistive tech.
 
 ## Interaction
 
-- **Affordance vs signifier:** what an element lets you do, versus the visual mark that tells you (an underline, a chevron).
+- **Affordance vs signifier:** possible action vs its visual cue (underline/chevron).
 - **Hover / active / focus / focus-visible:** pointer over, being pressed, holding focus, focus shown only when the keyboard is in use.
-- **Disabled vs `aria-disabled`:** removed from use and tab order, versus announced unavailable while staying focusable.
+- **Disabled vs `aria-disabled`:** unusable/untabbable vs announced unavailable but focusable.
 - **Hit area:** the region that accepts input; it can extend past the visible element.
 - **Optimistic update:** show success before the server confirms; roll back on failure.
-- **Debounce vs throttle:** run after input pauses, versus at most once per interval.
-- **Skeleton vs spinner:** a layout-shaped placeholder for content loads, versus an indicator for a short action wait.
+- **Debounce vs throttle:** after-input-pause vs rate-limited execution.
+- **Skeleton vs spinner:** layout-shaped content placeholder vs short-action wait indicator.
 - **Determinate vs indeterminate progress:** a known fraction, versus "working".
 - **Empty / error / loading / success state:** the four non-ideal states every data view needs.
 
 ## Components
 
-- **Modal vs non-modal:** blocks the page behind it, versus allows interaction behind it.
+- **Modal vs non-modal:** blocks background vs allows background interaction.
 - **Dialog vs alert dialog:** a general modal, versus one that demands a decision and ignores outside clicks.
-- **Sheet vs drawer:** a panel that slides from a side edge, versus one that pulls up from the bottom.
+- **Sheet vs drawer:** side panel vs bottom panel.
 - **Popover vs tooltip:** a click-opened anchored overlay that can hold controls, versus a hover/focus hint with text only.
 - **Dropdown menu vs select vs combobox:** a list of actions, versus a pick of one value, versus typed filtering plus a pick.
 - **Command menu:** a keyboard-opened search over navigation and actions (⌘K).
@@ -93,13 +91,13 @@ are written "A vs B".
 ## Copy and accessibility
 
 - **Microcopy:** short UI text: labels, hints, errors.
-- **Voice vs tone:** the constant personality, versus the register that shifts with context.
+- **Voice vs tone:** constant personality vs context-specific register.
 - **Sentence case vs title case:** capitalize only the first word, versus every major word.
 - **Front-loading:** the key word comes first.
 - **Inline validation:** an error shown next to its field.
 - **Landmark:** a semantic region (`main`, `nav`, `header`) screen readers jump to.
 - **Accessible name:** the label assistive tech announces.
-- **Live region:** an area whose changes are announced (`status` is polite, `alert` assertive).
+- **Live region:** announced changes: polite `status`, assertive `alert`.
 - **Focus trap:** keeps focus inside an open modal.
 - **Roving tabindex:** one Tab stop per composite widget; arrows move inside it.
 - **Skip link:** the first focusable link, jumping to main content.
@@ -120,7 +118,7 @@ Full rules and values are in `motion.md`.
 - **Crossfade / blur crossfade:** one state fades out as another fades in; a small blur makes the two read as one object.
 - **Morph:** one shape changes continuously into another.
 - **Shared element transition:** one element travels and reshapes between two views (`layoutId`).
-- **Layout animation / FLIP:** a size or position change that glides; First-Last-Invert-Play measures both layouts and animates the difference with transform.
+- **Layout animation / FLIP:** size/position glide; First-Last-Invert-Play measures both layouts, transforms the difference.
 - **View transition:** the browser animates between two DOM states or pages.
 - **Direction-aware transition:** forward and back slide in opposite directions.
 - **Scroll reveal vs scroll-driven animation:** animates once on entering the viewport, versus progress bound to scroll position.
@@ -133,7 +131,7 @@ Full rules and values are in `motion.md`.
 - **Velocity handoff:** the post-gesture animation starts at the finger's speed.
 - **Shake:** a short horizontal jitter for rejected input.
 - **Easing curve:** the speed profile over the duration. **Ease-out vs ease-in-out vs linear:** fast then slow / slow-fast-slow / constant.
-- **Spring:** physics-driven motion set by stiffness, damping and mass (or duration and bounce).
+- **Spring:** physics motion: stiffness/damping/mass or duration/bounce.
 - **Damping:** how fast oscillation dies out; less damping, more bounce.
 - **Overshoot / follow-through:** passing the target and settling back.
 - **Anticipation:** a small wind-up opposite the main move.

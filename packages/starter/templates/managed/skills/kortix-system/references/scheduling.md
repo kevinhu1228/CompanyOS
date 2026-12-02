@@ -67,31 +67,6 @@ teammate or a workflow (each reports back to you by itself), for a question
 to the person in this chat (ask it now, then end the turn), or for anything
 the person said not to track.
 
-### Worked example: quote requests to 12 printers
-
-The person asks for quotes from 12 sticker printers. You email each one with
-the Gmail connector and write the record `out/printers.md`: one row per
-printer with name, address, sent at, status `waiting`. Then, before the
-turn ends:
-
-```bash
-kortix triggers events --connector gmail      # flag event_triggers on? pick the new-email type
-kortix triggers add "A new email arrived. If it is from a printer in out/printers.md, \
-record its quote there and summarize it for the person. Otherwise end silently." \
-  --on event --connector gmail --event <TYPE>
-kortix loop "Check replies to the quote requests sent 2026-10-31 to 12 sticker printers \
-(record: out/printers.md). Record each new quote and summarize new replies for the person. \
-Chase each printer still silent after 2 days once. Stop: remove this loop and the email \
-trigger when all 12 replied or on 2026-11-14, then send the comparison." \
-  --cron "0 0 10,14,17 * * 1-5" --timezone Europe/Berlin
-```
-
-Your reply ends: "Sent 12 quote requests. I'll check for replies three times
-a working day until 14 Nov, or until all 12 answer." On 2026-11-05 three
-checks in a row found nothing new: replace the loop with a daily one
-(`--cron "0 0 10 * * 1-5"`). On the day the twelfth reply lands, remove both
-(`kortix triggers ls` shows their ids) and send the comparison table.
-
 ## Long jobs: plan, delegate, set wake-ups, keep state, close out
 
 A job of many parts or many days outlives one turn and one context window:
@@ -134,33 +109,6 @@ job the same way.
    (`kortix loops ls`, then `rm`; `kortix triggers ls`, then `rm`), stop the
    agents you no longer need (`task_stop`), mark the status file done, and
    give the person a short final report with links.
-
-### Worked example: from 12 quotes to one order
-
-The person asks: "Find sticker printers, get quotes for 500 stickers, and
-order from the best one." In the first turn:
-
-1. Plan in `out/status.md`: find printers (parallel), request quotes (wait
-   on replies), compare (after replies), order (wait on delivery).
-2. A `workflow` with 4 agents searches 4 districts and returns 12 printers
-   as data. Its result arrives as a message: no loop.
-3. A named agent `printer-outreach` sends the 12 emails and keeps the record
-   `out/printers.md` in its own session. It sets its own email trigger and
-   fallback loop, as in the 12-printer example above, and reports each check
-   back to this session.
-4. This session sets one loop for the whole job: `kortix loop "Long job: the
-   sticker order. Read out/status.md first. Ask printer-outreach for the
-   quote count; at 12 quotes or on 2026-11-07, compare them and ask the
-   person to pick one. Stop on 2026-11-14." --cron "0 0 10 * * 1-5"
-   --timezone Europe/Berlin`.
-5. The reply ends: "Searching for printers and requesting 12 quotes. I'll
-   check every working morning until 14 Nov and bring you the comparison."
-
-When the person picks a printer, `printer-outreach` orders; this session's
-loop becomes a daily delivery check. The team orders every quarter: propose a
-quarterly trigger, and create it only after they agree. At delivery: remove
-both loops, `task_stop` `printer-outreach`, mark `out/status.md` done, and
-report the order, the printer and the delivery date in three lines.
 
 ## Where a trigger lives
 

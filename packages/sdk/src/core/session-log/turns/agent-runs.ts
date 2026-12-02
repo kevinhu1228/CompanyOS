@@ -380,6 +380,85 @@ export function sessionLogAgentRuns(turns: readonly SessionLogTurn[], options: S
   return { runs, absorbed, anchorOf, settledLaunches };
 }
 
+/** A turn no person prompted: another agent's report, or the harness's own continuation. */
+const isReportTurn = (turn: SessionLogTurn) => turn.internal || isSessionLogAgentNotice(turn.user);
+
+/**
+ * Each run moves to the turn it follows: the person's prompt that started the work (KRTX-5238).
+ * `sessionLogAgentRuns` draws a run on its last turn, so every report that ended a run made a new
+ * row further down, and the row the reader had opened went away with the old anchor. Here the
+ * run stands on the turn before it, which never moves: every turn of the run (its last one too)
+ * is absorbed there, and consecutive runs after one prompt merge into one run whose time starts
+ * at the prompt: the host's own time (`turnDurationMs`, as the host app measures a turn) plus each
+ * run's. A run with no turn before it keeps its own anchor. Web and mobile host the same.
+ */
+export function hostAgentRuns(
+  turns: readonly SessionLogTurn[],
+  layout: SessionLogAgentRuns,
+  turnDurationMs: (turn: SessionLogTurn) => number | null,
+): SessionLogAgentRuns {
+  if (layout.runs.size === 0 && !turns.some((turn) => turn.queued && isReportTurn(turn))) return layout;
+  const index = new Map(turns.map((turn, i) => [turn.id, i] as const));
+  const absorbed = new Set(layout.absorbed);
+  const anchorOf = new Map(layout.anchorOf);
+  const runs = new Map<string, SessionLogAgentRun>();
+  const ordered = [...layout.runs.values()].sort((a, b) => (index.get(a.turns[0]!) ?? 0) - (index.get(b.turns[0]!) ?? 0));
+  for (const run of ordered) {
+    let at = (index.get(run.turns[0]!) ?? 0) - 1;
+    // The host is a person's turn: another report turn (one the SDK kept out of a run) is not.
+    while (at >= 0 && (absorbed.has(turns[at]!.id) || isReportTurn(turns[at]!))) at -= 1;
+    const host = at >= 0 ? turns[at]! : null;
+    if (!host) {
+      runs.set(run.anchor, run);
+      continue;
+    }
+    for (const id of run.turns) {
+      absorbed.add(id);
+      anchorOf.set(id, host.id);
+    }
+    const held = runs.get(host.id);
+    const hostMs = held ? 0 : turnDurationMs(host);
+    runs.set(host.id, {
+      ...run,
+      anchor: host.id,
+      turns: [...(held?.turns ?? []), ...run.turns],
+      agents: Math.max(held?.agents ?? 0, run.agents),
+      durationMs: run.durationMs === null ? null : (held ? (held.durationMs ?? 0) : (hostMs ?? 0)) + run.durationMs,
+    });
+  }
+  // A report turn the SDK keeps out of every run (it asks the person, or renders a card) still
+  // belongs to the work that started it: it joins the run of the turn it follows from the
+  // start, so it never moves from its own row into the fold later. Only its steps fold.
+  // A report still waiting in the inbox (`queued`) joins no SDK run yet; it takes its place
+  // under the person's turn now, even as that turn's first report, so it never draws on its own
+  // row for a moment and then moves up into the run.
+  let host: SessionLogTurn | null = null;
+  let person: SessionLogTurn | null = null;
+  for (const turn of turns) {
+    if (!isReportTurn(turn)) {
+      host = runs.has(turn.id) ? turn : null;
+      person = turn;
+      continue;
+    }
+    if (absorbed.has(turn.id)) continue;
+    if (!host && turn.queued && person) {
+      host = person;
+      runs.set(person.id, { anchor: person.id, turns: [], agents: 0, started: 0, reported: 0, durationMs: null, live: true, stopped: false });
+    }
+    if (!host) continue;
+    const held = runs.get(host.id)!;
+    absorbed.add(turn.id);
+    anchorOf.set(turn.id, host.id);
+    runs.set(host.id, { ...held, turns: [...held.turns, turn.id], live: held.live || turn.live || turn.queued });
+  }
+  for (const [id, run] of runs) {
+    if (run.anchor !== id) continue;
+    // A report turn kept out of the SDK's run still reported for an agent this work started.
+    runs.set(id, { ...run, agents: Math.max(run.agents, run.started), turns: [...run.turns].sort((a, b) => (index.get(a) ?? 0) - (index.get(b) ?? 0)) });
+  }
+  return { ...layout, runs, absorbed, anchorOf };
+}
+
 /** The run's row: `Worked for 5m · 3 agents`, `Working · 2 of 3 agents reported`, or `Stopped · 2 of 3 agents reported`. */
 export function sessionLogAgentRunLabel(run: Pick<SessionLogAgentRun, 'agents' | 'started' | 'reported' | 'durationMs' | 'live' | 'stopped'>): string {
   const agents = (n: number) => `${n} agent${n === 1 ? '' : 's'}`;

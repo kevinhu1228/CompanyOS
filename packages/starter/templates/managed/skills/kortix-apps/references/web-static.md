@@ -1,8 +1,7 @@
 # Static web Apps
 
-A static App is files. Kortix stores them and serves them itself: no machine,
-no cold start, no compute bill, instant rollback. It is the default for every
-UI, including one that uses a Convex backend App for its data.
+Default every UI to static, including Convex-backed UIs: Kortix serves files;
+no machine, cold start or compute bill; instant rollback.
 
 ## Select the source
 
@@ -13,9 +12,7 @@ UI, including one that uses a Convex backend App for its data.
 | Vite or React source | build it here (`npm run build` in `apps/<slug>`), then deploy `apps/<slug>/dist --type static --spa` |
 | Next.js static export | set `output: 'export'`, build, then deploy `apps/<slug>/out --type static --spa` |
 
-Before building, inspect `package.json` and the lockfile. Run the declared
-`build` script with the repository's package manager. Do not assume `pnpm`
-when the repository uses npm, Yarn, or Bun.
+Inspect `package.json`/lockfile; run the declared `build` with that package manager (npm/Yarn/Bun/pnpm), never assume pnpm.
 
 ```bash
 npm --prefix apps/storefront run build
