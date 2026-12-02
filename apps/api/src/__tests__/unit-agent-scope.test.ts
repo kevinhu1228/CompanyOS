@@ -16,6 +16,7 @@ import {
   isProjectSessionPrincipal,
 } from '../iam/agent-scope';
 import { parseManifestString } from '../projects/triggers';
+import { AGENT_DEFAULT_CEILING, agentPrincipalDecision } from '../iam/agent-principal';
 
 /** `agentsBody` is the indented body of an `agents:` map; empty declares none. */
 function loadAgents(agentsBody: string) {
@@ -307,5 +308,46 @@ describe('assertAgentScope — throws 403 on deny', () => {
   test('does not throw when there is no grant (human / laptop CLI)', () => {
     const c = fakeCtx(null);
     expect(() => assertAgentScope(c, 'project.gitops.merge')).not.toThrow();
+  });
+});
+
+// project.config.automerge (Config Volume Plan P1.1): `"*"` holds it through the
+// default ceiling; an explicit list holds it only when it names it; neither it
+// nor project.gitops.merge implies the other.
+describe('project.config.automerge — resolved from kortix.yaml', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const loaded = loadAgents(`
+  all-bot:
+    kortix_permissions: ["*"]
+  merger:
+    kortix_permissions: [project.gitops.push, project.gitops.merge]
+  auto:
+    kortix_permissions: [workspace.config.automerge]
+`);
+  const decide = (agent: string, action: string) =>
+    agentPrincipalDecision({
+      action,
+      scope: 'project',
+      targetProjectId: PROJECT,
+      tokenProjectId: PROJECT,
+      grant: grantFromLoadedAgents(agent, loaded)!,
+      ceilingAllows: (a) => AGENT_DEFAULT_CEILING.has(a),
+    }).allowed;
+
+  test('an agent with "*" holds it', () => {
+    expect(grantFromLoadedAgents('all-bot', loaded)?.permissions).toBe('all');
+    expect(AGENT_DEFAULT_CEILING.has('project.config.automerge')).toBe(true);
+    expect(decide('all-bot', 'project.config.automerge')).toBe(true);
+  });
+
+  test('an explicit list that does not name it does not hold it, even with project.gitops.merge', () => {
+    expect(decide('merger', 'project.gitops.merge')).toBe(true);
+    expect(decide('merger', 'project.config.automerge')).toBe(false);
+  });
+
+  test('a list that names it (workspace spelling) holds it and not project.gitops.merge', () => {
+    expect(grantFromLoadedAgents('auto', loaded)?.permissions).toEqual(['project.config.automerge']);
+    expect(decide('auto', 'project.config.automerge')).toBe(true);
+    expect(decide('auto', 'project.gitops.merge')).toBe(false);
   });
 });

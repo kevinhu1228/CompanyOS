@@ -247,6 +247,7 @@ export const KORTIX_PERMISSIONS_CATALOG: { group: string; actions: string[]; fea
       'project.gitops.read',
       'project.gitops.push',
       'project.gitops.merge',
+      'project.config.automerge',
       'project.gitops.ref.any',
       'project.gitops.ref.delete',
     ],

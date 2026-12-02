@@ -106,7 +106,9 @@ describe.if(hasDatabase)('canonical RBAC seed == the code it replaces', () => {
     // `project.room.read` and `project.room.write` (20261020130102200). Then
     // artifacts' `project.artifact.{read,write,manage,public}` (20261024055005000).
     // Session inventory enumeration is independent of transcript access (#13254).
-    expect(seeded).toHaveLength(88);
+    // Then `project.config.automerge` (20261202140515082), seeded into every role
+    // that held `project.gitops.merge` when it ran (see the test below).
+    expect(seeded).toHaveLength(89);
     expect(seeded).toContain('project.session.list');
     for (const key of ['member', 'manager']) {
       expect(await systemRoleActions(key, 'project')).not.toContain('project.session.list');
@@ -175,7 +177,8 @@ describe.if(hasDatabase)('canonical RBAC seed == the code it replaces', () => {
     // project.customize.* (20261017134834494). Both: +2 project.room.*
     // (20261020130102200). Manager +4, member +3 project.artifact.* (manage is
     // the manager's alone) (20261024055005000).
-    expect([manager.length, member.length]).toEqual([56, 21]);
+    // Manager +1: project.config.automerge, beside project.gitops.merge (20261202140515082).
+    expect([manager.length, member.length]).toEqual([57, 21]);
     expect(member.filter((a) => !manager.includes(a))).toEqual([]);
     // The floor role is read + RUN: it starts sessions and fires triggers, and
     // holds project.agent.read (a grant cannot ADD a permission, so without this
@@ -194,6 +197,7 @@ describe.if(hasDatabase)('canonical RBAC seed == the code it replaces', () => {
       'project.write',
       'project.agent.write',
       'project.gitops.merge',
+      'project.config.automerge',
       'project.trigger.create',
       'project.members.manage',
       'project.credentials.issue',
@@ -263,6 +267,53 @@ describe.if(hasDatabase)('canonical RBAC seed == the code it replaces', () => {
       expect(member).not.toContain(a);
       expect(manager).toContain(a);
     }
+  });
+
+  test('the seed gives project.config.automerge to the roles that hold project.gitops.merge, and to no other', async () => {
+    // The migration seeds it beside merge because the role editor puts both in
+    // the Git Edit cell (area git, level edit): a merge role without it would
+    // read as partial. This is the state the migration leaves, not a lasting
+    // pairing: the role editor can remove either action on its own. The intent
+    // is two separate actions, neither implying the other.
+    // Every role, system and custom, read straight from the table.
+    const rows = await db
+      .select({ roleId: iamRoleActions.roleId, action: iamRoleActions.action })
+      .from(iamRoleActions);
+    const holders = (action: string) => rows.filter((r) => r.action === action).map((r) => r.roleId).sort();
+    expect(holders('project.config.automerge')).toEqual(holders('project.gitops.merge'));
+    expect(holders('project.config.automerge').length).toBeGreaterThan(0);
+    expect(await systemRoleActions('manager', 'project')).toContain('project.config.automerge');
+    expect(await systemRoleActions('member', 'project')).not.toContain('project.config.automerge');
+    for (const key of ['owner', 'admin', 'member']) {
+      expect(await systemRoleActions(key, 'account')).not.toContain('project.config.automerge');
+    }
+
+    // Neither leaf implies the other: auto-merge never grants merging other
+    // sessions' change requests, and merge never grants auto-merge.
+    const catalog = await db
+      .select({
+        action: permissions.action,
+        scopeType: permissions.scopeType,
+        delegable: permissions.delegable,
+        description: permissions.description,
+        area: permissions.area,
+        level: permissions.level,
+        implies: permissions.implies,
+      })
+      .from(permissions);
+    const row = catalog.find((r) => r.action === 'project.config.automerge');
+    expect(row).toMatchObject({
+      scopeType: 'project',
+      delegable: true,
+      description:
+        "Skip review for an agent's own configuration change requests. Applies only where change request auto-merge is on.",
+      area: 'git',
+      level: 'edit',
+      implies: [],
+    });
+    const merge = catalog.find((r) => r.action === 'project.gitops.merge');
+    expect(merge?.implies ?? []).not.toContain('project.config.automerge');
+    expect(catalog.filter((r) => (r.implies ?? []).includes('project.config.automerge'))).toEqual([]);
   });
 
   test('agent-user carries ZERO permissions', async () => {

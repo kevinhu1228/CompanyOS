@@ -20,7 +20,7 @@ describe('the workspace alias map is the API catalog', () => {
   test('one workspace name for every catalog action, and nothing else', () => {
     expect(new Set(Object.keys(WORKSPACE_ACTION_BY_LEGACY))).toEqual(new Set(VALID_ACTIONS));
     expect(Object.keys(ACCOUNT_ACTIONS)).toHaveLength(31);
-    expect(Object.keys(PROJECT_ACTIONS)).toHaveLength(54); // session.list is independent of content read.
+    expect(Object.keys(PROJECT_ACTIONS)).toHaveLength(55); // session.list is independent of content read; config.automerge of gitops.merge.
   });
 
   test('both names are known and classify to the same scope', () => {

@@ -32,9 +32,11 @@ describe('agents — grantable enum drift guard', () => {
   // either side is caught even if it happens to keep the two sides equal to
   // EACH OTHER but wrong in absolute terms (both sides sourced from the same
   // stale copy-paste, say).
-  test('78 grantable actions: all 85 workspace actions minus the 7 HUMAN_ONLY', () => {
-    // Session inventory is independent of transcript reads.
-    expect(GRANTABLE_KORTIX_PERMISSIONS.size).toBe(78);
+  test('79 grantable actions: all 86 workspace actions minus the 7 HUMAN_ONLY', () => {
+    // Session inventory is independent of transcript reads. Config auto-merge is
+    // grantable to agents and is not HUMAN_ONLY.
+    expect(GRANTABLE_KORTIX_PERMISSIONS.size).toBe(79);
+    expect(GRANTABLE_KORTIX_PERMISSIONS.has('project.config.automerge')).toBe(true);
     expect(GRANTABLE_KORTIX_PERMISSIONS.has('project.artifact.comment')).toBe(false);
   });
 

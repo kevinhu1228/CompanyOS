@@ -142,3 +142,15 @@ test('session.list is a grantable inventory-only permission', () => {
     expect(validateSchema(parseYaml(doc(`    kortix_permissions: [${permission}]\n`)))).toBe(true);
   }
 });
+
+test('config.automerge is a grantable permission under both names', () => {
+  const validateSchema = new Ajv2020({ strict: false }).compile(KORTIX_JSON_SCHEMA as Record<string, unknown>);
+  expect(GRANTABLE_KORTIX_PERMISSIONS).toContain('project.config.automerge');
+  expect(GRANTABLE_KORTIX_WORKSPACE_PERMISSIONS).toContain('workspace.config.automerge');
+  for (const permission of ['project.config.automerge', 'workspace.config.automerge']) {
+    const r = summarize(doc(`    kortix_permissions: [${permission}]\n`));
+    expect(r.valid).toBe(true);
+    expect(r.warnings).toEqual([]);
+    expect(validateSchema(parseYaml(doc(`    kortix_permissions: [${permission}]\n`)))).toBe(true);
+  }
+});
