@@ -372,6 +372,7 @@ export function registerChangeRequestsRoutes(): void {
       let afterAutoMerge: typeof inserted | null = null;
       if (automergeOrigin) {
         let answered = false;
+        const leaseTaken = Promise.withResolvers<void>();
         const run = autoMergeChangeRequest({
           project: loaded.row,
           cr: inserted,
@@ -383,10 +384,13 @@ export function registerChangeRequestsRoutes(): void {
           },
           retries: 'none',
           notifyOriginSession: () => answered,
+          onLeaseTaken: () => leaseTaken.resolve(),
         });
+        // The budget counts from the moment the run holds the lease, so an
+        // answer past it reads the row as `checking`.
         const outcome = await Promise.race([
           run.then((row) => ({ row })),
-          Bun.sleep(createAutomergeBudgetMs()).then(() => null),
+          leaseTaken.promise.then(() => Bun.sleep(createAutomergeBudgetMs())).then(() => null),
         ]);
         if (outcome) {
           afterAutoMerge = outcome.row;

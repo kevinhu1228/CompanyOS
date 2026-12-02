@@ -46,7 +46,10 @@ export interface ChangeRequest {
    *  Absent when auto-merge did not run (flag off, opened outside a session)
    *  and on older servers. */
   auto_merge?: {
-    status: 'merged' | 'held';
+    /** `merged`: it merged by itself. `held`: it stays open; `code` and
+     *  `reason` say why. `checking`: a run is checking it now; `code` and
+     *  `reason` are null and `retryable` is absent. */
+    status: 'merged' | 'held' | 'checking';
     code: string | null;
     reason: string | null;
     agent: string | null;

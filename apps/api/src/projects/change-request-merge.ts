@@ -54,6 +54,7 @@ import {
   readManifestFromRepo,
 } from './git';
 import type { MergeResult } from './git/types';
+import { existingProjectMirrorPath, runGitCapture } from './git/mirror';
 
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
 
@@ -94,7 +95,7 @@ export interface MergeChangeRequestInput {
   /**
    * Auto-merge after a push: the commit the push wrote. The checks must read
    * that head; when the mirror shows another, it is refreshed once, and a head
-   * still different refuses with `CR_HEAD_NOT_PUSHED`.
+   * still different and not containing it refuses with `CR_HEAD_NOT_PUSHED`.
    */
   expectedHeadSha?: string | null;
   /**
@@ -231,7 +232,10 @@ async function checkAttempt(
       headers: { 'Retry-After': '5' },
     };
   }
-  if (input.expectedHeadSha && change.headSha !== input.expectedHeadSha) {
+  // A newer tip that holds the pushed commit is checked as it is: a later push
+  // landed on top. Anything else (the commit is not there yet, or a force-push
+  // dropped it) is refused, and auto-merge waits for the next head.
+  if (input.expectedHeadSha && !(await tipContains(projectForGit, input.expectedHeadSha, change.headSha))) {
     return {
       ...refuse(409, 'CR_HEAD_NOT_PUSHED', {
         error: `The pushed commit ${input.expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}" yet.`,
@@ -242,6 +246,26 @@ async function checkAttempt(
   }
   const refused = await checkChange(input, projectForGit, change);
   return refused ? { ...refused, headSha: change.headSha } : { change };
+}
+
+/**
+ * Does branch tip `tip` contain `commit` (the same commit, or `commit` is an
+ * ancestor of it), in the refreshed mirror? False when the mirror cannot tell
+ * (it does not know `commit`).
+ */
+async function tipContains(
+  projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  commit: string,
+  tip: string,
+): Promise<boolean> {
+  if (commit === tip) return true;
+  const repoPath = existingProjectMirrorPath(projectForGit);
+  if (!repoPath) return false;
+  try {
+    return (await runGitCapture(['merge-base', '--is-ancestor', commit, tip], repoPath)).exitCode === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** The checks of one classified change; null when it may merge. */

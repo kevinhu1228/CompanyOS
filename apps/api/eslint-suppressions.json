@@ -115,6 +115,9 @@
     }
   },
   "src/apps/agent-grants.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "kortix-api/projects-surface": {
       "count": 2
     }
@@ -481,6 +484,9 @@
     }
   },
   "src/channels/slack/selection.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "kortix-api/projects-surface": {
       "count": 2
     },
@@ -659,6 +665,9 @@
     }
   },
   "src/config-releases/agent-roster.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "kortix-api/projects-surface": {
       "count": 4
     }
@@ -900,6 +909,9 @@
     }
   },
   "src/connectors/sync.ts": {
+    "kortix-api/git-config-read": {
+      "count": 3
+    },
     "kortix-api/projects-surface": {
       "count": 7
     },
@@ -1408,8 +1420,38 @@
       "count": 1
     }
   },
+  "src/projects/agents/parse.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
+  "src/projects/change-request-governance.ts": {
+    "kortix-api/git-config-read": {
+      "count": 2
+    }
+  },
+  "src/projects/change-request-merge.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
+  "src/projects/config-summary/service.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
   "src/projects/disk-quota-guard.ts": {
     "no-console": {
+      "count": 3
+    }
+  },
+  "src/projects/evals/config.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
+  "src/projects/evals/task-source.ts": {
+    "kortix-api/git-config-read": {
       "count": 3
     }
   },
@@ -1434,6 +1476,11 @@
   "src/projects/git/branch-list-cache.ts": {
     "kortix-api/replica-local": {
       "count": 1
+    }
+  },
+  "src/projects/git/config.ts": {
+    "kortix-api/git-config-read": {
+      "count": 9
     }
   },
   "src/projects/git/files.ts": {
@@ -1465,6 +1512,11 @@
       "count": 1
     }
   },
+  "src/projects/git/workspace-validator.ts": {
+    "kortix-api/git-config-read": {
+      "count": 2
+    }
+  },
   "src/projects/github-app.ts": {
     "kortix-api/replica-local": {
       "count": 3
@@ -1489,6 +1541,11 @@
   "src/projects/lib/access-requests.ts": {
     "no-console": {
       "count": 1
+    }
+  },
+  "src/projects/lib/compile-agent-config.ts": {
+    "kortix-api/git-config-read": {
+      "count": 4
     }
   },
   "src/projects/lib/connector-approval-decision.ts": {
@@ -1526,6 +1583,9 @@
     }
   },
   "src/projects/lib/project-detail-config.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "no-console": {
       "count": 1
     }
@@ -1536,6 +1596,9 @@
     }
   },
   "src/projects/lib/project-resources.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "no-console": {
       "count": 1
     }
@@ -1618,7 +1681,15 @@
       "count": 3
     }
   },
+  "src/projects/lib/trigger-draft.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
   "src/projects/lib/trigger-manifest.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "no-restricted-properties": {
       "count": 1
     }
@@ -1763,7 +1834,15 @@
       "count": 2
     }
   },
+  "src/projects/routes/agent-capabilities.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    }
+  },
   "src/projects/routes/agent-config.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "no-restricted-imports": {
       "count": 1
     }
@@ -1810,6 +1889,11 @@
   "src/projects/routes/connections.ts": {
     "no-restricted-imports": {
       "count": 2
+    }
+  },
+  "src/projects/routes/environments.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
     }
   },
   "src/projects/routes/gateway-logs.ts": {
@@ -1860,6 +1944,9 @@
     }
   },
   "src/projects/routes/project-files.ts": {
+    "kortix-api/git-config-read": {
+      "count": 8
+    },
     "no-console": {
       "count": 3
     }
@@ -1885,6 +1972,11 @@
   "src/projects/routes/project-settings.ts": {
     "no-restricted-imports": {
       "count": 1
+    }
+  },
+  "src/projects/routes/project-skills.ts": {
+    "kortix-api/git-config-read": {
+      "count": 4
     }
   },
   "src/projects/routes/projects.ts": {
@@ -2180,6 +2272,9 @@
     }
   },
   "src/projects/trigger-entry.ts": {
+    "kortix-api/git-config-read": {
+      "count": 1
+    },
     "no-restricted-properties": {
       "count": 1
     }
@@ -2761,6 +2856,9 @@
     }
   },
   "src/snapshots/templates.ts": {
+    "kortix-api/git-config-read": {
+      "count": 2
+    },
     "kortix-api/projects-surface": {
       "count": 2
     },

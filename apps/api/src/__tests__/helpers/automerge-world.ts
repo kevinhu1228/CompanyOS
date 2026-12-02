@@ -64,7 +64,8 @@ export interface AutomergeWorld {
   /** A personal token of `userId`, bound to the workspace, outside any session. */
   personToken(userId: string): Promise<string>;
   /** Commits `files` on top of `from` (default main) and pushes them to `branch`. Returns the new tip. */
-  pushBranch(branch: string, files: Record<string, string>, from?: string): string;
+  /** Commit `files` on top of `from` (default `main`) and push it to `branch`; `force` replaces the branch. */
+  pushBranch(branch: string, files: Record<string, string>, from?: string, force?: boolean): string;
   /** The tip of `ref` in the upstream. */
   tip(ref: string): string;
   /** A file's content on `main`, or null. */
@@ -177,7 +178,7 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
     async personToken(userId) {
       return (await createAccountToken({ accountId: project.account_id, userId, projectId: project.project_id, name: 'automerge-person' })).secretKey;
     },
-    pushBranch(branch, files, from = 'main') {
+    pushBranch(branch, files, from = 'main', force = false) {
       const work = mkdtempSync(join(tmpdir(), 'kortix-automerge-work-'));
       workDirs.push(work);
       git(work, 'clone', '-q', upstream.repoUrl, '.');
@@ -188,7 +189,7 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
       }
       git(work, 'add', '-A');
       git(work, 'commit', '-q', '-m', `change on ${branch}`);
-      git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+      git(work, 'push', '-q', ...(force ? ['--force'] : []), 'origin', `HEAD:refs/heads/${branch}`);
       return git(work, 'rev-parse', 'HEAD').trim();
     },
     tip(ref) {
