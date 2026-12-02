@@ -68,4 +68,10 @@ test('openChangeRequest returns the auto-merge outcome typed: merge_mode and aut
   const mode: 'manual' | 'auto' | undefined = merged.merge_mode;
   expect(mode).toBe('auto');
   expect(merged.auto_merge?.reason).toBeNull();
+
+  // A transient hold says the next push checks it again.
+  nextResponse = { status: 201, body: { cr_id: 'cr-4', status: 'open', auto_merge: { ...autoMerge, code: 'CR_HEAD_NOT_PUSHED', retryable: true } } };
+  const transient = await openChangeRequest('P1', { title: 'Change', head_ref: 'session-3' });
+  const retryable: boolean | undefined = transient.auto_merge?.retryable;
+  expect(retryable).toBe(true);
 });

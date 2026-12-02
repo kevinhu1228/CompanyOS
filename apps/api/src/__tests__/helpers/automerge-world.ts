@@ -71,6 +71,8 @@ export interface AutomergeWorld {
   fileOnMain(path: string): string | null;
   post(path: string, token: string, body: unknown): Response | Promise<Response>;
   put(path: string, token: string, body: unknown): Response | Promise<Response>;
+  /** GET `path` as `token`; the parsed JSON body. */
+  get(path: string, token: string): Promise<unknown>;
   /** The stored row of change request `number`. */
   row(number: number): Promise<typeof changeRequests.$inferSelect>;
   remove(): Promise<void>;
@@ -211,6 +213,10 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
         headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
         body: JSON.stringify(body),
       }),
+    async get(path, token) {
+      const res = await app.request(path, { headers: { Authorization: `Bearer ${token}` } });
+      return res.json();
+    },
     async row(number) {
       const [found] = await db
         .select()

@@ -53,6 +53,9 @@ export interface ChangeRequest {
     /** The head commit a held request was checked at; null when merged. */
     head_commit_sha: string | null;
     checked_at: string;
+    /** True on a transient hold: the next push to the branch checks it again.
+     *  False when it needs a person. Absent on older records. */
+    retryable?: boolean;
   };
   metadata: Record<string, unknown>;
   created_at: string;

@@ -23,6 +23,7 @@ import { authorize } from '../iam/authorize';
 import { buildDenialError } from '../iam/denial-message';
 import { assertNoGrantEscalationBy } from '../iam/agent-grant-ceiling';
 import { actsAsFullIdentity } from '../iam/person-credential';
+import { resolveFeatureFlag } from '../feature-flags/registry';
 import { logger } from '../lib/logger';
 import { boundedIssues } from '../openapi';
 import { kickProjectTemplatePrebuilds } from '../snapshots/builder';
@@ -90,6 +91,17 @@ export interface MergeChangeRequestInput {
   mergedBy: string;
   /** Merged into the row's metadata with the merge (auto-merge's record). */
   metadataPatch?: Record<string, unknown>;
+  /**
+   * Auto-merge after a push: the commit the push wrote. The checks must read
+   * that head; when the mirror shows another, it is refreshed once, and a head
+   * still different refuses with `CR_HEAD_NOT_PUSHED`.
+   */
+  expectedHeadSha?: string | null;
+  /**
+   * Read when the merge lands: false skips the origin session's merge notice
+   * (the create response already says `merged`). Default: notify.
+   */
+  notifyOriginSession?: () => boolean;
 }
 
 export interface MergeSuccessBody {
@@ -108,6 +120,8 @@ export interface MergeRefusal {
   headers?: Record<string, string>;
   /** Throw this instead of answering `body`: the global error handler answers it. */
   rethrow?: unknown;
+  /** The head commit the checks read; absent when the change could not be read. */
+  headSha?: string;
 }
 
 export type MergeChangeRequestResult = { ok: true; body: MergeSuccessBody; row: ChangeRequestRow } | MergeRefusal;
@@ -194,6 +208,12 @@ async function checkAttempt(
   let change: MergeClassification;
   try {
     change = await classifyMerge(projectForGit, cr);
+    // After a push, the checks must read the pushed commit: a mirror that has
+    // not seen it yet is refreshed once.
+    if (input.expectedHeadSha && change.headSha !== input.expectedHeadSha) {
+      invalidateProjectMirror(projectId);
+      change = await classifyMerge(projectForGit, cr);
+    }
   } catch (err) {
     // The error's name and code only: a manifest parse error quotes the line
     // it failed on, and that line can hold a key.
@@ -211,15 +231,41 @@ async function checkAttempt(
       headers: { 'Retry-After': '5' },
     };
   }
+  if (input.expectedHeadSha && change.headSha !== input.expectedHeadSha) {
+    return {
+      ...refuse(409, 'CR_HEAD_NOT_PUSHED', {
+        error: `The pushed commit ${input.expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}" yet.`,
+        code: 'CR_HEAD_NOT_PUSHED',
+      }),
+      headSha: change.headSha,
+    };
+  }
+  const refused = await checkChange(input, projectForGit, change);
+  return refused ? { ...refused, headSha: change.headSha } : { change };
+}
+
+/** The checks of one classified change; null when it may merge. */
+async function checkChange(
+  input: MergeChangeRequestInput,
+  projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  change: MergeClassification,
+): Promise<MergeRefusal | null> {
+  const { cr, caller } = input;
+  const projectId = input.project.projectId;
   // A change to `agents`, `default_agent`, `triggers`, `connectors`,
   // `policies` or `policy` needs the permission the direct route for that
   // change asserts: a merge never does what its merger could not do directly.
   // A person's built-in role holds them; a custom role may not, and an agent's
-  // kortix_permissions list is flat. A change after which an agent newly holds
-  // `project.config.automerge` needs a merger who holds it (the same rule as
-  // the agent config save, `agents/automerge-grant.ts`).
+  // kortix_permissions list is flat. Where the project flag
+  // `change_request_automerge` is on, a change after which an agent newly
+  // holds `project.config.automerge` needs a merger who holds it (the same rule
+  // as the agent config save, `agents/automerge-grant.ts`). Flag off: no rule,
+  // the action does nothing there.
   const required = [...change.required];
-  if (grantNewlyHolds(change.grantsBefore, change.grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)) {
+  if (
+    resolveFeatureFlag(input.project.metadata, 'change_request_automerge') &&
+    grantNewlyHolds(change.grantsBefore, change.grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)
+  ) {
     required.push(PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE);
   }
   for (const action of required) {
@@ -258,9 +304,7 @@ async function checkAttempt(
     allowSecrets: input.allowSecrets === true,
   });
   if (secrets) return refuse(secrets.status, String(secrets.body.code), { ...secrets.body });
-  const manifest = await manifestRefusal(projectForGit, change);
-  if (manifest) return manifest;
-  return { change };
+  return manifestRefusal(projectForGit, change);
 }
 
 /**
@@ -294,12 +338,18 @@ async function landMerge(
           logger.info('[cr-merge] the base branch moved during the check; checking again', { cr: cr.number, attempt });
           continue;
         }
-        return refuse(409, error.code, { error: error.message, code: error.code });
+        return { ...refuse(409, error.code, { error: error.message, code: error.code }), headSha: change.headSha };
       }
       if (error instanceof MergeConflictError) {
-        return refuse(409, error.code, { error: error.message, code: error.code, conflicts: error.conflicts });
+        return { ...refuse(409, error.code, { error: error.message, code: error.code, conflicts: error.conflicts }), headSha: change.headSha };
       }
       rethrowDatabaseError(error);
+      if (input.mode === 'auto') {
+        // A git failure's message can name the remote URL: an automatic
+        // merge stores a fixed sentence and logs the error's name only.
+        logger.warn('[cr-merge] an automatic merge failed in git', { cr: cr.number, error: error instanceof Error ? error.name : typeof error });
+        return { ...refuse(409, 'CR_MERGE_FAILED', { error: 'The merge failed in git.', code: 'CR_MERGE_FAILED' }), headSha: change.headSha };
+      }
       return refuse(409, 'CR_MERGE_FAILED', { error: error instanceof Error ? error.message : 'Merge failed' });
     }
   }
@@ -380,7 +430,7 @@ function afterMerge(
           { cr_id: cr.crId, number: cr.number, title: cr.title, base_ref: cr.baseRef, head_ref: cr.headRef, merge_commit_sha: result.merge_commit_sha },
           ...alsoMerged.map((other) => ({ cr_id: other.cr_id, number: other.number, base_ref: cr.baseRef, merge_commit_sha: result.merge_commit_sha })),
         ],
-        cr.originSessionId,
+        (input.notifyOriginSession?.() ?? true) ? cr.originSessionId : null,
       ),
     )
     .catch(() => {});
@@ -452,6 +502,7 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     exceptCrId: cr.crId,
     mergedBy: input.mergedBy,
     merge: result,
+    ...(input.mode === 'auto' && input.metadataPatch ? { metadataPatch: input.metadataPatch } : {}),
     resolveLanded: (headRefs) => headRefsLandedIn(projectForGit, result.base_sha_after, headRefs),
   }).catch((error: unknown) => {
     logger.warn('[cr-merge] could not mark the requests the merge carried', {
