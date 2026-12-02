@@ -33,7 +33,8 @@ import {
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { PROJECT_ACTIONS } from '../../iam';
-import { assertNoGrantEscalation, changedPolicySet } from '../../iam/agent-grant-ceiling';
+import { changedPolicySet } from '../../iam/agent-grant-ceiling';
+import { assertNoGrantEscalation } from '../../middleware/agent-grant-ceiling';
 import { isBorrowedSessionPrincipal } from '../../iam/agent-scope';
 import { db } from '../../shared/db';
 import { isValidIdentifier } from '../secrets';

@@ -1,8 +1,9 @@
 /**
  * Auto-merge: a change request an agent session opens merges by itself, with
  * no merge call, when the project flag `change_request_automerge` is on and
- * the agent holds `project.config.automerge`. Every check of a person's merge
- * still runs; one that needs a person keeps the request open and names why.
+ * the agent holds `project.config.automerge`, right after create and after
+ * each push to its branch. The checks that keep a request open are in
+ * integration-change-request-automerge-held-http.test.ts.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint. Each case asserts the stored row and
@@ -14,7 +15,7 @@ import { loadProjectRow } from '../projects/lib/project-access';
 import { readStoredAgentGrant, accountTokens } from '@kortix/db';
 import { eq } from 'drizzle-orm';
 import { db } from '../shared/db';
-import { createAutomergeWorld, FAKE_GITHUB_TOKEN, MANIFEST, type AutomergeWorld } from './helpers/automerge-world';
+import { createAutomergeWorld, MANIFEST, type AutomergeWorld } from './helpers/automerge-world';
 
 let world: AutomergeWorld;
 const crs = () => `/v1/projects/${world.project.project_id}/change-requests`;
@@ -110,56 +111,6 @@ describe('auto-merge on create', () => {
     expect(body.auto_merge).toBeUndefined();
     expect((await world.row(body.number)).status).toBe('open');
     expect(world.tip('main')).toBe(mainBefore);
-  });
-});
-
-describe('a check that needs a person keeps the request open and names the check', () => {
-  async function heldBy(files: Record<string, string>, prepare?: (branch: string) => void) {
-    const builder = await world.session('builder', world.MANAGER);
-    world.pushBranch(builder.branch, files);
-    prepare?.(builder.branch);
-    const mainBefore = world.tip('main');
-    const body = await open(builder.secret, builder.branch);
-    expect(body.status, JSON.stringify(body.auto_merge)).toBe('open');
-    expect((await world.row(body.number)).status).toBe('open');
-    expect(world.tip('main')).toBe(mainBefore);
-    return body.auto_merge!;
-  }
-
-  test('section permission: adding a trigger needs project.trigger.create, which the agent lacks', async () => {
-    const held = await heldBy({
-      'kortix.yaml': `${MANIFEST}triggers:\n  - slug: hourly\n    type: cron\n    cron: "0 0 * * * *"\n    prompt: run\n`,
-    });
-    expect(held.status).toBe('held');
-    expect(held.code).toBe('agent_scope_insufficient');
-    expect(held.reason).toContain('trigger');
-  });
-
-  test('grant ceiling: giving another agent a permission the agent does not hold', async () => {
-    const held = await heldBy({
-      'kortix.yaml': MANIFEST.replace('kortix_permissions: [project.gitops.push]\n', 'kortix_permissions: [project.gitops.push, project.secret.write]\n'),
-    });
-    expect(held.code).toBe('agent_grant_escalation');
-    expect(held.reason).toContain('project.secret.write');
-  });
-
-  test('secret scan: a token the change adds', async () => {
-    const held = await heldBy({ 'config.ts': `export const TOKEN = '${FAKE_GITHUB_TOKEN}';\n` });
-    expect(held.code).toBe('CR_SECRET_DETECTED');
-    expect(held.reason).toContain('config.ts');
-    expect(JSON.stringify(held)).not.toContain(FAKE_GITHUB_TOKEN);
-  });
-
-  test('invalid kortix.yaml', async () => {
-    const held = await heldBy({ 'kortix.yaml': MANIFEST.replace('  reviewer:\n', '  reviewer:\n    model: 42\n') });
-    expect(held.code).toBe('MANIFEST_INVALID');
-  });
-
-  test('a conflict with the base branch', async () => {
-    const held = await heldBy({ 'README.md': 'the branch version\n' }, () => {
-      world.pushBranch('main', { 'README.md': 'the base version\n' });
-    });
-    expect(held.code).toBe('MERGE_CONFLICT');
   });
 });
 
