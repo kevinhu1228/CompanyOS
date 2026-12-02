@@ -160,7 +160,8 @@ CRs. Only the orchestrating reflection agent writes.
    ```
 
    If this session already has an open `harness:` CR, push to it instead
-   of opening a second one.
+   of opening a second one. Read the outcome line `cr open` prints and act
+   on it (`kortix-system`, "Land work through a change request").
 4. Return to the task. A refinement interruption ends with you resuming
    what you were doing, with the improved harness in effect.
 
@@ -174,9 +175,10 @@ what future sessions inherit.
   `/opt/kortix/managed-skills` and replaces them on every update, and
   `skills:` refuses a `kortix-` name. To extend platform behavior, create
   a workspace skill with a different name.
-- **Never merge your own harness CR.** A reviewer (human, or a reviewer
-  agent with merge rights) does. The CR gate is what makes self-authored
-  harness edits safe; self-authored + self-merged scaffolding is known to
+- **Never merge your own harness CR by hand.** A reviewer (a person, or a
+  reviewer agent with merge rights) does, unless the CR merges by itself
+  under the rule in `kortix-system`. The CR gate is what makes self-authored
+  harness edits safe; scaffolding that the author merges by hand is known to
   degrade agent performance.
 - **One concern per CR.** Harness CRs contain only harness changes
   (agent and registry entries in `kortix.yaml`, `agents/`, `skills/`,

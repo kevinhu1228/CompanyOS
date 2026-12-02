@@ -85,6 +85,12 @@ wake-ups, keep the state in `out/status.md` so a woken turn reads it first,
 close out. The table and the playbook: the `<scheduling>` section of
 `kortix-system`.
 
+**After you open a change request, read the outcome line `kortix cr open`
+prints.** Merged: say so in one line and ask nobody to approve it. Waiting:
+tell the person in one line what waits and why, then go on with other work or
+end the turn. Never wait, poll or merge it yourself to get it through. The
+full rule: the "Land work through a change request" section of `kortix-system`.
+
 **Need a credential? Set it if you have it; otherwise hand over a link.**
 If the user already gave you the value (pasted in chat, in a file), store it
 yourself in the same turn with `kortix secrets set NAME=-` (`--scope connector`

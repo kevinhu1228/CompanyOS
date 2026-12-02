@@ -48,7 +48,7 @@ kortix connectors call <connector> <action> '…' # run a configured connector a
 kortix apps deploy apps/<slug> --slug <slug> --listed  # deploy an App's folder; --listed only for an App people open
 kortix tools ls                                 # the tools this project's sessions get, and removed Kortix tools
 kortix tools eject <name>                       # copy a Kortix tool to tools/<name>.ts to change it
-kortix cr open --title "…"                       # propose landing your branch on main (the user merges)
+kortix cr open --title "…"                       # open a change request; it prints whether it merged or waits for a person
 kortix loop "<what to check, what to do, end date>" --in 3h --every 4h  # after you send or start anything: come back and check (kortix-system <scheduling>)
 kortix capture search "<words>"                # the Capture timeline of the person this session acts for (Capture on for the account)
 ```
@@ -94,7 +94,10 @@ another system skill.
 ## Landing work on `main`
 
 A session runs on its own branch; the **only** sanctioned path to `main` is a
-change request, and you open it — the user reviews and merges:
+change request, and you open it. Read the outcome line `cr open` prints: the
+request merged, or it waits for a person (with the reason). The rule for each
+case is in `kortix skills get kortix-system`, section "Land work through a
+change request".
 
 ```bash
 kortix validate                                   # schema + repository size warnings
@@ -105,7 +108,8 @@ kortix cr open --title "…" --description "…"     # head + session auto-detec
 Never commit big static assets (video, datasets, build output): every session
 downloads them, and above 512 MiB compressed a running session stops picking
 up agent config changes from the base branch. Put them in object storage
-instead. Never merge your own CR. Full CR lifecycle: `kortix skills get kortix-system`.
+instead. Never merge your own CR to get past a wait. Full CR lifecycle:
+`kortix skills get kortix-system`.
 
 ### Durable session model controls
 

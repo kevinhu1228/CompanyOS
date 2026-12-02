@@ -165,7 +165,8 @@ kortix cr open \
   --description "What changed and why."
 ```
 
-The user reviews and merges. Don't merge your own CR.
+Read the outcome line `cr open` prints and act on it (`kortix-system`,
+"Land work through a change request"). Don't merge your own CR.
 
 </writing>
 
@@ -204,9 +205,9 @@ curator's prompt. A merged CR takes effect on the next run.
   formatting, tables of 50 rows, or auto-generated content. If you
   catch yourself writing a script to generate a memory file, that
   content probably belongs in code, not memory.
-- **Memory edits must go through CR.** Direct pushes to `main` bypass
-  the user-review contract — the same rule as code. Every memory edit
-  ends with `kortix cr open`.
+- **Memory edits must go through CR.** Direct pushes to `main` skip the
+  checks and the record a CR gives — the same rule as code. Every memory
+  edit ends with `kortix cr open`.
 - **Don't put secrets in memory.** Memory is read into context and
   committed to the repo. Secrets, tokens, API keys, and PII belong in
   the Kortix Secrets Manager, surfaced as env vars at runtime — not in

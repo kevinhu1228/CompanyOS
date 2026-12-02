@@ -29,7 +29,7 @@ Every feature is one part of that layer. Explain a feature by the part it plays:
 | All data in one place | The company's knowledge, files and context, readable by every agent | Memory (the person's and the company's), Drive, connectors that read from every system |
 | All software in one place | Agents act inside the software the company already runs, and build what is missing | Connectors (3,000+ apps in a click; connector credentials never enter the machine), Apps (internal tools and dashboards, hosted with sign-in) |
 | The operational layer | Work runs on its own: in parallel, on a schedule, where the team talks | Sessions (each on its own isolated machine), triggers and loops, Slack and Microsoft Teams |
-| Control | People stay in charge of what changes | Session work reaches `main` through a change request a person approves; permissions per person and agent; every action recorded |
+| Control | People stay in charge of what changes | Session work reaches `main` through a change request; permissions per person and agent decide what merges; every action recorded |
 
 Say what is true today in the present tense and what the company is building
 toward in the future tense. "Self-driving" is the destination you are building

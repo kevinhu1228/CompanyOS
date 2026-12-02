@@ -65,13 +65,36 @@ change request (CR) is the only way to the default branch. Do every step:
 4. Open: `kortix cr open --title "<imperative summary>" --description "<what,
    why, how you tested, risks>"`. It takes `$KORTIX_BRANCH_NAME` as the head.
    `422 CR_HEAD_NOT_AHEAD` means the push did not land: push, then retry.
+   Read the outcome line it prints. `kortix cr show <n>` prints it again.
 5. Check: `kortix cr diff <n>` shows your diff. Empty: push again and check
    the same CR. Never open a second CR for the same work.
-6. Share the CR number, title and URL from `cr open` or `cr show <n> --json`.
-   Copy the URL; never infer it from an API path. The web reply shows **Review**.
-   Name `kortix cr merge <n>` only to a CLI or channel user.
-7. Wait. Merge your own CR only when the user asks. The API refuses a
-   self-merge (`403 CR_SELF_MERGE_REFUSED`) unless your agent holds
+6. Act on the outcome line, and share the CR number, title and URL from
+   `cr open` or `cr show <n> --json`. Copy the URL; never infer it from an API
+   path. The web reply shows **Review**. Name `kortix cr merge <n>` only to a
+   CLI or channel user.
+   - `Merged automatically into <base>.`: the change is on the default branch
+     and applies to new sessions. Say so in one line. Ask nobody to approve it.
+   - `Waits for a person …`: tell the person in one line what waits and why:
+     the CR number and the reason as printed (some lines print none: a person
+     reviews it). Then go on with work that does not depend on the CR, or end
+     the turn.
+   - `Not merged yet …`: the check could not finish. Tell the person in one
+     line, with the reason as printed. The CR is checked again on your next
+     push.
+   - A reason you can fix yourself (an invalid `kortix.yaml`, a conflict with
+     the default branch, a key or token you added by mistake): fix it on the
+     same branch and push. The CR is checked again on each push.
+   - Work that needs the merge first: set a wake on it (`<scheduling>`,
+     `--on cr-merged --cr <id>`). Do not idle.
+   - Never wait, poll, sleep or open the CR again to get it merged. Never
+     merge it to get past the wait.
+7. A CR merges by itself only in a workspace where change request auto-merge is
+   on and your agent holds `project.config.automerge` ("Skip review for an
+   agent's own configuration change requests. Applies only where change
+   request auto-merge is on."). Everywhere else a person reviews and merges it.
+   Never promise the user that a CR merges by itself. Merge your own CR only
+   when the user asks. The API refuses a self-merge
+   (`403 CR_SELF_MERGE_REFUSED`) unless your agent holds
    `workspace.gitops.merge`.
 - Never push to the default branch, even when your grant allows it
   (`workspace.gitops.ref.any`): the push skips review.
