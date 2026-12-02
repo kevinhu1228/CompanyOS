@@ -4406,6 +4406,12 @@ export interface AgentGrant {
    *  not define blocks that connector (`policy_set_missing`). Read through
    *  `agentPolicySet` (apps/api iam/agent-scope.ts). JSON only, no column. */
   policySets?: Record<string, string>;
+  /** The agents `agents.<a>.subagents` names as an explicit list. A session
+   *  with no person behind it (a trigger run) may start a separate session of
+   *  each (apps/api iam/agent-principal.ts `agentDelegationAllowed`). ABSENT =
+   *  none: `all`, `{ exclude }`, and grants minted before this field existed
+   *  name no agent, so they start only their own agent. */
+  subagents?: string[];
   /**
    * PROVENANCE — which manifest this grant was derived from. Stamped by the
    * resolver (`projects/lib/secret-grant.ts`) and read by the re-mint policy
@@ -9736,6 +9742,28 @@ export const platinumVolumeDeletions = kortixSchema.table('platinum_volume_delet
 }, (table) => [
   index('idx_platinum_volume_deletions_due').on(table.notBefore),
 ]);
+
+/**
+ * The config volume of a workspace: one Platinum block volume that holds the
+ * workspace's config, each save a version (apps/api/src/projects/config-volume).
+ * - `volume_id`: Platinum's volume id (`vol_…`); every call addresses it by id.
+ *   Unique: one volume belongs to one workspace.
+ * - `head_version_id`: the version the API serves; null until the first save.
+ *   Platinum's head is the truth it follows.
+ * - `region`: the Platinum region of the volume; null = the home region.
+ * A delete of the row on any path (the workspace, its account, a cascade)
+ * queues the volume in `platinum_volume_deletions` through the SQL trigger
+ * `config_volumes_queue_volume_deletion`. The R2a workspace twin is
+ * SQL-managed: config_volumes_project_id_workspaces_fk is NO ACTION,
+ * DEFERRABLE INITIALLY DEFERRED (not expressible in Drizzle).
+ */
+export const configVolumes = kortixSchema.table('config_volumes', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.projectId, { onDelete: 'cascade' }),
+  volumeId: text('volume_id').notNull().unique('config_volumes_volume_id_key'),
+  headVersionId: text('head_version_id'),
+  region: text('region'),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}).enableRLS();
 
 // Session sandboxes whose folder access narrowed but whose mounts could not be
 // brought in line yet (a hot detach the provider refused or never answered).

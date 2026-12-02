@@ -38,6 +38,9 @@ export interface AgentSpec {
    *  `restricted`/`private` (spec 2026-09-22 §2.5). `[]` = none (default). Optional so hand-built specs (tests, fixtures) need
    *  not set it; absent reads as none. */
   apps?: GrantSet;
+  /** The agents `subagents` names as an explicit list (`AgentGrant.subagents`).
+   *  Absent for `all`, `{ exclude }`, `none` or an omitted key. */
+  subagents?: string[];
   /**
    * The agent's declarative default model (wire form `provider/model`), or null
    * for "Default" — resolve project → account → platform (`auto`). A

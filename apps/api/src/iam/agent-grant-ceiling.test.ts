@@ -101,6 +101,33 @@ describe('findGrantEscalation', () => {
     expect(await escalation([writer, wide], [writer])).toBeNull();
   });
 
+  test('naming a subagent it cannot start unattended itself is refused (KRTX-5366)', async () => {
+    expect(await escalation([grant('merger')], [grant('merger', { subagents: ['vault'] })])).toEqual({
+      target: 'merger',
+      dimension: 'subagents',
+      item: 'vault',
+    });
+    expect(await escalation([], [grant('helper', { subagents: ['vault'] })])).toEqual({
+      target: 'helper',
+      dimension: 'subagents',
+      item: 'vault',
+    });
+  });
+
+  test('naming itself, an agent it may start, the target itself, or keeping a name passes', async () => {
+    const lister = { ...writer, subagents: ['reviewer'] };
+    const verdict = (before: AgentGrant[], after: AgentGrant[]) =>
+      findGrantEscalation({
+        writer: lister,
+        writerMayPerform: async (action) => holds.has(action),
+        allPermissions: ALL,
+        before: new Map(before.map((g) => [g.agent, g])),
+        after: new Map(after.map((g) => [g.agent, g])),
+      });
+    expect(await verdict([], [grant('helper', { subagents: ['merger', 'reviewer', 'helper'] })])).toBeNull();
+    expect(await verdict([grant('a', { subagents: ['vault'] })], [grant('a', { subagents: ['vault'] })])).toBeNull();
+  });
+
   test('a writer holding all may grant all', async () => {
     const full = grant('root', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
     const result = await findGrantEscalation({

@@ -39,6 +39,7 @@ interface AgentDecl {
   connectors?: Grant;
   apps?: Grant;
   secrets?: Grant;
+  subagents?: Grant;
 }
 
 /** A kortix.yaml. `kortix` stays declared with no grant (deny by default). */
@@ -572,9 +573,12 @@ flow(
     const member = await projectMember(team, project.id);
     try {
       await world.fund();
-      await ctx.step('commit `coordinator` (may start sessions) and `vault` (secrets); the member may run coordinator only', async () => {
+      const starter = ['project.session.start', 'project.session.read', 'project.agent.read'];
+      await ctx.step('commit `coordinator` (may start sessions, names `worker` in subagents), `broad` (subagents: all), `worker` and `vault` (secrets); the member may run coordinator only', async () => {
         await world.writeManifest(manifest({
-          coordinator: { kortix_permissions: ['project.session.start', 'project.session.read', 'project.agent.read'] },
+          coordinator: { kortix_permissions: starter, subagents: ['worker'] },
+          broad: { kortix_permissions: starter, subagents: 'all' },
+          worker: { kortix_permissions: ['project.session.read'] },
           vault: { kortix_permissions: ['project.secret.read'] },
         }));
         await world.grantRun('coordinator', member);
@@ -616,6 +620,24 @@ flow(
       });
       await ctx.step('a trigger run of coordinator spawns `coordinator` (Y == X) → passes the run gate', async () => {
         passedGate(await spawn(triggerRun, 'coordinator'));
+      });
+
+      // KRTX-5366: an unattended run starts an agent its grant names in an explicit `subagents` list.
+      await ctx.step("the trigger run's stored grant names `worker` in subagents", async () => {
+        const subagents = triggerRun.grant?.subagents;
+        if (JSON.stringify(subagents) !== '["worker"]') throw new Error(`expected subagents ["worker"], got ${JSON.stringify(subagents)}`);
+      });
+      await ctx.step('a trigger run of coordinator spawns `worker` (named in its subagents) → passes the run gate', async () => {
+        passedGate(await spawn(triggerRun, 'worker'));
+      });
+      await ctx.step("the member's coordinator run spawns `worker` → 403 agent_not_accessible: the member may not run it, the list does not widen a person", async () => {
+        assertDenial(await spawn(humanRun, 'worker'), 'agent_not_accessible');
+      });
+      const broadRun = await world.mintAgentSession({ agent: 'broad', launcher: null });
+      await ctx.step('a trigger run of `broad` (subagents: all) spawns `worker` → 403 agent_not_accessible naming agents.broad.subagents', async () => {
+        const r = await spawn(broadRun, 'worker');
+        assertDenial(r, 'agent_not_accessible');
+        if (!r.text().includes('agents.broad.subagents')) throw new Error(`the denial does not name the grant rule: ${r.text().slice(0, 300)}`);
       });
     } finally {
       await world.close();

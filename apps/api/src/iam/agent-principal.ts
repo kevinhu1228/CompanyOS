@@ -131,14 +131,18 @@ export async function agentPrincipalModeFor(
  * May an agent session start (or prompt) a session of agent `target`? Spec
  * §2.2: running an agent lends its power, so an agent never lends power its
  * human could not lend. With a human on behalf of, that human must hold
- * run(target); with none (unattended), only the same agent.
+ * run(target); with none (unattended), only the same agent or an agent the
+ * parent's grant names in its explicit `subagents` list (KRTX-5366). The child
+ * runs under its own grant, never the parent's.
  */
 export function agentDelegationAllowed(input: {
   parentAgent: string;
   target: string;
   onBehalfOfUserId: string | null;
   humanMayRunTarget: boolean;
+  /** `AgentGrant.subagents` of the parent: absent = none. */
+  parentSubagents?: readonly string[];
 }): boolean {
   if (input.onBehalfOfUserId) return input.humanMayRunTarget;
-  return input.target === input.parentAgent;
+  return input.target === input.parentAgent || (input.parentSubagents?.includes(input.target) ?? false);
 }

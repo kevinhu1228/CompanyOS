@@ -244,6 +244,9 @@ function parseAgentEntry(name: string, block: unknown, filename: string, environ
     : kortixRaw;
 
   const policySets = readAgentPolicySets(row.policy_sets);
+  // Only a list names agents: `all` and `{ exclude }` (no array) never let an
+  // unattended run start another agent (KRTX-5366).
+  const subagents = resolveGrantSet(row.subagents, 'none');
   return {
     ok: true,
     spec: {
@@ -259,6 +262,7 @@ function parseAgentEntry(name: string, block: unknown, filename: string, environ
       // (sessions.ts, `agentMayUseEnv`) consumes.
       env: toGrantSet(resolveGrantSet(row.secrets, 'none')),
       apps: toGrantSet(resolveGrantSet(row.apps, 'none')),
+      ...(Array.isArray(subagents) && subagents.length > 0 ? { subagents } : {}),
       model,
       ...(run ? { run } : {}),
       sandbox,
