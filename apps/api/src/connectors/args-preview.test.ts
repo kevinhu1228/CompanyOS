@@ -44,6 +44,30 @@ describe('isSecretKey', () => {
 });
 
 describe('buildArgsPreview', () => {
+  test('never shows a two-factor key or recovery code, whatever the field is called', () => {
+    const preview = buildArgsPreview({
+      uri: 'otpauth://totp/Example:otto@example.test?secret=JBSWY3DPEHPK3PXP&issuer=Example',
+      setup: { link: 'otpauth-migration://offline?data=CjEKCkhlbGxvId6tvu8' },
+      recovery_codes: ['aaaa-1111', 'bbbb 2222'],
+      backupCodes: 'cccc-3333',
+      issuer: 'Example',
+    });
+    expect(JSON.stringify(preview)).not.toMatch(/JBSWY3DPEHPK3PXP|CjEKCkhl|aaaa-1111|cccc-3333/);
+    expect(preview).toMatchObject({ uri: REDACTED, setup: { link: REDACTED }, recovery_codes: REDACTED, backupCodes: REDACTED, issuer: 'Example' });
+  });
+
+  test('a QR image or other base64 wrapped across lines is omitted; prose and links around it stay readable', () => {
+    // 64 characters: the line length of `base64 -w 64` and PEM.
+    const line = 'iVBORw0KGgoAAAANSUhEUgAAA4QAAAJYCAMAAAANG9jpAAAACVBMVEX0iVBORw0K';
+    const wrapped = `${line}\n${line}\n${line}\n${line}=`;
+    expect(buildArgsPreview({ qr_image: wrapped, image: wrapped })).toEqual({
+      qr_image: REDACTED,
+      image: `[${line.length} chars omitted]\n[${line.length} chars omitted]\n[${line.length} chars omitted]\n[${line.length + 1} chars omitted]`,
+    });
+    const body = 'Please review https://docs.example.test/guides/two-factor/setup?step=verify&utm_source=newsletter-december today.';
+    expect(buildArgsPreview({ body })).toEqual({ body });
+  });
+
   test('keeps the fields a human needs to judge an email send', () => {
     const preview = buildArgsPreview({
       to: 'stranger@other-company.test',

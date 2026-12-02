@@ -11,6 +11,7 @@ import type { ConnectorRouterDeps } from '../router';
 import { OpaqueSchema, ProjectParam, featureNotSupportedResponse } from './shared';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
+import { KORTIX_AGENT_SLUGS, kortixAgentServiceForUrl } from '../kortix-agent/host';
 
 const OneClickParam = z.enum(['1', 'true', '0', 'false']).optional();
 const oneClickQuery = (c: { req: { query(name: string): string | undefined } }) =>
@@ -346,8 +347,10 @@ function registerDiscoverToolsAndInstallRoutes(app: OpenAPIHono, deps: Connector
           if (discovery?.recommended) draft.auth = discovery.recommended;
         }
         const authType = (draft.auth as { type?: string } | undefined)?.type;
+        // Kortix mints the account of its own agent-identity servers at install: nothing to sign in to.
+        const minted = way.kind === 'mcp' && kortixAgentServiceForUrl(String(draft.url ?? '')) !== null;
         const next =
-          way.kind === 'composio' ? 'connect' : !authType || authType === 'none' ? 'ready' : signIn ? 'connect' : 'credential';
+          way.kind === 'composio' ? 'connect' : minted || !authType || authType === 'none' ? 'ready' : signIn ? 'connect' : 'credential';
         const result = await deps.createConnector(projectId, admin.accountId, draft, admin.userId);
         if (!result.ok) return c.json(result.body ?? { error: result.error }, result.status as 400 | 403 | 409 | 502);
         // A way that still needs a sign-in or a credential cannot list its tools
@@ -372,13 +375,19 @@ function registerDiscoverToolsAndInstallRoutes(app: OpenAPIHono, deps: Connector
 }
 
 /**
- * The Kortix apps a project cannot use yet: Email is behind its own flag
- * (`email_channel`), Discord needs the deployment's Kortix Discord application.
- * Hidden from the listings, and its detail answers 404.
+ * The Kortix apps a project cannot use yet: Email and the Agent Authenticator
+ * are behind their own flags (`email_channel`, `agent_authenticator`), Discord
+ * needs the deployment's Kortix Discord application. Hidden from the listings,
+ * and its detail answers 404.
  */
 async function hiddenKortixApps(deps: ConnectorRouterDeps, projectId: string): Promise<Set<string>> {
   const hidden = new Set<string>();
-  if (!(await deps.featureFlagEnabled(projectId, 'email_channel'))) hidden.add('native:email');
+  const [email, authenticator] = await Promise.all([
+    deps.featureFlagEnabled(projectId, 'email_channel'),
+    deps.featureFlagEnabled(projectId, 'agent_authenticator'),
+  ]);
+  if (!email) hidden.add('native:email');
+  if (!authenticator) hidden.add(`kortix:${KORTIX_AGENT_SLUGS.authenticator}`);
   if (deps.discordAvailable && !deps.discordAvailable()) hidden.add('native:discord');
   return hidden;
 }

@@ -1,5 +1,7 @@
 import { customMcpIconForSync } from './connector-icons-live';
 import { createHash } from 'node:crypto';
+import { kortixAgentTools, toolListing } from './kortix-agent/catalog';
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import { connectorConnections, connectorActions, connectorPolicies, connectorPolicySets, connectors, connectorProjectPolicies, connectorProjectSettings, connectorSyncFences, projectSessionConnectorBindings, tunnelConnections } from '@kortix/db';
 /**
  * Connector materialization sweep — read `connectors:` from kortix.yaml,
@@ -106,12 +108,15 @@ export function shouldReuseConnectorCatalog(input: {
   );
 }
 
-/** The catalog a channel or computer connector gets from code, never from the network. */
+/** The catalog a channel, computer or Kortix agent-identity connector gets from code, never from the network. */
 function builtCatalog(spec: ConnectorSpec): { actions: NormalizedAction[]; server: string | null } | null {
   // Server = the platform API base.
   if (spec.provider === 'channel') return { actions: channelCatalog(spec.platform ?? ''), server: channelApiBase(spec.platform ?? '') };
   // The tunnel RPC method set. The connector config binds the machine at materialization.
   if (spec.provider === 'computer') return { actions: computerCatalog(), server: null };
+  // Kortix's agent-identity servers run in this process (kortix-agent/catalog.ts).
+  const agentService = spec.provider === 'mcp' && spec.url ? kortixAgentServiceForUrl(spec.url) : null;
+  if (agentService) return { actions: normalizeMcp(kortixAgentTools(agentService).map(toolListing) as any[]), server: spec.url! };
   return null;
 }
 
@@ -369,6 +374,10 @@ export async function discoverConnectorAuthFromSource(
   // A catalogue app Kortix signs in to with its own OAuth client takes a
   // bearer token, even when its server lists tools without one (Google's do).
   if (provider === 'mcp' && mcpAppForUrl(endpoint)?.auth.kind === 'kortix_client') {
+    return discoverHttpAuthChallenge('Bearer', 'mcp endpoint');
+  }
+  // Kortix's agent-identity servers take the account's minted credential (kortix-agent/state.ts).
+  if (provider === 'mcp' && kortixAgentServiceForUrl(endpoint)) {
     return discoverHttpAuthChallenge('Bearer', 'mcp endpoint');
   }
   assertAllowedEndpointUrl(endpoint);
@@ -1135,7 +1144,13 @@ async function upsertConnector(
     !(spec.provider === 'channel' && spec.platform === 'email') &&
     !skipsEmptyProjectAccount(spec)
   ) {
-    await ensureDefaultConnection({ projectId, connectorId });
+    const connectionId = await ensureDefaultConnection({ projectId, connectorId });
+    // A Kortix agent-identity account needs no sign-in: Kortix mints its credential now.
+    const agentService = spec.provider === 'mcp' && spec.url ? kortixAgentServiceForUrl(spec.url) : null;
+    if (agentService) {
+      const { ensureKortixAgentAccount } = await import('./kortix-agent/provision');
+      await ensureKortixAgentAccount({ projectId, connectorId, connectionId, service: agentService });
+    }
   }
 }
 
@@ -1153,6 +1168,8 @@ async function upsertConnector(
  */
 export function skipsEmptyProjectAccount(spec: ConnectorSpec): boolean {
   if (spec.provider === 'composio' || spec.provider === 'pipedream') return true;
+  // Kortix mints the account of its own agent-identity servers: it is never empty.
+  if (spec.provider === 'mcp' && spec.url && kortixAgentServiceForUrl(spec.url)) return false;
   return !(spec.provider === 'channel' || spec.auth?.type === 'none');
 }
 
@@ -1462,6 +1479,9 @@ export async function resolveCatalog(
         };
       }
       case 'mcp': {
+        // Kortix's agent-identity servers: the tool list is code, no credential or network needed.
+        const built = builtCatalog(spec);
+        if (built) return built;
         assertAllowedEndpointUrl(spec.url!);
         // A custom MCP the catalogue cannot place stores its own site's icon,
         // read alongside the tool list (`connector-icons-live.ts`).

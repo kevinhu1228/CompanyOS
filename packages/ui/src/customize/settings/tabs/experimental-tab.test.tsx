@@ -358,12 +358,24 @@ describe('filterFeatures', () => {
 });
 
 describe('localizeFeatureFlag', () => {
+  test('flag copy is read as written, never parsed as ICU: `<command>` is text, not an unclosed tag', () => {
+    const description = 'Give an agent `run: <command>` in kortix.yaml.';
+    const icu = Object.assign(
+      (key: string): string => {
+        throw new Error(`INVALID_MESSAGE: UNCLOSED_TAG (${key})`);
+      },
+      { has: () => true, raw: (key: string) => (key.endsWith('.description') ? description : 'Program agents') },
+    );
+    expect(localizeFeatureFlag(betaFeature, icu)).toMatchObject({ name: 'Program agents', description });
+  });
+
   const messages: Record<string, string> = {
     'flags.agent_teams.name': 'Мета агент',
     'flags.agent_teams.description': 'Координишите сесије агената.',
   };
   const t = Object.assign((key: string) => messages[key] ?? key, {
     has: (key: string) => key in messages,
+    raw: (key: string) => messages[key] ?? key,
   });
 
   test('a flag the catalogs translate gets the translated name and description', () => {

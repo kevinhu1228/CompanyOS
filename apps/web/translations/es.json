@@ -1388,6 +1388,10 @@
         "change_request_automerge": {
           "name": "Fusión automática de solicitudes de cambio",
           "description": "Una solicitud de cambio de un agente con el permiso `project.config.automerge` se fusiona sola en lugar de esperar una revisión. Kortix lo activa, un espacio de trabajo a la vez."
+        },
+        "agent_authenticator": {
+          "name": "Autenticador de agentes",
+          "description": "Los agentes tienen su propia app de autenticación: el conector Kortix Agent Authenticator guarda claves de doble factor y códigos de recuperación, cifrados en Kortix, y da al agente un código cada vez para iniciar sesión en cualquier sitio que admita una app de autenticación."
         }
       },
       "channelsSwitch": {

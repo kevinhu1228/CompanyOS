@@ -156,6 +156,8 @@ function originLabel(feature: FeatureFlagView, copy: ExperimentalCopy): string {
 export interface FeatureFlagTranslator {
   (key: string): string;
   has(key: string): boolean;
+  /** The message as written, not parsed as ICU: a flag's copy is plain text and may show `<command>`. */
+  raw(key: string): string;
 }
 
 /**
@@ -175,8 +177,8 @@ export function localizeFeatureFlag<T extends FeatureFlagView>(
   const descriptionKey = `flags.${feature.key}.description`;
   return {
     ...feature,
-    name: t.has(nameKey) ? t(nameKey) : feature.name,
-    description: t.has(descriptionKey) ? t(descriptionKey) : feature.description,
+    name: t.has(nameKey) ? t.raw(nameKey) : feature.name,
+    description: t.has(descriptionKey) ? t.raw(descriptionKey) : feature.description,
   };
 }
 
@@ -493,6 +495,10 @@ export function ExperimentalTab({ projectId }: { projectId: string }) {
         (current) => (current ? { ...current, project: updated } : current),
       );
       void invalidateProject(queryClient, projectId);
+      // A flag changes what any of the project's surfaces return (the
+      // connector catalog hides a flagged app), and some of those caches are
+      // keyed `[<name>, projectId, …]` outside `qk.project.scope`.
+      void queryClient.invalidateQueries({ predicate: (query) => query.queryKey[1] === projectId });
       // Only projectId is known here, not the owning account_id, so this
       // can't target one qk.projects.list(accountId) entry —
       // qk.projects.scope() is the shared prefix every list form (every

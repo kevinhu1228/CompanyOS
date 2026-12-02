@@ -38,7 +38,8 @@ import {
 import { shapeSlackPostArgs, withoutSlackBlocks } from '../channels/slack/outgoing';
 import { isSlackBlockRejection } from '../channels/slack/agent-blocks';
 import { configuredTimeoutMs, withTimeout } from '../shared/with-timeout';
-import { invalidArgsReason } from './args-validate';
+import { invalidArgsReason, undeclaredArgReason } from './args-validate';
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 /**
  * Connector gateway — the chokepoint every tool call goes through. Resolves the
  * connector + action, resolves the credential SERVER-SIDE, runs the call,
@@ -993,9 +994,15 @@ export async function handleCall(deps: GatewayDeps, input: CallInput): Promise<C
 
   // A channel call carries only the arguments its action declares: the gates
   // below check those, and an undeclared `body` would replace the whole
-  // request they checked (buildHttpRequest sends it verbatim).
+  // request they checked (buildHttpRequest sends it verbatim). A Kortix
+  // agent-identity tool reads its declared arguments only, so an undeclared
+  // one (a two-factor seed under another name) never reaches a preview.
   const undeclared =
-    connector.provider === 'channel' ? undeclaredChannelArg(connector.platform ?? '', input.actionPath, input.args ?? {}) : null;
+    connector.provider === 'channel'
+      ? undeclaredChannelArg(connector.platform ?? '', input.actionPath, input.args ?? {})
+      : connector.provider === 'mcp' && connector.baseUrl && kortixAgentServiceForUrl(connector.baseUrl)
+        ? undeclaredArgReason(action.inputSchema, input.args ?? {}, input.actionPath)
+        : null;
   if (undeclared) {
     await audit(deps, input, connector, 'denied', action.risk, { reason: INVALID_ARGS, message: undeclared });
     return { status: 'denied', reason: INVALID_ARGS, message: undeclared };

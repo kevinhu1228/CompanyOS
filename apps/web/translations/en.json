@@ -1208,6 +1208,10 @@
         "change_request_automerge": {
           "name": "Change request auto-merge",
           "description": "A change request from an agent that holds the permission `project.config.automerge` merges by itself instead of waiting for a review. Kortix turns it on, one workspace at a time."
+        },
+        "agent_authenticator": {
+          "name": "Agent Authenticator",
+          "description": "Agents get their own authenticator app: the Kortix Agent Authenticator connector stores two-factor keys and recovery codes, encrypted in Kortix, and gives the agent one code at a time to sign in to any site that offers an authenticator app."
         }
       },
       "channelsSwitch": {

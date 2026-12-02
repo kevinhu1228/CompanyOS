@@ -16,6 +16,7 @@ const LABEL: Record<NativeConnectorApp, string> = {
   discord: 'Discord',
   email: 'Email',
   computer: 'Computer',
+  authenticator: 'Kortix Agent Authenticator',
 };
 
 /**

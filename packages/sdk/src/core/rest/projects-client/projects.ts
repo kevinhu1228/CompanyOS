@@ -156,6 +156,8 @@ export type FeatureFlagKey =
   | 'config_volume'
   /** Change-request auto-merge: an agent that holds `project.config.automerge` has its change merged by itself. Operator-only, off by default; no feature code reads it yet. */
   | 'change_request_automerge'
+  /** Agent Authenticator: the Kortix Agent Authenticator connector (two-factor keys and codes for agents). Off by default. */
+  | 'agent_authenticator'
   /** @deprecated Withdrawn — agents messaging people left the product. The API no longer lists, resolves, or accepts it. Removed in the next major. */
   | 'human_messaging';
 
@@ -226,6 +228,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'sidebar_rail',
   'config_volume',
   'change_request_automerge',
+  'agent_authenticator',
 ] as const;
 
 /**

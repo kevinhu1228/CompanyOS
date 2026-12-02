@@ -1051,6 +1051,7 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'sidebar_rail',
     'config_volume',
     'change_request_automerge',
+    'agent_authenticator',
   ];
   expect([...FEATURE_FLAG_KEYS].sort()).toEqual(expected.sort());
   expect(new Set(FEATURE_FLAG_KEYS).size).toBe(FEATURE_FLAG_KEYS.length);

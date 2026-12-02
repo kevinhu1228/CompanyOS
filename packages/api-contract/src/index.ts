@@ -82,6 +82,8 @@ export const FeatureFlagMapSchema = z.object({
   sidebar_rail: z.boolean(),
   config_volume: z.boolean(),
   change_request_automerge: z.boolean(),
+  /** Agent Authenticator: agents keep two-factor keys and recovery codes in Kortix and read one-time codes. Off by default. */
+  agent_authenticator: z.boolean(),
 });
 export type FeatureFlagMap = z.infer<typeof FeatureFlagMapSchema>;
 

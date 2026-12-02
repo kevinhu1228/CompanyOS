@@ -1388,6 +1388,10 @@
         "change_request_automerge": {
           "name": "Automatisches Zusammenführen von Änderungsanfragen",
           "description": "Eine Änderungsanfrage eines Agents mit der Berechtigung `project.config.automerge` wird von selbst zusammengeführt, statt auf eine Prüfung zu warten. Kortix schaltet es ein, Workspace für Workspace."
+        },
+        "agent_authenticator": {
+          "name": "Agent-Authenticator",
+          "description": "Agenten bekommen eine eigene Authenticator-App: Der Connector Kortix Agent Authenticator speichert Zwei-Faktor-Schlüssel und Wiederherstellungscodes verschlüsselt in Kortix und gibt dem Agenten jeweils einen Code, um sich bei jeder Website anzumelden, die eine Authenticator-App unterstützt."
         }
       },
       "channelsSwitch": {

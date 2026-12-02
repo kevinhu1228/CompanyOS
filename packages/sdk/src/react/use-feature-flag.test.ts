@@ -339,6 +339,7 @@ describe('useFeatureFlags', () => {
     'sidebar_rail',
     'config_volume',
     'change_request_automerge',
+    'agent_authenticator',
     'volumes',
     'drives',
     'artifacts',

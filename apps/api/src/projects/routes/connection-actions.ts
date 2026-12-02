@@ -1,4 +1,5 @@
 /** Actions on one connector connection: rename, credential, revoke, activate, default, connect. */
+import { kortixAgentServiceForUrl } from '../../connectors/kortix-agent/host';
 import { reconcileEventSubscriptionsFromCatalog } from '../trigger-events/subscriptions';
 import { createRoute, z } from '@hono/zod-openapi';
 import {
@@ -359,6 +360,18 @@ export function registerConnectionActionsRoutes(): void {
               error: 'This account is an email inbox. Manage it with /channels/email/inboxes.',
               code: 'email_inbox_account',
             },
+            409,
+          );
+        }
+        // A Kortix agent-identity account's credential IS its encrypted key
+        // ring, minted by Kortix: a pasted value would replace it.
+        if (
+          operation === 'credential' &&
+          connection.providerType === 'mcp' &&
+          kortixAgentServiceForUrl(String((connection.connectorConfig as { url?: unknown } | null)?.url ?? ''))
+        ) {
+          return c.json(
+            { error: "Kortix creates this account's credential: it takes none.", code: 'kortix_minted_credential' },
             409,
           );
         }

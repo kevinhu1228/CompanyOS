@@ -1,4 +1,5 @@
 /** Easy-connect plumbing for the DB-backed deps: Composio connection metadata, the requesting session, Pipedream/Composio connector loads, and connect-link eligibility. */
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import { connectorConnections, connectors } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { config } from '../config';
@@ -328,6 +329,8 @@ export type ConnectLinkEligibility =
       /** Which provider mints the hosted page behind the link. `mcp`: Kortix's own OAuth sign-in. */
       providerType: 'pipedream' | 'composio' | 'mcp';
     }
+  /** A Kortix agent-identity connector (kortix-agent/host.ts): Kortix mints every account, so there is nothing to sign in to. */
+  | { ok: false; reason: 'kortix_minted' }
   /** No connector with this slug on the project. The manifest really is missing it. */
   | { ok: false; reason: 'no_such_connector' }
   /** It exists, but no hosted-authorization provider backs it (channel, computer, custom). */
@@ -370,6 +373,7 @@ export async function connectLinkEligibility(
   if (row.providerType === 'mcp') {
     const mcpConfig = row.config as { url?: unknown; auth?: { type?: unknown } } | null;
     const url = mcpConfig?.url;
+    if (typeof url === 'string' && kortixAgentServiceForUrl(url)) return { ok: false, reason: 'kortix_minted' };
     const authType = typeof mcpConfig?.auth?.type === 'string' ? mcpConfig.auth.type : 'none';
     // A key-based connector has no sign-in page to link to (`mcpAuthTakesSignIn`).
     if (typeof url !== 'string' || !mcpAuthTakesSignIn(authType) || !(await mcpOneClickSignIn(url))) {

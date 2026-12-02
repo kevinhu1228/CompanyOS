@@ -14,14 +14,20 @@ import { autoConnectPlan } from '../../sections/connector-oauth2-auto';
  * account answers for the connector: the probe is the same discovery Install
  * and the row's sign-in run. Only an account the caller may change can be
  * probed; any other answer (no account, a refusal, no OAuth) is `false`, and
- * the page keeps the credential wording.
+ * the page keeps the credential wording. A connector whose credential Kortix
+ * mints (`credentialSource: 'platform'`, the Agent Authenticator) has no
+ * sign-in at all: it is never probed.
  */
 export function useMcpOAuthSignIn(
   projectId: string,
-  connector: Pick<AdminConnector, 'provider' | 'authSecret'>,
+  connector: Pick<AdminConnector, 'provider' | 'authSecret' | 'credentialSource'>,
   connectionId: string | null,
 ): boolean {
-  const enabled = connector.provider === 'mcp' && Boolean(connector.authSecret) && Boolean(connectionId);
+  const enabled =
+    connector.provider === 'mcp' &&
+    connector.credentialSource !== 'platform' &&
+    Boolean(connector.authSecret) &&
+    Boolean(connectionId);
   const query = useQuery({
     queryKey: ['connector-oauth-sign-in', projectId, connectionId],
     queryFn: async () => {

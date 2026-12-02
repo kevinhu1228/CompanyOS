@@ -6,9 +6,10 @@ import { faviconUrlForHostname } from '../../lib/favicon';
  * app page, connector page, Connected list, account rows, pickers, channel
  * heroes, approvals — so an app looks the same wherever it appears.
  *
- * 1. A Kortix-built connector (Slack, Teams, Email, Telegram, Computer) shows
- *    its banner mark: the Slack and Teams brand components, the Phosphor
- *    envelope, plane and monitor glyphs (`ConnectorLogo` draws them). The
+ * 1. A Kortix-built connector (Slack, Teams, Email, Telegram, Computer, the
+ *    Agent Authenticator) shows its banner mark: the Slack and Teams brand
+ *    components, the Phosphor envelope, plane, monitor and shield-check
+ *    glyphs (`ConnectorLogo` draws them). The
  *    files under `apps/web/public/connector-icons/<app>.svg` are the same
  *    marks, for consumers that need a URL, so an icon URL pointing at one is
  *    read as that app too.
@@ -20,9 +21,11 @@ import { faviconUrlForHostname } from '../../lib/favicon';
  * 4. Else the neutral fallback glyph.
  */
 
-export type NativeConnectorApp = ChannelPlatformId | 'computer';
+export type NativeConnectorApp = ChannelPlatformId | 'computer' | 'authenticator';
 
-const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer'];
+const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer', 'authenticator'];
+/** The Agent Authenticator's catalogue id (`kortix:kortix_agent_authenticator`) and installed slug (`kortix-agent-authenticator`). */
+const AUTHENTICATOR_SLUG = /^(?:kortix:)?kortix[_-]agent[_-]authenticator$/;
 
 function isNative(value: string | null | undefined): value is NativeConnectorApp {
   return !!value && (NATIVE_APPS as readonly string[]).includes(value);
@@ -57,6 +60,7 @@ export function nativeConnectorApp(source: ConnectorLogoSource): NativeConnector
   const named = /^(?:native:|kortix_)([a-z]+)$/.exec(slug)?.[1];
   if (isNative(named)) return named;
   if (slug === 'computer' || slug === 'computers') return 'computer';
+  if (AUTHENTICATOR_SLUG.test(slug)) return 'authenticator';
   const file = /\/connector-icons\/([a-z]+)\.svg$/.exec(source.icon ?? '')?.[1];
   return isNative(file) ? file : null;
 }

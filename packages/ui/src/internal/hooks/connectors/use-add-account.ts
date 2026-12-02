@@ -39,7 +39,9 @@ import { useTranslations } from '../../../i18n';
  * - a managed provider (Composio, Pipedream) runs its hosted Connect Link;
  * - a direct provider starts the server's one-click OAuth when it has one,
  *   else hands the account to `onCredential` for credential entry;
- * - a connector with no auth is ready as soon as the account exists.
+ * - a connector with no auth, or one whose credential Kortix mints
+ *   (`credentialSource: 'platform'`, the Agent Authenticator), is ready as
+ *   soon as the account exists.
  */
 export function useAddAccount({
   projectId,
@@ -107,8 +109,10 @@ export function useAddAccount({
       return connection;
     },
     onSuccess: async (connection, draft) => {
-      // A connector with no auth has no credential to enter: the account is ready.
-      if (!connector.authSecret) {
+      // A connector with no auth has no credential to enter, and an account
+      // the server signed in itself (a Kortix-built connector, `authorized`)
+      // needs none: the account is ready.
+      if (!connector.authSecret || connection.authorized) {
         onAdded();
         return;
       }

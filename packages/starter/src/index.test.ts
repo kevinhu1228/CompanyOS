@@ -274,6 +274,7 @@ describe('KORTIX_MANAGED_SKILL_NAMES', () => {
       'kortix-cli',
       'kortix-apps',
       'kortix-artifacts',
+      'kortix-authenticator',
       'kortix-calendar',
       'kortix-channel-memory',
       'kortix-chrome',

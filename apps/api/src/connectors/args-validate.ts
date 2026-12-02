@@ -108,3 +108,20 @@ export function invalidArgsReason(
   }
   return null;
 }
+
+/**
+ * The first top-level argument `inputSchema` does not declare, as an
+ * `invalid_args` message; null when every argument is declared. For an
+ * action whose tool reads its declared arguments only (a Kortix
+ * agent-identity server), an undeclared one is a mistake, and refusing it
+ * before any gate keeps a secret sent under another name off the approval
+ * preview.
+ */
+export function undeclaredArgReason(inputSchema: Record<string, unknown> | null, args: Record<string, unknown>, tool: string): string | null {
+  const properties = isPlainObject(inputSchema?.properties) ? inputSchema.properties : {};
+  const declared = Object.keys(properties);
+  const extra = Object.keys(args).find((key) => !Object.hasOwn(properties, key));
+  if (extra === undefined) return null;
+  const takes = declared.length ? `It takes ${declared.join(', ')}.` : 'It takes no arguments.';
+  return `${tool} takes no argument "${extra.slice(0, 64)}". ${takes}`;
+}

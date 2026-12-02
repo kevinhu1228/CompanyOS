@@ -304,6 +304,17 @@ export function registerSetupLinksRoutes(): void {
             409,
           );
         }
+        if (eligibility.reason === 'kortix_minted') {
+          return c.json(
+            {
+              error:
+                `"${slug}" needs no sign-in: Kortix creates each account's credential, and its accounts are ready to call. ` +
+                `A person adds another account in Settings → Connectors → ${slug} → Add account.`,
+              code: 'CONNECTOR_NEEDS_NO_SIGN_IN',
+            },
+            409,
+          );
+        }
         if (eligibility.reason === 'no_app') {
           return c.json(
             {

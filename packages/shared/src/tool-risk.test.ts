@@ -6,7 +6,7 @@ describe('inferToolRisk', () => {
     for (const name of ['get_issue', 'list_issues', 'read_file', 'search_docs', 'fetch_emails', 'find_user', 'query_db', 'describe_table', 'lookup_customer']) {
       expect(inferToolRisk(name)).toBe('read');
     }
-    for (const name of ['create_issue', 'update_issue', 'delete_issue', 'send_email', 'post_message', 'remove_label', 'archive_thread', 'set_status', 'add_comment']) {
+    for (const name of ['create_issue', 'update_issue', 'delete_issue', 'send_email', 'post_message', 'remove_label', 'archive_thread', 'set_status', 'add_comment', 'save_draft', 'use_recovery_code']) {
       expect(inferToolRisk(name)).toBe('write');
     }
   });

@@ -1388,6 +1388,10 @@
         "change_request_automerge": {
           "name": "变更请求自动合并",
           "description": "拥有 `project.config.automerge` 权限的智能体提交的变更请求会自动合并，无需等待审核。由 Kortix 按工作区逐个开启。"
+        },
+        "agent_authenticator": {
+          "name": "智能体身份验证器",
+          "description": "智能体拥有自己的身份验证器应用：Kortix Agent Authenticator 连接器将双重验证密钥和恢复码加密保存在 Kortix 中，每次只向智能体提供一个验证码，用于登录任何支持身份验证器应用的网站。"
         }
       },
       "channelsSwitch": {

@@ -36,8 +36,8 @@ export function AddAccountFields({
   accountId: string | null | undefined;
   /** "Everyone in {project}". */
   everyoneLabel: string;
-  /** The line under the name when it is free. */
-  hint: string;
+  /** The line under the name when it is free; none when the account needs no next step. */
+  hint?: string;
   disabled?: boolean;
   autoFocus?: boolean;
 }) {
@@ -64,9 +64,9 @@ export function AddAccountFields({
           <FieldDescription className="text-destructive" role="alert">
             {tSharing('nameTaken', { label })}
           </FieldDescription>
-        ) : (
+        ) : hint ? (
           <FieldDescription>{hint}</FieldDescription>
-        )}
+        ) : null}
       </Field>
       <AudienceFields
         projectId={projectId}

@@ -29,6 +29,7 @@ import { requestAgentPrincipalReach } from '../lib/personal-resources';
 import { readJsonObject } from '../../shared/http-body';
 import { canonicalConnectorAlias } from '../lib/session-connector-bindings';
 import { connectionIdsWithCredentials } from '../../connectors/credentials';
+import { provisionKortixAgentAccountIfOwn } from '../../connectors/kortix-agent/provision';
 import {
   ConnectionViewSchema,
   computerConnectionFields,
@@ -395,6 +396,7 @@ export function registerConnectionsRoutes(): void {
         .select({
           connectorId: connectors.connectorId,
           providerType: connectors.providerType,
+          config: connectors.config,
         })
         .from(connectors)
         .where(
@@ -434,7 +436,8 @@ export function registerConnectionsRoutes(): void {
         createdBy: loaded.userId,
       });
       if (!connection) return c.json({ error: 'Connection could not be reconciled' }, 409);
-      return c.json(serializeConnection({ ...connection, connectorAlias }), created ? 201 : 200);
+      const minted = await provisionKortixAgentAccountIfOwn({ projectId, connectorId: connector.connectorId, connectionId: connection.connectionId, providerType: connector.providerType, config: connector.config });
+      return c.json({ ...serializeConnection({ ...connection, connectorAlias }), ...(minted ? { authorized: true } : {}) }, created ? 201 : 200);
     },
   );
 
@@ -511,6 +514,7 @@ export function registerConnectionsRoutes(): void {
         .select({
           connectorId: connectors.connectorId,
           providerType: connectors.providerType,
+          config: connectors.config,
         })
         .from(connectors)
         .where(
@@ -566,7 +570,9 @@ export function registerConnectionsRoutes(): void {
         createdBy: loaded.userId,
       });
       if (!connection) return c.json({ error: 'Connection could not be reconciled' }, 409);
-      const view = serializeConnection({ ...connection, connectorAlias });
+      // A Kortix agent-identity account needs no sign-in: Kortix mints it now.
+      const minted = await provisionKortixAgentAccountIfOwn({ projectId, connectorId: connector.connectorId, connectionId: connection.connectionId, providerType: connector.providerType, config: connector.config });
+      const view = { ...serializeConnection({ ...connection, connectorAlias }), ...(minted ? { authorized: true } : {}) };
       return c.json(view, created ? 201 : 200);
     },
   );

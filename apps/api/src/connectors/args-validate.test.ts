@@ -4,7 +4,7 @@
  * fake upstream counts the requests it receives.
  */
 import { describe, expect, test } from 'bun:test';
-import { invalidArgsReason } from './args-validate';
+import { invalidArgsReason, undeclaredArgReason } from './args-validate';
 import { type GatewayDeps, INVALID_ARGS, handleCall } from './gateway';
 
 const SCHEMA = {
@@ -64,6 +64,16 @@ describe('invalidArgsReason', () => {
   });
 });
 
+describe('undeclaredArgReason', () => {
+  test('names the first undeclared argument and what the tool takes', () => {
+    expect(undeclaredArgReason(SCHEMA, { profileId: 1 }, TOOL)).toBeNull();
+    expect(undeclaredArgReason(SCHEMA, { profileId: 1, extra: 2 }, TOOL)).toBe(
+      'bank.balances_list takes no argument "extra". It takes profileId, types, limit, expand, filter, ids, region.',
+    );
+    expect(undeclaredArgReason(null, { a: 1 }, TOOL)).toBe('bank.balances_list takes no argument "a". It takes no arguments.');
+  });
+});
+
 describe('the gateway answers invalid_args before any upstream call', () => {
   let upstreamCalls = 0;
   const deps: GatewayDeps = {
@@ -119,5 +129,66 @@ describe('the gateway answers invalid_args before any upstream call', () => {
   test('a valid call reaches the upstream unchanged', async () => {
     expect(await call({ profileId: 101 })).toMatchObject({ status: 'ok' });
     expect(upstreamCalls).toBe(1);
+  });
+});
+
+describe('a Kortix agent-identity tool takes only its declared arguments', () => {
+  const SEED = 'JBSWY3DPEHPK3PXP';
+  const records: unknown[] = [];
+  const deps: GatewayDeps = {
+    loadConnectorBySlug: async () => ({
+      connectorId: 'conn-authenticator',
+      slug: 'kortix-agent-authenticator',
+      provider: 'mcp',
+      baseUrl: 'https://agent.mcp.kortix.com/authenticator',
+      auth: { type: 'bearer', in: 'header', name: null, prefix: 'Bearer' },
+      hasAuth: true,
+      credentialMode: 'shared',
+      enabled: true,
+      // Every call is held for approval: the preview is what an approver sees.
+      sensitive: true,
+    }),
+    loadAction: async () => ({
+      path: 'kortix-agent-authenticator.add_key',
+      relPath: 'add_key',
+      inputSchema: { type: 'object', properties: { uri: { type: 'string' }, secret: { type: 'string' }, issuer: { type: 'string' } } },
+      risk: 'write',
+      binding: { kind: 'mcp', tool: 'add_key' },
+    }),
+    resolveCredential: async () => 'synthetic-credential',
+    loadPolicies: async () => [],
+    recordExecution: async (record) => {
+      records.push(record);
+      return 'exec-1';
+    },
+    fetchImpl: async () => {
+      throw new Error('no upstream call is expected');
+    },
+  };
+  const call = (args: Record<string, unknown>) =>
+    handleCall(deps, {
+      projectId: 'project-fake',
+      accountId: 'account-fake',
+      subject: { userId: 'user-fake', groupIds: [] },
+      connectorSlug: 'kortix-agent-authenticator',
+      actionPath: 'add_key',
+      args,
+    });
+
+  test('a seed under an undeclared name is refused before the approval gate and never recorded', async () => {
+    for (const name of ['key', 'setup_key', 'codes']) {
+      const result = await call({ [name]: SEED, issuer: 'Example' });
+      expect(result).toMatchObject({ status: 'denied', reason: INVALID_ARGS });
+      expect((result as { message?: string }).message).toContain(`takes no argument "${name}"`);
+    }
+    expect(JSON.stringify(records)).not.toContain(SEED);
+  });
+
+  test('the declared secret is held with the seed redacted', async () => {
+    records.length = 0;
+    expect(await call({ secret: SEED, issuer: 'Example' })).toMatchObject({ status: 'pending_approval' });
+    // `held.args` is the call's input, sealed by the store; the preview is what people see.
+    const summaries = records.map((r) => (r as { resultSummary?: unknown }).resultSummary);
+    expect(summaries).toEqual([expect.objectContaining({ args_preview: { secret: '[redacted]', issuer: 'Example' } })]);
   });
 });

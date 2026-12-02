@@ -1,4 +1,5 @@
 /** The connector lists: the gateway catalog a principal can use (listCatalog) and the admin dashboard list (listConnectors). */
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import { unannotatedActionRisk } from './action-risk';
 import { likelyToolRisk } from './policy-templates';
 import type { Risk } from './types';
@@ -94,6 +95,11 @@ async function catalogAccountsFor(
     owner_type: connection.ownerType,
     is_default: connection.isDefault,
   }));
+}
+
+/** A Kortix agent-identity connector (kortix-agent/host.ts): Kortix mints each account's credential. */
+function isKortixAgentConnector(row: { providerType: string; config: unknown }): boolean {
+  return row.providerType === 'mcp' && kortixAgentServiceForUrl(String((row.config as { url?: unknown } | null)?.url ?? '')) !== null;
 }
 
 /** The catalog a principal can actually use (agent grant + credential present + not blocked). */
@@ -585,7 +591,7 @@ export async function listConnectors(
       secretIdentifier: row.authSecret,
       credentialSource: !hasAuth
         ? ('none' as const)
-        : row.providerType === 'channel'
+        : row.providerType === 'channel' || isKortixAgentConnector(row)
           ? ('platform' as const)
           : storedCredentialSlugs.has(row.slug)
             ? ('stored' as const)

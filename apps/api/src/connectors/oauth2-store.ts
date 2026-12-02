@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import type {
   OAuth2ApplicationInput,
   OAuth2ClientRegistrationInput,
@@ -284,6 +285,12 @@ export async function discoverConnectionOAuth2Resource(
     : own;
   if (!target) {
     throw new Error('This connector has no server URL to discover authorization from');
+  }
+  // Kortix's own agent-identity servers run in this process and have no sign-in:
+  // Kortix mints each account's credential (kortix-agent/provision.ts). Their
+  // name does not resolve in DNS, so a probe could only fail.
+  if (kortixAgentServiceForUrl(target.url)) {
+    throw new Error('This connector needs no sign-in: Kortix creates each account\'s credential');
   }
   return discoverProtectedResourceOAuth2(
     { resourceUrl: target.url, provider: target.provider },

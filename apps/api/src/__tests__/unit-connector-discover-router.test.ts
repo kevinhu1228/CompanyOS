@@ -6,8 +6,8 @@ const ADMIN = { 'x-test-admin': 'user-1' };
 
 function deps(overrides: Partial<ConnectorRouterDeps>): ConnectorRouterDeps {
   return {
-    // Email on: no Kortix app hidden. Discover itself has no flag.
-    featureFlagEnabled: async (_projectId, key) => key === 'email_channel',
+    // Email and the Agent Authenticator on: no Kortix app hidden. Discover itself has no flag.
+    featureFlagEnabled: async (_projectId, key) => key === 'email_channel' || key === 'agent_authenticator',
     resolvePrincipal: async () => null,
     resolveProjectPrincipal: async () => null,
     makeGatewayDeps: (() => ({}) as unknown) as ConnectorRouterDeps['makeGatewayDeps'],
@@ -64,8 +64,8 @@ describe('Discover catalogue routes', () => {
     expect((await request(app, `/projects/${PROJECT}/discover/connectors?oneClick=nope`, { headers: ADMIN })).status).toBe(400);
     expect((await request(app, `/projects/${PROJECT}/discover/connectors/detail?id=kortix:gmail`, { headers: ADMIN })).status).toBe(200);
     expect(seen).toEqual([
-      { q: 'mail', exclude: new Set(['native:email']) },
-      { oneClick: true, exclude: new Set(['native:email']) },
+      { q: 'mail', exclude: new Set(['native:email', 'kortix:kortix_agent_authenticator']) },
+      { oneClick: true, exclude: new Set(['native:email', 'kortix:kortix_agent_authenticator']) },
       { id: 'kortix:gmail' },
     ]);
     // Admin still required.
@@ -108,6 +108,42 @@ describe('Discover catalogue routes', () => {
     const on = await request(app, `/projects/${PROJECT}/discover/connectors`, { headers: ADMIN });
     expect(await on.json()).toEqual({ items: items.map(listed), total: 2, hasMore: false });
     expect((await request(app, `/projects/${PROJECT}/discover/connectors/detail?id=native:email`, { headers: ADMIN })).status).toBe(200);
+  });
+
+  test('the Agent Authenticator is hidden from the catalogue and cannot be installed until agent_authenticator is on', async () => {
+    let flags = new Set<string>(['email_channel']);
+    const items = [
+      { id: 'kortix:linear', name: 'Linear' },
+      { id: 'kortix:kortix_agent_authenticator', name: 'Kortix Agent Authenticator' },
+    ];
+    const app = createConnectorRouter(
+      deps({
+        featureFlagEnabled: async (_projectId, key) => flags.has(key),
+        listDiscoverConnectors: async ({ exclude }) => {
+          const kept = items.filter((item) => !exclude?.has(item.id));
+          return { items: kept, total: kept.length, hasMore: false };
+        },
+        getDiscoverConnector: async (id) => ({ item: { id }, variants: [] }),
+        createConnector: async () => {
+          throw new Error('no install is expected while the flag is off');
+        },
+      }),
+    );
+    const listed = (item: (typeof items)[number]) => ({ ...item, installed: [] });
+    const off = await request(app, `/projects/${PROJECT}/discover/connectors?q=authenticator`, { headers: ADMIN });
+    expect(await off.json()).toEqual({ items: [listed(items[0]!)], total: 1, hasMore: false });
+    const detail = await request(app, `/projects/${PROJECT}/discover/connectors/detail?id=kortix:kortix_agent_authenticator`, { headers: ADMIN });
+    expect(detail.status).toBe(404);
+    const install = await request(app, `/projects/${PROJECT}/discover/install`, {
+      method: 'POST',
+      headers: { ...ADMIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ id: 'kortix:kortix_agent_authenticator' }),
+    });
+    expect(install.status).toBe(404);
+
+    flags = new Set(['email_channel', 'agent_authenticator']);
+    const on = await request(app, `/projects/${PROJECT}/discover/connectors?q=authenticator`, { headers: ADMIN });
+    expect(await on.json()).toEqual({ items: items.map(listed), total: 2, hasMore: false });
   });
 
   test('Discord is hidden from the catalogue on a deployment without the Kortix Discord app', async () => {
@@ -183,7 +219,7 @@ describe('the catalogue: type filter, tools and install', () => {
   ) {
     return createConnectorRouter(
       deps({
-        featureFlagEnabled: async (_projectId, key) => key === 'email_channel',
+        featureFlagEnabled: async (_projectId, key) => key === 'email_channel' || key === 'agent_authenticator',
         listDiscoverConnectors: async (input) => {
           seen.push(input);
           return { items: [], total: 0, hasMore: false };

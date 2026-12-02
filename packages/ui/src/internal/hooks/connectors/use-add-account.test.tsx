@@ -24,6 +24,8 @@ let rows: Connection[] = [];
 const calls: string[] = [];
 /** Set: the sign-in start fails with this message. */
 let signInError: string | null = null;
+/** Set: the server signs the new account in itself (a Kortix-built connector). */
+let serverSignsIn = false;
 
 const sdk = await import('@kortix/sdk');
 mock.module('@kortix/sdk', () => ({
@@ -31,11 +33,11 @@ mock.module('@kortix/sdk', () => ({
   listConnections: async () => ({ connections: rows }),
   reconcileConnection: async (_projectId: string, input: { owner_type: string; label: string }) => {
     calls.push(`reconcile:${input.owner_type}:${input.label}`);
-    return { ...SLOT, connection_id: 'new-1', label: input.label, metadata: {} };
+    return { ...SLOT, connection_id: 'new-1', label: input.label, metadata: {}, authorized: serverSignsIn };
   },
   reconcileMemberConnection: async (_projectId: string, input: { label: string }) => {
     calls.push(`reconcile-member:${input.label}`);
-    return { ...SLOT, connection_id: 'mine-1', owner_type: 'member', label: input.label };
+    return { ...SLOT, connection_id: 'mine-1', owner_type: 'member', label: input.label, authorized: serverSignsIn };
   },
   renameConnection: async (_projectId: string, connectionId: string, label: string) => {
     calls.push(`rename:${connectionId}:${label}`);
@@ -129,6 +131,7 @@ beforeEach(() => {
   rows = [SLOT];
   calls.length = 0;
   signInError = null;
+  serverSignsIn = false;
 });
 
 describe('a new shared account reuses the empty one made with the connector', () => {
@@ -186,5 +189,16 @@ describe('a sign-in that cannot start', () => {
     signInError = 'OAuth2 client registration failed (400): invalid_redirect_uri';
     expect(await addAccount({ audience: 'private' })).toEqual({ connectionId: 'mine-1', owner: 'me' });
     expect(calls).toEqual(['reconcile-member:Vendor 2', 'sign-in:mine-1', 'warning:addMcpSignInFailed']);
+  });
+});
+
+// The Agent Authenticator: Kortix mints each account's credential when it is
+// created, so a new account is ready with no sign-in and no credential entry.
+describe('an account the server signs in itself', () => {
+  test('is ready at once: no sign-in, no credential entry', async () => {
+    serverSignsIn = true;
+    const authenticator = { ...connector, slug: 'kortix-agent-authenticator', credentialSource: 'platform' } as AdminConnector;
+    expect(await addAccount({ audience: 'private', label: 'Marketing keys' }, authenticator)).toBeNull();
+    expect(calls).toEqual(['reconcile-member:Marketing keys']);
   });
 });

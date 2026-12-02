@@ -7,6 +7,7 @@ import { fallbackIconSource } from './connector-icon';
 import {
   KORTIX_APPS,
   mcpAppCatalogItem,
+  mcpAppIcon,
   MCP_APPS,
   availableMcpApps,
   mcpAppAvailable,
@@ -34,7 +35,9 @@ describe('the Kortix MCP app catalogue', () => {
     expect(new Set(MCP_APPS.map((app) => app.domain)).size).toBe(MCP_APPS.length);
     for (const app of MCP_APPS) {
       expect(new URL(app.url).protocol).toBe('https:');
-      expect(existsSync(join(ICONS, `${app.slug}.svg`))).toBe(app.icon);
+      const icon = mcpAppIcon(app);
+      if (icon) expect(existsSync(join(ICONS, icon.split('/').pop()!))).toBe(true);
+      else expect(existsSync(join(ICONS, `${app.slug}.svg`))).toBe(false);
       if (app.auth.kind === 'kortix_client') {
         for (const url of [app.auth.issuer, app.auth.authorizationUrl, app.auth.tokenUrl]) {
           expect(new URL(url).protocol).toBe('https:');
@@ -42,7 +45,7 @@ describe('the Kortix MCP app catalogue', () => {
       }
     }
     const listed = new Set([
-      ...MCP_APPS.filter((app) => app.icon).map((app) => `${app.slug}.svg`),
+      ...MCP_APPS.flatMap((app) => mcpAppIcon(app)?.split('/').pop() ?? []),
       ...KORTIX_APPS.flatMap((entry) => (entry.icon ? [entry.icon.split('/').pop()!] : [])),
     ]);
     expect(readdirSync(ICONS).filter((file) => !listed.has(file))).toEqual([]);

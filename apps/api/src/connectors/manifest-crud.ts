@@ -1,4 +1,5 @@
 import { loadManifestForEdit } from '../projects/surface';
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
 import type { UpdateConnectionCredentialInput } from '@kortix/api-contract';
 import { connectorConnections, connectors, projectSessionConnectorBindings } from '@kortix/db';
 /**
@@ -315,11 +316,17 @@ export async function setConnectorCredentialShared(
       accountId: connectors.accountId,
       providerType: connectors.providerType,
       authSecret: connectors.authSecret,
+      config: connectors.config,
     })
     .from(connectors)
     .where(and(eq(connectors.projectId, projectId), eq(connectors.slug, slug)))
     .limit(1);
   if (!connector) return { ok: false, error: 'connector not found', status: 404 };
+  // Kortix mints each account of its agent-identity servers; its credential IS
+  // the account's encrypted key ring, so a stored value would replace it.
+  if (connector.providerType === 'mcp' && kortixAgentServiceForUrl(String((connector.config as { url?: unknown } | null)?.url ?? ''))) {
+    return { ok: false, error: 'Kortix creates this connector\'s credentials: it takes none', status: 409 };
+  }
   // No more "this connector's strategy must be project" gate — see
   // connection-access.ts. A shared (project-owned) and a private (member-owned)
   // account can coexist on the same connector now, so storing a shared
