@@ -54,7 +54,7 @@ import {
 import { fetchUpstreamBuffered } from './upstream';
 import { auth, makeOpenApiApp } from '../openapi';
 import { loadGitProject } from '../projects/lib/git';
-import { MAX_CHECKED_PUSH_BYTES, pushedManifestRefusal, pushedManifestSyntaxError } from '../projects/surface';
+import { MAX_CHECKED_PUSH_BYTES, autoMergeAfterPush, pushedManifestRefusal, pushedManifestSyntaxError } from '../projects/surface';
 import { refreshMirror, runGit } from '../projects/git/mirror';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
@@ -292,6 +292,7 @@ async function forwardAuthorized(
   // that never push.
   if (suffix === '/git-receive-pack' && res.status >= 200 && res.status < 300) {
     notifyPushedBranches(projectId, pushedRefs);
+    autoMergePushedChangeRequests(auth, pushedRefs);
     void (async () => {
       try {
         const gitProject = await loadGitProject({ row: auth.project });
@@ -397,6 +398,30 @@ export function movesDefaultBranch(updates: readonly RefUpdate[], defaultBranch:
  * triggers"). `notifyPushedRefs` filters the refs and rate-limits. Dynamic
  * import: `projects/lib` is a heavy graph this module does not load eagerly.
  */
+/**
+ * A session pushed its branch: an open change request it opened from that
+ * branch merges by itself when auto-merge applies
+ * (projects/change-request-automerge.ts). Fire-and-forget: the push already
+ * landed, and its answer never waits for a merge. A person's push never
+ * auto-merges.
+ */
+function autoMergePushedChangeRequests(auth: Extract<GitProxyAuth, { ok: true }>, updates: readonly RefUpdate[]): void {
+  if (updates.length === 0 || auth.principal.kind !== 'session') return;
+  const principal = auth.principal;
+  void Promise.resolve()
+    .then(() =>
+      autoMergeAfterPush({
+        project: auth.project,
+        sessionId: principal.sessionId,
+        userId: principal.userId ?? null,
+        tokenId: principal.tokenId ?? null,
+        agentGrant: auth.agentGrant,
+        updates,
+      }),
+    )
+    .catch(() => {});
+}
+
 function notifyPushedBranches(projectId: string, updates: readonly RefUpdate[]): void {
   if (updates.length === 0) return;
   void import('../projects/lib/config-convergence-triggers')

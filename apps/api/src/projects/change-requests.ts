@@ -36,10 +36,46 @@ export interface ChangeRequestRef {
   number: number;
 }
 
+/**
+ * What auto-merge decided for a change request (`change-request-automerge.ts`),
+ * stored as `metadata.auto_merge` and served as `auto_merge`. Absent when
+ * auto-merge never ran for it: the project flag `change_request_automerge` was
+ * off, or a person opened it outside a session. `held` keeps the request open
+ * for a person; `code` and `reason` say why.
+ */
+export interface AutoMergeRecord {
+  status: 'merged' | 'held';
+  /** A stable code: `CR_AUTOMERGE_NOT_PERMITTED`, or the merge's own refusal code. Null when merged. */
+  code: string | null;
+  /** What a person reads and can act on. Null when merged. */
+  reason: string | null;
+  /** The agent that opened the request; null when it could not be named. */
+  agent: string | null;
+  /** The head commit a held check read. Null when merged: the row's own head commit landed. */
+  head_commit_sha: string | null;
+  checked_at: string;
+}
+
+/** The stored record, or null for a row auto-merge never touched (or a malformed one). */
+export function autoMergeRecordOf(row: Pick<ChangeRequestRow, 'metadata'>): AutoMergeRecord | null {
+  const raw = (row.metadata as Record<string, unknown> | null)?.auto_merge as Record<string, unknown> | undefined;
+  if (!raw || typeof raw !== 'object' || (raw.status !== 'merged' && raw.status !== 'held')) return null;
+  const text = (value: unknown) => (typeof value === 'string' ? value : null);
+  return {
+    status: raw.status,
+    code: text(raw.code),
+    reason: text(raw.reason),
+    agent: text(raw.agent),
+    head_commit_sha: text(raw.head_commit_sha),
+    checked_at: text(raw.checked_at) ?? '',
+  };
+}
+
 export function serializeChangeRequest(
   row: ChangeRequestRow,
   supersededBy: ChangeRequestRef | null = null,
 ): ChangeRequest {
+  const autoMerge = autoMergeRecordOf(row);
   return {
     cr_id: row.crId,
     account_id: row.accountId,
@@ -63,6 +99,10 @@ export function serializeChangeRequest(
     metadata: row.metadata ?? {},
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
+    // Optional, and only where auto-merge ran: a project with the flag off
+    // answers exactly what it answered before.
+    ...(row.status === 'merged' && autoMerge?.status === 'merged' ? { merge_mode: 'auto' as const } : {}),
+    ...(autoMerge ? { auto_merge: autoMerge } : {}),
   };
 }
 
@@ -202,6 +242,44 @@ export function recordChangeRequestMerge(
     where: eq(changeRequests.crId, crId),
     set: { ...set, ...metadata, closedAt: null, closedBy: null, updatedAt: new Date() },
   });
+}
+
+/**
+ * Record that auto-merge held an open request (`metadata.auto_merge`), in one
+ * UPDATE that keeps every other metadata key. Null when the request is no
+ * longer open: a person merged or closed it meanwhile, and that outcome stands.
+ */
+export async function recordAutoMergeHeld(crId: string, record: AutoMergeRecord): Promise<ChangeRequestRow | null> {
+  const [row] = await db
+    .update(changeRequests)
+    .set({
+      metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ auto_merge: record })}::jsonb`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(changeRequests.crId, crId), eq(changeRequests.status, 'open')))
+    .returning();
+  return row ?? null;
+}
+
+/** The open requests `sessionId` opened from branch `headRef`, oldest first. */
+export function openChangeRequestsOfSessionBranch(
+  projectId: string,
+  headRef: string,
+  sessionId: string,
+): Promise<ChangeRequestRow[]> {
+  return db
+    .select()
+    .from(changeRequests)
+    .where(
+      and(
+        eq(changeRequests.projectId, projectId),
+        eq(changeRequests.headRef, headRef),
+        eq(changeRequests.originSessionId, sessionId),
+        eq(changeRequests.status, 'open'),
+      ),
+    )
+    .orderBy(asc(changeRequests.number))
+    .limit(10);
 }
 
 /** Close an open request. Lost race: it is merged or closed already. */

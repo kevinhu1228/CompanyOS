@@ -22,6 +22,9 @@ export {
   type GitProxyAuth,
 } from './lib/git';
 
+// Auto-merge after a session's push (consumed by ../git-proxy).
+export { autoMergeAfterPush } from './change-request-automerge';
+
 // A My Kortix session's grant, with the list a person allowed a colleague (consumed by platform/services/session-sandbox).
 export { myKortixSessionGrant } from './lib/colleague-access';
 

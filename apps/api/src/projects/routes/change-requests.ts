@@ -30,7 +30,9 @@ import {
   assertProjectCapability,
   loadProjectForUser,
 } from '../lib/access';
-import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { actorOf } from '../../iam/actor';
+import { autoMergeChangeRequest } from '../change-request-automerge';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
 import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
@@ -348,7 +350,27 @@ export function registerChangeRequestsRoutes(): void {
       });
       if (!inserted) return c.json({ error: 'Failed to allocate CR number' }, 500);
 
-      return c.json(serializeChangeRequest(inserted), 201);
+      // Auto-merge (change-request-automerge.ts): with the project flag
+      // `change_request_automerge` on, a request this agent session opened
+      // merges now when the agent holds `project.config.automerge`, or stays
+      // open with `auto_merge.reason`. Flag off, or a person outside a
+      // session: null, and the response is the row as inserted.
+      const afterAutoMerge =
+        actorIsSession && originSessionId
+          ? await autoMergeChangeRequest({
+              project: loaded.row,
+              cr: inserted,
+              headSha,
+              session: {
+                actor: await actorOf(c, loaded.row.accountId),
+                agentGrant: getAgentGrant(c),
+                sessionId: originSessionId,
+                authType: c.get('authType') as string | undefined,
+              },
+            })
+          : null;
+
+      return c.json(serializeChangeRequest(afterAutoMerge ?? inserted), 201);
     },
   );
 

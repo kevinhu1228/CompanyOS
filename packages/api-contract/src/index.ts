@@ -2818,6 +2818,32 @@ export const ChangeRequestSchema = z.object({
   metadata: JsonObjectSchema,
   created_at: z.string(),
   updated_at: z.string(),
+  /** `auto`: the request merged by itself (auto-merge), and `merged_by` is
+   *  the agent's id. Absent otherwise: a person merged it, or it is not
+   *  merged. `manual` is reserved. */
+  merge_mode: z.enum(['manual', 'auto']).optional(),
+  /** What auto-merge decided, when it ran: the project flag
+   *  `change_request_automerge` is on and an agent session opened the
+   *  request. `held` keeps it open for a person; `code` and `reason` say why.
+   *  Absent when auto-merge never ran for the request. */
+  auto_merge: z
+    .object({
+      status: z.enum(['merged', 'held']),
+      /** `CR_AUTOMERGE_NOT_PERMITTED`, `CR_AUTOMERGE_AGENT_UNGOVERNED`, or the
+       *  merge route's own refusal code (`CR_SECRET_DETECTED`,
+       *  `MANIFEST_INVALID`, `MERGE_CONFLICT`, a permission denial's code, …).
+       *  Null when merged. */
+      code: z.string().nullable(),
+      /** What a person reads and can act on. Null when merged. */
+      reason: z.string().nullable(),
+      /** The agent that opened the request. */
+      agent: z.string().nullable(),
+      /** The head commit a held check read. Null when merged: the request's
+       *  own `head_commit_sha` is the commit that landed. */
+      head_commit_sha: z.string().nullable(),
+      checked_at: z.string(),
+    })
+    .optional(),
 });
 export type ChangeRequest = z.infer<typeof ChangeRequestSchema>;
 
