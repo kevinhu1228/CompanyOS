@@ -57,6 +57,7 @@ import {
   DriveFilesProvider,
   driveExplorerSource,
   driveFolderTest,
+  heldDriveOf,
   parentDrivePath,
   toDrivePath,
 } from './drive-explorer-source';
@@ -217,9 +218,12 @@ function FilesExplorer({ drive, projectId, projectName }: { drive: Drive; projec
   const open = (p: string) => navigateToPath(p.replace(/^\//, '') || '/');
   const boxPath = useBoxPaths(drive)(path);
   // People's own folders list under their names (`/Users/ana.lima` → "Ana Lima").
-  const people = useDriveFolder(drive.driveId, PEOPLE_ROOT);
-  const personNames = new Map((people.data?.entries ?? []).map((e) => [e.path, e.name] as const));
-  const here = locateInDrive(path, drive, t, projectName, personNames);
+  // A held drive lists under its own name (`/Users/ana.lima` → "Ana Lima",
+  // `/Spaces/<id>` → the space's name): its holder's listing knows it.
+  const heldDrive = heldDriveOf(path);
+  const holder = useDriveFolder(drive.driveId, heldDrive ? parentDrivePath(heldDrive) : PEOPLE_ROOT);
+  const heldNames = new Map((holder.data?.entries ?? []).map((e) => [e.path, e.name] as const));
+  const here = locateInDrive(path, drive, t, projectName, heldNames);
   const HereGlyph = here.icon;
   // My files or a shared folder reads as its own root: `Users/<name>` and the
   // folders above a share are storage paths, not places people go.
@@ -338,24 +342,26 @@ function isUnder(path: string, root: string): boolean {
 type DriveGlyph = ComponentType<{ className?: string }>;
 
 /**
- * Where a path is: My files, a shared Drive, or a folder of the tree.
- * `base` is the folder that reads as the root there (My files, a shared
- * Drive), so `Users/<name>` never shows as a crumb.
+ * Where a path is: My files, a shared Drive, a held drive (a person's, an
+ * agent's, a space's), or a folder of the tree. `base` is the folder that
+ * reads as the root there, so a holder (`Users`, `Agents`) never shows as a crumb.
  */
 function locateInDrive(
   path: string,
   drive: Drive,
   t: ReturnType<typeof useTranslations>,
   projectName: string,
-  personNames: ReadonlyMap<string, string>,
+  heldNames: ReadonlyMap<string, string>,
 ): { icon: DriveGlyph; label: string; base?: string } {
   const personal = drive.personalFolder;
   const person = personFolderOf(path);
-  const nameOf = (folder: string) => personNames.get(folder) ?? folder.split('/').pop() ?? folder;
+  const held = heldDriveOf(path);
+  const nameOf = (folder: string) => heldNames.get(folder) ?? folder.split('/').pop() ?? folder;
   if (person && person === personal) return { icon: Home, label: t('myDrive'), base: person };
   const shared = (drive.sharedWithMe ?? []).find((f) => isUnder(path, f.path));
   if (shared) return { icon: HardDriveIcon, label: shared.path.split('/').filter(Boolean).pop() ?? shared.path, base: shared.path };
   if (person) return { icon: UserIcon, label: nameOf(person), base: person };
+  if (held) return { icon: HardDriveIcon, label: nameOf(held), base: held };
   return { icon: HardDrivesIcon, label: projectName };
 }
 

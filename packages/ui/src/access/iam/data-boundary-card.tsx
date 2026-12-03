@@ -17,6 +17,9 @@
 // with 409 `data_boundary_blocked` anyway). The `sandbox` blocker carries a
 // "Delete sessions" action: one confirm deletes every session whose sandbox
 // sits outside the EU. Each stays in Recently deleted, restorable for 30 days.
+// No product surface moves Files to another region, so the `files_region`
+// blocker carries "Contact us": an email to support that names the account.
+// Support moves the drive (apps/api/scripts/move-drives-region.ts).
 //
 // Both directions confirm first. A turn-on that races a new blocker fails with
 // 409; the failure stays in the dialog and the refetch shows the blockers in
@@ -42,6 +45,15 @@ import { cn } from '../../lib/utils';
 import { WORKSPACE_DATA_BOUNDARY_QUERY } from './data-boundary-query';
 
 export const dataBoundaryQueryKey = (accountId: string) => ['account-data-boundary', accountId] as const;
+
+const SUPPORT_EMAIL = 'support@kortix.com';
+
+/** The email that asks support to move the account's Files to the EU. */
+function moveFilesEmail(accountId: string): string {
+  const subject = encodeURIComponent('Move our Files to the EU (EU data boundary)');
+  const body = encodeURIComponent(`Account ID: ${accountId}`);
+  return `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
+}
 
 /** The API lists nine parts; the skeleton keeps that shape. */
 const SKELETON_ROWS = 9;
@@ -202,6 +214,11 @@ export function DataBoundaryCard({ accountId }: { accountId: string }) {
                     }}
                   >
                     {t.raw('deleteAction')}
+                  </Button>
+                ) : null}
+                {blocker.id === 'files_region' ? (
+                  <Button variant="outline" size="sm" className="shrink-0" asChild>
+                    <a href={moveFilesEmail(accountId)}>{t.raw('contactAction')}</a>
                   </Button>
                 ) : null}
               </li>

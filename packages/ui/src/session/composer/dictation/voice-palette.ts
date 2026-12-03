@@ -14,7 +14,7 @@ import { DEFAULT_WALLPAPER_ID, getSelectableWallpaper } from '../../../theme/wal
 
 /**
  * The glow takes the colours of the wallpaper behind the app. A black-and-white
- * wallpaper (the default dither, Blank, the monochrome shaders) has none, so
+ * wallpaper (Blank, the default; Dither; the monochrome shaders) has none, so
  * the glow uses the brand accent: the focus ring's blue (`--ring`, #0099ff),
  * from its deep shade to its light tint.
  */

@@ -1433,7 +1433,8 @@
         "turnOff": "Искључи"
       },
       "wip": "Work in progress",
-      "wipNote": "Још није препоручено: може се променити или престати да ради."
+      "wipNote": "Још није препоручено: може се променити или престати да ради.",
+      "onCount": "Укључено {on} од {total}"
     },
     "plan": {
       "managedByAdmin": "Управља администратор радног простора",
@@ -4040,10 +4041,9 @@
   "signup": {
     "home": "Kortix почетна",
     "signIn": "Пријави се",
-    "progress": "Корак {current} од {total}",
     "continue": "Настави",
-    "back": "Назад",
-    "skip": "Прескочи увод",
+    "progress": "Корак {current} од {total}",
+    "skipIntro": "Пређи на регистрацију",
     "team": {
       "title": "Где ради твој тим?",
       "description": "Kortix је CompanyOS отвореног кода. Изабери једну опцију да видиш како се уклапа.",
@@ -4057,7 +4057,8 @@
     },
     "together": {
       "title": "Radni prostor za ljude i agente",
-      "description": "Radite zajedno u Kortix radnom prostoru. Tim deli agente, veštine i memoriju kompanije preko veba, Slacka ili CLI-ja."
+      "description": "Radite zajedno u Kortix radnom prostoru. Tim deli agente, veštine i memoriju kompanije preko veba, Slacka ili CLI-ja.",
+      "channel": "Tim zadaje zadatke agentima direktno u {channel}. Svaka nit je sesija u zajedničkom Kortix radnom prostoru."
     },
     "memory": {
       "title": "Framework u osnovi. Repozitorijum je vaš.",
@@ -4073,43 +4074,49 @@
       "description": "Свака сесија ради на сопственом изолованом рачунару у облаку. Рад из сесије стиже у main кроз захтев за промену који одобрава особа."
     },
     "finish": {
-      "title": "Направи свој радни простор",
-      "description": "Почни на Free плану. Прво налог, па радни простор само за тебе.",
-      "cta": "Направи налог",
-      "signIn": "Већ имам налог",
-      "pointOpen": "Отворени код. Читај га, форкуј, провери.",
-      "pointModels": "Било који провајдер модела са твојим кључевима. Или твоја ChatGPT или Claude Pro/Max претплата, у оквиру ограничења провајдера.",
-      "pointHost": "Koristite Kortix Cloud ili sopstvenu infrastrukturu. Pri samostalnom hostovanju upravljate serverima i plaćate računarske resurse i modele."
+      "title": "Направи бесплатан налог",
+      "description": "500 кредита месечно у твом првом радном простору."
     },
     "art": {
       "workspace": "Твој радни простор",
-      "shared": "Заједнички агенти, вештине и меморија",
+      "chat": "Нови чет",
+      "pasted": "Ево опет пајплајна",
+      "sessions": "Сесије",
+      "agents": "Агенти",
+      "skills": "Вештине",
+      "memory": "Меморија",
+      "launch": "План лансирања",
+      "slackAsk": "@Kortix напиши најаву",
+      "toolsTitle": "Нови лидови",
+      "toolsAsk": "Јави се новим лидовима ове недеље",
+      "apps": "3.000+ апликација",
       "changeTitle": "Недељни извештај о пајплајну",
       "changeMeta": "Захтев за промену који је отворио агент",
-      "review": "Спремно за преглед"
+      "review": "Спремно за преглед",
+      "approve": "Одобри",
+      "aloneReply": "Наравно. Налепи и бројеве од прошле недеље да могу да упоредим.",
+      "launchReply": "План је спреман: три фазе, власници и рокови.",
+      "toolGmail": "Пронађено 12 нових лидова",
+      "toolHubspot": "Ажурирано 12 контаката",
+      "toolSlack": "Резиме објављен у #sales",
+      "toolsDone": "Написао сам наставак за сваки лид.",
+      "working": "Радим на томе…",
+      "openInKortix": "Отвори у Kortix-у",
+      "changeLeads": "Наставци за 12 нових лидова",
+      "mailToAgent": "за agent@acme.kortix.email",
+      "teamsPosts": "Објаве",
+      "teamsFiles": "Датотеке"
     }
   },
   "workspaceOnboarding": {
-    "setup": {
-      "title": "Podesite izabrane aplikacije",
-      "description": "Povežite izabrane aplikacije. Vratite se da promenite izbor ili ih povežite kasnije."
-    },
     "progress": "Корак {current} од {total}",
-    "back": "Назад",
     "continue": "Настави",
     "skip": "Прескочи за сада",
     "tryAgain": "Покушај поново",
     "connected": "Повезано",
     "profile": {
-      "title": "Реци Kortix-у нешто о свом тиму",
-      "description": "Твоји одговори дају агентима контекст од прве поруке. Свако поље је опционо.",
-      "useCase": "За шта ћеш користити Kortix?",
-      "useCaseNote": "Реци нам у неколико речи",
-      "size": "Величина тима",
-      "sizeOption": "{size} особа",
-      "domain": "Сајт компаније",
-      "saveFailed": "Твоји одговори нису сачувани. {reason}",
-      "domainPlaceholder": "acme.com"
+      "title": "За шта ћеш користити Kortix?",
+      "saveFailed": "Твоји одговори нису сачувани. {reason}"
     },
     "useCases": {
       "founder": "Вођење компаније",
@@ -4129,9 +4136,17 @@
       "addKey": "Додај кључ провајдера",
       "readFailed": "Листа модела није могла да се прочита."
     },
+    "chat": {
+      "title": "Додај Kortix у {channel}",
+      "description": "Помени Kortix у било ком каналу да му предаш задатак.",
+      "meta": "Помени Kortix у каналу уз задатак",
+      "add": "Додај у {channel}",
+      "setUp": "Подеси {channel}",
+      "teams": "Microsoft Teams"
+    },
     "apps": {
-      "title": "Донеси своје алате",
-      "description": "Повежи апликације у којима твој тим ради. Акредитиви конектора посредују се на серверу и никад не улазе у машину.",
+      "title": "Повежи своје алате",
+      "description": "Агенти раде у овим апликацијама уместо тебе. Додај још кад год желиш.",
       "slackMeta": "Помени Kortix у каналу уз задатак",
       "addSlack": "Додај у Slack",
       "connect": "Повежи",
@@ -4143,65 +4158,70 @@
         "notion": "Документи и викији",
         "linear": "Issue-и и пројекти"
       },
-      "more": "Преко 3.000 апликација једним кликом.",
       "browse": "Прегледај све апликације",
       "readFailed": "Апликације радног простора нису могле да се прочитају.",
-      "search": "Pronađite aplikaciju za povezivanje",
-      "noResults": "Nema odgovarajućih aplikacija. Pokušajte drugi naziv.",
       "loading": "Učitavanje aplikacija…",
       "loadMore": "Prikaži još aplikacija"
     },
     "finish": {
-      "title": "Провери и отвори радни простор",
-      "description": "Са овим агенти почињу. Све што није повезано може да се дода касније.",
       "cta": "Отвори радни простор",
-      "failed": "Подешавање није могло да се заврши. {reason}",
-      "profileSaved": "Профил тима је сачуван",
-      "profileSkipped": "Профил тима је прескочен",
-      "modelMissing": "Ниједан модел није повезан",
-      "appsConnected": "{count, plural, one {# апликација повезана} few {# апликације повезане} other {# апликација повезано}}",
-      "appsSkipped": "Ниједна апликација није повезана",
-      "modelWarning": "Сесије не могу да раде док се не повеже модел. Прво ћаскање нуди да повежеш један."
-    },
-    "art": {
-      "workspace": "Твој радни простор",
-      "shared": "Заједнички агенти, вештине и меморија",
-      "changeRequest": "захтев за промену"
+      "failed": "Подешавање није могло да се заврши. {reason}"
     }
   },
   "firstChat": {
     "title": "Твоје прво ћаскање са Kortix-ом",
     "greeting": "Добро дошли, {name}. Ја сам Kortix.",
     "greetingNoName": "Добро дошли. Ја сам Kortix.",
-    "intro": "Донеси ми било шта: задатак, ток рада или идеју која још није сасвим јасна. Смислићемо то заједно.",
-    "canTitle": "Шта можеш да радиш са Kortix-ом",
-    "can": {
-      "work": {
-        "title": "Препусти прави посао",
-        "body": "Истраживања, документи, презентације, табеле и сајтови. Свака сесија има своју изоловану машину."
+    "intro": "Изабери прву поруку или ми реци на чему радиш.",
+    "startersLabel": "Прве поруке",
+    "setupHint": "Вођено подешавање профила, компаније, тима и алата",
+    "starters": {
+      "founder": {
+        "first": "Напиши овонедељни извештај за инвеститоре",
+        "second": "Истражи наша три главна конкурента",
+        "third": "Сваког јутра ми сажми пристиглу пошту"
       },
-      "memory": {
-        "title": "Памти",
-        "body": "Оно што научи о теби, твом тиму и твојој компанији преноси у сваку сесију."
+      "engineering": {
+        "first": "Прегледај моје отворене pull request-ове",
+        "second": "Разврстај овонедељне грешке у продукцији",
+        "third": "Напиши белешке о нашем последњем издању"
       },
-      "tools": {
-        "title": "Ради у твојим алатима",
-        "body": "Преко 3.000 апликација једним кликом. Акредитиви конектора никада не улазе у машину."
+      "product_design": {
+        "first": "Напиши спецификацију за функцију коју планирам",
+        "second": "Сажми недавне повратне информације корисника",
+        "third": "Претвори идеју у прототип који ради"
       },
-      "chat": {
-        "title": "Придружује се тимском чату",
-        "body": "Помени га у Slack-у или Microsoft Teams-у уз задатак."
+      "sales": {
+        "first": "Истражи клијенте са којима се састајем ове недеље",
+        "second": "Напиши пратеће поруке за моје отворене послове",
+        "third": "Направи извештај о продајном левку за дељење"
       },
-      "schedule": {
-        "title": "Ради сам",
-        "body": "Окидачи покрећу посао по распореду или преко webhook-а."
+      "marketing": {
+        "first": "Напиши објаву за наше следеће лансирање",
+        "second": "Направи извештај о кампањама из прошлог месеца",
+        "third": "Испланирај календар садржаја за следећи месец"
       },
-      "apps": {
-        "title": "Прави апликације",
-        "body": "Интерни алати и контролне табле, хостовани са пријавом."
+      "support": {
+        "first": "Напиши одговоре на моје отворене тикете подршке",
+        "second": "Сажми главне овонедељне проблеме подршке",
+        "third": "Напиши чланак помоћи на основу решеног тикета"
+      },
+      "finance_ops": {
+        "first": "Направи месечни извештај о приходима",
+        "second": "Усагласи уплате из прошлог месеца",
+        "third": "Наведи доспеле фактуре и напиши опомене"
+      },
+      "hr_recruiting": {
+        "first": "Напиши опис посла за отворену позицију",
+        "second": "Прегледај пријаве за отворену позицију",
+        "third": "Напиши план увођења у посао за новог запосленог"
+      },
+      "other": {
+        "first": "Истражи тему и напиши извештај",
+        "second": "Направи интерни алат за мој тим",
+        "third": "Аутоматизуј задатак који радим сваке недеље"
       }
     },
-    "startHint": "Реци Kortix-у испод на чему радиш или пошаљи „Уведи ме у Kortix“ за вођено подешавање.",
     "placeholder": "Реци Kortix-у на чему радиш",
     "kickoff": "Уведи ме у Kortix"
   },
@@ -22392,6 +22412,7 @@
     "deletedToast": "{count, plural, one {Обрисана је # сесија} few {Обрисане су # сесије} other {Обрисано је # сесија}}",
     "notDeletedToast": "{count, plural, one {# сесија није обрисана} few {# сесије нису обрисане} other {# сесија није обрисано}}. Само власник сесије или менаџер workspace-а може да је обрише.",
     "deleteFailed": "Сесије нису могле да се обришу",
+    "contactAction": "Контактирајте нас",
     "states": {
       "in_eu": "У ЕУ",
       "blocked": "Искључено",

@@ -20,9 +20,11 @@
  * through Kortix's Google client.
  *
  * Endpoints and sign-in kinds were verified with a live probe on 2026-10-18
- * (unauthenticated `initialize` → 401 + RFC 9728/8414 metadata). Icons are
- * generated from simple-icons (CC0) into `apps/web/public/connector-icons/`;
- * the marks belong to their owners.
+ * (unauthenticated `initialize` → 401 + RFC 9728/8414 metadata). Icons in
+ * `apps/web/public/connector-icons/` are each app's own logo in its own
+ * colours, the same files the landing page draws; an app with no such file
+ * yet keeps a simple-icons (CC0) glyph on its brand colour. The marks belong
+ * to their owners.
  */
 import type { OAuth2ApplicationInput } from '@kortix/api-contract';
 import { CHANNEL_PLATFORM_IDS, CHANNELS } from '@kortix/shared/channel-descriptors';

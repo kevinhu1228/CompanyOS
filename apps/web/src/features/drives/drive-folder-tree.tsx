@@ -8,12 +8,12 @@ import { Button } from '@kortix/ui/button';
 import { Home } from '@kortix/ui/internal/icons/home';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { cn } from '@kortix/ui';
-import { CaretRightIcon, FolderSimpleIcon, HardDriveIcon, HardDrivesIcon, HashIcon, UserIcon, UsersIcon } from '@phosphor-icons/react';
+import { CaretRightIcon, FolderSimpleIcon, HardDriveIcon, HardDrivesIcon, HashIcon, UserIcon } from '@phosphor-icons/react';
 import { type ComponentType, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useTranslations } from '@/i18n/use-translations';
 
-import { driveFolderTest } from './drive-explorer-source';
+import { driveFolderTest, useHeldDrives } from './drive-explorer-source';
 
 const USERS = '/Users';
 
@@ -153,9 +153,12 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
   const t = useTranslations('drives');
   const { drive, onLeaf } = tree;
   const list = useDriveFolder(drive.driveId, parent);
+  // The top lists drives only: a holder (`/Users`, …) gives way to the drives it holds.
+  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined);
+  const listed = parent === '/' ? held.entries : list.data?.entries;
   const openFileWithList = useFilesStore((s) => s.openFileWithList);
   const selectedFilePath = useFilesStore((s) => s.selectedFilePath);
-  const entries = (list.data?.entries ?? [])
+  const entries = (listed ?? [])
     .filter((e) => !e.name.startsWith('.'))
     // Drives, then folders, then files: as the grid and the list order them.
     .sort(
@@ -164,20 +167,20 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
         Number(tree.isDrive(b.path)) - Number(tree.isDrive(a.path)) ||
         a.name.localeCompare(b.name),
     );
-  const loaded = list.isSuccess && !list.isFetching;
+  const loaded = list.isSuccess && !list.isFetching && !!listed;
   const files = entries.filter((e) => e.type !== 'dir').map((e) => e.path);
   // Loading and failed refreshes never turn an unknown folder into a leaf.
   useEffect(() => {
     onLeaf(parent, loaded && entries.length === 0);
   }, [loaded, entries.length, parent, onLeaf]);
-  if (list.isLoading) {
+  if (list.isLoading || (list.isSuccess && !listed && !held.error)) {
     return (
       <li className="py-1 pl-6">
         <Skeleton className="h-5 w-3/4 rounded-sm" />
       </li>
     );
   }
-  if (list.isError) {
+  if (list.isError || held.error) {
     return (
       <li>
         <ErrorState size="sm" title={t('loadError')} action={<Button variant="outline" size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>} />
@@ -218,7 +221,6 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
 /** Your own folder, people, a channel, a person's drive, a drive, or a folder. */
 function folderGlyph(path: string, is: { mine: boolean; channel: boolean; drive: boolean }): Glyph {
   if (is.mine) return Home;
-  if (path === USERS) return UsersIcon;
   if (is.channel) return HashIcon;
   if (is.drive) return path.startsWith(`${USERS}/`) ? UserIcon : HardDriveIcon;
   return FolderSimpleIcon;

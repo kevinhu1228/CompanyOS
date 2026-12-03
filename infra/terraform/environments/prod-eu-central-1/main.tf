@@ -189,6 +189,8 @@ module "api" {
   capture_device_role_arn     = module.capture_store.device_role_arn
 
   alb_ingress_cidrs = local.cloudflare_ip_ranges
+  # API task → API task: a socket-mode phone call's audio (aws_security_group.api_peers).
+  extra_security_group_ids = [aws_security_group.api_peers.id]
 
   # ../prod's API sizing: no Spot, HA floor 3 across two AZs at the switch
   # (api_task_count), CPU/memory/request target tracking up to 10 tasks.
@@ -212,6 +214,45 @@ module "api" {
     metric_environment = "prod"
     alarm_topic_arn    = local.alarm_topic_arn
   }
+}
+
+# ── API task → API task inside the VPC ────────────────────────────────────────
+# A socket-mode phone call's Telnyx stream and the client of its audio_url can
+# land on different API tasks; the task the client reached proxies it to the
+# task that holds the stream, at the private address that task wrote to the
+# call row (apps/api/src/channels/phone/media.ts). Inline rules on the module's
+# task security group are authoritative, so this extra group carries the rule.
+resource "aws_security_group" "api_peers" {
+  #checkov:skip=CKV2_AWS_5:Attached to the ECS service through module.api extra_security_group_ids.
+  name        = "${local.name}-api-peers"
+  description = "API tasks: phone call audio between API tasks inside the VPC"
+  vpc_id      = module.network.vpc_id
+  # Drata 8028 cannot resolve local.tags; keep inventory keys literal.
+  tags = {
+    ManagedBy   = "terraform"
+    Environment = "prod"
+    Region      = "eu-central-1"
+    Service     = "kortix-api"
+    Name        = "${local.name}-api-peers"
+  }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "api_from_api" {
+  security_group_id            = aws_security_group.api_peers.id
+  referenced_security_group_id = aws_security_group.api_peers.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.container_port
+  to_port                      = var.container_port
+  description                  = "Phone call audio between API tasks"
+}
+
+resource "aws_vpc_security_group_egress_rule" "api_to_api" {
+  security_group_id            = aws_security_group.api_peers.id
+  referenced_security_group_id = aws_security_group.api_peers.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.container_port
+  to_port                      = var.container_port
+  description                  = "Phone call audio between API tasks"
 }
 
 # ── Gateway (LLM proxy) as its own ECS Fargate service ────────────────────────

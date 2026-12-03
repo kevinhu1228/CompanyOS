@@ -13,12 +13,15 @@ interface GoogleSignInProps {
   returnUrl?: string;
   referralCode?: string;
   mobileCallbackState?: string;
+  /** Runs when the person starts the Google sign-in, before the redirect. */
+  onStart?: () => void;
 }
 
 export default function GoogleSignIn({
   returnUrl,
   referralCode,
   mobileCallbackState,
+  onStart,
 }: GoogleSignInProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const [isLoading, setIsLoading] = useState(false);
@@ -28,6 +31,7 @@ export default function GoogleSignIn({
   const handleGoogleSignIn = async () => {
     try {
       setIsLoading(true);
+      onStart?.();
 
       if (referralCode) {
         document.cookie = `pending-referral-code=${referralCode.trim().toUpperCase()}; path=/; max-age=600; SameSite=Lax`;

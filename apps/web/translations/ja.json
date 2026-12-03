@@ -1433,7 +1433,8 @@
         "turnOff": "オフにする"
       },
       "wip": "Work in progress",
-      "wipNote": "まだ推奨しません。変更されたり動作しなくなったりする可能性があります。"
+      "wipNote": "まだ推奨しません。変更されたり動作しなくなったりする可能性があります。",
+      "onCount": "{total} 件中 {on} 件がオン"
     },
     "plan": {
       "managedByAdmin": "ワークスペース管理者が管理",
@@ -4040,10 +4041,9 @@
   "signup": {
     "home": "Kortix ホーム",
     "signIn": "サインイン",
-    "progress": "ステップ {current}/{total}",
     "continue": "続ける",
-    "back": "戻る",
-    "skip": "紹介をスキップ",
+    "progress": "ステップ {current}/{total}",
+    "skipIntro": "登録へスキップ",
     "team": {
       "title": "チームはどこで仕事をしていますか？",
       "description": "Kortix はオープンソースの CompanyOS です。ひとつ選んで、どう使えるかを見てみましょう。",
@@ -4057,7 +4057,8 @@
     },
     "together": {
       "title": "人とエージェントのワークスペース",
-      "description": "Kortixワークスペースで共同作業。ウェブ、Slack、CLIからエージェント、スキル、会社の記憶をチームで共有できます。"
+      "description": "Kortixワークスペースで共同作業。ウェブ、Slack、CLIからエージェント、スキル、会社の記憶をチームで共有できます。",
+      "channel": "チームは {channel} から直接エージェントに依頼できます。各スレッドは共有の Kortix ワークスペースのセッションになります。"
     },
     "memory": {
       "title": "基盤はフレームワーク。リポジトリはあなたのもの。",
@@ -4073,43 +4074,49 @@
       "description": "各セッションは専用の隔離されたクラウドコンピューターで動きます。セッションの作業は、人が承認するチェンジリクエストを通じて main に届きます。"
     },
     "finish": {
-      "title": "ワークスペースを作成",
-      "description": "Free プランで始めましょう。まずアカウント、次にあなた専用のワークスペースです。",
-      "cta": "アカウントを作成",
-      "signIn": "すでにアカウントをお持ちの方",
-      "pointOpen": "オープンソース。読んで、フォークして、監査できます。",
-      "pointModels": "自分のキーで任意のモデルプロバイダーを利用。または ChatGPT や Claude Pro/Max のサブスクリプション（プロバイダーの上限に従います）。",
-      "pointHost": "Kortix Cloudまたは自社インフラで運用できます。セルフホストでは、サーバーを管理し、計算資源とモデルの費用を負担します。"
+      "title": "無料アカウントを作成",
+      "description": "最初のワークスペースで毎月 500 クレジット。"
     },
     "art": {
       "workspace": "あなたのワークスペース",
-      "shared": "共有のエージェント、スキル、記憶",
+      "chat": "新しいチャット",
+      "pasted": "またパイプラインを貼ります",
+      "sessions": "セッション",
+      "agents": "エージェント",
+      "skills": "スキル",
+      "memory": "メモリ",
+      "launch": "ローンチ計画",
+      "slackAsk": "@Kortix 告知文の下書きをお願い",
+      "toolsTitle": "新規リード",
+      "toolsAsk": "今週の新規リードにフォローアップして",
+      "apps": "3,000 以上のアプリ",
       "changeTitle": "週次パイプラインレポート",
       "changeMeta": "エージェントが作成したチェンジリクエスト",
-      "review": "レビュー待ち"
+      "review": "レビュー待ち",
+      "approve": "承認",
+      "aloneReply": "わかりました。比較できるよう、先週の数字も貼り付けてください。",
+      "launchReply": "計画ができました：3つのフェーズ、担当者、日程。",
+      "toolGmail": "新しいリードを12件発見",
+      "toolHubspot": "12件の連絡先を更新",
+      "toolSlack": "#sales に要約を投稿",
+      "toolsDone": "各リードへのフォローアップを下書きしました。",
+      "working": "対応中…",
+      "openInKortix": "Kortix で開く",
+      "changeLeads": "新規リード12件へのフォローアップ",
+      "mailToAgent": "agent@acme.kortix.email 宛",
+      "teamsPosts": "投稿",
+      "teamsFiles": "ファイル"
     }
   },
   "workspaceOnboarding": {
-    "setup": {
-      "title": "選択したアプリを設定",
-      "description": "選択したアプリを接続します。戻って選択を変更するか、後で接続できます。"
-    },
     "progress": "ステップ {current}/{total}",
-    "back": "戻る",
     "continue": "続ける",
     "skip": "今はスキップ",
     "tryAgain": "再試行",
     "connected": "接続済み",
     "profile": {
-      "title": "チームについて Kortix に教えてください",
-      "description": "回答は最初のメッセージからエージェントの文脈になります。すべての項目は任意です。",
-      "useCase": "Kortix を何に使いますか？",
-      "useCaseNote": "ひとことで教えてください",
-      "size": "チームの規模",
-      "sizeOption": "{size} 人",
-      "domain": "会社のウェブサイト",
-      "saveFailed": "回答は保存されませんでした。{reason}",
-      "domainPlaceholder": "acme.com"
+      "title": "Kortix を何に使いますか？",
+      "saveFailed": "回答は保存されませんでした。{reason}"
     },
     "useCases": {
       "founder": "会社の経営",
@@ -4129,9 +4136,17 @@
       "addKey": "プロバイダーキーを追加",
       "readFailed": "モデル一覧を読み込めませんでした。"
     },
+    "chat": {
+      "title": "Kortix を {channel} に追加",
+      "description": "任意のチャンネルで Kortix をメンションしてタスクを任せます。",
+      "meta": "チャンネルでタスクと一緒に Kortix をメンション",
+      "add": "{channel} に追加",
+      "setUp": "{channel} を設定",
+      "teams": "Microsoft Teams"
+    },
     "apps": {
       "title": "ツールを接続",
-      "description": "チームが使っているアプリを接続しましょう。コネクタの認証情報はサーバー側で仲介され、マシンには入りません。",
+      "description": "エージェントがこれらのアプリで作業します。いつでも追加できます。",
       "slackMeta": "チャンネルでタスクと一緒に Kortix をメンション",
       "addSlack": "Slack に追加",
       "connect": "接続",
@@ -4143,65 +4158,70 @@
         "notion": "ドキュメントと Wiki",
         "linear": "Issue とプロジェクト"
       },
-      "more": "3,000 以上のアプリをワンクリックで。",
       "browse": "すべてのアプリを見る",
       "readFailed": "ワークスペースのアプリを読み込めませんでした。",
-      "search": "接続するアプリを検索",
-      "noResults": "一致するアプリがありません。別の名前で検索してください。",
       "loading": "アプリを読み込み中…",
       "loadMore": "さらに表示"
     },
     "finish": {
-      "title": "確認してワークスペースを開く",
-      "description": "エージェントはこの状態から始めます。未接続のものは後から追加できます。",
       "cta": "ワークスペースを開く",
-      "failed": "セットアップを完了できませんでした。{reason}",
-      "profileSaved": "チームプロフィールを保存しました",
-      "profileSkipped": "チームプロフィールをスキップしました",
-      "modelMissing": "モデルが接続されていません",
-      "appsConnected": "{count, plural, other {# 個のアプリを接続済み}}",
-      "appsSkipped": "接続済みのアプリはありません",
-      "modelWarning": "モデルを接続するまでセッションは実行できません。最初のチャットで接続を案内します。"
-    },
-    "art": {
-      "workspace": "あなたのワークスペース",
-      "shared": "共有のエージェント、スキル、記憶",
-      "changeRequest": "変更リクエスト"
+      "failed": "セットアップを完了できませんでした。{reason}"
     }
   },
   "firstChat": {
     "title": "Kortix との最初のチャット",
     "greeting": "ようこそ、{name}さん。Kortix です。",
     "greetingNoName": "ようこそ。Kortix です。",
-    "intro": "タスクでも、ワークフローでも、まだ形になっていないアイデアでも、何でも聞かせてください。一緒に整理していきましょう。",
-    "canTitle": "Kortixでできること",
-    "can": {
-      "work": {
-        "title": "実際の仕事を任せる",
-        "body": "リサーチ、ドキュメント、スライド、スプレッドシート、サイト。セッションごとに専用の隔離されたマシンがあります。"
+    "intro": "最初のメッセージを選ぶか、取り組んでいることを聞かせてください。",
+    "startersLabel": "最初のメッセージ",
+    "setupHint": "プロフィール、会社、チーム、ツールのガイド付きセットアップ",
+    "starters": {
+      "founder": {
+        "first": "今週の投資家向けアップデートを下書きして",
+        "second": "主要な競合3社を調べて",
+        "third": "毎朝、受信トレイを要約して"
       },
-      "memory": {
-        "title": "覚えている",
-        "body": "あなた、チーム、会社について学んだことを、すべてのセッションに引き継ぎます。"
+      "engineering": {
+        "first": "オープン中のプルリクエストをレビューして",
+        "second": "今週の本番エラーをトリアージして",
+        "third": "最新リリースのリリースノートを書いて"
       },
-      "tools": {
-        "title": "いつものツールで動く",
-        "body": "3,000以上のアプリにワンクリックで接続。コネクタの認証情報がマシンに入ることはありません。"
+      "product_design": {
+        "first": "企画中の機能の仕様書を書いて",
+        "second": "最近のユーザーフィードバックを要約して",
+        "third": "アイデアを動くプロトタイプにして"
       },
-      "chat": {
-        "title": "チームのチャットに参加",
-        "body": "SlackやMicrosoft Teamsでメンションしてタスクを頼めます。"
+      "sales": {
+        "first": "今週会う取引先を調べて",
+        "second": "進行中の商談のフォローアップを下書きして",
+        "third": "共有できるパイプラインレポートを作って"
       },
-      "schedule": {
-        "title": "自動で動く",
-        "body": "トリガーがスケジュールやWebhookで作業を開始します。"
+      "marketing": {
+        "first": "次のリリースの告知記事を下書きして",
+        "second": "先月のキャンペーン結果をレポートにして",
+        "third": "来月のコンテンツカレンダーを計画して"
       },
-      "apps": {
-        "title": "アプリを作る",
-        "body": "社内ツールやダッシュボードを、サインイン付きでホストします。"
+      "support": {
+        "first": "未対応のサポートチケットへの返信を下書きして",
+        "second": "今週多かったサポートの問題を要約して",
+        "third": "解決済みチケットからヘルプ記事を書いて"
+      },
+      "finance_ops": {
+        "first": "月次の売上レポートを作って",
+        "second": "先月の入出金を照合して",
+        "third": "支払期限を過ぎた請求書を一覧にして、督促を下書きして"
+      },
+      "hr_recruiting": {
+        "first": "募集中のポジションの求人票を書いて",
+        "second": "募集中のポジションの応募書類を選考して",
+        "third": "新入社員のオンボーディング計画を下書きして"
+      },
+      "other": {
+        "first": "テーマを調べてレポートを書いて",
+        "second": "チーム向けの社内ツールを作って",
+        "third": "毎週やっている作業を自動化して"
       }
     },
-    "startHint": "下で取り組んでいることをKortixに伝えるか、「Kortixの使い方を案内して」と送るとガイド付きでセットアップできます。",
     "placeholder": "取り組んでいることを Kortix に伝えてください",
     "kickoff": "Kortixの使い方を案内して"
   },
@@ -22392,6 +22412,7 @@
     "deletedToast": "{count, plural, other {#件のセッション}}を削除しました",
     "notDeletedToast": "{count, plural, other {#件のセッション}}は削除されませんでした。セッションを削除できるのは、その所有者またはワークスペースのマネージャーだけです。",
     "deleteFailed": "セッションを削除できませんでした",
+    "contactAction": "お問い合わせ",
     "states": {
       "in_eu": "EU内",
       "blocked": "オフ",

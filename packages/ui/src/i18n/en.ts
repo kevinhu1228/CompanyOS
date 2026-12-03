@@ -933,7 +933,8 @@ const catalog = {
         "turnOff": "Turn off"
       },
       "wip": "Work in progress",
-      "wipNote": "Not recommended yet: it can change or break."
+      "wipNote": "Not recommended yet: it can change or break.",
+      "onCount": "{on} of {total} on"
     },
     "credits": {
       "loadFailed": "Could not load this workspace.",
@@ -2493,26 +2494,14 @@ const catalog = {
     }
   },
   "workspaceOnboarding": {
-    "setup": {
-      "title": "Set up your selected apps",
-      "description": "Connect only the apps you chose. Go back to change your selection, or continue and connect later."
-    },
     "progress": "Step {current} of {total}",
-    "back": "Back",
     "continue": "Continue",
     "skip": "Skip for now",
     "tryAgain": "Try again",
     "connected": "Connected",
     "profile": {
-      "title": "Tell Kortix about your team",
-      "description": "Your answers give the agents context from the first message. Every field is optional.",
-      "useCase": "What will you use Kortix for?",
-      "useCaseNote": "Tell us in a few words",
-      "size": "Team size",
-      "sizeOption": "{size} people",
-      "domain": "Company website",
-      "saveFailed": "Your answers were not saved. {reason}",
-      "domainPlaceholder": "acme.com"
+      "title": "What will you use Kortix for?",
+      "saveFailed": "Your answers were not saved. {reason}"
     },
     "useCases": {
       "founder": "Running a company",
@@ -2532,9 +2521,17 @@ const catalog = {
       "addKey": "Add provider key",
       "readFailed": "The model list could not be read."
     },
+    "chat": {
+      "title": "Add Kortix to {channel}",
+      "description": "Mention Kortix in any channel to hand it a task.",
+      "meta": "Mention Kortix in a channel with a task",
+      "add": "Add to {channel}",
+      "setUp": "Set up {channel}",
+      "teams": "Microsoft Teams"
+    },
     "apps": {
-      "title": "Bring your tools",
-      "description": "Connect the apps your team works in. Connector credentials are brokered server-side and never enter the machine.",
+      "title": "Connect your tools",
+      "description": "Agents work in these apps for you. Add more at any time.",
       "slackMeta": "Mention Kortix in a channel with a task",
       "addSlack": "Add to Slack",
       "connect": "Connect",
@@ -2546,66 +2543,71 @@ const catalog = {
         "notion": "Docs and wikis",
         "linear": "Issues and projects"
       },
-      "more": "3,000+ apps in a click.",
       "browse": "Browse all apps",
       "readFailed": "The workspace's apps could not be read.",
-      "search": "Find an app to connect",
-      "noResults": "No matching apps here. Try another name.",
       "loading": "Loading apps…",
       "loadMore": "Show more apps"
     },
     "finish": {
-      "title": "Review and open your workspace",
-      "description": "This is what the agents start with. Anything not connected can be added later.",
       "cta": "Open workspace",
-      "failed": "Setup could not be finished. {reason}",
-      "profileSaved": "Team profile saved",
-      "profileSkipped": "Team profile skipped",
-      "modelMissing": "No model connected",
-      "appsConnected": "{count, plural, one {# app connected} other {# apps connected}}",
-      "appsSkipped": "No apps connected",
-      "modelWarning": "Sessions cannot run until a model is connected. The first chat offers to connect one."
-    },
-    "art": {
-      "workspace": "Your Kortix workspace",
-      "shared": "Shared agents, skills and memory",
-      "changeRequest": "change request"
+      "failed": "Setup could not be finished. {reason}"
     }
   },
   "firstChat": {
     "title": "Your first chat with Kortix",
-    "greeting": "Welcome, {name}. I'm Kortix.",
-    "greetingNoName": "Welcome. I'm Kortix.",
-    "intro": "Bring me anything: a task, a workflow, or a half-formed idea. We'll figure it out together.",
-    "canTitle": "What you can do with Kortix",
-    "can": {
-      "work": {
-        "title": "Hand off real work",
-        "body": "Research, docs, decks, spreadsheets and sites. Each session has its own isolated machine."
+    "greeting": "Welcome, {name}. I’m Kortix.",
+    "greetingNoName": "Welcome. I’m Kortix.",
+    "intro": "Pick a first message, or tell me what you’re working on.",
+    "startersLabel": "First messages",
+    "setupHint": "Guided setup of your profile, company, team and tools",
+    "starters": {
+      "founder": {
+        "first": "Draft this week’s investor update",
+        "second": "Research our top three competitors",
+        "third": "Brief me on my inbox every morning"
       },
-      "memory": {
-        "title": "It remembers",
-        "body": "What it learns about you, your team and your company carries into every session."
+      "engineering": {
+        "first": "Review my open pull requests",
+        "second": "Triage this week’s production errors",
+        "third": "Write release notes for our latest release"
       },
-      "tools": {
-        "title": "Works in your tools",
-        "body": "3,000+ apps in a click. Connector credentials never enter the machine."
+      "product_design": {
+        "first": "Write a spec for a feature I’m planning",
+        "second": "Summarize our recent user feedback",
+        "third": "Prototype an idea as a working app"
       },
-      "chat": {
-        "title": "Joins your team chat",
-        "body": "Mention it in Slack or Microsoft Teams with a task."
+      "sales": {
+        "first": "Research the accounts I’m meeting this week",
+        "second": "Draft follow-ups for my open deals",
+        "third": "Build a pipeline report I can share"
       },
-      "schedule": {
-        "title": "Runs on its own",
-        "body": "Triggers start work on a schedule or from a webhook."
+      "marketing": {
+        "first": "Draft a launch post for our next release",
+        "second": "Report on last month’s campaign results",
+        "third": "Plan next month’s content calendar"
       },
-      "apps": {
-        "title": "Builds apps",
-        "body": "Internal tools and dashboards, hosted with sign-in."
+      "support": {
+        "first": "Draft replies to my open support tickets",
+        "second": "Summarize this week’s top support issues",
+        "third": "Write a help article from a solved ticket"
+      },
+      "finance_ops": {
+        "first": "Build a monthly revenue report",
+        "second": "Reconcile last month’s payments",
+        "third": "List overdue invoices and draft reminders"
+      },
+      "hr_recruiting": {
+        "first": "Write a job description for an open role",
+        "second": "Screen the applications for an open role",
+        "third": "Draft an onboarding plan for a new hire"
+      },
+      "other": {
+        "first": "Research a topic and write a report",
+        "second": "Build an internal tool for my team",
+        "third": "Automate a task I do every week"
       }
     },
-    "startHint": "Tell Kortix what you’re working on below, or send “Onboard me” for a guided setup.",
-    "placeholder": "Tell Kortix what you're working on",
+    "placeholder": "Tell Kortix what you’re working on",
     "kickoff": "Onboard me"
   },
   "noAgentHome": {
@@ -7242,6 +7244,7 @@ const catalog = {
     "deletedToast": "{count, plural, one {Deleted # session} other {Deleted # sessions}}",
     "notDeletedToast": "{count, plural, one {# session was} other {# sessions were}} not deleted. Only a session's owner or a workspace manager can delete it.",
     "deleteFailed": "Could not delete the sessions",
+    "contactAction": "Contact us",
     "states": {
       "in_eu": "In the EU",
       "blocked": "Turned off",

@@ -18,7 +18,11 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const rawSource = readFileSync(join(import.meta.dir, 'page.tsx'), 'utf8');
+// The form (`auth-card-form.tsx`, shared with `/signup`) then the page shell
+// that renders it, read as one source in that order.
+const rawSource = ['auth-card-form.tsx', 'page.tsx']
+  .map((file) => readFileSync(join(import.meta.dir, file), 'utf8'))
+  .join('\n');
 
 /**
  * Comments stripped. This test's own prose quotes `router.push` and

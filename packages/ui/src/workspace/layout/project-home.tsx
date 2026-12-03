@@ -43,6 +43,7 @@ import { NoAgentHome, type NoAgentReason } from '../home/no-agent-home';
 import { composerSelectableAgents } from '../../session/composer/composer-agent-access';
 import { FirstChat } from '../home/first-chat';
 import { WorkspaceOnboardingWizard } from '../home/workspace-onboarding-wizard';
+import { readOnboardingProfile } from '../home/workspace-onboarding-steps';
 import { SandboxPicker } from '../home/sandbox-picker';
 import { ProjectHomeWallpaper, ProjectHomeWelcomeBody } from '../home/welcome-body';
 import { useProjectHomeCall } from './use-project-home-call';
@@ -515,7 +516,13 @@ function ProjectHomeView({
           onFinished={finishOnboarding}
         />
       ) : firstChat ? (
-        <FirstChat projectId={projectId} composer={composer} />
+        <FirstChat
+          projectId={projectId}
+          composer={composer}
+          useCase={readOnboardingProfile(projectRowQuery.data).use_case}
+          profileLoading={projectRowQuery.isPending}
+          onPickStarter={applySuggestion}
+        />
       ) : (
         <ProjectHomeWelcomeBody
           projectId={projectId}

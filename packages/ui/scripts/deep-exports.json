@@ -307,6 +307,7 @@
     "./workspace/home/onboarding-art",
     "./workspace/home/sandbox-picker",
     "./workspace/home/welcome-body",
+    "./workspace/home/workspace-onboarding-steps",
     "./workspace/inbox/workspace-inbox",
     "./workspace/layout/project-files-skeleton",
     "./workspace/layout/project-home",

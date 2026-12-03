@@ -542,6 +542,7 @@
     "./workspace/home/onboarding-art": "./src/workspace/home/onboarding-art.tsx",
     "./workspace/home/sandbox-picker": "./src/workspace/home/sandbox-picker.tsx",
     "./workspace/home/welcome-body": "./src/workspace/home/welcome-body.tsx",
+    "./workspace/home/workspace-onboarding-steps": "./src/workspace/home/workspace-onboarding-steps.ts",
     "./workspace/inbox/workspace-inbox": "./src/workspace/inbox/workspace-inbox.tsx",
     "./workspace/layout/project-files-skeleton": "./src/workspace/layout/project-files-skeleton.tsx",
     "./workspace/layout/project-home": "./src/workspace/layout/project-home.tsx",
@@ -2639,6 +2640,10 @@
       "./workspace/home/welcome-body": {
         "types": "./dist/workspace/home/welcome-body.d.ts",
         "import": "./dist/workspace/home/welcome-body.js"
+      },
+      "./workspace/home/workspace-onboarding-steps": {
+        "types": "./dist/workspace/home/workspace-onboarding-steps.d.ts",
+        "import": "./dist/workspace/home/workspace-onboarding-steps.js"
       },
       "./workspace/inbox/workspace-inbox": {
         "types": "./dist/workspace/inbox/workspace-inbox.d.ts",

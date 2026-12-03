@@ -99,6 +99,7 @@ export interface ForeignSessionSandbox {
  * load their import graphs.
  */
 const RETIRED_EXTERNAL_ID_KEY = 'ephemeralRetiredExternalId';
+const SUPPORT_EMAIL = 'support@kortix.com';
 const WORKSPACE_VOLUME_KEY = 'workspace_volume';
 
 /** True for a sandbox row outside the EU: the database guard's predicate (migration 20261202205151102). */
@@ -229,7 +230,9 @@ export async function dataBoundaryBlockers(accountId: string): Promise<DataBound
   for (const drive of foreignDrives) {
     blockers.push({
       id: 'files_region',
-      message: `The drive "${drive.name}" is stored in ${drive.region}, outside the EU. Move or delete it first.`,
+      // No product surface moves a drive to another region: support does
+      // (scripts/move-drives-region.ts). The web card adds "Contact us".
+      message: `The drive "${drive.name}" is stored in ${drive.region}, outside the EU. Contact us at ${SUPPORT_EMAIL} and we move it to the EU for you.`,
     });
   }
 

@@ -44,6 +44,21 @@ describe('DataBoundaryCard — the turn-on is a hard block while anything is lis
     expect(html.match(/Delete sessions/g)).toHaveLength(1);
   });
 
+  test('Files outside the EU: people cannot move them, so the row offers Contact us, an email to support naming the account', () => {
+    const html = render({
+      ...OFF,
+      blockers: [
+        { id: 'files_region', message: 'The drive "Files" is stored in us-east, outside the EU.' },
+        { id: 'connector', message: 'The connector "Google Drive" is connected through Pipedream.' },
+      ],
+    });
+    const links = html.match(/<a [^>]*href="mailto:[^"]*"[^>]*>[^<]*<\/a>/g) ?? [];
+    expect(links).toHaveLength(1);
+    expect(links[0]).toContain('mailto:support@kortix.com?subject=');
+    expect(decodeURIComponent(links[0]!.replaceAll('&amp;', '&'))).toContain('Account ID: A1');
+    expect(links[0]).toContain('>Contact us</a>');
+  });
+
   test('nothing listed: the switch is enabled, with no hint and no list', () => {
     const html = render(OFF);
     expect(switchTag(html)).not.toContain('disabled=""');

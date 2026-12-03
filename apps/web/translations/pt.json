@@ -1433,7 +1433,8 @@
         "turnOff": "Desativar"
       },
       "wip": "Work in progress",
-      "wipNote": "Ainda não recomendado: pode mudar ou parar de funcionar."
+      "wipNote": "Ainda não recomendado: pode mudar ou parar de funcionar.",
+      "onCount": "{on} de {total} ativadas"
     },
     "plan": {
       "managedByAdmin": "Gerenciado por um administrador do espaço de trabalho",
@@ -4040,10 +4041,9 @@
   "signup": {
     "home": "Início do Kortix",
     "signIn": "Entrar",
-    "progress": "Passo {current} de {total}",
     "continue": "Continuar",
-    "back": "Voltar",
-    "skip": "Pular introdução",
+    "progress": "Passo {current} de {total}",
+    "skipIntro": "Pular para o cadastro",
     "team": {
       "title": "Onde sua equipe trabalha?",
       "description": "O Kortix é o CompanyOS de código aberto. Escolha uma opção para ver como ele se encaixa.",
@@ -4057,7 +4057,8 @@
     },
     "together": {
       "title": "Um workspace para pessoas e agentes",
-      "description": "Trabalhe no workspace Kortix. A equipa partilha agentes, skills e memória da empresa na web, no Slack ou na CLI."
+      "description": "Trabalhe no workspace Kortix. A equipa partilha agentes, skills e memória da empresa na web, no Slack ou na CLI.",
+      "channel": "A equipa pede tarefas aos agentes diretamente no {channel}. Cada conversa é uma sessão no workspace Kortix partilhado."
     },
     "memory": {
       "title": "Um framework por baixo. Um repositório seu.",
@@ -4073,43 +4074,49 @@
       "description": "Cada sessão roda em seu próprio computador na nuvem isolado. O trabalho da sessão chega à main por um change request que uma pessoa aprova."
     },
     "finish": {
-      "title": "Crie seu workspace",
-      "description": "Comece no plano Free. Primeiro sua conta, depois um workspace só seu.",
-      "cta": "Criar sua conta",
-      "signIn": "Já tenho uma conta",
-      "pointOpen": "Código aberto. Leia, faça fork, audite.",
-      "pointModels": "Qualquer provedor de modelos com suas próprias chaves. Ou sua assinatura do ChatGPT ou Claude Pro/Max, sujeita aos limites do provedor.",
-      "pointHost": "Use Kortix Cloud ou a sua infraestrutura. No autoalojamento, gere e paga os servidores, a computação e os modelos."
+      "title": "Crie sua conta gratuita",
+      "description": "500 créditos por mês no seu primeiro workspace."
     },
     "art": {
       "workspace": "Seu workspace",
-      "shared": "Agentes, skills e memória compartilhados",
+      "chat": "Novo chat",
+      "pasted": "Aqui está o pipeline de novo",
+      "sessions": "Sessões",
+      "agents": "Agentes",
+      "skills": "Skills",
+      "memory": "Memória",
+      "launch": "Plano de lançamento",
+      "slackAsk": "@Kortix escreva o anúncio",
+      "toolsTitle": "Novos leads",
+      "toolsAsk": "Faça o follow-up dos novos leads desta semana",
+      "apps": "Mais de 3.000 apps",
       "changeTitle": "Relatório semanal do pipeline",
       "changeMeta": "Change request aberto por um agente",
-      "review": "Pronto para revisão"
+      "review": "Pronto para revisão",
+      "approve": "Aprovar",
+      "aloneReply": "Claro. Cole também os números da semana passada para eu comparar.",
+      "launchReply": "O plano está pronto: três fases, responsáveis e datas.",
+      "toolGmail": "12 novos leads encontrados",
+      "toolHubspot": "12 contatos atualizados",
+      "toolSlack": "Resumo publicado em #sales",
+      "toolsDone": "Escrevi um follow-up para cada lead.",
+      "working": "Trabalhando nisso…",
+      "openInKortix": "Abrir no Kortix",
+      "changeLeads": "Follow-ups para 12 novos leads",
+      "mailToAgent": "para agent@acme.kortix.email",
+      "teamsPosts": "Publicações",
+      "teamsFiles": "Arquivos"
     }
   },
   "workspaceOnboarding": {
-    "setup": {
-      "title": "Configure os apps selecionados",
-      "description": "Conecte os apps escolhidos. Volte para alterar a seleção ou conecte-os mais tarde."
-    },
     "progress": "Passo {current} de {total}",
-    "back": "Voltar",
     "continue": "Continuar",
     "skip": "Pular por enquanto",
     "tryAgain": "Tentar novamente",
     "connected": "Conectado",
     "profile": {
-      "title": "Conte ao Kortix sobre sua equipe",
-      "description": "Suas respostas dão contexto aos agentes desde a primeira mensagem. Todos os campos são opcionais.",
-      "useCase": "Para que você vai usar o Kortix?",
-      "useCaseNote": "Conte em poucas palavras",
-      "size": "Tamanho da equipe",
-      "sizeOption": "{size} pessoas",
-      "domain": "Site da empresa",
-      "saveFailed": "Suas respostas não foram salvas. {reason}",
-      "domainPlaceholder": "acme.com"
+      "title": "Para que você vai usar o Kortix?",
+      "saveFailed": "Suas respostas não foram salvas. {reason}"
     },
     "useCases": {
       "founder": "Comandar uma empresa",
@@ -4129,9 +4136,17 @@
       "addKey": "Adicionar chave de provedor",
       "readFailed": "Não foi possível ler a lista de modelos."
     },
+    "chat": {
+      "title": "Adicione o Kortix ao {channel}",
+      "description": "Mencione o Kortix em qualquer canal para passar uma tarefa.",
+      "meta": "Mencione o Kortix em um canal com uma tarefa",
+      "add": "Adicionar ao {channel}",
+      "setUp": "Configurar {channel}",
+      "teams": "Microsoft Teams"
+    },
     "apps": {
-      "title": "Traga suas ferramentas",
-      "description": "Conecte os apps em que sua equipe trabalha. As credenciais dos conectores são intermediadas no servidor e nunca entram na máquina.",
+      "title": "Conecte suas ferramentas",
+      "description": "Os agentes trabalham nesses apps por você. Adicione mais quando quiser.",
       "slackMeta": "Mencione o Kortix em um canal com uma tarefa",
       "addSlack": "Adicionar ao Slack",
       "connect": "Conectar",
@@ -4143,65 +4158,70 @@
         "notion": "Documentos e wikis",
         "linear": "Issues e projetos"
       },
-      "more": "Mais de 3.000 apps com um clique.",
       "browse": "Ver todos os apps",
       "readFailed": "Não foi possível ler os apps do workspace.",
-      "search": "Procurar uma app para ligar",
-      "noResults": "Nenhuma app encontrada. Experimente outro nome.",
       "loading": "A carregar apps…",
       "loadMore": "Mostrar mais apps"
     },
     "finish": {
-      "title": "Revise e abra seu workspace",
-      "description": "É com isso que os agentes começam. O que não estiver conectado pode ser adicionado depois.",
       "cta": "Abrir workspace",
-      "failed": "Não foi possível concluir a configuração. {reason}",
-      "profileSaved": "Perfil da equipe salvo",
-      "profileSkipped": "Perfil da equipe pulado",
-      "modelMissing": "Nenhum modelo conectado",
-      "appsConnected": "{count, plural, one {# app conectado} other {# apps conectados}}",
-      "appsSkipped": "Nenhum app conectado",
-      "modelWarning": "As sessões não podem rodar até que um modelo seja conectado. O primeiro chat oferece conectar um."
-    },
-    "art": {
-      "workspace": "Seu workspace",
-      "shared": "Agentes, skills e memória compartilhados",
-      "changeRequest": "solicitação de alteração"
+      "failed": "Não foi possível concluir a configuração. {reason}"
     }
   },
   "firstChat": {
     "title": "Seu primeiro chat com Kortix",
     "greeting": "Boas-vindas, {name}. Eu sou o Kortix.",
     "greetingNoName": "Boas-vindas. Eu sou o Kortix.",
-    "intro": "Traga qualquer coisa: uma tarefa, um workflow ou uma ideia ainda em formação. Vamos resolver isso juntos.",
-    "canTitle": "O que você pode fazer com o Kortix",
-    "can": {
-      "work": {
-        "title": "Delegue trabalho de verdade",
-        "body": "Pesquisas, documentos, apresentações, planilhas e sites. Cada sessão tem sua própria máquina isolada."
+    "intro": "Escolha uma primeira mensagem ou me conte no que você está trabalhando.",
+    "startersLabel": "Primeiras mensagens",
+    "setupHint": "Configuração guiada do seu perfil, empresa, equipe e ferramentas",
+    "starters": {
+      "founder": {
+        "first": "Escreva a atualização para investidores desta semana",
+        "second": "Pesquise nossos três principais concorrentes",
+        "third": "Resuma minha caixa de entrada toda manhã"
       },
-      "memory": {
-        "title": "Ele lembra",
-        "body": "O que aprende sobre você, sua equipe e sua empresa vai junto em cada sessão."
+      "engineering": {
+        "first": "Revise meus pull requests abertos",
+        "second": "Faça a triagem dos erros de produção desta semana",
+        "third": "Escreva as notas da nossa última versão"
       },
-      "tools": {
-        "title": "Trabalha nas suas ferramentas",
-        "body": "Mais de 3.000 apps em um clique. As credenciais dos conectores nunca entram na máquina."
+      "product_design": {
+        "first": "Escreva a especificação de uma funcionalidade que estou planejando",
+        "second": "Resuma o feedback recente dos nossos usuários",
+        "third": "Transforme uma ideia em um protótipo funcional"
       },
-      "chat": {
-        "title": "Entra no chat da equipe",
-        "body": "Mencione-o no Slack ou no Microsoft Teams com uma tarefa."
+      "sales": {
+        "first": "Pesquise as contas com que vou me reunir esta semana",
+        "second": "Escreva follow-ups para meus negócios em aberto",
+        "third": "Monte um relatório de pipeline para compartilhar"
       },
-      "schedule": {
-        "title": "Roda sozinho",
-        "body": "Gatilhos iniciam trabalho em um horário ou a partir de um webhook."
+      "marketing": {
+        "first": "Escreva um post para o nosso próximo lançamento",
+        "second": "Faça um relatório das campanhas do mês passado",
+        "third": "Planeje o calendário de conteúdo do próximo mês"
       },
-      "apps": {
-        "title": "Cria apps",
-        "body": "Ferramentas internas e painéis, hospedados com login."
+      "support": {
+        "first": "Escreva respostas para meus tickets de suporte abertos",
+        "second": "Resuma os principais problemas de suporte desta semana",
+        "third": "Escreva um artigo de ajuda a partir de um ticket resolvido"
+      },
+      "finance_ops": {
+        "first": "Monte um relatório mensal de receita",
+        "second": "Concilie os pagamentos do mês passado",
+        "third": "Liste as faturas vencidas e escreva lembretes"
+      },
+      "hr_recruiting": {
+        "first": "Escreva a descrição de uma vaga aberta",
+        "second": "Faça a triagem das candidaturas de uma vaga aberta",
+        "third": "Monte um plano de onboarding para uma nova contratação"
+      },
+      "other": {
+        "first": "Pesquise um tema e escreva um relatório",
+        "second": "Crie uma ferramenta interna para minha equipe",
+        "third": "Automatize uma tarefa que faço toda semana"
       }
     },
-    "startHint": "Diga ao Kortix abaixo no que você está trabalhando, ou envie “Me guie pelo Kortix” para uma configuração guiada.",
     "placeholder": "Conte ao Kortix no que você está trabalhando",
     "kickoff": "Me guie pelo Kortix"
   },
@@ -22392,6 +22412,7 @@
     "deletedToast": "{count, plural, one {# sessão excluída} other {# sessões excluídas}}",
     "notDeletedToast": "{count, plural, one {# sessão não foi excluída} other {# sessões não foram excluídas}}. Só o dono de uma sessão ou um gerente do workspace pode excluí-la.",
     "deleteFailed": "Não foi possível excluir as sessões",
+    "contactAction": "Fale conosco",
     "states": {
       "in_eu": "Na UE",
       "blocked": "Desativado",

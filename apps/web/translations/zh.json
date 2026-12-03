@@ -1433,7 +1433,8 @@
         "turnOff": "关闭"
       },
       "wip": "Work in progress",
-      "wipNote": "暂不推荐：可能会更改或无法正常工作。"
+      "wipNote": "暂不推荐：可能会更改或无法正常工作。",
+      "onCount": "已开启 {on}/{total}"
     },
     "plan": {
       "managedByAdmin": "由工作区管理员管理",
@@ -4040,10 +4041,9 @@
   "signup": {
     "home": "Kortix 首页",
     "signIn": "登录",
-    "progress": "第 {current} 步，共 {total} 步",
     "continue": "继续",
-    "back": "返回",
-    "skip": "跳过介绍",
+    "progress": "第 {current} 步，共 {total} 步",
+    "skipIntro": "跳到注册",
     "team": {
       "title": "你的团队在哪里协作？",
       "description": "Kortix 是开源的 CompanyOS。选一个，看看它如何适配你。",
@@ -4057,7 +4057,8 @@
     },
     "together": {
       "title": "面向人与智能体的工作区",
-      "description": "在Kortix工作区协作。团队可通过网页、Slack或CLI共享智能体、技能和公司记忆。"
+      "description": "在Kortix工作区协作。团队可通过网页、Slack或CLI共享智能体、技能和公司记忆。",
+      "channel": "团队直接在 {channel} 中向智能体布置任务。每个会话串都是共享 Kortix 工作区中的一个会话。"
     },
     "memory": {
       "title": "底层是框架，仓库属于你。",
@@ -4073,43 +4074,49 @@
       "description": "每个会话都运行在自己独立隔离的云端计算机上。会话产出通过一个由人审批的变更请求进入 main。"
     },
     "finish": {
-      "title": "创建你的工作区",
-      "description": "从 Free 计划开始。先创建账户，再拥有自己的工作区。",
-      "cta": "创建账户",
-      "signIn": "我已有账户",
-      "pointOpen": "开源。可阅读、可 fork、可审计。",
-      "pointModels": "使用你自己的密钥接入任意模型提供商。或使用你的 ChatGPT 或 Claude Pro/Max 订阅，受提供商限制约束。",
-      "pointHost": "使用Kortix Cloud或自己的基础设施。自托管时，你需要管理服务器并支付计算资源和模型费用。"
+      "title": "创建免费账户",
+      "description": "你的第一个工作区每月 500 积分。"
     },
     "art": {
       "workspace": "你的工作区",
-      "shared": "共享的智能体、技能和记忆",
+      "chat": "新对话",
+      "pasted": "又把 pipeline 贴一遍",
+      "sessions": "会话",
+      "agents": "智能体",
+      "skills": "技能",
+      "memory": "记忆",
+      "launch": "发布计划",
+      "slackAsk": "@Kortix 起草公告",
+      "toolsTitle": "新线索",
+      "toolsAsk": "跟进本周的新线索",
+      "apps": "3,000+ 个应用",
       "changeTitle": "每周销售管线报告",
       "changeMeta": "由智能体发起的变更请求",
-      "review": "待审阅"
+      "review": "待审阅",
+      "approve": "批准",
+      "aloneReply": "好的。也请粘贴上周的数据，方便我对比。",
+      "launchReply": "计划已就绪：三个阶段、负责人和日期。",
+      "toolGmail": "找到 12 个新线索",
+      "toolHubspot": "更新了 12 个联系人",
+      "toolSlack": "已在 #sales 发布摘要",
+      "toolsDone": "我为每个线索起草了跟进邮件。",
+      "working": "正在处理…",
+      "openInKortix": "在 Kortix 中打开",
+      "changeLeads": "12 个新线索的跟进邮件",
+      "mailToAgent": "发送至 agent@acme.kortix.email",
+      "teamsPosts": "帖子",
+      "teamsFiles": "文件"
     }
   },
   "workspaceOnboarding": {
-    "setup": {
-      "title": "设置所选应用",
-      "description": "连接你选择的应用。返回以更改选择，或稍后再连接。"
-    },
     "progress": "第 {current} 步，共 {total} 步",
-    "back": "返回",
     "continue": "继续",
     "skip": "暂时跳过",
     "tryAgain": "重试",
     "connected": "已连接",
     "profile": {
-      "title": "向 Kortix 介绍你的团队",
-      "description": "你的回答会从第一条消息起为智能体提供上下文。所有字段都是可选的。",
-      "useCase": "你会用 Kortix 做什么？",
-      "useCaseNote": "用几个词告诉我们",
-      "size": "团队规模",
-      "sizeOption": "{size} 人",
-      "domain": "公司网站",
-      "saveFailed": "你的回答未保存。{reason}",
-      "domainPlaceholder": "acme.com"
+      "title": "你会用 Kortix 做什么？",
+      "saveFailed": "你的回答未保存。{reason}"
     },
     "useCases": {
       "founder": "经营公司",
@@ -4129,9 +4136,17 @@
       "addKey": "添加提供商密钥",
       "readFailed": "无法读取模型列表。"
     },
+    "chat": {
+      "title": "将 Kortix 添加到 {channel}",
+      "description": "在任意频道中提及 Kortix，即可交给它一项任务。",
+      "meta": "在频道中带着任务提及 Kortix",
+      "add": "添加到 {channel}",
+      "setUp": "设置 {channel}",
+      "teams": "Microsoft Teams"
+    },
     "apps": {
-      "title": "接入你的工具",
-      "description": "连接团队正在使用的应用。连接器凭据由服务器端代理，绝不会进入机器。",
+      "title": "连接你的工具",
+      "description": "智能体会在这些应用中为你工作。随时可以添加更多。",
       "slackMeta": "在频道中带着任务提及 Kortix",
       "addSlack": "添加到 Slack",
       "connect": "连接",
@@ -4143,65 +4158,70 @@
         "notion": "文档与知识库",
         "linear": "Issue 与项目"
       },
-      "more": "一键接入 3,000+ 款应用。",
       "browse": "浏览全部应用",
       "readFailed": "无法读取工作区的应用。",
-      "search": "搜索要连接的应用",
-      "noResults": "没有匹配的应用，请尝试其他名称。",
       "loading": "正在加载应用…",
       "loadMore": "显示更多应用"
     },
     "finish": {
-      "title": "检查并打开工作区",
-      "description": "智能体将从这里开始。未连接的内容之后都可以添加。",
       "cta": "打开工作区",
-      "failed": "无法完成设置。{reason}",
-      "profileSaved": "团队资料已保存",
-      "profileSkipped": "已跳过团队资料",
-      "modelMissing": "未连接模型",
-      "appsConnected": "{count, plural, other {已连接 # 个应用}}",
-      "appsSkipped": "未连接应用",
-      "modelWarning": "连接模型之前，会话无法运行。第一次聊天会引导你连接一个。"
-    },
-    "art": {
-      "workspace": "你的工作区",
-      "shared": "共享的智能体、技能和记忆",
-      "changeRequest": "更改请求"
+      "failed": "无法完成设置。{reason}"
     }
   },
   "firstChat": {
     "title": "与 Kortix 的第一次聊天",
     "greeting": "欢迎，{name}。我是 Kortix。",
     "greetingNoName": "欢迎。我是 Kortix。",
-    "intro": "无论是任务、工作流，还是还没想清楚的点子，都可以带给我。我们一起理清楚。",
-    "canTitle": "你可以用 Kortix 做什么",
-    "can": {
-      "work": {
-        "title": "交给它真正的工作",
-        "body": "调研、文档、演示文稿、表格和网站。每个会话都有自己独立隔离的机器。"
+    "intro": "选一条首个消息，或告诉我你在做什么。",
+    "startersLabel": "首条消息",
+    "setupHint": "引导式设置你的个人资料、公司、团队和工具",
+    "starters": {
+      "founder": {
+        "first": "起草本周的投资人更新",
+        "second": "调研我们的三大竞争对手",
+        "third": "每天早上为我总结收件箱"
       },
-      "memory": {
-        "title": "它会记住",
-        "body": "它对你、你的团队和公司的了解会带入每一个会话。"
+      "engineering": {
+        "first": "审查我未合并的 Pull Request",
+        "second": "分类处理本周的线上错误",
+        "third": "为我们的最新版本撰写发布说明"
       },
-      "tools": {
-        "title": "在你的工具里工作",
-        "body": "一键连接 3,000+ 应用。连接器凭据从不进入机器。"
+      "product_design": {
+        "first": "为我正在规划的功能写一份规格说明",
+        "second": "总结近期的用户反馈",
+        "third": "把一个想法做成可运行的原型"
       },
-      "chat": {
-        "title": "加入团队聊天",
-        "body": "在 Slack 或 Microsoft Teams 中提及它并交代任务。"
+      "sales": {
+        "first": "调研我本周要见的客户",
+        "second": "为我进行中的交易起草跟进邮件",
+        "third": "生成一份可分享的销售管道报告"
       },
-      "schedule": {
-        "title": "自动运行",
-        "body": "触发器按计划或通过 Webhook 启动工作。"
+      "marketing": {
+        "first": "为我们的下一次发布起草发布文案",
+        "second": "汇总上个月的营销活动效果",
+        "third": "规划下个月的内容日历"
       },
-      "apps": {
-        "title": "构建应用",
-        "body": "内部工具和仪表盘，带登录托管。"
+      "support": {
+        "first": "为我未处理的支持工单起草回复",
+        "second": "总结本周最常见的支持问题",
+        "third": "根据已解决的工单写一篇帮助文章"
+      },
+      "finance_ops": {
+        "first": "生成月度收入报告",
+        "second": "核对上个月的付款",
+        "third": "列出逾期发票并起草催款提醒"
+      },
+      "hr_recruiting": {
+        "first": "为一个招聘中的职位撰写职位描述",
+        "second": "筛选一个招聘中职位的申请",
+        "third": "为新员工起草入职计划"
+      },
+      "other": {
+        "first": "调研一个主题并写一份报告",
+        "second": "为我的团队搭建一个内部工具",
+        "third": "把我每周都做的一项任务自动化"
       }
     },
-    "startHint": "在下方告诉 Kortix 你在做什么，或发送“带我上手 Kortix”开始引导式设置。",
     "placeholder": "告诉 Kortix 您在做什么",
     "kickoff": "带我上手 Kortix"
   },
@@ -22392,6 +22412,7 @@
     "deletedToast": "已删除{count, plural, other {# 个会话}}",
     "notDeletedToast": "{count, plural, other {# 个会话}}未被删除。只有会话的所有者或工作区管理员可以删除会话。",
     "deleteFailed": "无法删除会话",
+    "contactAction": "联系我们",
     "states": {
       "in_eu": "在欧盟内",
       "blocked": "已关闭",
