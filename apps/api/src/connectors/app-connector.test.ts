@@ -58,6 +58,8 @@ describe('an App connector action runs on the App, with the account credential f
     resolveCredential: async () => 'synthetic-crm-token',
     loadPolicies: async () => [],
     recordExecution: async () => 'execution-synthetic',
+    // An App connector never sends a raw request: a fetch here would be a bug.
+    fetchImpl: async () => { throw new Error('no raw request for an App connector'); },
     ...(withApp ? { callAppAction: async (input) => { calls.push(input); return { status: 200, ok: true, data: { deal: { id: 'd-1', stage: 'won' } } }; } } : {}),
   });
   const call = (d: GatewayDeps) => handleCall(d, {

@@ -231,6 +231,9 @@ export const emitWorkspaceEvents: typeof import('./events/emit').emit =
   async (...args) => (await import('./events/emit')).emit(...args);
 // One segment of an event type (consumed by connectors/app-connector.ts).
 export { typeSegment } from './events/producers';
+// The enabled Event triggers of a workspace (consumed by connectors/app-connector-events.ts: which declared types anyone hears).
+export const loadEventTriggers: typeof import('./events/match').loadMatchedHandlers =
+  async (...args) => (await import('./events/match')).loadMatchedHandlers(...args);
 
 // Drive sync's last push before a synced box loses a writable folder (consumed by drives/service.ts).
 export { flushDriveSyncBeforeStop } from './reaping/stop-box';

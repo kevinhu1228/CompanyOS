@@ -9,7 +9,8 @@
 import { connectors } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
-import { emitWorkspaceEvents } from '../projects/surface';
+import { emitWorkspaceEvents, loadEventTriggers } from '../projects/surface';
+import { anyGlobMatches } from '../events/envelope';
 import type { EventInput } from '../events/envelope';
 import type { ConnectorEventType } from './connector-events';
 import { appConnectorEventType } from './app-connector';
@@ -127,4 +128,20 @@ export async function refreshAppConnectors(projectId: string, accountId: string,
   const { syncProjectConnectors } = await import('./sync');
   for (const row of rows) await syncProjectConnectors(projectId, accountId, { force: true, onlyConnectorId: row.connectorId });
   return rows.length;
+}
+
+/**
+ * The declared types of each connector this App serves that at least one
+ * enabled Event trigger names: what the App should watch. Short types
+ * (`deal.won`), per connector.
+ */
+export async function listenedConnectorEvents(projectId: string, appSlug: string): Promise<Array<{ connector: string; types: string[] }>> {
+  const [bound, handlers] = await Promise.all([boundConnectors(projectId, appSlug), loadEventTriggers(projectId)]);
+  const globs = handlers.flatMap((handler) => (handler.spec.type === 'log' ? handler.spec.log?.types ?? [] : []));
+  return bound.map((row) => ({
+    connector: row.slug,
+    types: row.events
+      .filter((event) => anyGlobMatches(globs, event.type))
+      .map((event) => event.type.split('.').slice(2).join('.')),
+  }));
 }

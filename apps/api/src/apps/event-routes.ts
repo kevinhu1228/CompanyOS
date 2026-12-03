@@ -9,7 +9,7 @@
  * (app.ts).
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import { ConnectorEventsRefusal, ingestConnectorEvents, parseConnectorEventsBody } from '../connectors/app-connector-events';
+import { ConnectorEventsRefusal, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } from '../connectors/app-connector-events';
 import type { Context, TypedResponse } from 'hono';
 import { auth, errors, json, makeOpenApiApp } from '../openapi';
 import { cancelAppRun, ingestAppEvents, insertAppRun, parseAppEventsBody } from '../projects/surface';
@@ -120,6 +120,27 @@ export function registerAppEventRoutes(): void {
           throw error;
         }
       });
+    },
+  );
+
+  appEventsApp.openapi(
+    createRoute({
+      method: 'get', path: '/{workspaceId}/apps/{appId}/connector-subscriptions', tags: ['apps'],
+      summary: 'The connector events anyone listens to',
+      description:
+        'For an App that serves a connector: per connector, the declared event types at least one enabled Event trigger names. ' +
+        'Watch only these. Authenticate with `Authorization: Bearer $KORTIX_APP_TOKEN`.',
+      ...auth,
+      request: { params: z.object({ workspaceId: z.string().uuid(), appId: z.string().uuid() }) },
+      responses: {
+        200: json(z.object({ connectors: z.array(z.object({ connector: z.string(), types: z.array(z.string()) })) }), 'Listened types'),
+        ...errors(401, 404, 429),
+      },
+    }),
+    async (c) => {
+      const { workspaceId: projectId, appId } = c.req.valid('param');
+      return authorizeEventApp(c, projectId, appId, async (app) =>
+        c.json({ connectors: await listenedConnectorEvents(projectId, app.slug) }, 200));
     },
   );
 

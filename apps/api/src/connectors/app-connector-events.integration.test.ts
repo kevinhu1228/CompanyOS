@@ -12,7 +12,7 @@ import { insertIntoView } from '../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from '../__tests__/helpers/integration-fixtures';
 import type { ConnectorEventType } from './connector-events';
 
-const { ConnectorEventsRefusal, ingestConnectorEvents, parseConnectorEventsBody } = await import('./app-connector-events');
+const { ConnectorEventsRefusal, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } = await import('./app-connector-events');
 const { getEvent } = await import('../events/log');
 const { workspaceEventCatalog } = await import('../projects/events/catalog');
 
@@ -89,4 +89,9 @@ test("the catalog lists Kortix's events, each connected channel's and the App co
   expect(sources[1]!.events).toEqual(DECLARED);
   expect(sources[2]!.events.map((event) => event.type)).toContain('phone.call.incoming');
   expect(sources[0]!.events.find((event) => event.type === 'session.turn.completed')).toMatchObject({ recorded: 'when_listened' });
+});
+
+test('the App learns which of its declared events a trigger listens to: watch only those', async () => {
+  expect(await listenedConnectorEvents(project.project_id, 'crm-connector')).toEqual([{ connector: 'crm', types: ['deal.won'] }]);
+  expect(await listenedConnectorEvents(project.project_id, 'nobody')).toEqual([]);
 });
