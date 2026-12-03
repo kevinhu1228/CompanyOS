@@ -7,7 +7,7 @@ import {
   readEventsSearch,
   writeEventsSearch,
 } from './events-logic';
-import { workspaceEventHref } from './events-href';
+import { legacyEventsRedirect, workspaceEventHref } from './events-href';
 
 const params = (qs: string) => new URLSearchParams(qs);
 
@@ -33,9 +33,16 @@ describe('the Events view URL', () => {
     expect(params(writeEventsSearch(qs, { event: null, type: '' })).has('event')).toBe(false);
   });
 
-  test('an event link opens the Triggers page on the Events tab at that event', () => {
-    expect(workspaceEventHref('ws-1', 'e1')).toBe('/workspaces/ws-1/admin/triggers?view=events&event=e1');
-    expect(workspaceEventHref('ws-1')).toBe('/workspaces/ws-1/admin/triggers?view=events');
+  test('an event link opens the Events page at that event', () => {
+    expect(workspaceEventHref('ws-1', 'e1')).toBe('/workspaces/ws-1/admin/events?event=e1');
+    expect(workspaceEventHref('ws-1')).toBe('/workspaces/ws-1/admin/events');
+  });
+
+  test('an old Triggers link with ?view=events lands on the Events page with its filters', () => {
+    expect(legacyEventsRedirect('ws-1', 'view=events&event=e1&types=lead.*&id=x')).toBe(
+      '/workspaces/ws-1/admin/events?event=e1&types=lead.*',
+    );
+    expect(legacyEventsRedirect('ws-1', 'type=cron')).toBeNull();
   });
 });
 

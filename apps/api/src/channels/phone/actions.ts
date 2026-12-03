@@ -323,7 +323,8 @@ function callNote(mode: string): string {
     return (
       'Connect a WebSocket client to audio_url now: once they answer, it gets {"type":"start",…}, then the caller\'s audio as binary PCM16LE mono 16 kHz, {"type":"dtmf","digit"} and {"type":"stop"}; ' +
       'binary it sends is played to the caller, and it may send {"type":"clear"}, {"type":"hangup"}, {"type":"dtmf","digits"} and {"type":"transcript","who","text"}. ' +
-      'Audio before a client connects is dropped. One client at a time; a client may reconnect while the call lives. The URL is a credential: give it only to the client that takes the call. get_call returns a new one while the call lives.'
+      'Audio before a client connects is dropped. One client at a time; a client may reconnect while the call lives. The URL is a credential: give it only to the client that takes the call. get_call returns a new one while the call lives (each admits a client for 5 minutes). ' +
+      'Send a User-Agent header on the handshake: the Kortix API refuses a request without one (403), and Bun\'s WebSocket sends none.'
     );
   }
   return 'Drive the call with say, play, send_dtmf, transfer and hangup. get_call shows its status.';

@@ -25,7 +25,7 @@ import {
   WebhooksLogoIcon,
 } from '@phosphor-icons/react';
 import type { UseQueryResult } from '@tanstack/react-query';
-import { type ReactNode, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslations } from '../../../i18n';
 import { cn } from '../../../internal/lib/utils';
@@ -120,6 +120,8 @@ export interface WhenFieldProps {
   kinds?: readonly WhenRowKind[];
   /** Change is offered (an edit of a schedule or a webhook edits in place instead). */
   changeable?: boolean;
+  /** Editing a saved trigger: a webhook reads "Webhook", not "New webhook URL". */
+  saved?: boolean;
   /** Opens with the field searching. Default: open until something is picked. */
   initialOpen?: boolean;
   /** The When block's problem: under the field, or under an event's picked row. */
@@ -137,6 +139,7 @@ export function WhenField({
   kortixApps,
   kinds,
   changeable = true,
+  saved = false,
   initialOpen,
   error,
   children,
@@ -169,7 +172,17 @@ export function WhenField({
   const [active, setActive] = useState('');
   const activeKey = rows.some((row) => row.key.toLowerCase() === active) ? active : (rows[0]?.key.toLowerCase() ?? '');
 
+  // A pick unmounts the search input: focus moves to the picked row's Change, so the keyboard stays in the When block.
+  const focusPicked = useRef(false);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!focusPicked.current || open) return;
+    focusPicked.current = false;
+    changeRef.current?.focus();
+  }, [open]);
+
   const pick = (row: WhenRow) => {
+    focusPicked.current = true;
     setDraft((current) => withWhenPicked(current, row, generateSigningKey));
     setPrevious(null);
     setOpen(false);
@@ -197,7 +210,14 @@ export function WhenField({
   if (!open && picked) {
     return (
       <div className="space-y-4">
-        <PickedWhen draft={draft} apps={apps} originLabel={originLabel} onChange={changeable ? change : undefined} />
+        <PickedWhen
+          draft={draft}
+          apps={apps}
+          originLabel={originLabel}
+          saved={saved}
+          changeRef={changeRef}
+          onChange={changeable ? change : undefined}
+        />
         {/* A schedule, a webhook and a connector event show their problem at their own field. */}
         <InlineError message={draft.kind === 'log' ? error : undefined} />
         {children}
@@ -270,7 +290,8 @@ function WhenRowItem({
     origin = originLabel('webhook', null);
   } else if (row.kind === 'connector') {
     title = row.app ? t('rowConnect', { app: row.app.name }) : t('rowConnectAny');
-    hint = eventsOn ? t('rowConnectHint') : t('rowConnectOff');
+    // Composio apps, said plainly: examples on the general row, the beta flag's name while it is off.
+    hint = !eventsOn ? t('rowConnectOff') : row.app ? t('rowConnectHint') : t('rowConnectAnyHint');
     origin = originLabel('connector', null);
   } else {
     const of = row.typed ? typesOrigin(row.type.split(',').map((part) => part.trim())) : eventOrigin(row.type);
@@ -303,11 +324,15 @@ function PickedWhen({
   draft,
   apps,
   originLabel,
+  saved,
+  changeRef,
   onChange,
 }: {
   draft: ComposerDraft;
   apps: EventApp[] | undefined;
   originLabel: (origin: EventOrigin, slug: string | null) => string;
+  saved: boolean;
+  changeRef: React.Ref<HTMLButtonElement>;
   onChange?: () => void;
 }) {
   const t = useTranslations('triggerComposer');
@@ -320,7 +345,7 @@ function PickedWhen({
     draft.kind === 'cron' ? (
       describeDraftSchedule(draft)
     ) : draft.kind === 'webhook' ? (
-      t('rowWebhook')
+      saved ? t('originWebhook') : t('rowWebhook')
     ) : draft.kind === 'event' ? (
       draft.eventType ? (
         `${app?.name ?? draft.appSlug ?? ''} → ${defaultEventName(draft.eventType)}`
@@ -348,7 +373,7 @@ function PickedWhen({
         <span className="text-foreground min-w-0 flex-1 truncate text-sm">{title}</span>
         <OriginLabel>{label}</OriginLabel>
         {onChange ? (
-          <Button type="button" variant="ghost" size="sm" onClick={onChange}>
+          <Button ref={changeRef} type="button" variant="ghost" size="sm" onClick={onChange}>
             {t('change')}
           </Button>
         ) : null}

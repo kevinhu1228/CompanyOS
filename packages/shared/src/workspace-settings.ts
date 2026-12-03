@@ -16,8 +16,9 @@ export const WORKSPACE_SETTINGS_GROUPS = [
   // The workspace's agents, then what they work with. Agents lives here since
   // 2026-11-08: Customize is this panel, one place to configure. Git
   // configures the repository connection; Repository browses its files
-  // (with Drive on).
-  { id: 'library', sections: ['agents', 'models', 'connectors', 'secrets', 'skills', 'drives', 'apps', 'triggers', 'sandbox', 'git', 'repo'] },
+  // (with Drive on). Events is the workspace event log: what happened and
+  // what reacted (its own page since 2026-12-03, beside Triggers).
+  { id: 'library', sections: ['agents', 'models', 'connectors', 'secrets', 'skills', 'drives', 'apps', 'triggers', 'events', 'sandbox', 'git', 'repo'] },
   // Evals (flag `evals`): its own group since 2026-11-13, the Harbor Hub's
   // shape: datasets hold tasks, a job runs an agent on a dataset's tasks.
   { id: 'evals', sections: ['evals', 'eval-datasets', 'eval-tasks', 'eval-jobs'] },
@@ -80,6 +81,7 @@ export const WORKSPACE_SETTINGS_LABELS: Readonly<Record<WorkspaceSettingsSection
   drives: 'Drives',
   apps: 'Apps',
   triggers: 'Triggers',
+  events: 'Events',
   evals: 'Overview',
   'eval-datasets': 'Datasets',
   'eval-tasks': 'Tasks',

@@ -702,6 +702,7 @@ function SheetForm({
               connectorApps={apps}
               kortixApps={projectApps.data}
               kinds={whenKinds}
+              saved
               // A schedule and a webhook edit in place; an event and a connector event pick again.
               changeable={base.kind === 'log' || (base.kind === 'event' && editableEvent)}
               error={blockError('when')}

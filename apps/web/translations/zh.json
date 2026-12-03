@@ -21701,7 +21701,8 @@
       "text35576b2f227e": "还没有事件触发器",
       "text3eca5ea78f9c": "创建一个，在此工作区记录到事件时运行智能体。",
       "textPhoneChannel": "电话",
-      "triggerOnCall": "调用时"
+      "triggerOnCall": "调用时",
+      "triggerDueNow": "即将运行"
     },
     "publicShareConfirm": {
       "title": "创建公开链接？",
@@ -22214,7 +22215,7 @@
     "postToPrivate": "私有：触发器无法发布到这里",
     "appLabel": "应用",
     "appPlaceholder": "选择应用",
-    "eventsOff": "连接器事件处于 Beta 阶段，此工作区中已关闭。请在工作区管理的功能开关中开启。",
+    "eventsOff": "Composio event triggers 处于测试阶段，此工作区未开启。请在工作区设置的 Feature flags 中开启“Composio event triggers”。",
     "thenLabel": "触发时执行",
     "thenAgent": "运行智能体",
     "thenApp": "调用应用",
@@ -22240,9 +22241,9 @@
     "rowScheduleHint": "输入时间，例如 every monday 9am",
     "rowWebhook": "新建 Webhook URL",
     "rowConnect": "连接 {app}",
-    "rowConnectAny": "连接应用",
+    "rowConnectAny": "连接 Composio 应用",
     "rowConnectHint": "接下来选择它的一个事件",
-    "rowConnectOff": "此工作区未开启",
+    "rowConnectOff": "在 Feature flags 中开启 Composio event triggers",
     "rowTyped": "每个匹配的事件",
     "rowNotSeen": "尚未出现",
     "rowWhenListened": "有触发器监听时才会记录",
@@ -22265,7 +22266,13 @@
     "healthLastMatch": "上次匹配的事件 {when}",
     "healthNoMatch": "暂无匹配的事件",
     "healthOpenEvent": "打开事件",
-    "healthOpenEvents": "打开事件"
+    "healthOpenEvents": "打开事件",
+    "rowConnectAnyHint": "Gmail、Slack、GitHub、Stripe 等",
+    "composioOffTitle": "Composio event triggers 已关闭",
+    "webhookAddressLabel": "网址",
+    "webhookAddressHelp": "把它交给另一个应用。创建触发器后即可使用。",
+    "webhookKeyHelp": "双方用此密钥签署每个请求，其他人无法启动你的智能体。我们将它保存为工作区密钥。",
+    "signingSecretLabel": "签名密钥"
   },
   "gatewayAccess": {
     "heroTitle": "在任何地方使用此工作区的模型",
@@ -27655,7 +27662,8 @@
         "dangerZone": "危险区域",
         "evalDatasets": "数据集",
         "evalTasks": "任务",
-        "evalJobs": "作业"
+        "evalJobs": "作业",
+        "events": "事件"
       },
       "accessTitle": "访问权限",
       "accessDescription": "谁可以打开此工作区，以及使用哪个角色。",
@@ -28616,9 +28624,7 @@
     "notShown": "未显示"
   },
   "workspaceEvents": {
-    "tabTriggers": "触发器",
     "tabEvents": "事件",
-    "viewLabel": "触发器或事件",
     "stateAll": "全部",
     "stateFailed": "失败",
     "statePending": "待处理",
@@ -28687,7 +28693,10 @@
     "claimFailed": "无法认领主题",
     "releaseFailed": "无法释放主题",
     "startedBy": "由 <code>{type}</code> 启动",
-    "startedByEvent": "由事件启动"
+    "startedByEvent": "由事件启动",
+    "pageTitle": "事件",
+    "pageDescription": "此工作区中发生了什么，以及什么对此作出了反应。",
+    "setUpTrigger": "设置触发器"
   },
   "botPage": {
     "title": "机器人",

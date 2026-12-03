@@ -80,6 +80,8 @@ import { WhenField } from './when-field';
 import { WhenLogFilters, useLogPreview } from './when-log';
 import { WhenSchedule } from './when-schedule';
 import { WhenWebhook } from './when-webhook';
+import { useWebhookUrlRoot } from './use-webhook-url-root';
+import { webhookUrlFor } from './webhook-url';
 
 export interface TriggerComposerProps {
   projectId: string;
@@ -206,6 +208,9 @@ function ComposerForm({
     [draft.eventType],
   );
   const name = triggerName(draft, tI18nComplete);
+  // The address the API gives a webhook follows its slug, so it shows (and follows the name) before Create.
+  const webhookRoot = useWebhookUrlRoot(projectId);
+  const webhookUrl = webhookUrlFor(webhookRoot, projectId, slugify(draft.customId.trim() || name.trim()));
   // Any workspace event: the last matches preview the glob and give the instruction its fields.
   const logPreview = useLogPreview(projectId, draft);
 
@@ -377,7 +382,7 @@ function ComposerForm({
               ) : draft.kind === 'cron' ? (
                 <WhenSchedule draft={draft} patch={patch} error={blockError('when')} />
               ) : draft.kind === 'webhook' ? (
-                <WhenWebhook draft={draft} patch={patch} error={blockError('when')} />
+                <WhenWebhook draft={draft} patch={patch} url={webhookUrl} error={blockError('when')} />
               ) : eventsOn ? (
                 <WhenEvent
                   bare

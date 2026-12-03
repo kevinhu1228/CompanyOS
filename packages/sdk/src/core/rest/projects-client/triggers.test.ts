@@ -118,6 +118,14 @@ test('createProjectTrigger and updateProjectTrigger send overlap; the listing re
 });
 
 // KRTX-1721: a trigger that paused itself after a sustained run-limit breach.
+test("listProjectTriggers keeps the webhook base the API reports: a new webhook's address before it exists", async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [], webhook_base_url: 'https://api.example.test/v1/webhooks/workspaces/P1' } };
+
+  const base: string | undefined = (await listWorkspaceTriggers('P1')).webhook_base_url;
+
+  expect(base).toBe('https://api.example.test/v1/webhooks/workspaces/P1');
+});
+
 test('listProjectTriggers keeps the auto-pause the API reports', async () => {
   const reason = 'auto-paused: ran at max_runs_per_hour 60 for 2 hours in a row';
   nextResponse = {

@@ -2382,6 +2382,8 @@ export const TriggerListSchema = z.object({
   triggers_paused: z.boolean(),
   /** The account's Pause all triggers: true stops every project's triggers. Older servers omit it. */
   account_automations_paused: z.boolean().optional(),
+  /** A new webhook trigger's address is `<webhook_base_url>/<slug>`, built from the server's public URL. */
+  webhook_base_url: z.string().optional(),
   errors: z.array(z.object({ slug: z.string(), path: z.string(), error: z.string() })),
 });
 export type TriggerList = z.infer<typeof TriggerListSchema>;

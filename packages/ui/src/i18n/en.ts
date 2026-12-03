@@ -6586,7 +6586,8 @@ const catalog = {
       "text35576b2f227e": "No event triggers yet",
       "text3eca5ea78f9c": "Create one to have an agent run when an event is recorded in this workspace.",
       "textPhoneChannel": "Phone",
-      "triggerOnCall": "On call"
+      "triggerOnCall": "On call",
+      "triggerDueNow": "Due now"
     },
     "publicShareConfirm": {
       "title": "Create a public link?",
@@ -7064,7 +7065,7 @@ const catalog = {
     "postToPrivate": "Private: triggers can't post here",
     "appLabel": "App",
     "appPlaceholder": "Choose an App",
-    "eventsOff": "Connector events are in beta and off for this workspace. Turn them on under Feature flags in Workspace admin.",
+    "eventsOff": "Composio event triggers are a beta and off for this workspace. Turn on “Composio event triggers” under Feature flags in Workspace settings.",
     "thenLabel": "What a fire does",
     "thenAgent": "Run an agent",
     "thenApp": "Call an App",
@@ -7090,9 +7091,9 @@ const catalog = {
     "rowScheduleHint": "Type when, such as every monday 9am",
     "rowWebhook": "New webhook URL",
     "rowConnect": "Connect {app}",
-    "rowConnectAny": "Connect an app",
+    "rowConnectAny": "Connect a Composio app",
     "rowConnectHint": "Pick one of its events next",
-    "rowConnectOff": "Off for this workspace",
+    "rowConnectOff": "Turn on Composio event triggers in Feature flags",
     "rowTyped": "Every matching event",
     "rowNotSeen": "Not seen yet",
     "rowWhenListened": "Recorded once a trigger listens",
@@ -7115,7 +7116,13 @@ const catalog = {
     "healthLastMatch": "Last matching event {when}",
     "healthNoMatch": "No matching event yet",
     "healthOpenEvent": "Open event",
-    "healthOpenEvents": "Open Events"
+    "healthOpenEvents": "Open Events",
+    "rowConnectAnyHint": "Gmail, Slack, GitHub, Stripe and more",
+    "composioOffTitle": "Composio event triggers are off",
+    "webhookAddressLabel": "Web address",
+    "webhookAddressHelp": "Give this to the other app. It starts working once you create the trigger.",
+    "webhookKeyHelp": "Both sides sign each request with this key, so nobody else can start your agent. We save it as a workspace secret.",
+    "signingSecretLabel": "Signing secret"
   },
   "gatewayAccess": {
     "heroTitle": "Use this workspace's models anywhere",
@@ -10942,7 +10949,8 @@ const catalog = {
         "dangerZone": "Danger zone",
         "evalDatasets": "Datasets",
         "evalTasks": "Tasks",
-        "evalJobs": "Jobs"
+        "evalJobs": "Jobs",
+        "events": "Events"
       },
       "accessTitle": "Access",
       "accessDescription": "Who can open this workspace, and with which role.",
@@ -11710,9 +11718,7 @@ const catalog = {
     "notShown": "Not shown"
   },
   "workspaceEvents": {
-    "tabTriggers": "Triggers",
     "tabEvents": "Events",
-    "viewLabel": "Triggers or events",
     "stateAll": "All",
     "stateFailed": "Failed",
     "statePending": "Pending",
@@ -11781,7 +11787,10 @@ const catalog = {
     "claimFailed": "Could not claim the subject",
     "releaseFailed": "Could not release the subject",
     "startedBy": "Started by <code>{type}</code>",
-    "startedByEvent": "Started by an event"
+    "startedByEvent": "Started by an event",
+    "pageTitle": "Events",
+    "pageDescription": "What happened in this workspace, and what reacted to it.",
+    "setUpTrigger": "Set up a trigger"
   },
   "botPage": {
     "title": "Bots",

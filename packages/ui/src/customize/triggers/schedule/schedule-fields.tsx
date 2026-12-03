@@ -73,12 +73,15 @@ export function CopyBlock({
   copiedLabel = 'Copied',
   label = 'Copy',
   multiline = false,
+  wrap = false,
   className,
 }: {
   value: string;
   copiedLabel?: string;
   label?: string;
   multiline?: boolean;
+  /** One value that must read whole (a web address): it wraps anywhere instead of truncating. */
+  wrap?: boolean;
   className?: string;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
@@ -112,7 +115,11 @@ export function CopyBlock({
           // so the sheet appears stuck the moment you point at a webhook URL.
           // One vertical scrolling surface per view; long values make the sheet
           // taller and the sheet scrolls, which is what a reader expects.
-          multiline ? 'block overflow-x-auto whitespace-pre' : 'block truncate',
+          multiline
+            ? 'block overflow-x-auto whitespace-pre'
+            : wrap
+              ? 'block whitespace-normal [overflow-wrap:anywhere]'
+              : 'block truncate',
         )}
       >
         {value}
@@ -125,7 +132,8 @@ export function CopyBlock({
           'inline-flex size-7 shrink-0 items-center justify-center rounded-md',
           'text-muted-foreground hover:text-foreground hover:bg-foreground/[0.06]',
           'hit-area-2 cursor-pointer transition-colors active:scale-[0.96]',
-          'outline-none focus-visible:outline-none',
+          // Keyboard focus reads like hover: the copy button never goes invisible to the keyboard.
+          'focus-visible:text-foreground focus-visible:bg-foreground/[0.06] outline-none focus-visible:outline-none',
         )}
       >
         <span className="relative inline-flex size-3.5 items-center justify-center">

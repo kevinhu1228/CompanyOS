@@ -308,6 +308,12 @@ export interface ProjectTriggerListing {
    * included. Manual `fire` still works. Older servers omit it.
    */
   account_automations_paused?: boolean;
+  /**
+   * A new webhook trigger's address is `<webhook_base_url>/<slug>`, built from
+   * the server's public URL: a host shows it before the trigger exists. Older
+   * servers omit it.
+   */
+  webhook_base_url?: string;
 }
 
 /** The workspace name of {@link ProjectTriggerListing}: the same type. */

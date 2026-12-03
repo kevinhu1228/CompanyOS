@@ -21701,7 +21701,8 @@
       "text35576b2f227e": "Aucun déclencheur d'événement pour l'instant",
       "text3eca5ea78f9c": "Créez-en un pour lancer un agent quand un événement est enregistré dans cet espace de travail.",
       "textPhoneChannel": "Téléphone",
-      "triggerOnCall": "À l'appel"
+      "triggerOnCall": "À l'appel",
+      "triggerDueNow": "À exécuter"
     },
     "publicShareConfirm": {
       "title": "Créer un lien public ?",
@@ -22214,7 +22215,7 @@
     "postToPrivate": "Privé : les déclencheurs ne peuvent pas publier ici",
     "appLabel": "App",
     "appPlaceholder": "Choisir une App",
-    "eventsOff": "Les événements de connecteur sont en bêta et désactivés pour cet espace de travail. Activez-les dans Indicateurs de fonctionnalité, dans l'administration de l'espace de travail.",
+    "eventsOff": "Composio event triggers est en bêta et désactivé pour cet espace de travail. Activez « Composio event triggers » dans Feature flags, dans les réglages de l'espace de travail.",
     "thenLabel": "Ce que fait un déclenchement",
     "thenAgent": "Lancer un agent",
     "thenApp": "Appeler une app",
@@ -22240,9 +22241,9 @@
     "rowScheduleHint": "Saisissez quand, par exemple every monday 9am",
     "rowWebhook": "Nouvelle URL de webhook",
     "rowConnect": "Connecter {app}",
-    "rowConnectAny": "Connecter une app",
+    "rowConnectAny": "Connecter une app Composio",
     "rowConnectHint": "Choisissez ensuite un de ses événements",
-    "rowConnectOff": "Désactivé pour cet espace de travail",
+    "rowConnectOff": "Activez Composio event triggers dans Feature flags",
     "rowTyped": "Chaque événement correspondant",
     "rowNotSeen": "Pas encore vu",
     "rowWhenListened": "Enregistré dès qu’un déclencheur l’écoute",
@@ -22265,7 +22266,13 @@
     "healthLastMatch": "Dernier événement correspondant {when}",
     "healthNoMatch": "Pas encore d'événement correspondant",
     "healthOpenEvent": "Ouvrir l'événement",
-    "healthOpenEvents": "Ouvrir les Événements"
+    "healthOpenEvents": "Ouvrir les Événements",
+    "rowConnectAnyHint": "Gmail, Slack, GitHub, Stripe et plus",
+    "composioOffTitle": "Composio event triggers est désactivé",
+    "webhookAddressLabel": "Adresse web",
+    "webhookAddressHelp": "Donnez-la à l'autre app. Elle fonctionne dès que vous créez le déclencheur.",
+    "webhookKeyHelp": "Les deux côtés signent chaque requête avec cette clé, pour que personne d'autre ne puisse lancer votre agent. Nous l'enregistrons comme secret de l'espace de travail.",
+    "signingSecretLabel": "Secret de signature"
   },
   "gatewayAccess": {
     "heroTitle": "Utilisez les modèles de cet espace de travail partout",
@@ -27655,7 +27662,8 @@
         "dangerZone": "Zone de danger",
         "evalDatasets": "Jeux de données",
         "evalTasks": "Tâches",
-        "evalJobs": "Jobs"
+        "evalJobs": "Jobs",
+        "events": "Événements"
       },
       "accessTitle": "Accès",
       "accessDescription": "Qui peut ouvrir cet espace de travail, et avec quel rôle.",
@@ -28616,9 +28624,7 @@
     "notShown": "Non affiché"
   },
   "workspaceEvents": {
-    "tabTriggers": "Déclencheurs",
     "tabEvents": "Événements",
-    "viewLabel": "Déclencheurs ou événements",
     "stateAll": "Tous",
     "stateFailed": "Échoué",
     "statePending": "En attente",
@@ -28687,7 +28693,10 @@
     "claimFailed": "Impossible de prendre en charge le sujet",
     "releaseFailed": "Impossible de libérer le sujet",
     "startedBy": "Lancée par <code>{type}</code>",
-    "startedByEvent": "Lancée par un événement"
+    "startedByEvent": "Lancée par un événement",
+    "pageTitle": "Événements",
+    "pageDescription": "Ce qui s'est passé dans cet espace de travail, et ce qui y a réagi.",
+    "setUpTrigger": "Créer un déclencheur"
   },
   "botPage": {
     "title": "Bots",

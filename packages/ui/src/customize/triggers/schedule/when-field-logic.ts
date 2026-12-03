@@ -251,7 +251,7 @@ const MATCH_CAP = 12;
 const CONNECTOR_CAP = 4;
 /** The project's own connectors shown with nothing typed, before "Connect an app". */
 const YOUR_CONNECTORS = 3;
-const CREATE_WORDS = { webhook: ['webhook', 'url', 'http'], connector: ['connect', 'connector', 'app'] };
+const CREATE_WORDS = { webhook: ['webhook', 'url', 'http'], connector: ['connect', 'connector', 'composio', 'app'] };
 
 const startsEither = (typed: string, words: readonly string[]) =>
   words.some((word) => word.startsWith(typed) || typed.startsWith(word));

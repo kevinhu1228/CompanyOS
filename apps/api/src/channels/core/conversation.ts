@@ -85,6 +85,8 @@ export interface ChannelTarget extends ChatThreadKey {
    * keeps no message id, so that notice is posted unanchored.
    */
   messageId?: string;
+  /** The event type the inbound is recorded as, when it is not a plain message (a phone call, a voicemail). */
+  eventType?: string;
 }
 
 /** An outcome the agent will not report itself. The port words it, or stays silent. */

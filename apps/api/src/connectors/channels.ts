@@ -1103,6 +1103,103 @@ const PHONE_ACTIONS: ChannelActionDef[] = [
   },
 ];
 
+/**
+ * An event type a connector emits into the workspace event log, for the
+ * catalog and the trigger "When" picker. Field names follow
+ * `KORTIX_EVENT_CATALOG` in `@kortix/sdk`.
+ */
+export interface ConnectorEventType {
+  /** The full type as it lands in the log: 'phone.call.incoming'. Channels and Kortix built-ins use their own domain; third-party connectors get connector.<slug>.<type>. */
+  type: string;
+  /** Short label for the picker: 'Incoming call'. */
+  title: string;
+  /** One sentence: what happened. */
+  description: string;
+  /** The subject pattern: 'phone:<number>:<counterpart>'. */
+  subject: string;
+  /** Top-level data fields a trigger's prompt can read as {{ event.data.<field> }}. */
+  data: Record<string, { type: 'string' | 'number' | 'boolean' | 'object' | 'array'; description: string }>;
+  /** 'always' (default) or 'when_listened' (recorded only while a trigger names the type). */
+  recorded?: 'always' | 'when_listened';
+}
+
+const PHONE_SUBJECT = 'phone:<number>:<counterpart>';
+
+/** What a workspace phone number records in the event log (channels/core/channel-event.ts, channels/phone/events.ts). */
+export const PHONE_EVENTS: readonly ConnectorEventType[] = [
+  {
+    type: 'phone.message.received',
+    title: 'Text received',
+    description: 'A text to a workspace phone number from a sender the number admits.',
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: 'The text, e.g. "Can we move to 3pm?"' },
+      sender: { type: 'string', description: "The sender's number in E.164, e.g. +15555550123." },
+      workspace_id: { type: 'string', description: 'The workspace number that received it, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the sender's number." },
+      message_id: { type: 'string', description: "The carrier's message id." },
+    },
+  },
+  {
+    type: 'phone.message.failed',
+    title: 'Text not delivered',
+    description: 'A text a workspace phone number sent that the carrier did not deliver, with the reason.',
+    subject: PHONE_SUBJECT,
+    data: {
+      number: { type: 'string', description: 'The workspace number that sent it, in E.164.' },
+      to: { type: 'string', description: 'The recipient, in E.164, e.g. +15555550123.' },
+      message_id: { type: 'string', description: "The carrier's message id." },
+      error: { type: 'string', description: 'Why it was not delivered, in plain words.' },
+      codes: { type: 'array', description: "The carrier's error codes, e.g. [\"40010\"] (no approved US texting registration)." },
+    },
+  },
+  {
+    type: 'phone.call.incoming',
+    title: 'Incoming call',
+    description: "A call to a workspace phone number, answered as the number's call setting says (agent voice, stream, socket, forward, voicemail or reject).",
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: 'A line for the session, e.g. "Incoming phone call from +15555550123."' },
+      sender: { type: 'string', description: "The caller's number in E.164." },
+      workspace_id: { type: 'string', description: 'The workspace number called, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the caller's number." },
+      message_id: { type: 'string', description: 'call-<carrier call control id>.' },
+    },
+  },
+  {
+    type: 'phone.call.ended',
+    title: 'Call ended',
+    description: 'A call of a workspace phone number ended, with its length, transcript and recordings.',
+    subject: PHONE_SUBJECT,
+    data: {
+      call_id: { type: 'string', description: 'The call id get_call takes.' },
+      number: { type: 'string', description: 'The workspace number, in E.164.' },
+      counterpart: { type: 'string', description: 'The other side, in E.164.' },
+      direction: { type: 'string', description: 'inbound or outbound.' },
+      mode: { type: 'string', description: 'agent, stream, socket, forward, voicemail or plain.' },
+      answered: { type: 'boolean', description: 'Whether the call was answered.' },
+      duration_secs: { type: 'number', description: 'Seconds from answer to hang-up; null when not answered.' },
+      hangup_cause: { type: 'string', description: "The carrier's reason, e.g. normal_clearing, user_busy, timeout." },
+      answered_by: { type: 'string', description: 'human, machine or not_sure, when machine detection ran.' },
+      transcript: { type: 'array', description: 'The lines of the call: [{ who, text, at }].' },
+      recordings: { type: 'array', description: 'Recording ids get_recording takes.' },
+    },
+  },
+  {
+    type: 'phone.voicemail.received',
+    title: 'Voicemail received',
+    description: 'A voicemail left on a workspace phone number, with its transcript.',
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: "The voicemail's transcript." },
+      sender: { type: 'string', description: "The caller's number in E.164." },
+      workspace_id: { type: 'string', description: 'The workspace number, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the caller's number." },
+      voicemail: { type: 'object', description: '{ duration_ms, recording_id, call_id }.' },
+    },
+  },
+];
+
 const CHANNEL_ACTIONS: Record<ChannelPlatformId, ChannelActionDef[]> = {
   slack: SLACK_ACTIONS,
   teams: TEAMS_ACTIONS,

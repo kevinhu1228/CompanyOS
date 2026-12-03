@@ -18,6 +18,8 @@ export interface ChannelEventTarget {
   threadId: string;
   projectId: string;
   messageId?: string;
+  /** The event type when the inbound is not a plain message: `phone.call.incoming`, `phone.voicemail.received`. */
+  eventType?: string;
 }
 
 export function channelMessageEvent(
@@ -29,7 +31,7 @@ export function channelMessageEvent(
   admittedUserId: string | null = null,
 ): EventInput {
   return {
-    type: `${target.platform}.message.received`,
+    type: target.eventType ?? `${target.platform}.message.received`,
     source: `${target.platform}:${target.workspaceId}`,
     subject: `${target.platform}:${target.workspaceId}:${target.threadId}`,
     data: {

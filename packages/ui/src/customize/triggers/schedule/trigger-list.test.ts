@@ -30,8 +30,9 @@ describe('nextRunLabel (C09 trailing, line one)', () => {
     expect(nextRunLabel(at(60 * MIN), t, 'en', now)).toBe('next in 1 hour');
     expect(nextRunLabel(at(24 * 60 * MIN), t, 'en', now)).toBe('next in 1 day');
   });
-  test('a run already due reads in 0 minutes, never a negative countdown', () => {
-    expect(nextRunLabel(at(-5 * MIN), t, 'en', now)).toBe('next in 0 minutes');
+  test('a run already due reads Due now, never a zero or negative countdown', () => {
+    expect(nextRunLabel(at(-5 * MIN), t, 'en', now)).toBe('Due now');
+    expect(nextRunLabel(at(30_000), t, 'en', now)).toBe('Due now');
   });
   test('every event-driven kind reads On event, a webhook On call, with no countdown', () => {
     const soon = new Date(now + 5 * MIN).toISOString();

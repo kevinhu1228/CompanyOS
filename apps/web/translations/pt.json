@@ -21701,7 +21701,8 @@
       "text35576b2f227e": "Ainda não há gatilhos de eventos",
       "text3eca5ea78f9c": "Crie um para que um agente rode quando um evento for registrado neste espaço de trabalho.",
       "textPhoneChannel": "Telefone",
-      "triggerOnCall": "Ao ser chamado"
+      "triggerOnCall": "Ao ser chamado",
+      "triggerDueNow": "Pendente agora"
     },
     "publicShareConfirm": {
       "title": "Criar um link público?",
@@ -22214,7 +22215,7 @@
     "postToPrivate": "Privado: gatilhos não podem publicar aqui",
     "appLabel": "App",
     "appPlaceholder": "Escolha uma App",
-    "eventsOff": "Os eventos de conectores estão em beta e desativados neste espaço de trabalho. Ative-os em Feature flags, na administração do espaço de trabalho.",
+    "eventsOff": "Composio event triggers está em beta e desativado neste espaço de trabalho. Ative “Composio event triggers” em Feature flags, nas configurações do espaço de trabalho.",
     "thenLabel": "O que um disparo faz",
     "thenAgent": "Executar um agente",
     "thenApp": "Chamar um app",
@@ -22240,9 +22241,9 @@
     "rowScheduleHint": "Digite quando, como every monday 9am",
     "rowWebhook": "Nova URL de webhook",
     "rowConnect": "Conectar {app}",
-    "rowConnectAny": "Conectar um app",
+    "rowConnectAny": "Conectar um app do Composio",
     "rowConnectHint": "Depois escolha um dos eventos dele",
-    "rowConnectOff": "Desativado neste espaço de trabalho",
+    "rowConnectOff": "Ative Composio event triggers em Feature flags",
     "rowTyped": "Todo evento correspondente",
     "rowNotSeen": "Ainda não visto",
     "rowWhenListened": "Registrado quando um gatilho o escuta",
@@ -22265,7 +22266,13 @@
     "healthLastMatch": "Último evento correspondente {when}",
     "healthNoMatch": "Nenhum evento correspondente ainda",
     "healthOpenEvent": "Abrir evento",
-    "healthOpenEvents": "Abrir Eventos"
+    "healthOpenEvents": "Abrir Eventos",
+    "rowConnectAnyHint": "Gmail, Slack, GitHub, Stripe e mais",
+    "composioOffTitle": "Composio event triggers está desativado",
+    "webhookAddressLabel": "Endereço web",
+    "webhookAddressHelp": "Entregue ao outro app. Ele começa a funcionar quando você cria o trigger.",
+    "webhookKeyHelp": "Os dois lados assinam cada requisição com esta chave, assim ninguém mais pode iniciar seu agente. Nós a salvamos como segredo do espaço de trabalho.",
+    "signingSecretLabel": "Segredo de assinatura"
   },
   "gatewayAccess": {
     "heroTitle": "Use os modelos deste espaço de trabalho em qualquer lugar",
@@ -27655,7 +27662,8 @@
         "dangerZone": "Zona de perigo",
         "evalDatasets": "Conjuntos de dados",
         "evalTasks": "Tarefas",
-        "evalJobs": "Jobs"
+        "evalJobs": "Jobs",
+        "events": "Eventos"
       },
       "accessTitle": "Acesso",
       "accessDescription": "Quem pode abrir este espaço de trabalho e com qual função.",
@@ -28616,9 +28624,7 @@
     "notShown": "Não visível"
   },
   "workspaceEvents": {
-    "tabTriggers": "Gatilhos",
     "tabEvents": "Eventos",
-    "viewLabel": "Gatilhos ou eventos",
     "stateAll": "Todos",
     "stateFailed": "Falhou",
     "statePending": "Pendente",
@@ -28687,7 +28693,10 @@
     "claimFailed": "Não foi possível reivindicar o assunto",
     "releaseFailed": "Não foi possível liberar o assunto",
     "startedBy": "Iniciada por <code>{type}</code>",
-    "startedByEvent": "Iniciada por um evento"
+    "startedByEvent": "Iniciada por um evento",
+    "pageTitle": "Eventos",
+    "pageDescription": "O que aconteceu neste espaço de trabalho e o que reagiu a isso.",
+    "setUpTrigger": "Configurar um trigger"
   },
   "botPage": {
     "title": "Bots",

@@ -21701,7 +21701,8 @@
       "text35576b2f227e": "イベントトリガーはまだありません",
       "text3eca5ea78f9c": "作成すると、このワークスペースでイベントが記録されたときにエージェントが実行されます。",
       "textPhoneChannel": "電話",
-      "triggerOnCall": "呼び出し時"
+      "triggerOnCall": "呼び出し時",
+      "triggerDueNow": "実行待ち"
     },
     "publicShareConfirm": {
       "title": "公開リンクを作成しますか？",
@@ -22214,7 +22215,7 @@
     "postToPrivate": "非公開: トリガーはここに投稿できません",
     "appLabel": "アプリ",
     "appPlaceholder": "アプリを選択",
-    "eventsOff": "コネクタイベントはベータ版で、このワークスペースではオフです。ワークスペース管理の機能フラグでオンにしてください。",
+    "eventsOff": "Composio event triggers はベータ版で、このワークスペースではオフです。ワークスペース設定の Feature flags で「Composio event triggers」をオンにしてください。",
     "thenLabel": "実行時の動作",
     "thenAgent": "エージェントを実行",
     "thenApp": "アプリを呼び出す",
@@ -22240,9 +22241,9 @@
     "rowScheduleHint": "日時を入力 (例: every monday 9am)",
     "rowWebhook": "新しい Webhook URL",
     "rowConnect": "{app} を接続",
-    "rowConnectAny": "アプリを接続",
+    "rowConnectAny": "Composio アプリを接続",
     "rowConnectHint": "次にそのイベントを選択",
-    "rowConnectOff": "このワークスペースでは無効",
+    "rowConnectOff": "Feature flags で Composio event triggers をオンにする",
     "rowTyped": "一致するすべてのイベント",
     "rowNotSeen": "未検出",
     "rowWhenListened": "トリガーが待ち受けると記録されます",
@@ -22265,7 +22266,13 @@
     "healthLastMatch": "最後に一致したイベント {when}",
     "healthNoMatch": "一致するイベントなし",
     "healthOpenEvent": "イベントを開く",
-    "healthOpenEvents": "イベントを開く"
+    "healthOpenEvents": "イベントを開く",
+    "rowConnectAnyHint": "Gmail、Slack、GitHub、Stripe など",
+    "composioOffTitle": "Composio event triggers はオフです",
+    "webhookAddressLabel": "Web アドレス",
+    "webhookAddressHelp": "相手のアプリに渡してください。トリガーを作成すると動作します。",
+    "webhookKeyHelp": "双方がこのキーで各リクエストに署名するため、他の人はエージェントを起動できません。ワークスペースのシークレットとして保存します。",
+    "signingSecretLabel": "署名シークレット"
   },
   "gatewayAccess": {
     "heroTitle": "このワークスペースのモデルをどこでも使う",
@@ -27655,7 +27662,8 @@
         "dangerZone": "危険な操作",
         "evalDatasets": "データセット",
         "evalTasks": "タスク",
-        "evalJobs": "ジョブ"
+        "evalJobs": "ジョブ",
+        "events": "イベント"
       },
       "accessTitle": "アクセス",
       "accessDescription": "このワークスペースを開ける人と、そのロール。",
@@ -28616,9 +28624,7 @@
     "notShown": "非表示"
   },
   "workspaceEvents": {
-    "tabTriggers": "トリガー",
     "tabEvents": "イベント",
-    "viewLabel": "トリガーまたはイベント",
     "stateAll": "すべて",
     "stateFailed": "失敗",
     "statePending": "保留中",
@@ -28687,7 +28693,10 @@
     "claimFailed": "対象を担当できませんでした",
     "releaseFailed": "対象を解放できませんでした",
     "startedBy": "<code>{type}</code> によって開始",
-    "startedByEvent": "イベントによって開始"
+    "startedByEvent": "イベントによって開始",
+    "pageTitle": "イベント",
+    "pageDescription": "このワークスペースで起きたことと、それに反応したもの。",
+    "setUpTrigger": "トリガーを設定"
   },
   "botPage": {
     "title": "ボット",

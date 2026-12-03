@@ -21701,7 +21701,8 @@
       "text35576b2f227e": "Ancora nessun trigger di evento",
       "text3eca5ea78f9c": "Creane uno per far partire un agente quando in questo workspace viene registrato un evento.",
       "textPhoneChannel": "Telefono",
-      "triggerOnCall": "Su chiamata"
+      "triggerOnCall": "Su chiamata",
+      "triggerDueNow": "In scadenza ora"
     },
     "publicShareConfirm": {
       "title": "Creare un link pubblico?",
@@ -22214,7 +22215,7 @@
     "postToPrivate": "Privato: i trigger non possono pubblicare qui",
     "appLabel": "App",
     "appPlaceholder": "Scegli un'App",
-    "eventsOff": "Gli eventi dei connettori sono in beta e disattivati per questo workspace. Attivali in Flag delle funzionalità, nell’amministrazione del workspace.",
+    "eventsOff": "Composio event triggers è in beta e disattivato per questo workspace. Attiva «Composio event triggers» in Feature flags, nelle impostazioni del workspace.",
     "thenLabel": "Cosa fa un’attivazione",
     "thenAgent": "Esegui un agente",
     "thenApp": "Chiama un’app",
@@ -22240,9 +22241,9 @@
     "rowScheduleHint": "Scrivi quando, ad esempio every monday 9am",
     "rowWebhook": "Nuovo URL webhook",
     "rowConnect": "Connetti {app}",
-    "rowConnectAny": "Connetti un'app",
+    "rowConnectAny": "Connetti un'app Composio",
     "rowConnectHint": "Poi scegli uno dei suoi eventi",
-    "rowConnectOff": "Disattivato per questo workspace",
+    "rowConnectOff": "Attiva Composio event triggers in Feature flags",
     "rowTyped": "Ogni evento corrispondente",
     "rowNotSeen": "Non ancora visto",
     "rowWhenListened": "Registrato quando un trigger lo ascolta",
@@ -22265,7 +22266,13 @@
     "healthLastMatch": "Ultimo evento corrispondente {when}",
     "healthNoMatch": "Ancora nessun evento corrispondente",
     "healthOpenEvent": "Apri evento",
-    "healthOpenEvents": "Apri Eventi"
+    "healthOpenEvents": "Apri Eventi",
+    "rowConnectAnyHint": "Gmail, Slack, GitHub, Stripe e altre",
+    "composioOffTitle": "Composio event triggers è disattivato",
+    "webhookAddressLabel": "Indirizzo web",
+    "webhookAddressHelp": "Dallo all'altra app. Funziona appena crei il trigger.",
+    "webhookKeyHelp": "Entrambe le parti firmano ogni richiesta con questa chiave, così nessun altro può avviare il tuo agente. La salviamo come secret del workspace.",
+    "signingSecretLabel": "Secret di firma"
   },
   "gatewayAccess": {
     "heroTitle": "Usa i modelli di questo workspace ovunque",
@@ -27655,7 +27662,8 @@
         "dangerZone": "Zona pericolosa",
         "evalDatasets": "Dataset",
         "evalTasks": "Attività",
-        "evalJobs": "Job"
+        "evalJobs": "Job",
+        "events": "Eventi"
       },
       "accessTitle": "Accesso",
       "accessDescription": "Chi può aprire questo workspace e con quale ruolo.",
@@ -28616,9 +28624,7 @@
     "notShown": "Non visibile"
   },
   "workspaceEvents": {
-    "tabTriggers": "Trigger",
     "tabEvents": "Eventi",
-    "viewLabel": "Trigger o eventi",
     "stateAll": "Tutti",
     "stateFailed": "Non riuscito",
     "statePending": "In attesa",
@@ -28687,7 +28693,10 @@
     "claimFailed": "Impossibile prendere in carico il soggetto",
     "releaseFailed": "Impossibile rilasciare il soggetto",
     "startedBy": "Avviata da <code>{type}</code>",
-    "startedByEvent": "Avviata da un evento"
+    "startedByEvent": "Avviata da un evento",
+    "pageTitle": "Eventi",
+    "pageDescription": "Cosa è successo in questo workspace e cosa ha reagito.",
+    "setUpTrigger": "Configura un trigger"
   },
   "botPage": {
     "title": "Bot",

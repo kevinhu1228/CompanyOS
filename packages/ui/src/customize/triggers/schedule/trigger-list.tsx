@@ -41,6 +41,8 @@ export function nextRunLabel(
   if (trigger.type !== 'cron') return t.raw('text84b05fbb7f76');
   const iso = trigger.next_cron_at ?? trigger.next_fire_at;
   if (!iso || Number.isNaN(Date.parse(iso))) return '—';
+  // A slot that came due and has not run yet (the scheduler picks it up within a minute): not "next in 0 minutes".
+  if (Date.parse(iso) - now < 60_000) return t.raw('triggerDueNow');
   // `always`: "in 1 day", never "tomorrow", so the label always reads "next in <n> <unit>".
   return t('text27a2c8b3a0d2', { value0: nextRunIn(iso, new Intl.RelativeTimeFormat(locale, { numeric: 'always' }), now) });
 }

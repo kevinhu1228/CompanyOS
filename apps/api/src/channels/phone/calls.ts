@@ -5,6 +5,7 @@ import { signChannelState } from '../core/signed-state';
 import { assertPhoneSpendAllowed } from './billing';
 import { closePhoneMedia } from './media';
 import { isPhoneSenderAllowed, normalizeE164, type PhoneNumberAccount, telnyxAccountFor } from './numbers';
+import { phoneCallEndedEvent, recordPhoneEvent } from './events';
 import type { PhoneEventOwner } from './owner';
 import { phoneEvent, PHONE_VOICEMAIL_EVENT } from './session';
 import { recordChannelFailure } from '../core/delivery-health';
@@ -278,14 +279,16 @@ export async function handlePhoneCallEvent(owner: PhoneEventOwner, eventType: st
       }
       return;
     }
-    case 'call.hangup':
-      await updatePhoneCall(cc, {
+    case 'call.hangup': {
+      const ended = await updatePhoneCall(cc, {
         status: 'ended',
         endedAt: new Date(occurredAt),
         hangupCause: String(payload.hangup_cause ?? '').slice(0, 64) || null,
       });
       closePhoneMedia(cc, 'call ended');
+      if (ended) await recordPhoneEvent(ended.projectId, phoneCallEndedEvent(ended));
       return;
+    }
     case 'call.cost': {
       const amount = Number(payload.total_cost ?? payload.cost?.amount ?? payload.amount);
       // The cost shown on the row; billing charges Telnyx's detail records (billing.ts).
