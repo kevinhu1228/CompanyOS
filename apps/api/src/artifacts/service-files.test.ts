@@ -20,8 +20,9 @@ mock.module('../drives/service', () => ({
   readDriveVolume: async (row: unknown, read: (v: DriveVolume) => unknown) => { expect(row).toBe(drive); return read(volume); },
   driveVolume: () => volume,
   ensurePersonalFolder() {}, ensureProjectDrive() {}, listFolderGrants() {},
-  onlyVisiblePrivateGrants() {}, projectPrivateChannelFolders() {}, readOnlyOutside() {}, writeDriveVolume() {},
+  onlyVisiblePrivateGrants() {}, projectFolderGrantFor() {}, projectPrivateChannelFolders() {}, readOnlyOutside() {}, writeDriveVolume() {},
 }));
+mock.module('../drives/project-folder', () => ({ projectDriveState() {}, projectFolderOwnsPath() {} }));
 mock.module('../shared/platinum', () => ({
   isPlatinumConfigured: () => true,
   platinumRegionControlPlane: () => null,

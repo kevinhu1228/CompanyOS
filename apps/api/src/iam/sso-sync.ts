@@ -261,7 +261,8 @@ export async function syncSsoMembership(args: {
   const provider = await getSsoProviderBySupabaseId(supabaseSsoProviderId);
   if (!provider) return { skipped: true };
 
-  return withDirectoryTransaction(provider.accountId, async () => {
+  let lowered = false;
+  const outcome = await withDirectoryTransaction(provider.accountId, async () => {
     const [directoryUser] = await db.select().from(accountScimUsers).where(and(
       eq(accountScimUsers.accountId, provider.accountId),
       or(eq(accountScimUsers.userId, args.userId), eq(accountScimUsers.userName, args.email.trim().toLowerCase())),
@@ -327,6 +328,7 @@ export async function syncSsoMembership(args: {
       });
     }
     const identityReconciled = priorUserIds.length > 0;
+    lowered = identityReconciled;
     if (identityReconciled) {
       await reconcileAccountIdentities(provider.accountId, priorUserIds, args.userId);
     } else if (directoryUser && !directoryUser.userId) {
@@ -465,6 +467,7 @@ export async function syncSsoMembership(args: {
       invalidateIamCacheForUser(args.userId);
     }
 
+    lowered ||= toRemove.length > 0;
     return {
       skipped: false,
       memberCreated,
@@ -472,4 +475,8 @@ export async function syncSsoMembership(args: {
       groupsRemoved: toRemove,
     };
   });
+  // A group the IdP no longer claims, or another identity merged into this
+  // one: the boxes that hold the project folder follow now, after the commit.
+  if (lowered) await import('../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId: provider.accountId }));
+  return outcome;
 }

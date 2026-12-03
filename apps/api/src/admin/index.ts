@@ -20,6 +20,7 @@ import { analyticsApp } from './analytics';
 import { creditCodesApp } from './credit-codes';
 import { instanceAdminsApp, registerInstanceAdminsRoutes } from './instance-admins-routes';
 import { configImportApp, registerConfigImportRoutes } from './config-import-routes';
+import { projectFolderImportApp, registerProjectFolderImportRoutes } from './project-folder-import-routes';
 import { isUuid } from '../shared/validate';
 import { isoValue } from '../shared/cost-values';
 import { readJsonObject } from '../shared/http-body';
@@ -118,6 +119,9 @@ adminApp.route('/api/instance-admins', instanceAdminsApp);
 // The config import (Config Volume Plan P3.2): same rule.
 registerConfigImportRoutes();
 adminApp.route('/api/projects', configImportApp);
+// The project folder import (Config Volume Plan P6.1): same rule.
+registerProjectFolderImportRoutes();
+adminApp.route('/api/projects', projectFolderImportApp);
 
 // ── List accounts ────────────────────────────────────────────────────────────
 adminApp.openapi(

@@ -173,7 +173,17 @@ export async function setSsoDomainVerified(accountId: string, verified: boolean)
   // (`authorize`, `sso_required`): drop their cached verdicts now, not after
   // the cache TTL. Break-glass depends on this.
   await invalidateIamCacheForAccount(accountId);
+  if (row) await followSsoEnforcement(row);
   return row ?? null;
+}
+
+/**
+ * Enforcement on refuses every credential of a member outside the IdP, a
+ * session credential included: the boxes that hold the project folder follow now.
+ */
+async function followSsoEnforcement(row: SsoProvider): Promise<void> {
+  if (!row.enforceSso || !isSsoDomainVerified(row)) return;
+  await import('../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId: row.accountId }));
 }
 
 /**
@@ -261,6 +271,7 @@ export async function upsertSsoProvider(args: {
       .returning();
     // enforce_sso, the domain or the IdP may have changed: see setSsoDomainVerified.
     await invalidateIamCacheForAccount(args.accountId);
+    await followSsoEnforcement(row);
     return row;
   }
   const [row] = await db

@@ -266,6 +266,7 @@ const AUDIT_HTTP_ROUTE_KEYS = [
   "GET|v1|admin|api|projects",
   "POST|v1|admin|api|projects|:id|config-volume|import",
   "PUT|v1|admin|api|projects|:id|features",
+  "POST|v1|admin|api|projects|:id|project-folder|import",
   "PUT|v1|admin|api|projects|:id|restricted-models",
   "GET|v1|admin|api|provider-analytics",
   "GET|v1|admin|api|provider-distribution",

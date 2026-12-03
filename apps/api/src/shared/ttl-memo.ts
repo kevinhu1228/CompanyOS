@@ -18,8 +18,9 @@
  *    no role): a just-granted member must see access immediately, while a
  *    just-revoked one keeping access for one TTL window is acceptable.
  *  - TTL <= 0 disables caching entirely (loader called every time), and
- *    `bun test` (NODE_ENV=test) always bypasses so unit tests never bleed
- *    state across cases.
+ *    `bun test` (NODE_ENV=test) bypasses so unit tests never bleed state
+ *    across cases; `KORTIX_TTL_MEMO_IN_TESTS=1` keeps the memos on for a
+ *    test of a cache bust.
  *  - `staleWhileRevalidate` serves the last resolved value the instant it is
  *    asked for and refreshes behind the response, so a loader slower than the
  *    TTL never lands on the caller's critical path after the first call. For a
@@ -27,6 +28,7 @@
  *    this is the difference between p95 tracking the provider and p95 being a
  *    cached read.
  */
+import { config } from '../config';
 
 type Entry<T> = {
   value: Promise<T>;
@@ -72,7 +74,7 @@ export function ttlMemo<A extends unknown[], T>(opts: {
   const maxEntries = opts.maxEntries ?? 10_000;
   const cache = new Map<string, Entry<T>>();
 
-  const disabled = ttlMs <= 0 || (process.env.NODE_ENV === 'test' && !opts.enableInTests);
+  const disabled = ttlMs <= 0 || (process.env.NODE_ENV === 'test' && !opts.enableInTests && !config.KORTIX_TTL_MEMO_IN_TESTS);
 
   const evictPastCap = () => {
     // Bounded memory: evict oldest-inserted entries past the cap. Map

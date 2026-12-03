@@ -498,6 +498,9 @@ describe('artifacts follow the one Drive rule', () => {
       privateFolders: folders.visible,
       allPrivateFolders: folders.all,
       channelFolder: bound ? await sessionPrivateChannelFolder(bound) : null,
+      boundSessionId: bound,
+      // These paths are outside `/Project`: nothing asks the project rights.
+      projectRights: async () => false,
     };
   };
   const scope = { accountId: ACCOUNT, projectId: PROJECT };

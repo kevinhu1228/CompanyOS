@@ -994,10 +994,13 @@ const BLOCK_CONCURRENCY = 8;
  * A shared volume has no block protocol and no commits: each file is written
  * whole with its own PUT, 4 at a time, and a reader may see some of them
  * before the rest. No commit is returned.
+ *
+ * A file's `mode` (its permission bits) rides in the upload plan, or with its
+ * PUT on a shared volume; without one storage writes 0o644.
  */
 export async function writeVolumeFiles(
   volume: DriveVolume,
-  files: Array<{ path: string; bytes: Uint8Array<ArrayBuffer> }>,
+  files: Array<{ path: string; bytes: Uint8Array<ArrayBuffer>; mode?: number }>,
   opts: { overwrite: boolean },
 ): Promise<VolumeWriteCommit | undefined> {
   if (!files.length) return;
@@ -1011,7 +1014,7 @@ export async function writeVolumeFiles(
       blocks.set(sha, block);
       shas.push(sha);
     }
-    return { path: f.path, size: f.bytes.byteLength, blocks: shas };
+    return { path: f.path, size: f.bytes.byteLength, blocks: shas, ...(f.mode !== undefined ? { mode: f.mode } : {}) };
   });
   let plan: { upload_id: string; missing?: string[] };
   try {
@@ -1035,12 +1038,14 @@ const SHARED_WRITE_CONCURRENCY = 4;
 
 async function writeSharedFiles(
   volume: DriveVolume,
-  files: Array<{ path: string; bytes: Uint8Array<ArrayBuffer> }>,
+  files: Array<{ path: string; bytes: Uint8Array<ArrayBuffer>; mode?: number }>,
   opts: { overwrite: boolean },
 ): Promise<undefined> {
   for (let i = 0; i < files.length; i += SHARED_WRITE_CONCURRENCY) {
     await Promise.all(
-      files.slice(i, i + SHARED_WRITE_CONCURRENCY).map((f) => writeVolumeFile(volume, f.path, f.bytes, { overwrite: opts.overwrite })),
+      files
+        .slice(i, i + SHARED_WRITE_CONCURRENCY)
+        .map((f) => writeVolumeFile(volume, f.path, f.bytes, { overwrite: opts.overwrite, ...(f.mode !== undefined ? { mode: f.mode } : {}) })),
     );
   }
   return undefined;

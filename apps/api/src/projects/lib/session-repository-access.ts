@@ -84,7 +84,8 @@ export interface RefreshRepositoryAccessDeps {
   loadAgents: (projectId: string) => Promise<LoadedAgents | null>;
   isServiceAccount: (accountId: string, userId: string) => Promise<boolean>;
   launcherMayRead: typeof launcherMayReadRepository;
-  persist: (sessionId: string, access: boolean) => Promise<void>;
+  /** Store the decided value; `projectId` is the session's project. */
+  persist: (sessionId: string, access: boolean, projectId: string) => Promise<void>;
 }
 
 async function loadAgentsForProject(projectId: string): Promise<LoadedAgents | null> {
@@ -107,12 +108,39 @@ async function loadAgentsForProject(projectId: string): Promise<LoadedAgents | n
 }
 
 /** One statement: a concurrent metadata write keeps every other key. */
-async function persistRepositoryAccess(sessionId: string, access: boolean): Promise<void> {
+async function persistRepositoryAccess(sessionId: string, access: boolean, projectId: string): Promise<void> {
   const patch = { repository_access: access, workspace_mode: access ? 'branch' : 'runtime' };
   await db
     .update(projectSessions)
     .set({ metadata: sql`coalesce(${projectSessions.metadata}, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb` })
     .where(eq(projectSessions.sessionId, sessionId));
+  followRepositoryAccessLater(sessionId, projectId);
+}
+
+// replica-local: the mount follows this process started; tests await them (repositoryAccessFollowsSettled).
+const following = new Set<Promise<void>>();
+
+/**
+ * The project folder mount follows repository access (drives/project-folder.ts),
+ * after the answer: the caller never waits for a box. Loaded here: the drive
+ * service must not load with the session lifecycle modules.
+ */
+function followRepositoryAccessLater(sessionId: string, projectId: string): void {
+  const follow = import('../../drives/service')
+    .then(({ followRepositoryAccess }) => followRepositoryAccess(sessionId, projectId))
+    .catch((error: unknown) => {
+      logger.warn('[session-repository-access] the project folder mount did not follow the change; the session\'s next mount pass brings it in line', {
+        session_id: sessionId,
+        error: errorMessage(error),
+      });
+    })
+    .finally(() => following.delete(follow));
+  following.add(follow);
+}
+
+/** Resolves when every project folder follow this process started has finished. */
+export async function repositoryAccessFollowsSettled(): Promise<void> {
+  await Promise.all([...following]);
 }
 
 const defaultDeps: RefreshRepositoryAccessDeps = {
@@ -167,7 +195,7 @@ export async function refreshSessionRepositoryAccess(
     return stored;
   }
   if (decided === stored) return stored;
-  await deps.persist(session.sessionId, decided);
+  await deps.persist(session.sessionId, decided, session.projectId);
   logger.info('[session-repository-access] repository access follows the current agent grant', {
     session_id: session.sessionId,
     project_id: session.projectId,

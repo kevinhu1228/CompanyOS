@@ -99,10 +99,10 @@ describe('folder access in a project’s Files', () => {
     expect(grants.filter((g) => g.principalType === 'group')).toEqual([]);
 
     // Bob may use the researcher agent (shared_drives on): he reaches the shared Drives added to it.
-    const ana = { userId: ANA };
-    const bob = { userId: BOB, groupIds: new Set([DESIGN]), agentIds: new Set([RESEARCHER]) };
-    const admin = { userId: crypto.randomUUID(), admin: true };
-    const agent = { agentId: RESEARCHER };
+    const ana = { userId: ANA, projectFolderMade: false };
+    const bob = { userId: BOB, groupIds: new Set([DESIGN]), agentIds: new Set([RESEARCHER]), projectFolderMade: false };
+    const admin = { userId: crypto.randomUUID(), admin: true, projectFolderMade: false };
+    const agent = { agentId: RESEARCHER, projectFolderMade: false };
 
     expect(folderAccess(`${anaFolder}/deep/notes.md`, grants, ana)).toBe('manage');
     // The team share no longer counts.
@@ -210,10 +210,10 @@ describe('folding the earlier drives into the project’s Files', () => {
     // Drive added to its agent (write).
     const grants = await listFolderGrants(project);
     expect(grants.filter((g) => g.path === '/Agents/researcher').map((g) => [g.principalType, g.principalId, g.level])).toEqual([['agent', RESEARCHER, 'write']]);
-    const bob = { userId: BOB, groupIds: new Set([DESIGN]) };
+    const bob = { userId: BOB, groupIds: new Set([DESIGN]), projectFolderMade: false };
     const bobWithAgent = { ...bob, agentIds: new Set([RESEARCHER]) };
-    const agent = { agentId: RESEARCHER };
-    const admin = { userId: crypto.randomUUID(), admin: true };
+    const agent = { agentId: RESEARCHER, projectFolderMade: false };
+    const admin = { userId: crypto.randomUUID(), admin: true, projectFolderMade: false };
     expect(folderAccess(`${anaFolder}/notes.md`, grants, bob)).toBe('none');
     expect(folderAccess('/Shared/Specs/plan.md', grants, bob)).toBe('none');
     expect(folderAccess('/Shared/Specs/plan.md', grants, agent)).toBe('write');

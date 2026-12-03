@@ -20,13 +20,16 @@
 //   is an ordinary folder, as it is in a project with no private channel.
 // - `/` and `/Users` hold the tree together and cannot be granted, nor can
 //   `/Channels` while it holds a private channel's folder.
+// - `/Project`, once the project folder import made it (drives/project-folder.ts),
+//   holds the workspace's repository files: only the grant Kortix computes per
+//   request reaches it (`projectFolderMade`), never the admin rule.
 //
 // Nothing is shared with the whole project. With the `shared_drives` flag on,
 // an admin makes a shared Drive (a folder) and adds agents to it: every
 // session of those agents mounts it, and everyone who may use one of them
 // reaches it (`FolderSubject.agentIds`). Off, people have only their own folder.
 
-import { PRIVATE_CHANNELS_DIR, SESSION_GROUPS_DIR, spaceDriveFolders } from '@kortix/shared';
+import { PRIVATE_CHANNELS_DIR, PROJECT_FOLDER_DIR, SESSION_GROUPS_DIR, spaceDriveFolders } from '@kortix/shared';
 
 export { PRIVATE_CHANNELS_DIR };
 
@@ -51,6 +54,8 @@ export function maxFolderAccess(a: FolderAccess, b: FolderAccess): FolderAccess 
 export const USERS_DIR = '/Users';
 /** The memory folder inside a person's folder. */
 export const MEMORY_DIR_NAME = 'Memory';
+/** The empty file that holds an otherwise empty folder in place; a listing hides it. */
+export const FOLDER_MARKER = '.keep';
 
 /** Where a person's own folder mounts in their sessions (with `~/Desktop` linked to it). */
 export const DESKTOP_MOUNT_PATH = '/drives/me';
@@ -94,6 +99,13 @@ export interface FolderSubject {
   adminPeople?: boolean;
   /** The project's private channel folders; absent means none. */
   privateChannelFolders?: PrivateChannelFolders;
+  /**
+   * The import made the project folder (`/Project`, drives/project-folder.ts):
+   * the admin rule stops there, so only the grant Kortix computes from a
+   * person's or a session's repository rights reaches it. Required: a subject
+   * built without it would let the admin rule into `/Project`.
+   */
+  projectFolderMade: boolean;
 }
 
 /** `/a/b` within `/a`; everything is within `/`. */
@@ -156,13 +168,15 @@ function protectedFolderOf(path: string, channels: PrivateChannelFolders): strin
 
 /**
  * Project admins manage every folder except private channels' and, unless
- * `people` (an admin person, not a session), people's own; and not
+ * `adminPeople` (an admin person, not a session), people's own; not
  * `/Channels` itself while it holds a private channel (a non-member never
- * learns that a private channel exists from an empty `/Channels`).
+ * learns that a private channel exists from an empty `/Channels`); and not
+ * the project folder the import made (`projectFolderMade`).
  */
-function adminReaches(path: string, channels: PrivateChannelFolders, people = false): boolean {
+function adminReaches(path: string, channels: PrivateChannelFolders, subject: Pick<FolderSubject, 'adminPeople' | 'projectFolderMade'>): boolean {
   if (reservedRootInUse(path, channels)) return false;
-  return (people || !personalFolderOf(path)) && !privateChannelFolderOf(path, channels);
+  if (subject.projectFolderMade && pathWithinFolder(path, PROJECT_FOLDER_DIR)) return false;
+  return (!!subject.adminPeople || !personalFolderOf(path)) && !privateChannelFolderOf(path, channels);
 }
 
 /**
@@ -181,7 +195,7 @@ export function grantableFolder(path: string, channels: PrivateChannelFolders): 
   return path !== '/' && path !== USERS_DIR && !touchesPrivateChannel(path, channels);
 }
 
-export function grantReaches(grant: FolderGrant, subject: FolderSubject): boolean {
+export function grantReaches(grant: FolderGrant, subject: Pick<FolderSubject, 'userId' | 'groupIds' | 'agentId' | 'agentIds'>): boolean {
   switch (grant.principalType) {
     case 'user':
       return !!subject.userId && grant.principalId === subject.userId;
@@ -202,7 +216,7 @@ function grantCovers(grantPath: string, path: string, channels: PrivateChannelFo
 /** What `subject` may do at `path`. */
 export function folderAccess(path: string, grants: readonly FolderGrant[], subject: FolderSubject): FolderAccess {
   const channels = subject.privateChannelFolders ?? NO_PRIVATE_CHANNEL_FOLDERS;
-  let best: FolderAccess = subject.admin && adminReaches(path, channels, subject.adminPeople) ? 'manage' : 'none';
+  let best: FolderAccess = subject.admin && adminReaches(path, channels, subject) ? 'manage' : 'none';
   for (const g of grants) {
     if (best === 'manage') break;
     if (grantCovers(g.path, path, channels) && grantReaches(g, subject)) best = maxFolderAccess(best, g.level);
@@ -217,7 +231,7 @@ export function folderAccess(path: string, grants: readonly FolderGrant[], subje
  */
 export function folderVisible(path: string, grants: readonly FolderGrant[], subject: FolderSubject): boolean {
   if (folderAccess(path, grants, subject) !== 'none') return true;
-  if (subject.admin && adminReaches(path, subject.privateChannelFolders ?? NO_PRIVATE_CHANNEL_FOLDERS, subject.adminPeople)) return true;
+  if (subject.admin && adminReaches(path, subject.privateChannelFolders ?? NO_PRIVATE_CHANNEL_FOLDERS, subject)) return true;
   return grants.some((g) => g.path !== path && pathWithinFolder(g.path, path) && grantReaches(g, subject));
 }
 
@@ -233,7 +247,7 @@ export function grantsCovering(path: string, grants: readonly FolderGrant[], cha
 export interface FolderMountCandidate {
   path: string;
   level: FolderLevel;
-  /** Lower mounts first when not all fit: the person's own folder, folders granted to the agent (0), the person's own grants (2). */
+  /** Lower mounts first when not all fit: the person's own folder, the project folder (-1), folders granted to the agent (0), the person's own grants (2). */
   priority: number;
   /** The session owner's own folder. */
   desktop?: boolean;
@@ -381,6 +395,13 @@ export function sessionMountCandidates(
      * (`sessionGroupDriveFolder`), mounted at /drives/space.
      */
     spaceFolder?: string | null;
+    /**
+     * With `config_volume` on, the workspace's project folder (`/Project`)
+     * at the level its repository access gives the session
+     * (drives/project-folder.ts); null otherwise. Mounted by path, never
+     * through a grant, right after the person's own folder.
+     */
+    projectFolder?: { path: string; level: FolderLevel; priority: number } | null;
   },
 ): FolderMountCandidate[] {
   const candidates: FolderMountCandidate[] = [];
@@ -403,6 +424,8 @@ export function sessionMountCandidates(
   }
   if (who.channelFolder) candidates.push({ path: who.channelFolder, level: 'write', priority: 0 });
   else if (who.spaceFolder) candidates.push({ path: who.spaceFolder, level: 'write', priority: 0 });
+  // Read-only in a private channel's thread, like every folder but the channel's.
+  if (who.projectFolder) candidates.push({ path: who.projectFolder.path, level: level(who.projectFolder.level), priority: who.projectFolder.priority });
   return candidates;
 }
 

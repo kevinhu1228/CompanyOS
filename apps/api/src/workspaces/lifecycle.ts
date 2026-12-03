@@ -163,6 +163,9 @@ export async function closeWorkspace(input: { workspaceId: WorkspaceId; actorUse
     if (record.projectId) await archiveProjectRow(record.projectId, record.accountId);
     // The account may now be one workspace: give its expand rows the id.
     await db.execute(sql`SELECT kortix.workspace_fill_account(${record.accountId}::uuid)`);
+    // Its session credentials are revoked: the boxes that hold its project folder follow now.
+    const projectId = record.projectId;
+    if (projectId) await import('../drives/service').then(({ followAccessChange }) => followAccessChange({ projectId }));
     return { mode: 'archived_project' };
   }
 
@@ -208,6 +211,9 @@ export async function closeWorkspace(input: { workspaceId: WorkspaceId; actorUse
   }
 
   await afterClose(record, requestId);
+  // A closing workspace denies every session credential, and the close revoked
+  // them: the boxes that hold its project folder follow now.
+  await import('../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId: record.accountId }));
   return { mode: 'closed', deletionScheduledFor: scheduledFor };
 }
 

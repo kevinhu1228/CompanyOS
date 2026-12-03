@@ -104,7 +104,8 @@ function folderReaderFor(userId: string, accountId: string): (goal: GoalRow) => 
     const grants = await grantsByDrive.get(goal.driveId)!;
     if (!grants) return false;
     groups ??= groupIdsOf(userId, accountId);
-    return folderAccessAtLeast(accessAt(goal.folder, grants, { userId, groupIds: await groups }), 'read');
+    // No admin reach here; `/Project` stays closed to it should one be added.
+    return folderAccessAtLeast(accessAt(goal.folder, grants, { userId, groupIds: await groups, projectFolderMade: true }), 'read');
   };
 }
 

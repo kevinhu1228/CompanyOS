@@ -175,6 +175,12 @@ export const uncoveredAllow: AllowEntry[] = [
   },
   {
     method: "POST",
+    path: "/v1/admin/api/projects/:*/project-folder/import",
+    reason:
+      "Kortix staff only (platform operator): copies every non-config path of a workspace's repository into the project folder (/Project) of its Files, a real Platinum volume, which the local profile excludes. The route is covered against the real app and a real database, a real local git repository and a fake Platinum in apps/api/src/__tests__/integration-project-folder-import-http.test.ts: a member who is no operator gets 403; no config volume version answers 409 config_volume_missing; a dry run answers the census, the uncopyable paths and the proof and writes nothing; a real run copies git's bytes and modes, every path of the commit lands in exactly one place, and a re-run writes nothing; a Drive file changed after the import is kept and listed. Its refusals (config_import_stale, project_folder_collision, project_folder_taken, 413 project_folder_import_use_script) are covered by integration-project-folder-import-refusals.test.ts.",
+  },
+  {
+    method: "POST",
     path: "/v1/admin/api/accounts/:*/members/:*/role",
     reason:
       "DEBT, not a considered exemption. The route has existed on the app for a while but was absent from tests/spec/routes.generated.json, so the gate never saw it; regenerating the manifest for the secret-grant route surfaced it. Nothing covers it — it needs a flow, and this entry exists so the gap stays visible instead of being re-hidden by a stale manifest.",

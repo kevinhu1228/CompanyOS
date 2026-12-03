@@ -18,7 +18,7 @@ mock.module('../sandbox-proxy/routes/public-share', () => ({ PUBLIC_SHARE_SANDBO
 mock.module('../drives/volumes', () => ({ DriveStorageError: StorageError, driveStorageAvailable: () => storageAvailable }));
 mock.module('./formats', () => ({ renderDoc: (text: string) => `<html><body><article>${text}</article></body></html>` }));
 mock.module('./service', () => ({
-  artifactPrivateFolder: async () => null,
+  artifactPrivateFolder: async () => null, contentServed: async () => true,
   artifactPublicContentUrl: (id: string) => `https://content.example.test/p/${id}/`, contentTypeFor: mime,
   getArtifactById: async () => row, normalizeArtifactPath: (path: string) => path,
   readArtifactFile: async (_row: unknown, path: string, at: string | null, range?: string) => {

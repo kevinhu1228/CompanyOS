@@ -328,6 +328,8 @@ export function registerIamGroupsRoutes(): void {
 
       const ok = await deleteGroup(accountId, groupId);
       if (!ok) return c.json({ error: 'group not found' }, 404);
+      // Its members lost what it gave: their boxes' project folder follows now.
+      await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId }));
 
       await auditIam(c, {
         accountId,
@@ -479,6 +481,8 @@ export function registerIamGroupsRoutes(): void {
       // Revocation must take effect now, not after the cache TTL: drop the removed
       // user's cached decision so the group's grants stop applying immediately.
       invalidateIamCacheForUser(targetUserId);
+      // And their boxes' project folder follows now.
+      await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId }));
 
       await auditIam(c, {
         accountId,

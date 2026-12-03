@@ -1,6 +1,6 @@
 {
   "generatedAt": "static",
-  "count": 1901,
+  "count": 1902,
   "aliases": 745,
   "routes": [
     {
@@ -1224,6 +1224,10 @@
     {
       "method": "PUT",
       "path": "/v1/admin/api/projects/:id/features"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/admin/api/projects/:id/project-folder/import"
     },
     {
       "method": "PUT",

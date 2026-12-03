@@ -331,9 +331,7 @@ export async function assignRole(writer: Writer, accountId: string, input: Assig
     updatedAt: new Date(raw.updated_at as string),
   };
 
-  if (input.exclusive && role.isSystem) {
-    await retractSiblingSystemRoles(writer, accountId, row);
-  }
+  const replaced = input.exclusive && role.isSystem ? await retractSiblingSystemRoles(writer, accountId, row) : 0;
 
   // An account-scope role makes a person a member of the workspace. Write the
   // membership too, so the holder shows in Members and can be removed there:
@@ -347,6 +345,10 @@ export async function assignRole(writer: Writer, accountId: string, input: Assig
 
   await bustCachesFor(input.principal, scopeId);
   await audit(writer, accountId, 'iam.assignment.granted', row.assignmentId, null, describe(row, role.key));
+  // A grant that replaced a role, or a role bound to a service account (the
+  // first one makes bound roles its agent's ceiling, iam/actor.ts), can take
+  // a right away. Any other grant only adds.
+  if (replaced > 0 || row.principalType === 'service_account') await followAssignment(row);
 
   return row;
 }
@@ -365,7 +367,7 @@ async function retractSiblingSystemRoles(
   writer: Writer,
   accountId: string,
   kept: AssignmentRow,
-): Promise<void> {
+): Promise<number> {
   const rows = await listAssignments({
     accountId,
     principal: { type: kept.principalType as PrincipalRef['type'], id: kept.principalId },
@@ -374,6 +376,7 @@ async function retractSiblingSystemRoles(
     liveOnly: false,
   });
   let ownerRetracted = false;
+  let retracted = 0;
   for (const row of rows) {
     if (row.assignmentId === kept.assignmentId) continue;
     if (!row.roleIsSystem) continue;
@@ -381,9 +384,11 @@ async function retractSiblingSystemRoles(
     if (row.scopeId !== kept.scopeId) continue;
     await db.delete(roleAssignments).where(eq(roleAssignments.assignmentId, row.assignmentId));
     await audit(writer, accountId, 'iam.assignment.revoked', row.assignmentId, describe(row, row.roleKey), null);
+    retracted += 1;
     if (isAccountOwnerRow(row)) ownerRetracted = true;
   }
   if (ownerRetracted) await clearSuperAdminAfterOwnerLoss(writer, accountId, kept.principalId);
+  return retracted;
 }
 
 /**
@@ -511,6 +516,8 @@ export async function updateAssignment(
   if (isAccountOwnerRow(existing) && !isAccountOwnerRow(row)) {
     await clearSuperAdminAfterOwnerLoss(writer, accountId, existing.principalId);
   }
+  // The old role and scope are what the edit can take away.
+  await followAssignment(existing);
   return row;
 }
 
@@ -568,8 +575,22 @@ export async function revokeAssignment(
   );
   await audit(writer, accountId, 'iam.assignment.revoked', assignmentId, describe(existing, existing.roleKey), null);
   if (isAccountOwnerRow(existing)) await clearSuperAdminAfterOwnerLoss(writer, accountId, existing.principalId);
+  await followAssignment(existing);
 
   return existing;
+}
+
+/**
+ * After an assignment write or lapse that can take a right away: the boxes
+ * that hold the project folder in its scope come in line now (drives/service.ts
+ * `followAccessChange`). An object assignment decides no action the folder's
+ * level asks: those name the project, never a resource of it.
+ */
+export async function followAssignment(row: { accountId: string; scopeType: string; scopeId: string | null; objectType: string | null }): Promise<void> {
+  if (row.objectType !== null) return;
+  // Loaded here: the drive service imports this module.
+  const { followAccessChange } = await import('../drives/service');
+  await followAccessChange(row.scopeType === 'project' && row.scopeId ? { projectId: row.scopeId } : { accountId: row.accountId });
 }
 
 /**

@@ -84,3 +84,19 @@ export function sessionGroupDriveFolder(groupId: string): string | null {
 
 /** Where every space's folder lives (`sessionGroupDriveFolder`). */
 export const SESSION_GROUPS_DIR = '/Spaces';
+
+/**
+ * The workspace's project folder in its Files: the files of its repository
+ * that are not config, copied in by the project folder import (Config Volume
+ * Plan P6.1). The repository's `memory/` lands in `Memory/`, `apps/<name>/`
+ * in `Apps/<name>/`, and every other path keeps its repository path. Kortix
+ * owns its access: it follows repository access while the flag
+ * `config_volume` is on, and no grant names it.
+ */
+export const PROJECT_FOLDER_DIR = '/Project';
+
+/** The folder of the project folder that holds the repository's `memory/`. */
+export const PROJECT_FOLDER_MEMORY_DIR = 'Memory';
+
+/** The folder of the project folder that holds the repository's `apps/<name>/`. */
+export const PROJECT_FOLDER_APPS_DIR = 'Apps';

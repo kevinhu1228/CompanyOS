@@ -1,14 +1,17 @@
 // Sweeper for time-bounded grants.
 //
 // The engine already filters expired assignments out of authorize() (the
-// `expires_at IS NULL OR expires_at > now()` predicate on every read), so
-// correctness does not depend on this job. What it adds:
+// `expires_at IS NULL OR expires_at > now()` predicate on every read), so a
+// decision never depends on this job. What it adds:
 //
 //   1. One `iam.assignment.expired` audit event per assignment that has just
 //      lapsed, so an admin reading the audit log can see WHY a member lost
 //      access today.
 //   2. A latch on the row (`updated_at` touched past `expires_at`) so the same
 //      expiry is never logged twice.
+//   3. The boxes that hold the project folder (`/Project`) in the grant's scope
+//      come in line (`followAssignment`). A box's mounts are decided when they
+//      are planned, so a lapsed grant reaches a running box here, within a tick.
 //
 // It does NOT delete the row. The grant stays visible in the audit trail as an
 // expired assignment until it is removed deliberately.
@@ -29,7 +32,8 @@
 
 import { sql } from 'drizzle-orm';
 import { db } from '../shared/db';
-import { auditAssignmentExpired, listAssignmentsByIds } from './assignments';
+import { type AssignmentRow, auditAssignmentExpired, followAssignment, listAssignmentsByIds } from './assignments';
+import { invalidateIamCacheForPolicyPrincipal } from './cache-invalidation';
 
 /**
  * One pass over `role_assignments`.
@@ -72,4 +76,12 @@ export async function runGrantExpirySweepOnce(): Promise<void> {
       ),
     ),
   );
+  // A lapsed grant took its right away: the boxes that hold the project folder
+  // in its scope follow now, once per scope, reading past any cached decision.
+  const scopes = new Map<string, AssignmentRow>();
+  for (const row of assignments) {
+    await invalidateIamCacheForPolicyPrincipal(row.principalType, row.principalId);
+    if (row.objectType === null) scopes.set(row.scopeType === 'project' && row.scopeId ? row.scopeId : row.accountId, row);
+  }
+  for (const row of scopes.values()) await followAssignment(row);
 }

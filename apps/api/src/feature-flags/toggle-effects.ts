@@ -17,6 +17,8 @@
  */
 import type { FeatureFlagKey } from '@kortix/api-contract';
 import { reconcileChannelConnectors } from '../connectors/sync';
+import { projectFolderMade } from '../drives/project-folder';
+import { enforceDriveMounts } from '../drives/service';
 import { refreshRunningThreadNotes } from '../drives/space-folders';
 import {
   reconcileEventSubscriptionsFromCatalog,
@@ -52,6 +54,11 @@ const reconcileProjectChannels: ToggleEffect = async ({ projectId }) => {
 const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   email_channel: reconcileProjectChannels,
   phone_channel: reconcileProjectChannels,
+  // The project folder mounts only while the flag is on (drives/project-folder.ts):
+  // running sessions gain or lose it now, stopped ones never come back with it.
+  config_volume: async ({ projectId, metadata }) => {
+    if (projectFolderMade(metadata)) await enforceDriveMounts({ projectId });
+  },
   // Off: drop every provider instance so no delivery outlives the switch.
   // On: existing triggers go live without a re-save.
   event_triggers: async ({ projectId, accountId, metadata }) => {

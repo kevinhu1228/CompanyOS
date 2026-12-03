@@ -52,6 +52,12 @@ export { myKortixSessionGrant } from './lib/colleague-access';
 // A session's repository access, decided again from the current kortix.yaml (consumed by config-releases/routes).
 export { refreshSessionRepositoryAccess } from './lib/session-repository-access';
 
+// A session's stored repository access, as the Git proxy reads it (consumed by drives/project-folder).
+export { repositoryAccessFromSessionMetadata } from './lib/session-sandbox-metadata';
+
+// The change request routes' base and self-merge rules (consumed by drives/project-folder).
+export { refusesSelfMerge, resolveChangeRequestBase } from './change-request-policy';
+
 // Idle sessions off a fallback model (consumed by worker/jobs/session-model-fallback).
 export { revertIdleSessionFallbacks } from './lib/session-model-fallback-revert';
 
@@ -347,4 +353,11 @@ export { secretValueWriteRefusalFor } from './lib/secret-env-budget';
 // on first use: it reaches the Platinum volume client and the git reader.
 export function loadConfigImport(): Promise<typeof import('./config-volume/import')> {
   return import('./config-volume/import');
+}
+
+// The project folder import of a workspace (Config Volume Plan P6.1; consumed by
+// admin/project-folder-import-routes.ts and scripts/config-volume-import.ts).
+// Loaded on first use, like the config import it builds on.
+export function loadProjectFolderImport(): Promise<typeof import('./config-volume/project-folder-import')> {
+  return import('./config-volume/project-folder-import');
 }

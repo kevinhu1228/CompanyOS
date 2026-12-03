@@ -19,6 +19,7 @@ import { db } from '../shared/db';
 import { userIdByEmailRows } from '../iam/membership-read';
 import { groupMemberUserIds } from '../iam/group-read';
 import { withDirectoryTransaction } from '../iam/directory-transaction';
+import { waitForAfterCommitWork } from '../shared/after-commit';
 import { emailTrustedSql } from '../iam/email-trust';
 import { getSupabase } from '../shared/supabase';
 import { isUuid } from '../shared/validate';
@@ -54,16 +55,23 @@ scimRouter.use('/accounts/:workspaceId/*', async (c, next) => {
 
 class ScimRollback extends Error {}
 
+// A write is one transaction that holds the directory lock; an answer of 400
+// or more rolls it back. Work that must not run inside it (a box's Files
+// following an access change: drives/service.ts `followAccessChange`,
+// `releaseMemberDrives`) starts after the commit, and the answer waits for it
+// (shared/after-commit.ts). A rollback starts none.
 scimRouter.use('/accounts/:workspaceId/*', async (c, next) => {
   if (c.req.method === 'GET') return next();
-  try {
-    await withDirectoryTransaction(accountIdParam(c)!, async () => {
-      await next();
-      if (c.res.status >= 400) throw new ScimRollback();
-    });
-  } catch (error) {
-    if (!(error instanceof ScimRollback)) throw error;
-  }
+  await waitForAfterCommitWork(async () => {
+    try {
+      await withDirectoryTransaction(accountIdParam(c)!, async () => {
+        await next();
+        if (c.res.status >= 400) throw new ScimRollback();
+      });
+    } catch (error) {
+      if (!(error instanceof ScimRollback)) throw error;
+    }
+  });
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────

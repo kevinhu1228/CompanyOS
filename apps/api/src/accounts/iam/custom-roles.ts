@@ -445,6 +445,8 @@ export function registerIamCustomRolesRoutes(): void {
       // policies we'd look them up from.
       await invalidateIamCacheForRole(roleId);
       await db.delete(iamRoles).where(and(eq(iamRoles.roleId, roleId), eq(iamRoles.accountId, accountId)));
+      // Its holders lost what it gave: their boxes' project folder follows now.
+      await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId }));
       await auditIam(c, {
         accountId,
         action: 'iam.role.delete',
@@ -529,6 +531,8 @@ export function registerIamCustomRolesRoutes(): void {
         await tx.update(iamRoles).set({ updatedAt: new Date() }).where(eq(iamRoles.roleId, roleId));
       });
       await invalidateIamCacheForRole(roleId);
+      // An action the role no longer holds: its holders' boxes' project folder follows now.
+      await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId }));
       await auditIam(c, {
         accountId,
         action: 'iam.role.permissions.set',

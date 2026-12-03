@@ -64,6 +64,12 @@ mock.module('../iam/directory-visibility', () => ({
   visibleDirectory: async () => ({ userIds: null, groupIds: null, projectIds: null }),
 }));
 
+// A member removed or a group deleted brings the account's running boxes'
+// project folder in line (`followAccessChange`); this suite has no box.
+mock.module('../drives/service', () => ({
+  followAccessChange: async () => {},
+}));
+
 const base = {
   accountId: 'acct-1',
   description: null as string | null,

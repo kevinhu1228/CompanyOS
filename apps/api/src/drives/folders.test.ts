@@ -42,9 +42,9 @@ describe('a private channel folder is reached only by its members', () => {
     { path: '/Company', level: 'write', principalType: 'agent', principalId: 'sa', source: 'system' },
     { path: P, level: 'write', principalType: 'user', principalId: 'alice', source: 'system' },
   ];
-  const alice = { userId: 'alice', privateChannelFolders: CH };
-  const bob = { userId: 'bob', privateChannelFolders: CH };
-  const admin = { userId: 'root', admin: true, privateChannelFolders: CH };
+  const alice = { userId: 'alice', privateChannelFolders: CH, projectFolderMade: false };
+  const bob = { userId: 'bob', privateChannelFolders: CH, projectFolderMade: false };
+  const admin = { userId: 'root', admin: true, privateChannelFolders: CH, projectFolderMade: false };
 
   test('privateChannelFolderOf names the channel folder of any path in it, and only of a private channel of the project', () => {
     expect(privateChannelFolderOf(`${P}/Memory/a.md`, CH)).toBe(P);
@@ -100,9 +100,9 @@ describe('a person-made /Channels folder is an ordinary folder', () => {
     ['no private channel', NO_PRIVATE_CHANNEL_FOLDERS],
     ['a private channel elsewhere in /Channels', new Set(['/Channels/1f0e7c9a-0000-4000-8000-000000000001'])],
   ] as const) {
-    const bob = { userId: 'bob', privateChannelFolders: channels };
-    const carol = { userId: 'carol', privateChannelFolders: channels };
-    const admin = { userId: 'root', admin: true, privateChannelFolders: channels };
+    const bob = { userId: 'bob', privateChannelFolders: channels, projectFolderMade: false };
+    const carol = { userId: 'carol', privateChannelFolders: channels, projectFolderMade: false };
+    const admin = { userId: 'root', admin: true, privateChannelFolders: channels, projectFolderMade: false };
 
     test(`${label}: its grants count, admins manage it, it can be shared`, () => {
       expect(folderAccess(`${NOTES}/a.md`, grants, bob)).toBe('write');
@@ -130,7 +130,7 @@ describe('a person-made /Channels folder is an ordinary folder', () => {
   test('no private channel: /Channels itself is shared and mounted like any folder', () => {
     const top: FolderGrant[] = [{ path: '/Channels', level: 'read', principalType: 'agent', principalId: 'sa' }];
     expect(grantableFolder('/Channels', NO_PRIVATE_CHANNEL_FOLDERS)).toBe(true);
-    expect(folderAccess('/Channels/x.md', top, { agentId: 'sa' })).toBe('read');
+    expect(folderAccess('/Channels/x.md', top, { agentId: 'sa', projectFolderMade: false })).toBe('read');
     const mounts = planFolderMounts(
       sessionMountCandidates(top, { agentId: 'sa', owner: null, groupIds: new Set(), own: null, channelFolder: null, privateChannelFolders: NO_PRIVATE_CHANNEL_FOLDERS }),
       16,
@@ -142,7 +142,7 @@ describe('a person-made /Channels folder is an ordinary folder', () => {
     const PRIV = '/Channels/1f0e7c9a-0000-4000-8000-000000000001';
     const channels = new Set([PRIV]);
     const top: FolderGrant[] = [{ path: '/Channels', level: 'manage', principalType: 'user', principalId: 'bob' }];
-    const bob = { userId: 'bob', privateChannelFolders: channels };
+    const bob = { userId: 'bob', privateChannelFolders: channels, projectFolderMade: false };
     expect(folderAccess('/Channels/notes/a.md', top, bob)).toBe('manage');
     expect(folderAccess(`${PRIV}/a.md`, top, bob)).toBe('none');
     const mounts = planFolderMounts(
@@ -218,10 +218,10 @@ describe("a person's own folder opens for its owner and for admins as people", (
     { path: ANA, level: 'manage', principalType: 'user', principalId: 'ana', source: 'system' },
     { path: '/Company', level: 'write', principalType: 'agent', principalId: 'sa', source: 'system' },
   ];
-  const ana = { userId: 'ana' };
-  const bob = { userId: 'bob' };
-  const adminPerson = { userId: 'root', admin: true, adminPeople: true };
-  const adminSession = { userId: 'root', admin: true };
+  const ana = { userId: 'ana', projectFolderMade: false };
+  const bob = { userId: 'bob', projectFolderMade: false };
+  const adminPerson = { userId: 'root', admin: true, adminPeople: true, projectFolderMade: false };
+  const adminSession = { userId: 'root', admin: true, projectFolderMade: false };
 
   test('an admin signed in as a person manages it and sees it listed; a session of that admin does not', () => {
     expect(folderAccess(`${ANA}/notes.md`, grants, adminPerson)).toBe('manage');
@@ -260,13 +260,13 @@ describe('shared Drives', () => {
   ];
 
   test('a Drive added to an agent reaches everyone who may use that agent, at the grant level, and nobody else', () => {
-    expect(folderAccess('/Sales/q3.md', grants, { userId: 'ana', agentIds: new Set(['sa-sales']) })).toBe('write');
-    expect(folderAccess('/Sales/q3.md', grants, { userId: 'ana', agentIds: new Set(['sa-support']) })).toBe('none');
-    expect(folderVisible('/Sales', grants, { userId: 'ana' })).toBe(false);
+    expect(folderAccess('/Sales/q3.md', grants, { userId: 'ana', agentIds: new Set(['sa-sales']), projectFolderMade: false })).toBe('write');
+    expect(folderAccess('/Sales/q3.md', grants, { userId: 'ana', agentIds: new Set(['sa-support']), projectFolderMade: false })).toBe('none');
+    expect(folderVisible('/Sales', grants, { userId: 'ana', projectFolderMade: false })).toBe(false);
   });
 
   test('a person with no agent (or with the flag off: no agentIds) has only their own folder', () => {
-    const ana = { userId: 'ana' };
+    const ana = { userId: 'ana', projectFolderMade: false };
     expect(folderVisible('/Users/ana', grants, ana)).toBe(true);
     expect(folderAccess('/Sales/q3.md', grants, ana)).toBe('none');
     expect(folderAccess('/Company/Memory/x.md', grants, ana)).toBe('none');
@@ -324,14 +324,14 @@ describe('a Space folder is reserved like a private channel folder', () => {
   const reserved = new Set([SPACE]);
 
   test('an admin does not reach it by role; a grant on it does (the API computes one for each person who sees the space)', () => {
-    expect(folderAccess(`${SPACE}/outline.md`, [], { userId: 'admin', admin: true, privateChannelFolders: reserved })).toBe('none');
+    expect(folderAccess(`${SPACE}/outline.md`, [], { userId: 'admin', admin: true, privateChannelFolders: reserved, projectFolderMade: false })).toBe('none');
     const grant: FolderGrant = { path: SPACE, level: 'write', principalType: 'user', principalId: 'ana', source: 'system' };
-    expect(folderAccess(`${SPACE}/outline.md`, [grant], { userId: 'ana', privateChannelFolders: reserved })).toBe('write');
+    expect(folderAccess(`${SPACE}/outline.md`, [grant], { userId: 'ana', privateChannelFolders: reserved, projectFolderMade: false })).toBe('write');
   });
 
   test('a grant on /Spaces itself never reaches into a reserved space folder; another folder under /Spaces is ordinary', () => {
     const top: FolderGrant = { path: '/Spaces', level: 'manage', principalType: 'user', principalId: 'bob' };
-    expect(folderAccess(`${SPACE}/outline.md`, [top], { userId: 'bob', privateChannelFolders: reserved })).toBe('none');
+    expect(folderAccess(`${SPACE}/outline.md`, [top], { userId: 'bob', privateChannelFolders: reserved, projectFolderMade: false })).toBe('none');
     expect(privateChannelFolderOf(`${SPACE}/a/b.md`, reserved)).toBe(SPACE);
     expect(privateChannelFolderOf('/Spaces/other/b.md', reserved)).toBeNull();
   });

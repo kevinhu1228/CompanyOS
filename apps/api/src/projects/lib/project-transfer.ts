@@ -316,6 +316,9 @@ export async function afterProjectMoved(input: { projectId: string; fromAccountI
       error: error instanceof Error ? error.message : String(error),
     });
   }
+  // A plain move drops the source's group, custom-role and pending grants: the
+  // boxes that hold the project folder follow now.
+  await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ projectId: input.projectId }));
 }
 
 /**

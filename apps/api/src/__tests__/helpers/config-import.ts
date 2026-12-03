@@ -7,6 +7,19 @@
  * lists files without `mode` (an older host); `pendingAfterCommit` reads
  * answer `409 index_pending` right after each commit; `extraOnCommit` adds a
  * file to each commit (a store that holds more than the upload sent).
+ * `limits` is what `GET /v1/volumes/limits` answers; `reset()` keeps it,
+ * because the API caches the first answer for 10 minutes.
+ *
+ * A listing lists under its `path`: with `recursive`, every file; without,
+ * the folder's own files and a `dir` entry per subfolder. A single-file
+ * write (`PUT files/content`), a delete (`DELETE files`), a move
+ * (`POST files/move`) and a restore (`POST restore`) are one commit each, as
+ * on a block volume.
+ *
+ * A running sandbox a test registers (`platinum.sandboxes`) answers its
+ * volume mounts (`GET /v1/sandboxes/:id`), a hot attach and detach
+ * (`POST`/`DELETE /v1/sandboxes/:id/volumes/:mount_path`) and an exec (exit 0).
+ * `onSandboxRequest` runs before each of those is answered.
  */
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -37,6 +50,12 @@ export interface FakeVolume {
   name: string;
   commits: FakeCommit[];
 }
+/** One volume mount of a fake sandbox, by its guest path. */
+export interface FakeSandboxMount {
+  volume: string;
+  read_only: boolean;
+  subdir: string;
+}
 export interface FakePlan {
   files: Array<{ path: string; size: number; blocks: string[]; mode?: number }>;
   on_behalf_of?: unknown;
@@ -58,7 +77,14 @@ export const platinum = {
   extraOnCommit: null as string | null,
   /** Every listing: the version it asked for (`at`) and its status. */
   listings: [] as Array<{ at: string | null; status: number }>,
+  /** What `GET /v1/volumes/limits` answers; null answers 404 (a host without the route). */
+  limits: null as Record<string, number> | null,
+  /** Running sandboxes by id, each with its mounts by guest path. Kept by `reset()`. */
+  sandboxes: new Map<string, Map<string, FakeSandboxMount>>(),
+  /** When set, awaited before a sandbox request (`/v1/sandboxes/…`) is answered: a test looks at the world at that moment. */
+  onSandboxRequest: null as ((method: string, path: string) => Promise<void>) | null,
   reset() {
+    this.onSandboxRequest = null;
     this.requests = [];
     this.plans = [];
     this.tamper = null;
@@ -82,6 +108,7 @@ export const headOf = (vol: FakeVolume) => vol.commits.at(-1)!;
 
 function serve(method: string, url: URL, body: Uint8Array | string | undefined): Response {
   const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // after /v1/volumes
+  if (method === 'GET' && parts.length === 1 && parts[0] === 'limits' && platinum.limits) return answer(platinum.limits);
   const vol = platinum.volumes.get(parts[0]!) ?? [...platinum.volumes.values()].find((v) => v.id === parts[0]);
   const rest = parts.slice(1).join('/');
   if (method === 'PUT' && parts.length === 1) {
@@ -128,13 +155,104 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
     if (!file) return refuse(404, 'path_not_found');
     return new Response(platinum.tamper === path ? Buffer.from('tampered') : Buffer.from(file.bytes));
   }
+  if (method === 'GET' && rest === 'files/stat') {
+    const path = url.searchParams.get('path')!;
+    const file = version.files.get(path);
+    if (file) return answer({ path, type: 'file', size: file.bytes.byteLength, mtime: 0, version: version.id });
+    if ([...version.files.keys()].some((p) => p.startsWith(`${path}/`))) return answer({ path, type: 'dir', size: 0, mtime: 0 });
+    return refuse(404, 'path_not_found');
+  }
+  if (method === 'PUT' && rest === 'files/content') {
+    const path = url.searchParams.get('path')!;
+    const files = new Map(headOf(vol).files);
+    if (url.searchParams.get('overwrite') === 'false' && files.has(path)) return refuse(409, 'path_exists');
+    const mode = url.searchParams.get('mode');
+    files.set(path, { bytes: new Uint8Array(body as Uint8Array), mode: mode ? Number.parseInt(mode, 8) : (files.get(path)?.mode ?? 0o644) });
+    const c: FakeCommit = { id: `vc_${++seq}`, files, on_behalf_of: null, message: null };
+    vol.commits.push(c);
+    return answer({ path, size: files.get(path)!.bytes.byteLength, version: c.id });
+  }
+  if (method === 'DELETE' && rest === 'files') {
+    const path = url.searchParams.get('path')!;
+    const files = new Map(headOf(vol).files);
+    const under = [...files.keys()].filter((p) => p.startsWith(`${path}/`));
+    if (files.has(path)) files.delete(path);
+    else if (!under.length) return refuse(404, 'path_not_found');
+    else if (url.searchParams.get('recursive') !== 'true') return refuse(409, 'directory_not_empty');
+    else for (const p of under) files.delete(p);
+    vol.commits.push({ id: `vc_${++seq}`, files, on_behalf_of: null, message: null });
+    return new Response(null, { status: 204 });
+  }
+  if (method === 'POST' && rest === 'files/move') {
+    const { src, dst } = JSON.parse(String(body)) as { src: string; dst: string };
+    const files = new Map(headOf(vol).files);
+    const moved = [...files].filter(([p]) => p === src || p.startsWith(`${src}/`));
+    if (!moved.length) return refuse(404, 'path_not_found');
+    if ([...files.keys()].some((p) => p === dst || p.startsWith(`${dst}/`))) return refuse(409, 'path_exists');
+    for (const [p, f] of moved) {
+      files.delete(p);
+      files.set(`${dst}${p.slice(src.length)}`, f);
+    }
+    vol.commits.push({ id: `vc_${++seq}`, files, on_behalf_of: null, message: null });
+    return answer({ src, dst });
+  }
+  if (method === 'POST' && rest === 'restore') {
+    const { to } = JSON.parse(String(body)) as { to: string };
+    const target = vol.commits.find((c) => c.id === to);
+    if (!target) return refuse(404, 'commit_not_found');
+    const c: FakeCommit = { id: `vc_${++seq}`, files: new Map(target.files), on_behalf_of: null, message: null };
+    vol.commits.push(c);
+    return answer({ id: c.id });
+  }
   if (method === 'GET' && rest === 'files') {
     platinum.listings.push({ at, status: pending ? 409 : 200 });
     if (pending) return refuse(409, 'index_pending');
-    const entries = [...version.files].map(([path, f]) => ({ path, type: 'file', size: f.bytes.byteLength, mtime: 0, uid: 0, gid: 0, ...(platinum.listModes ? { mode: f.mode } : {}) }));
+    const root = (url.searchParams.get('path') ?? '/').replace(/^\/+|\/+$/g, '');
+    const under = [...version.files].filter(([path]) => !root || path.replace(/^\/+/, '').startsWith(`${root}/`));
+    if (root && !under.length) return refuse(404, 'path_not_found');
+    const fileEntry = (path: string, f: FakeFile) => ({ path, type: 'file', size: f.bytes.byteLength, mtime: 0, uid: 0, gid: 0, ...(platinum.listModes ? { mode: f.mode } : {}) });
+    if (url.searchParams.get('recursive') !== 'false') return answer({ entries: under.map(([path, f]) => fileEntry(path, f)), next_cursor: null });
+    const entries: Array<Record<string, unknown>> = [];
+    const dirs = new Set<string>();
+    for (const [path, f] of under) {
+      const rel = path.replace(/^\/+/, '').slice(root ? root.length + 1 : 0);
+      if (!rel.includes('/')) entries.push(fileEntry(path, f));
+      else dirs.add(`/${root ? `${root}/` : ''}${rel.split('/')[0]}`);
+    }
+    for (const dir of dirs) entries.push({ path: dir, type: 'dir', size: 0, mtime: 0, uid: 0, gid: 0 });
     return answer({ entries, next_cursor: null });
   }
   return refuse(400, 'unhandled');
+}
+
+/** A registered sandbox: its mounts, a hot attach or detach, an exec. Any other sandbox: 404. */
+function serveSandbox(method: string, url: URL, body: Uint8Array | string | undefined): Response {
+  const [id, what, mountPath] = url.pathname.split('/').slice(3).map(decodeURIComponent); // after /v1/sandboxes
+  const mounts = platinum.sandboxes.get(id!);
+  if (!mounts) return refuse(404, 'sandbox_not_found');
+  if (method === 'GET' && what === undefined) {
+    const volume_mounts = [...mounts].map(([mount_path, m]) => ({ mount_path, volume_name: m.volume, read_only: m.read_only, subdir: m.subdir }));
+    return answer({ id, status: 'running', volume_mounts });
+  }
+  if (what === 'volumes' && mountPath) {
+    if (method === 'POST') {
+      if (mounts.has(mountPath)) return refuse(409, 'path_exists');
+      const plan = JSON.parse(String(body)) as { volume: string; read_only?: boolean; subdir?: string };
+      mounts.set(mountPath, { volume: plan.volume, read_only: plan.read_only === true, subdir: plan.subdir ?? '/' });
+      return answer({ mount_path: mountPath }, 201);
+    }
+    if (method === 'DELETE') return mounts.delete(mountPath) ? new Response(null, { status: 204 }) : refuse(404, 'mount_not_found');
+  }
+  if (method === 'POST' && what === 'exec') return answer({ result: { exit_code: 0, stdout: '', stderr: '' } });
+  return refuse(400, 'unhandled');
+}
+
+/** A write to a volume that the code under test did not make (a person's edit): one commit, like a block volume. */
+export function putFakeFile(volumeName: string, path: string, bytes: Uint8Array, mode = 0o644): void {
+  const vol = platinum.volumes.get(volumeName)!;
+  const files = new Map(headOf(vol).files);
+  files.set(path, { bytes: new Uint8Array(bytes), mode });
+  vol.commits.push({ id: `vc_${++seq}`, files, on_behalf_of: null, message: null });
 }
 
 const realFetch = globalThis.fetch;
@@ -148,7 +266,10 @@ export function installFakePlatinum(): void {
     if (url.origin !== PT) return realFetch(input, init);
     const method = (init?.method ?? 'GET').toUpperCase();
     platinum.requests.push(`${method} ${url.pathname}`);
-    return serve(method, url, init?.body as Uint8Array | string | undefined);
+    const body = init?.body as Uint8Array | string | undefined;
+    if (!url.pathname.startsWith('/v1/sandboxes/')) return serve(method, url, body);
+    if (platinum.onSandboxRequest) await platinum.onSandboxRequest(method, url.pathname);
+    return serveSandbox(method, url, body);
   }) as typeof fetch;
 }
 

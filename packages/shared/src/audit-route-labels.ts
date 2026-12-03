@@ -255,6 +255,7 @@ export const AUDIT_ROUTE_LABELS: Readonly<Record<string, AuditRouteLabel | strin
   'GET /v1/admin/api/impersonate/active': { action: 'admin.impersonate.list', title: 'Listed active impersonation grants' },
   'GET /v1/admin/api/projects': { action: 'admin.project.list', title: 'Listed all platform projects' },
   'POST /v1/admin/api/projects/:id/config-volume/import': { action: 'admin.project.config_volume.import', title: 'Imported workspace config from git' },
+  'POST /v1/admin/api/projects/:id/project-folder/import': { action: 'admin.project.project_folder.import', title: 'Imported repository content into the project folder' },
   'PUT /v1/admin/api/projects/:id/features': { action: 'admin.project.feature.set', title: 'Set project feature flag as admin' },
   'PUT /v1/admin/api/projects/:id/restricted-models': { action: 'admin.project.restricted_models.set', title: 'Set project restricted models as admin' },
   'GET /v1/admin/api/provider-analytics': { action: 'admin.sandbox_provider.analytics.read', title: 'Viewed sandbox provider analytics' },

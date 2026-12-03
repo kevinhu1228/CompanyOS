@@ -699,8 +699,12 @@ export async function revokeAccountToken(
     .update(accountTokens)
     .set({ status: 'revoked', revokedAt: new Date() })
     .where(filter)
-    .returning({ tokenId: accountTokens.tokenId });
+    .returning({ tokenId: accountTokens.tokenId, sessionId: accountTokens.sessionId });
 
+  // A session credential decides its session's project folder level with the
+  // session's other live credentials (drives/project-folder.ts): its box follows now.
+  const sessionId = result[0]?.sessionId;
+  if (sessionId) await import('../drives/service').then(({ followAccessChange }) => followAccessChange({ sessionId }));
   return result.length > 0;
 }
 

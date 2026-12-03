@@ -6,6 +6,8 @@
 //                                   authenticated routes, latest or one commit)
 //   /v1/artifacts/p/:artifactId/<path>  a public artifact's current version
 //   /v1/artifacts/meta/:artifactId      a public artifact's title and type
+// No form serves an artifact in the project folder while Kortix owns it
+// (`contentServed`): none names a caller whose repository access it could check.
 // Every response is a CSP sandbox. On the API origin it has no same-origin: the
 // page runs in an opaque origin and reaches no Kortix cookie, storage or API
 // session. On ARTIFACT_CONTENT_URL (another site) the page keeps that origin, so
@@ -18,7 +20,7 @@ import { PUBLIC_SHARE_SANDBOX_CSP } from '../sandbox-proxy/routes/public-share';
 import { isUuid } from '../shared/validate';
 import { DriveStorageError, driveStorageAvailable } from '../drives/volumes';
 import { renderDoc } from './formats';
-import { artifactPrivateFolder, artifactPublicContentUrl, contentTypeFor, getArtifactById, normalizeArtifactPath, readArtifactFile, type ArtifactRow } from './service';
+import { artifactPrivateFolder, artifactPublicContentUrl, contentServed, contentTypeFor, getArtifactById, normalizeArtifactPath, readArtifactFile, type ArtifactRow } from './service';
 
 export const artifactContentApp = new Hono();
 
@@ -62,7 +64,7 @@ function sandboxCsp(c: Context): string {
 }
 
 async function serve(c: Context, row: ArtifactRow | null, at: string | null, rest: string, cache: string): Promise<Response> {
-  if (!row || !driveStorageAvailable()) return notFound(c);
+  if (!row || !driveStorageAvailable() || !(await contentServed(row))) return notFound(c);
   const wanted = rest === '' ? row.entry : normalizeArtifactPath(rest.endsWith('/') ? `${rest}index.html` : rest);
   if (!wanted) return notFound(c);
   const isEntry = wanted === row.entry;
@@ -123,7 +125,7 @@ export function registerArtifactContentRoutes(): void {
   artifactContentApp.get('/meta/:artifactId', async (c) => {
     const id = c.req.param('artifactId');
     const row = isUuid(id) ? await getArtifactById(id) : null;
-    if (!row || row.visibility !== 'public' || (await artifactPrivateFolder(row)) || !driveStorageAvailable()) {
+    if (!row || row.visibility !== 'public' || (await artifactPrivateFolder(row)) || !(await contentServed(row)) || !driveStorageAvailable()) {
       return c.json({ error: 'Artifact not found' }, 404);
     }
     c.header('Cache-Control', 'no-store');

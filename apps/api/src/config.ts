@@ -1548,6 +1548,10 @@ export const config = {
   // but reads its own database, so it must never delete provider images it
   // did not build (KRTX-2546). No deployed environment sets it.
   KORTIX_LOCAL_DEV: process.env.KORTIX_LOCAL_DEV === '1',
+  // Tests only: keeps the TTL memos on under `bun test` (shared/ttl-memo.ts),
+  // for a test that a cache bust lands. Outside tests NODE_ENV is never
+  // `test` and the memos are on anyway, so it changes nothing there.
+  KORTIX_TTL_MEMO_IN_TESTS: process.env.KORTIX_TTL_MEMO_IN_TESTS === '1',
   // Empty string reads as unset: the launchers always export the var, and a
   // blank value must not turn into an instance called "".
   KORTIX_INSTANCE_ID: env.KORTIX_INSTANCE_ID || undefined,

@@ -164,6 +164,8 @@ export function registerIamMembersRoutes(): void {
     if (!updated) return c.json({ error: 'member not found' }, 404);
     // Super-admin bypasses every gate — a revoke must take effect immediately.
     invalidateIamCacheForUser(targetUserId);
+    // Their boxes' project folder too: it follows now.
+    if (!updated.isSuperAdmin) await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId }));
 
     await auditIam(c, {
       accountId,

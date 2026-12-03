@@ -33,6 +33,24 @@ export function normalizeDrivePath(raw: string | undefined | null): string | nul
   return `/${segments.join('/')}`;
 }
 
+/** The longest Drive path storage writes, in UTF-8 bytes (Platinum's volume path rule). */
+export const DRIVE_PATH_MAX_BYTES = 4096;
+/** The longest name in a Drive path storage writes, in UTF-8 bytes (Platinum's volume path rule). */
+export const DRIVE_NAME_MAX_BYTES = 255;
+
+/**
+ * Why storage refuses to write `path` (one `normalizeDrivePath` keeps), or
+ * null: the bounds of Platinum's volume path rule, which an upload plan
+ * applies to every path and refuses whole (`400 bad_request`). It accepts
+ * every other byte, a newline included, and keeps names as their bytes (no
+ * Unicode normalization). Its one reserved name, `lost+found`, is a name at
+ * the volume root only.
+ */
+export function drivePathOverLimit(path: string): 'path_too_long' | 'name_too_long' | null {
+  if (Buffer.byteLength(path, 'utf8') > DRIVE_PATH_MAX_BYTES) return 'path_too_long';
+  return path.split('/').some((name) => Buffer.byteLength(name, 'utf8') > DRIVE_NAME_MAX_BYTES) ? 'name_too_long' : null;
+}
+
 /** " (conflict 2026-10-01 1405)" or " (conflict 2026-10-01 1405 a3f9)" or with a trailing number. */
 const CONFLICT_MARK = / \(conflict \d{4}-\d{2}-\d{2} \d{4}[^)/]*\)/;
 

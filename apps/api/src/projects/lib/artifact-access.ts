@@ -6,9 +6,11 @@
  * Per route, for the caller's role AND an agent's `kortix_permissions` grant:
  *   read    project.artifact.read
  *   write   project.artifact.write
- * On top, per Artifact: view needs `canView`; `write` needs write access to
- * its path in Files; `manage` needs its creator or project.artifact.manage.
- * A private Artifact the caller may not view answers 404, never 403.
+ * On top, per Artifact: view needs `mayView` (its sharing, and for one in
+ * `/Project` while Kortix owns it, read access to its path in Files); `write`
+ * needs write access to its path in Files; `manage` needs its creator or
+ * project.artifact.manage. An Artifact the caller may not view answers 404,
+ * never 403.
  */
 import type { Context } from 'hono';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -16,7 +18,7 @@ import { agentMayPerform, assertAgentScope, getAgentGrant } from '../../iam/agen
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { privateChannelFoldersFor, sessionPrivateChannelFolder } from '../../drives/service';
 import { driveStorageAvailable } from '../../drives/volumes';
-import { canManage, canView, getArtifact, mayWrite, type Viewer } from '../../artifacts/service';
+import { canManage, getArtifact, mayView, mayWrite, type Viewer } from '../../artifacts/service';
 import { assertProjectCapability, loadProjectForUser, projectCapabilityAllowed } from './access';
 
 /**
@@ -49,13 +51,16 @@ export async function authorizeArtifactCaller(c: Context, projectId: string, mod
     privateFolders: folders.visible,
     allPrivateFolders: folders.all,
     channelFolder,
+    // `/Project` follows repository access as in the Drive routes: a session's level, or the person's project rights.
+    boundSessionId: bound,
+    projectRights: (action) => projectCapabilityAllowed(c, loaded.userId as string, loaded.row.accountId, projectId, action),
   };
   return { ok: true as const, loaded, viewer, can };
 }
 
 /**
- * The Artifact the caller may view (404 otherwise). `write` also needs write
- * access to its path in Files; `manage` needs the creator or project.artifact.manage.
+ * The Artifact the caller may view (`mayView`, 404 otherwise). `write` also needs
+ * write access to its path in Files; `manage` needs the creator or project.artifact.manage.
  */
 export async function loadArtifactForCaller(
   c: Context,
@@ -66,7 +71,7 @@ export async function loadArtifactForCaller(
   const access = await authorizeArtifactCaller(c, projectId, mode === 'read' || mode === 'pin' ? 'read' : 'write');
   if (!access.ok) return access;
   const row = await getArtifact(projectId, artifactId);
-  if (!row || !canView(row, access.viewer)) return { ok: false as const, response: c.json({ error: 'Artifact not found' }, 404) };
+  if (!row || !(await mayView(row, access.viewer))) return { ok: false as const, response: c.json({ error: 'Artifact not found' }, 404) };
   if (mode === 'manage' && !canManage(row, access.viewer)) {
     return { ok: false as const, response: c.json({ error: 'Only its creator or a workspace manager can change how this artifact is shared', code: 'artifact_read_only' }, 403) };
   }

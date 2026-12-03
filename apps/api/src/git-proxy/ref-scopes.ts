@@ -27,7 +27,7 @@
 import { agentMayPerform } from '../iam/agent-scope';
 import type { AgentGrant } from '@kortix/db';
 
-import { holdsEveryGrant } from '../iam/agent-grant-ceiling';
+import { holdsEveryGrant } from '../iam/grant-escalation';
 import { actorForToken, type RequestContext } from '../iam/actor';
 import { authorize } from '../iam/authorize';
 import type { GitPrincipal, GitRefScope } from './ref-policy';
