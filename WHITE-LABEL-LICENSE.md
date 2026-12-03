@@ -42,7 +42,7 @@ the default. Email [marko@kortix.ai](mailto:marko@kortix.ai).
 
 ## Get a license
 
-**[Sign the Exclusive Compute Agreement online](https://app.documenso.com/d/gaAaA6NPc_E9c6C-sl9YB).**
+**[Sign the Exclusive Compute Agreement online](https://prod-documenso-a2cb4d59aae6d935.apps.kortix.com/d/edrmqhDh76K8gsVYVDxlt).**
 It takes about two minutes. The agreement is in force when you sign. Kortix does
 not countersign. You get the signed copy by email.
 

@@ -35,7 +35,7 @@ import { WHITE_LABEL_TRANSLATION_KEYS } from '@/i18n/white-label-translation-key
  *     so instead of linking a signup form.
  */
 
-export const SIGN_URL = 'https://app.documenso.com/d/gaAaA6NPc_E9c6C-sl9YB';
+export const SIGN_URL = 'https://prod-documenso-a2cb4d59aae6d935.apps.kortix.com/d/edrmqhDh76K8gsVYVDxlt';
 export const AGREEMENT_URL = 'https://github.com/kortix-ai/CompanyOS/blob/dev/WHITE-LABEL-LICENSE.md';
 export const CUSTOM_TERMS_URL = 'mailto:marko@kortix.ai';
 
