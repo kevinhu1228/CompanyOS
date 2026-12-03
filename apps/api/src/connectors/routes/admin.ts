@@ -238,7 +238,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         params: ProjectParam,
         body: { content: { 'application/json': { schema: lenientBody({
             slug: z.string().openapi({ description: 'Connector slug (its name in kortix.yaml).' }),
-            provider: z.enum(['composio', 'pipedream', 'mcp', 'openapi', 'postman', 'graphql', 'http', 'channel']).openapi({ description: 'Connector provider. Use composio for managed SaaS apps.' }),
+            provider: z.enum(['composio', 'pipedream', 'mcp', 'openapi', 'postman', 'graphql', 'http', 'channel', 'app']).openapi({ description: 'Connector provider (`app`: a workspace App that serves GET /kortix/connector; send `app`). Use composio for managed SaaS apps.' }),
             name: z.string().optional().openapi({ description: 'Display name.' }),
             app: z.string().optional().openapi({ description: 'Composio app slug, e.g. gmail (composio providers).' }),
             url: z.string().optional().openapi({ description: 'MCP server URL (provider mcp).' }),

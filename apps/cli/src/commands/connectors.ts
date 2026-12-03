@@ -47,7 +47,7 @@ import { fromWorkspaceAlias } from '../command-argv.ts';
 
 // ── Shapes (mirror apps/api/src/connectors) ───────────────────────────────────
 
-type Provider = 'composio' | 'pipedream' | 'mcp' | 'openapi' | 'postman' | 'graphql' | 'http';
+type Provider = 'composio' | 'pipedream' | 'mcp' | 'openapi' | 'postman' | 'graphql' | 'http' | 'app';
 
 interface ConnectorAction {
   path: string;
@@ -267,6 +267,8 @@ const PROVIDERS: readonly Provider[] = [
   'postman',
   'graphql',
   'http',
+  // A workspace App that serves the connector contract (kortix apps launch --template connector).
+  'app',
 ];
 
 const HELP = help`Usage: kortix connectors <subcommand> [options]
@@ -404,7 +406,8 @@ Add options (provider-specific):
   --provider <p>           ${PROVIDERS.join('|')}.
   --allow-legacy-pipedream Explicit human-approved rollback only. Never set this
                            automatically; managed SaaS apps use Composio.
-  --app <slug>             Composio toolkit or Pipedream app slug.
+  --app <slug>             Composio toolkit, or with --provider app the workspace
+                           App that serves the connector (its own events + actions).
   --url <url>              MCP server URL (provider=mcp).
   --transport <http|sse>   MCP transport (provider=mcp).
   --endpoint <url>         GraphQL endpoint (provider=graphql).
@@ -752,6 +755,7 @@ export async function runConnectors(argv: string[]): Promise<number> {
           );
           return 1;
         }
+        if (f.provider === 'app' && !f.app) return missing('--app <slug>: the workspace App that serves the connector');
         const draft: Record<string, unknown> = { slug, provider: f.provider };
         if (allowLegacyPipedream) draft.allow_legacy_pipedream = true;
         if (f.name) draft.name = f.name;
@@ -2614,6 +2618,7 @@ function connectorAddLocal(
     );
     return 1;
   }
+  if (f.provider === 'app' && !f.app) return missing('--app <slug>: the workspace App that serves the connector');
   try {
     if (arrayEntryExists('connectors', 'slug', slug)) {
       process.stderr.write(
