@@ -12,6 +12,7 @@
  * names its type. An agent session's credential reads and emits as itself.
  */
 import type { Context } from 'hono';
+import { workspaceEventCatalog } from '../events/catalog';
 import { createRoute, z } from '@hono/zod-openapi';
 import type { AppEnv } from '../../types';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -305,6 +306,40 @@ export function registerEventsRoutes(): void {
       const summaries = await handledSummaries(projectId, visible.map((event) => event.id));
       const events = visible.map((event) => ({ ...publicEvent(event), ...summaries.get(event.id) }));
       return c.json({ events, head_cursor }, 200);
+    },
+  );
+
+  // Before `/events/{eventId}`: `catalog` is no event id.
+  projectsApp.openapi(
+    createRoute({
+      method: 'get',
+      path: '/{workspaceId}/events/catalog',
+      tags: ['events'],
+      summary: 'Every event type the workspace can listen to',
+      description:
+        'Grouped by what emits it: Kortix itself, each channel the workspace connected, and each App connector. Each type ' +
+        'comes with a title, a description, its subject pattern and the data fields a trigger prompt reads as ' +
+        '`{{ event.data.<field> }}`. `recorded: when_listened` types are recorded only while a trigger names them.',
+      ...auth,
+      request: { params: z.object({ workspaceId: z.string() }) },
+      responses: {
+        200: json(z.object({ sources: z.array(z.object({
+          kind: z.enum(['kortix', 'channel', 'app']),
+          connector: z.string().nullable(),
+          title: z.string(),
+          events: z.array(z.object({
+            type: z.string(), title: z.string(), description: z.string(), subject: z.string(),
+            data: z.record(z.string(), z.object({ type: z.string(), description: z.string() })),
+            recorded: z.enum(['always', 'when_listened']).optional(),
+          })),
+        })) }), 'Event types by source'),
+        ...errors(403, 404),
+      },
+    }),
+    async (c) => {
+      const auth = await authorize(c, PROJECT_ACTIONS.PROJECT_TRIGGER_READ);
+      if ('response' in auth) return auth.response as never;
+      return c.json({ sources: await workspaceEventCatalog(auth.loaded.row.projectId) }, 200);
     },
   );
 

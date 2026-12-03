@@ -21,7 +21,12 @@ export interface AppCallResult {
   error: string | null;
   /** A later attempt can succeed: no answer, a 429 or a 5xx. */
   retryable: boolean;
+  /** The answer's JSON body, when the call asked for it (`readJson`) and it parsed within APP_JSON_MAX_BYTES. */
+  json?: unknown;
 }
+
+/** The largest answer body a call reads back as JSON (a connector manifest, an action's result). */
+export const APP_JSON_MAX_BYTES = 256 * 1024;
 
 export async function callAppTarget(input: {
   projectId: string;
@@ -31,6 +36,8 @@ export async function callAppTarget(input: {
   payload: Record<string, unknown>;
   headers: Record<string, string>;
   hosting?: AppHostingProvider;
+  /** Read the answer's JSON body back (up to APP_JSON_MAX_BYTES); otherwise it is discarded. */
+  readJson?: boolean;
 }): Promise<AppCallResult> {
   const hosting = input.hosting ?? new AppHostingProvider();
   const [row] = await db.select({ routeKey: apps.routeKey }).from(apps)
@@ -52,14 +59,44 @@ export async function callAppTarget(input: {
       // provider token it carries, at another host (public-proxy-handler does the same).
       redirect: 'manual',
     });
-    await response.body?.cancel().catch(() => {});
+    let json: unknown;
+    if (input.readJson) {
+      const text = await readBounded(response, APP_JSON_MAX_BYTES);
+      try {
+        json = text === null ? undefined : JSON.parse(text);
+      } catch {
+        json = undefined;
+      }
+    } else {
+      await response.body?.cancel().catch(() => {});
+    }
     return {
       ok: response.ok,
       status: response.status,
       error: response.ok ? null : `App "${input.app}" answered ${response.status} on ${input.method} ${input.path}`,
       retryable: response.status === 429 || response.status >= 500,
+      ...(json !== undefined ? { json } : {}),
     };
   } catch (error) {
     return { ok: false, status: null, error: error instanceof Error ? error.message : String(error), retryable: true };
   }
+}
+
+/** The body as text, or null when it is larger than `max` bytes (the rest is not read). */
+async function readBounded(response: Response, max: number): Promise<string | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }

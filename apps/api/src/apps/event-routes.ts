@@ -9,6 +9,7 @@
  * (app.ts).
  */
 import { createRoute, z } from '@hono/zod-openapi';
+import { ConnectorEventsRefusal, ingestConnectorEvents, parseConnectorEventsBody } from '../connectors/app-connector-events';
 import type { Context, TypedResponse } from 'hono';
 import { auth, errors, json, makeOpenApiApp } from '../openapi';
 import { cancelAppRun, ingestAppEvents, insertAppRun, parseAppEventsBody } from '../projects/surface';
@@ -115,6 +116,50 @@ export function registerAppEventRoutes(): void {
         try {
           return c.json(await ingestAppEvents({ projectId, appId, appSlug: app.slug, events }), 202);
         } catch (error) {
+          if (error instanceof EventQuotaError) return c.json({ error: error.message, code: 'event_quota' }, 429);
+          throw error;
+        }
+      });
+    },
+  );
+
+  appEventsApp.openapi(
+    createRoute({
+      method: 'post', path: '/{workspaceId}/apps/{appId}/connector-events', tags: ['apps'],
+      summary: 'Emit events as an App connector',
+      description:
+        'For an App that serves a connector (`connectors: - slug: <name>, provider: app, app: <app>`): each event lands in the ' +
+        'workspace event log as `connector.<slug>.<type>`, and every Event trigger on that type reacts. `type` must be one the ' +
+        'App declares in `GET /kortix/connector`. Send one event or `{ "events": [...] }` (at most 50); name `connector` when the ' +
+        'App serves several. `id` deduplicates (30 days). Authenticate with `Authorization: Bearer $KORTIX_APP_TOKEN`. The events ' +
+        'read under the App\'s access policy and count against the workspace\'s daily event quota (429 `event_quota`).',
+      ...auth,
+      request: {
+        params: z.object({ workspaceId: z.string().uuid(), appId: z.string().uuid() }),
+        body: { content: { 'application/json': { schema: z.record(z.string(), z.any()) } } },
+      },
+      responses: {
+        202: json(
+          z.object({
+            connector: z.string(),
+            accepted: z.number(),
+            deduped: z.number(),
+            runs: z.number().openapi({ description: 'Trigger runs the events queued.' }),
+          }),
+          'Events recorded',
+        ),
+        ...errors(400, 401, 404, 429),
+      },
+    }),
+    async (c) => {
+      const { workspaceId: projectId, appId } = c.req.valid('param');
+      return authorizeEventApp(c, projectId, appId, async (app) => {
+        const parsed = parseConnectorEventsBody(await readJsonObject(c));
+        if ('error' in parsed) return c.json({ error: parsed.error }, 400);
+        try {
+          return c.json(await ingestConnectorEvents({ projectId, appId, appSlug: app.slug, connector: parsed.connector, events: parsed.events }), 202);
+        } catch (error) {
+          if (error instanceof ConnectorEventsRefusal) return c.json({ error: error.message, code: 'connector_event_refused' }, 400);
           if (error instanceof EventQuotaError) return c.json({ error: error.message, code: 'event_quota' }, 429);
           throw error;
         }

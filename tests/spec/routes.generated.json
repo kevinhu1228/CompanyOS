@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 1935,
-  "aliases": 745,
+  "count": 1939,
+  "aliases": 764,
   "routes": [
     {
       "method": "GET",
@@ -2648,6 +2648,11 @@
       "aliasOf": "/v1/workspaces/:workspaceId/apps/:appId/agents"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/apps/:appId/connector-events",
+      "aliasOf": "/v1/workspaces/:workspaceId/apps/:appId/connector-events"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/:workspaceId/apps/:appId/deployments",
       "aliasOf": "/v1/workspaces/:workspaceId/apps/:appId/deployments"
@@ -3846,6 +3851,11 @@
       "method": "GET",
       "path": "/v1/projects/:workspaceId/events/:eventId",
       "aliasOf": "/v1/workspaces/:workspaceId/events/:eventId"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/events/catalog",
+      "aliasOf": "/v1/workspaces/:workspaceId/events/catalog"
     },
     {
       "method": "GET",
@@ -5866,6 +5876,10 @@
       "path": "/v1/workspaces/:workspaceId/apps/:appId/agents"
     },
     {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/apps/:appId/connector-events"
+    },
+    {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/apps/:appId/deployments"
     },
@@ -6932,6 +6946,10 @@
     {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/events/:eventId"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/events/catalog"
     },
     {
       "method": "GET",

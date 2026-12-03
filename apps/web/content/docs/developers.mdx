@@ -1351,8 +1351,8 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `slug` | string | required | Unique. Lowercase letters, digits, `-` and `_`, at most 128 characters. `kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_discord`, `kortix_phone` and `computer` are reserved for the built-in connectors. |
 | `name` | string | the slug | The label. |
 | `enabled` | boolean | `true` | `false`: the connector is off. |
-| `provider` | `pipedream`, `composio`, `mcp`, `openapi`, `postman`, `graphql`, `http`, `channel` | required | How Kortix reaches the app or API. Kortix writes the `channel` entry when you connect a channel. |
-| `app` | string | — | `composio` and `pipedream`: the app. Required for them. |
+| `provider` | `pipedream`, `composio`, `mcp`, `openapi`, `postman`, `graphql`, `http`, `channel`, `app` | required | How Kortix reaches the app or API. Kortix writes the `channel` entry when you connect a channel. |
+| `app` | string | — | `composio` and `pipedream`: the app. `app`: the slug of the workspace App that serves the connector (GET /kortix/connector). Required for them. |
 | `url` | string | — | `mcp`: the server URL. Required. |
 | `endpoint` | string | — | `graphql`: the endpoint. Required. |
 | `base_url` | string | — | `http`: the base URL. Required. |

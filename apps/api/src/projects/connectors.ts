@@ -496,6 +496,13 @@ function parseProviderFields(
     return { ok: true, value: { ...base, app, account } };
   }
 
+  if (provider === 'app') {
+    // A workspace App that serves the connector contract (GET /kortix/connector): its actions and its events.
+    const app = str(row.app);
+    if (!app) return err(slug, 'provider="app" requires `app` (the slug of the workspace App that serves the connector)', filename);
+    return { ok: true, value: { ...base, app } };
+  }
+
   if (provider === 'mcp') {
     const url = str(row.url);
     if (!url) return err(slug, 'provider="mcp" requires `url` (the MCP server endpoint)', filename);
@@ -673,6 +680,9 @@ function parseHeaders(
       'provider="channel" calls run through the platform API — `headers` is not supported',
       filename,
     );
+  }
+  if (provider === 'app') {
+    return err(slug, 'provider="app" calls run through the App — `headers` is not supported', filename);
   }
   const parsed = parseConnectorHeaders(raw);
   if (!parsed.ok) return err(slug, `[connectors.headers] ${parsed.error}`, filename);

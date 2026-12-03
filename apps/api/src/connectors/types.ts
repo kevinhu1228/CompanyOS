@@ -57,6 +57,8 @@ export type ActionBinding =
   | { kind: 'tunnel'; method: string }
   | { kind: 'pipedream'; app: string; actionKey: string }
   | { kind: 'composio'; toolkit: string; toolSlug: string }
+  /** A workspace App connector's action: POST /kortix/actions/<action> on the App. */
+  | { kind: 'app'; action: string }
   // Generic Connect-Proxy request: hit ANY endpoint of a Pipedream-connected
   // app's API. Pipedream injects the user's credential server-side, so this
   // makes a pipedream connector behave like an openapi/http one — the agent

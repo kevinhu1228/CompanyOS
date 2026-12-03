@@ -226,6 +226,11 @@ export const loadEventPoller = async (): Promise<void> => {
 // Emit a workspace event, best effort, with the handler runs it matches (consumed by channels/core/channel-event.ts).
 export const produceWorkspaceEvent: typeof import('./events/producers').produce =
   async (...args) => (await import('./events/producers')).produce(...args);
+// Emit workspace events and their matched handler runs, throwing past the quota (consumed by connectors/app-connector-events.ts).
+export const emitWorkspaceEvents: typeof import('./events/emit').emit =
+  async (...args) => (await import('./events/emit')).emit(...args);
+// One segment of an event type (consumed by connectors/app-connector.ts).
+export { typeSegment } from './events/producers';
 
 // Drive sync's last push before a synced box loses a writable folder (consumed by drives/service.ts).
 export { flushDriveSyncBeforeStop } from './reaping/stop-box';

@@ -1108,20 +1108,8 @@ const PHONE_ACTIONS: ChannelActionDef[] = [
  * catalog and the trigger "When" picker. Field names follow
  * `KORTIX_EVENT_CATALOG` in `@kortix/sdk`.
  */
-export interface ConnectorEventType {
-  /** The full type as it lands in the log: 'phone.call.incoming'. Channels and Kortix built-ins use their own domain; third-party connectors get connector.<slug>.<type>. */
-  type: string;
-  /** Short label for the picker: 'Incoming call'. */
-  title: string;
-  /** One sentence: what happened. */
-  description: string;
-  /** The subject pattern: 'phone:<number>:<counterpart>'. */
-  subject: string;
-  /** Top-level data fields a trigger's prompt can read as {{ event.data.<field> }}. */
-  data: Record<string, { type: 'string' | 'number' | 'boolean' | 'object' | 'array'; description: string }>;
-  /** 'always' (default) or 'when_listened' (recorded only while a trigger names the type). */
-  recorded?: 'always' | 'when_listened';
-}
+export type { ConnectorEventType } from './connector-events';
+import type { ConnectorEventType } from './connector-events';
 
 const PHONE_SUBJECT = 'phone:<number>:<counterpart>';
 

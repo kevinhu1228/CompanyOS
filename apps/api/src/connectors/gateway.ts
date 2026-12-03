@@ -92,7 +92,9 @@ export interface GatewayConnector {
     | 'graphql'
     | 'http'
     | 'channel'
-    | 'computer';
+    | 'computer'
+    /** A workspace App serving the connector contract: its actions are POST /kortix/actions/<name> on the App. */
+    | 'app';
   platform?: string | null;
   /** Computer connectors: the paired machine of the resolved account. Null
    *  when the machine was unpaired. */
