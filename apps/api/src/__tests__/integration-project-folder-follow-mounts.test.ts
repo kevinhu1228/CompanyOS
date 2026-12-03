@@ -12,14 +12,17 @@
  * folder only. A kept folder that Platinum no longer holds (a VM resumed from
  * memory) is attached again, and nothing else is. A kept folder that
  * Platinum's list leaves out while the box still holds it stays recorded when
- * its attach fails, so a revocation still detaches it.
+ * its attach fails, so a revocation still detaches it. A folder that keeps its
+ * path but now reaches the box only through its person (the person's own
+ * folder, no longer shared with the agent) is detached and attached again, and
+ * its record says so (`viaPerson`, which `detachPersonalDrives` reads).
  */
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 
 const { sessionSandboxes } = await import('@kortix/db');
 const { eq } = await import('drizzle-orm');
 const surface = await import('../projects/surface');
-const { enforceDriveMounts, recordedDriveMounts } = await import('../drives/service');
+const { enforceDriveMounts, ensurePersonalFolder, ensureProjectDrive, recordedDriveMounts, setFolderGrant } = await import('../drives/service');
 const { DRIVE_SYNC_METADATA_KEY } = await import('../drives/sync');
 const { db } = await import('../shared/db');
 const { platinum } = await import('./helpers/config-import');
@@ -30,6 +33,7 @@ const {
   call,
   customRole,
   expectLost,
+  helperAccount,
   installFollowSuite,
   mountOf,
   person,
@@ -156,6 +160,27 @@ describe('a running Platinum box', () => {
     platinum.reset();
     expect((await call(w.owner.key, 'DELETE', `/v1/accounts/${w.accountId}/iam/roles/${role}`)).status).toBe(200);
     await expectLost(box);
+  });
+
+  test("the person's own folder loses the agent's grant: one detach and one attach, and the record says it reaches the box through its person", async () => {
+    const w = await world('mounts-running-via-person');
+    const { launcher } = await merger(w);
+    const drive = await ensureProjectDrive(w.accountId, w.projectId);
+    // A person's grant that mounts is one Kortix made: their own folder. Shared with
+    // the session's agent too, it reaches the box through both.
+    const own = await ensurePersonalFolder(drive, launcher.userId);
+    const agentGrant = await setFolderGrant({ drive, path: own, principal: { type: 'agent', id: await helperAccount(w) }, level: 'write', grantedBy: launcher.userId });
+    const box = await runningBox(w, launcher);
+    const me = async () => (await recorded(box.sessionId)).find((m) => m.mountPath === '/drives/me');
+    expect(await me()).toMatchObject({ subdir: own, role: 'me', readOnly: false });
+    expect((await me())?.viaPerson).toBeUndefined();
+
+    // The launcher stops sharing their folder with the agent through the Drive access route.
+    const res = await call(launcher.key, 'DELETE', `/v1/drives/${drive.driveId}/access/${agentGrant}`);
+    expect(res.status).toBe(204);
+    const meRequest = `/v1/sandboxes/${box.ext}/volumes/${encodeURIComponent('/drives/me')}`;
+    expect(platinum.requests.filter((r) => r.includes(`/v1/sandboxes/${box.ext}/volumes/`))).toEqual([`DELETE ${meRequest}`, `POST ${meRequest}`]);
+    expect(await me()).toMatchObject({ subdir: own, role: 'me', readOnly: false, viaPerson: true });
   });
 });
 
