@@ -233,6 +233,140 @@ WORKDIR /app
 COPY runner.js watch.js ./
 `;
 
+/**
+ * `apps/<name>/server.js`: a connector App's server. It speaks the Kortix
+ * connector contract (GET /kortix/connector, POST /kortix/actions/<name>) and,
+ * on POST /tick, polls for new events and posts only the types some trigger
+ * listens to. String.raw keeps it verbatim: no backticks, no `${`.
+ */
+const CONNECTOR_SERVER = String.raw`// Kortix connector server: edit connector.js, not this file.
+//
+// Kortix reads GET /kortix/connector when the App deploys: the actions and
+// events connector.js declares. An agent's action call arrives as
+// POST /kortix/actions/<name> with { input, account: { label, credential } }:
+// the credential of the account the call runs on, for this one call.
+// POST /tick (an "every" trigger that targets this App) runs poll() and posts
+// the events some trigger listens to as connector.<slug>.<type>.
+const http = require('node:http');
+const connector = require('./connector.js');
+
+const PORT = Number(process.env.PORT || 3000);
+const EVENTS_URL = String(process.env.KORTIX_APP_EVENTS_URL || '');
+const BASE = EVENTS_URL.replace(/\/events$/, '');
+const AUTH = { authorization: 'Bearer ' + process.env.KORTIX_APP_TOKEN, 'content-type': 'application/json' };
+
+function manifest() {
+  return {
+    events: connector.events || [],
+    actions: Object.entries(connector.actions || {}).map(function (entry) {
+      const action = entry[1];
+      return { name: entry[0], title: action.title, description: action.description, risk: action.risk, input_schema: action.input_schema };
+    }),
+  };
+}
+
+function read(req) {
+  return new Promise(function (resolve) {
+    let body = '';
+    req.on('data', function (chunk) { body += chunk; });
+    req.on('end', function () { try { resolve(body ? JSON.parse(body) : {}); } catch (e) { resolve({}); } });
+  });
+}
+
+function send(res, status, body) {
+  res.writeHead(status, { 'content-type': 'application/json' });
+  res.end(JSON.stringify(body));
+}
+
+async function listened() {
+  const response = await fetch(BASE + '/connector-subscriptions', { headers: AUTH });
+  if (!response.ok) throw new Error('subscriptions: ' + response.status);
+  const types = new Set();
+  for (const entry of (await response.json()).connectors) for (const type of entry.types) types.add(type);
+  return types;
+}
+
+async function tick() {
+  if (typeof connector.poll !== 'function') return { posted: 0 };
+  const types = await listened();
+  if (types.size === 0) return { posted: 0, reason: 'no trigger listens to any event of this connector' };
+  const events = ((await connector.poll({ listened: types })) || []).filter(function (event) { return types.has(event.type); });
+  if (events.length === 0) return { posted: 0 };
+  const response = await fetch(BASE + '/connector-events', { method: 'POST', headers: AUTH, body: JSON.stringify({ events: events.slice(0, 50) }) });
+  return { posted: events.length, status: response.status, answer: await response.json().catch(function () { return null; }) };
+}
+
+http.createServer(async function (req, res) {
+  try {
+    const path = (req.url || '/').split('?')[0];
+    if (req.method === 'GET' && path === '/health') return send(res, 200, { ok: true });
+    if (req.method === 'GET' && path === '/kortix/connector') return send(res, 200, manifest());
+    if (req.method === 'POST' && path.indexOf('/kortix/actions/') === 0) {
+      const name = decodeURIComponent(path.slice('/kortix/actions/'.length));
+      const action = (connector.actions || {})[name];
+      if (!action) return send(res, 404, { error: 'No action ' + name });
+      const body = await read(req);
+      return send(res, 200, await action.run(body.input || {}, body.account || {}));
+    }
+    if (req.method === 'POST' && path === '/tick') return send(res, 200, await tick());
+    send(res, 404, { error: 'Not found' });
+  } catch (error) {
+    console.error('[connector]', error);
+    send(res, 500, { error: String((error && error.message) || error) });
+  }
+}).listen(PORT, function () { console.log('[connector] listening on ' + PORT); });
+`;
+
+const CONNECTOR_DEFINITION = String.raw`// What this connector emits and what it can do. Edit this file, then
+// kortix apps deploy: Kortix reads it again on every deploy.
+//
+// events: each one lands in the workspace log as connector.<slug>.<type>,
+// with "subject" and "data" as you post them. Triggers react to them.
+// actions: agents call them through Kortix (kortix connectors call <slug> <name>),
+// with the account's credential in account.credential for that one call.
+// poll: optional. POST /tick calls it; return new events (each with a stable
+// id: Kortix records an id once). Only the types a trigger listens to are posted.
+
+module.exports = {
+  events: [
+    {
+      type: 'item.created',
+      title: 'Item created',
+      description: 'A new item appeared in the source system.',
+      subject: 'item:<id>',
+      data: {
+        name: { type: 'string', description: 'The item name.' },
+        url: { type: 'string', description: 'Where to open it.' },
+      },
+    },
+  ],
+
+  actions: {
+    'items.list': {
+      title: 'List items',
+      description: 'The newest items in the source system.',
+      risk: 'read',
+      input_schema: { type: 'object', properties: { limit: { type: 'number' } } },
+      run: async function (input, account) {
+        // Call the source system's API with account.credential here.
+        return { items: [{ id: 'example-1', name: 'Example item' }].slice(0, input.limit || 10) };
+      },
+    },
+  },
+
+  poll: async function (context) {
+    // Read what is new since the last poll and return it as events.
+    return [];
+  },
+};
+`;
+
+const connectorDockerfile = (name: string) => `# The ${name} connector: Kortix reads GET /kortix/connector on each deploy. Edit connector.js.
+FROM ${WATCHER_NODE}
+WORKDIR /app
+COPY server.js connector.js ./
+`;
+
 export const APP_TEMPLATES: Record<string, AppTemplate> = {
   convex: {
     name: 'convex',
@@ -316,10 +450,45 @@ APP_TEMPLATES.watcher = {
   nextSteps: (name) => [
     `apps/${name}/watch.js   # edit check(): what to watch; it returns what is true now`,
     `kortix apps deploy apps/${name}   # after each edit`,
-    `kortix triggers add ${name}-work --type app --app ${name} --event status.changed --expect-event-within 30m --prompt "…" --apply   # the work, first`,
+    `kortix triggers add ${name}-work --type log --event "app.${name}.status.changed" --expect-event-within 30m --prompt "…" --apply   # the work, first`,
     `kortix apps events emit ${name} status.changed --data '{"status":"Test"}' --wait   # prove the work runs (a test- id)`,
     `kortix triggers add ${name}-check --every 5m --target-app ${name} --target-path /tick --apply   # then the check: no session, no model`,
     `kortix apps events ${name}   # what each check posted and what came of it`,
+  ],
+};
+
+APP_TEMPLATES.connector = {
+  name: 'connector',
+  defaultName: 'connector',
+  summary: 'Your own connector: it declares the events it emits and the actions agents can call, and Kortix treats it like any connector.',
+  blocks: (name) => ({
+    [name]: {
+      path: `apps/${name}`,
+      type: 'dockerfile',
+      command: ['node', 'server.js'],
+      labels: ['connector'],
+      // A background App: no card, an overview in the Background list.
+      display: { preview: 'none' },
+      // On demand: it wakes for an action call, a manifest read or a poll.
+      always_on: false,
+      idle_timeout_seconds: 120,
+      vm: { cpu: 1, memory_gb: 1, disk_gb: 1 },
+      http_service: { internal_port: 3000, access: 'app', checks: [{ type: 'http', path: '/health' }] },
+    },
+  }),
+  files: (name) => ({
+    [`apps/${name}/Dockerfile`]: connectorDockerfile(name),
+    [`apps/${name}/server.js`]: CONNECTOR_SERVER,
+    [`apps/${name}/connector.js`]: CONNECTOR_DEFINITION,
+  }),
+  deployOrder: (name) => [name],
+  nextSteps: (name) => [
+    `apps/${name}/connector.js   # its events, its actions, and poll() when the source cannot push`,
+    `kortix apps deploy apps/${name}   # Kortix reads GET /kortix/connector on every deploy`,
+    `kortix.yaml: connectors: - slug: ${name}, provider: app, app: ${name}   # then kortix ship`,
+    `kortix triggers add ${name}-new --type log --event "connector.${name}.item.created" --prompt "New item {{ event.data.name }}" --apply   # react to its events`,
+    `kortix triggers add ${name}-poll --every 5m --target-app ${name} --target-path /tick --apply   # poll, if the source cannot push`,
+    `kortix connectors call ${name} items.list '{"limit":5}'   # call its actions`,
   ],
 };
 
