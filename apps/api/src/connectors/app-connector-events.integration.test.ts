@@ -6,13 +6,14 @@
  * App connector's.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { accountMembers, apps, connectors, projectTriggerRuntime } from '@kortix/db';
+import { accountMembers, apps, connectorConnections, connectors, projectTriggerRuntime } from '@kortix/db';
+import { eq } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { insertIntoView } from '../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from '../__tests__/helpers/integration-fixtures';
 import type { ConnectorEventType } from './connector-events';
 
-const { ConnectorEventsRefusal, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } = await import('./app-connector-events');
+const { ConnectorEventsRefusal, connectorAccountForApp, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } = await import('./app-connector-events');
 const { getEvent } = await import('../events/log');
 const { workspaceEventCatalog } = await import('../projects/events/catalog');
 
@@ -94,4 +95,12 @@ test("the catalog lists Kortix's events, each connected channel's and the App co
 test('the App learns which of its declared events a trigger listens to: watch only those', async () => {
   expect(await listenedConnectorEvents(project.project_id, 'crm-connector')).toEqual([{ connector: 'crm', types: ['deal.won'] }]);
   expect(await listenedConnectorEvents(project.project_id, 'nobody')).toEqual([]);
+});
+
+test("a polling App gets the connector's default shared account for that one poll; none connected: null", async () => {
+  expect(await connectorAccountForApp(project.project_id, 'crm-connector', null)).toBeNull();
+  const [crm] = await db.select({ connectorId: connectors.connectorId }).from(connectors).where(eq(connectors.slug, 'crm'));
+  await db.insert(connectorConnections).values({ accountId: project.account_id, projectId: project.project_id, connectorId: crm!.connectorId, label: 'sales' } as never);
+  expect(await connectorAccountForApp(project.project_id, 'crm-connector', null)).toEqual({ connector: 'crm', label: 'sales', credential: null });
+  await expect(connectorAccountForApp(project.project_id, 'crm-connector', 'billing')).rejects.toBeInstanceOf(ConnectorEventsRefusal);
 });

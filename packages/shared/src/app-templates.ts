@@ -290,7 +290,10 @@ async function tick() {
   if (typeof connector.poll !== 'function') return { posted: 0 };
   const types = await listened();
   if (types.size === 0) return { posted: 0, reason: 'no trigger listens to any event of this connector' };
-  const events = ((await connector.poll({ listened: types })) || []).filter(function (event) { return types.has(event.type); });
+  // The connector's account for this one poll: ask again next time, never store it.
+  const accountAnswer = await fetch(BASE + '/connector-account', { headers: AUTH });
+  const account = accountAnswer.ok ? await accountAnswer.json() : { label: null, credential: null };
+  const events = ((await connector.poll({ listened: types, account: account })) || []).filter(function (event) { return types.has(event.type); });
   if (events.length === 0) return { posted: 0 };
   const response = await fetch(BASE + '/connector-events', { method: 'POST', headers: AUTH, body: JSON.stringify({ events: events.slice(0, 50) }) });
   return { posted: events.length, status: response.status, answer: await response.json().catch(function () { return null; }) };
@@ -356,6 +359,8 @@ module.exports = {
 
   poll: async function (context) {
     // Read what is new since the last poll and return it as events.
+    // context.account.credential: the connector account's credential, for this poll only.
+    // context.listened: the event types some trigger listens to.
     return [];
   },
 };

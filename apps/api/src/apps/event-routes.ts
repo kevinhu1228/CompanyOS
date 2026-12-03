@@ -9,7 +9,7 @@
  * (app.ts).
  */
 import { createRoute, z } from '@hono/zod-openapi';
-import { ConnectorEventsRefusal, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } from '../connectors/app-connector-events';
+import { ConnectorEventsRefusal, connectorAccountForApp, ingestConnectorEvents, listenedConnectorEvents, parseConnectorEventsBody } from '../connectors/app-connector-events';
 import type { Context, TypedResponse } from 'hono';
 import { auth, errors, json, makeOpenApiApp } from '../openapi';
 import { cancelAppRun, ingestAppEvents, insertAppRun, parseAppEventsBody } from '../projects/surface';
@@ -117,6 +117,35 @@ export function registerAppEventRoutes(): void {
           return c.json(await ingestAppEvents({ projectId, appId, appSlug: app.slug, events }), 202);
         } catch (error) {
           if (error instanceof EventQuotaError) return c.json({ error: error.message, code: 'event_quota' }, 429);
+          throw error;
+        }
+      });
+    },
+  );
+
+  appEventsApp.openapi(
+    createRoute({
+      method: 'get', path: '/{workspaceId}/apps/{appId}/connector-account', tags: ['apps'],
+      summary: 'The account an App connector polls with',
+      description:
+        "For an App that serves a connector: the connector's default shared account and its credential, for this one poll. " +
+        'Do not store it; ask again on the next poll. `connector` names the connector when the App serves several. ' +
+        'Authenticate with `Authorization: Bearer $KORTIX_APP_TOKEN`. 404 when the connector has no default shared account.',
+      ...auth,
+      request: { params: z.object({ workspaceId: z.string().uuid(), appId: z.string().uuid() }), query: z.object({ connector: z.string().optional() }) },
+      responses: {
+        200: json(z.object({ connector: z.string(), label: z.string(), credential: z.string().nullable() }), 'The account'),
+        ...errors(400, 401, 404, 429),
+      },
+    }),
+    async (c) => {
+      const { workspaceId: projectId, appId } = c.req.valid('param');
+      return authorizeEventApp(c, projectId, appId, async (app) => {
+        try {
+          const account = await connectorAccountForApp(projectId, app.slug, c.req.query('connector') || null);
+          return account ? c.json(account, 200) : c.json({ error: 'The connector has no default shared account: connect one' }, 404);
+        } catch (error) {
+          if (error instanceof ConnectorEventsRefusal) return c.json({ error: error.message }, 400);
           throw error;
         }
       });

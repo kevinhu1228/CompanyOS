@@ -6,7 +6,7 @@
  * They read under the App's access policy, deduplicate by the App's event id,
  * and count against the workspace's daily event quota, as App events do.
  */
-import { connectors } from '@kortix/db';
+import { connectorConnections, connectors } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { emitWorkspaceEvents, loadEventTriggers } from '../projects/surface';
@@ -14,6 +14,7 @@ import { anyGlobMatches } from '../events/envelope';
 import type { EventInput } from '../events/envelope';
 import type { ConnectorEventType } from './connector-events';
 import { appConnectorEventType } from './app-connector';
+import { defaultConnectionIdForConnector, resolveConnectionCredentialValue } from './credentials';
 
 /** At most this many events in one request. */
 export const CONNECTOR_EVENTS_MAX_BATCH = 50;
@@ -144,4 +145,36 @@ export async function listenedConnectorEvents(projectId: string, appSlug: string
       .filter((event) => anyGlobMatches(globs, event.type))
       .map((event) => event.type.split('.').slice(2).join('.')),
   }));
+}
+
+/**
+ * The workspace account an App connector polls with, for this one poll: the
+ * connector's default shared account and its credential. The same handoff an
+ * action call gets (gateway.ts); the App stores nothing. Null when the
+ * connector has no default shared account.
+ */
+export async function connectorAccountForApp(
+  projectId: string,
+  appSlug: string,
+  connector: string | null,
+): Promise<{ connector: string; label: string; credential: string | null } | null> {
+  const rows = await db
+    .select({ connectorId: connectors.connectorId, slug: connectors.slug })
+    .from(connectors)
+    .where(and(eq(connectors.projectId, projectId), eq(connectors.providerType, 'app'), sql`${connectors.config}->>'app' = ${appSlug}`));
+  const target = connector ? rows.find((row) => row.slug === connector) : rows.length === 1 ? rows[0] : undefined;
+  if (!target) {
+    throw new ConnectorEventsRefusal(rows.length === 0
+      ? `No connector serves App "${appSlug}"`
+      : `Name the connector: App "${appSlug}" serves ${rows.map((row) => row.slug).join(', ')}`);
+  }
+  const connectionId = await defaultConnectionIdForConnector(target.connectorId);
+  if (!connectionId) return null;
+  const [account] = await db.select({ label: connectorConnections.label }).from(connectorConnections)
+    .where(eq(connectorConnections.connectionId, connectionId)).limit(1);
+  return {
+    connector: target.slug,
+    label: account?.label ?? target.slug,
+    credential: await resolveConnectionCredentialValue({ connectorId: target.connectorId, connectionId }),
+  };
 }

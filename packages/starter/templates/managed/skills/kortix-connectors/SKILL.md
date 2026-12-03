@@ -226,8 +226,9 @@ need.
    with `Authorization: Bearer $KORTIX_APP_TOKEN`, body `{ events: [{ type, id,
    subject, data }] }` (at most 50; `id` deduplicates for 30 days; only declared
    types). Or poll: a trigger `--every 5m --target-app <slug> --target-path /tick`
-   runs `poll()`; the server posts only the types some trigger listens to
-   (`GET …/connector-subscriptions`).
+   runs `poll({ listened, account })`; `account.credential` is the connector's
+   default shared account, for that poll only (`GET …/connector-account`). The
+   server posts only the types some trigger listens to (`GET …/connector-subscriptions`).
 5. React: `kortix triggers add <name> --type log --event "connector.<slug>.deal.won"
    --prompt "…{{ event.data.amount }}…" --apply`. Call: `kortix connectors call
    <slug> <action> '{…}'`, under the same grants, policies and approvals as any
