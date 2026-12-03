@@ -106,8 +106,9 @@ export function registerSessionRuntimeRoutes(): void {
       // may run — grants change after a session is created, and `/start` is what
       // resumes a hibernated box days later. The session's stored `agent_name`
       // may also be the `default` sentinel, which resolves here to the manifest
-      // default rather than being waved through unchecked.
-      await resolveAndAuthorizeAgent(c, loaded, projectId, null, visible.row.agentName, undefined, visible.row.spaceId);
+      // default rather than being waved through unchecked. A Bot's chat resumes
+      // for whoever may use the Bot, as its prompt does (the session id).
+      await resolveAndAuthorizeAgent(c, loaded, projectId, null, visible.row.agentName, undefined, visible.row.spaceId, visible.row.sessionId);
       stl.mark('agent-authorized');
       // Booting a box needs the repository; a running box keeps working (its
       // keep-alive polls must not fail because GitHub went away under it).

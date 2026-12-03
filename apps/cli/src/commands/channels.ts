@@ -92,11 +92,14 @@ Phone (Telnyx, experimental — kortix workspaces features enable phone_channel)
                                   without a terminal or with --json.
   phone set <number> [options]    Change a number (only the fields you pass):
                                   --agent <name> | --no-agent,
-                                  --inbound-calls agent|stream|forward|voicemail|reject,
+                                  --inbound-calls agent|stream|socket|forward|voicemail|reject,
                                   --stream-port <port>, --stream-path </path>,
                                   --forward-to <+number> | --no-forward-to,
                                   --outbound replies_only|any,
                                   --greeting <text> | --no-greeting,
+                                  --voice-language, --voice, --voice-name,
+                                  --voice-style, --voice-greeting,
+                                  --voice-model | --no-voice,
                                   --allow <+number,…> | --allow-all, --label.
   phone add --api-key <KEY…> [<+number>]
                                   Your own Telnyx account (\`-\` reads the key
@@ -159,13 +162,24 @@ Phone options:
   --inbound-calls <mode>  What a call to the number does: agent (the agent
                           answers), stream (its audio goes to the agent's own
                           WebSocket server, --stream-port, default 8090),
-                          forward (rings --forward-to), voicemail, or reject.
+                          socket (the agent gets the call's audio_url, a
+                          WebSocket any client connects to), forward (rings
+                          --forward-to), voicemail, or reject.
   --stream-port <port>    stream: the server's port in the sandbox (1024–65535).
   --stream-path </path>   stream: the server's path (default /).
   --forward-to <+number>  Where forward rings. --no-forward-to clears it.
   --outbound <mode>       replies_only: the agent texts and calls only numbers
                           that contacted it first. any: every number.
   --greeting <text>       What a caller hears first. --no-greeting resets it.
+  --voice-language <code> agent calls: the language a call starts in (en, de).
+  --voice <id>            agent calls: the voice id, e.g. Ashley.
+  --voice-name <name>     agent calls: what the assistant calls itself.
+  --voice-style <text>    agent calls: how it talks (up to 600 characters).
+  --voice-greeting <text> agent calls: its first line, said after it says it
+                          is an AI voice assistant (up to 300 characters).
+  --voice-model <id>      agent calls: the model, kortix/<provider>/<model>.
+                          An empty value (--voice=) clears one field;
+                          --no-voice clears them all.
   --allow <+number,…>     Repeatable. Only these numbers reach the agent.
   --allow-all             Every number reaches the agent again.
   --yes, -y               add: buy without the question. rm: release.
@@ -235,6 +249,14 @@ export interface ExtraFlags {
   outbound?: string;
   greeting?: string;
   noGreeting: boolean;
+  /** `phone set`: the call voice of the number's agent calls. */
+  voiceLanguage?: string;
+  voiceId?: string;
+  voiceName?: string;
+  voiceStyle?: string;
+  voiceGreeting?: string;
+  voiceModel?: string;
+  noVoice: boolean;
 }
 
 export async function runChannels(argv: string[]): Promise<number> {
@@ -271,6 +293,7 @@ export async function runChannels(argv: string[]): Promise<number> {
       yes: takeFlagBool(rest, ['--yes', '-y']),
       noForwardTo: takeFlagBool(rest, ['--no-forward-to']),
       noGreeting: takeFlagBool(rest, ['--no-greeting']),
+      noVoice: takeFlagBool(rest, ['--no-voice']),
       connector: takeFlagValue(rest, ['--connector', '--connector-slug']),
       apiKey: takeFlagValue(rest, ['--api-key']),
       displayName: takeFlagValue(rest, ['--display-name']),
@@ -295,6 +318,12 @@ export async function runChannels(argv: string[]): Promise<number> {
       streamPath: takeFlagValue(rest, ['--stream-path']),
       outbound: takeFlagValue(rest, ['--outbound']),
       greeting: takeFlagValue(rest, ['--greeting']),
+      voiceLanguage: takeFlagValue(rest, ['--voice-language']),
+      voiceId: takeFlagValue(rest, ['--voice']),
+      voiceName: takeFlagValue(rest, ['--voice-name']),
+      voiceStyle: takeFlagValue(rest, ['--voice-style']),
+      voiceGreeting: takeFlagValue(rest, ['--voice-greeting']),
+      voiceModel: takeFlagValue(rest, ['--voice-model']),
     };
   } catch (err) {
     return fail((err as Error).message);

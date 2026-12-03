@@ -10,7 +10,7 @@ import * as brain from './brain'
 import { cascade } from './cascade'
 import { costEvents, costSink, type Sink } from './cost'
 import { gemini } from './gemini'
-import { book, bookSoon, disclose } from './lang'
+import { book, bookSoon, disclose, greeted } from './lang'
 import type { Model, Provider } from './model'
 import { realtime } from './realtime'
 import { inworldVoices } from './speech'
@@ -87,7 +87,9 @@ async function open(ws: WS) {
   const roomMode = q.get('room') === '1' || process.env.VOICE_ROOM === '1'
   // VOICE_HELLO: this deployment's own greeting (a persona's), said once at the start instead of the stock one.
   // A persona of the call's own (?agent=) greets with its name, never the deployment's.
-  const hello = process.env.VOICE_HELLO && agent === NAME ? Promise.resolve(process.env.VOICE_HELLO) : roomMode && ROOM_HELLO[lang === 'hr' || lang === 'bs' ? 'sr' : lang] ? Promise.resolve(ROOM_HELLO[lang === 'hr' || lang === 'bs' ? 'sr' : lang]!) : disclosure(lang).then((s) => (agent === NAME ? s : s.split(NAME).join(agent)))
+  // ?hello=: the call's own greeting (a Kortix phone number's), said after the disclosure, whose exact words stay.
+  const greeting = q.get('hello')?.replace(/\s+/g, ' ').trim().slice(0, 300)
+  const hello = greeting ? disclosure(lang).then((s) => greeted(agent === NAME ? s : s.split(NAME).join(agent), greeting)) : process.env.VOICE_HELLO && agent === NAME ? Promise.resolve(process.env.VOICE_HELLO) : roomMode && ROOM_HELLO[lang === 'hr' || lang === 'bs' ? 'sr' : lang] ? Promise.resolve(ROOM_HELLO[lang === 'hr' || lang === 'bs' ? 'sr' : lang]!) : disclosure(lang).then((s) => (agent === NAME ? s : s.split(NAME).join(agent)))
   call.sid = await brain.session(q.get('session'))
   if (ended(call)) return
   await closing.get(call.sid)

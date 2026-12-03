@@ -12,7 +12,7 @@ import { Fragment, Suspense, useState, type ReactNode } from 'react';
 
 import { TERMS_LAST_UPDATED, TERMS_OF_SERVICE } from './terms-of-service';
 
-const LEGAL_LAST_UPDATED = 'November 30, 2026';
+const LEGAL_LAST_UPDATED = 'December 3, 2026';
 
 type LegalTab = 'imprint' | 'terms' | 'privacy';
 
@@ -195,6 +195,7 @@ const PRIVACY_TITLES = {
   'information-sharing': 'Who we share it with',
   'google-user-data': 'Google user data',
   'chrome-extension': 'Kortix in Chrome',
+  'text-messages': 'Text messages',
   'international-transfers': 'International transfers',
   retention: 'How long we keep it',
   'information-protection': 'How we protect it',
@@ -534,6 +535,36 @@ function PrivacyPolicy() {
           session, such as the AI model provider you choose, and as described under Who we share it
           with.
         </P>
+      </Section>
+
+      <Section id="text-messages" title={PRIVACY_TITLES['text-messages']}>
+        <P>
+          A workspace can give its agents a phone number. People who text or call that number, and
+          people the agent texts or calls, exchange messages and calls with the workspace&apos;s agent.
+          Our carrier delivers them.
+        </P>
+        <Clause lead="Consent">
+          <P>
+            A person opts in by texting or calling the number first. The agent then replies inside
+            that conversation. Message frequency varies with the conversation. Message and data rates
+            may apply. Reply STOP to stop receiving texts and HELP for help; the carrier confirms
+            either one.
+          </P>
+        </Clause>
+        <Clause lead="What we keep">
+          <P>
+            The phone numbers, the texts, call recordings and transcripts, and delivery status, in
+            the workspace, for as long as the workspace keeps them.
+          </P>
+        </Clause>
+        <Clause lead="What we never share">
+          <P>
+            No mobile information will be shared with third parties or affiliates for marketing or
+            promotional purposes. Text messaging originator opt-in data and consent will not be
+            shared with any third parties, excluding aggregators and providers of the text message
+            services.
+          </P>
+        </Clause>
       </Section>
 
       <Section id="international-transfers" title={PRIVACY_TITLES['international-transfers']}>

@@ -27,6 +27,7 @@ export function WhenWebhookAddress({
   canWrite: boolean;
 }) {
   const t = useTranslations('hardcodedUi.i18nComplete');
+  const tComposer = useTranslations('triggerComposer');
   const url = trigger.webhook_url ?? '';
   const sample = useMemo(() => buildWebhookSampleRequest(url), [url]);
   const security = describeSecurity(trigger, t);
@@ -37,6 +38,7 @@ export function WhenWebhookAddress({
           {t.raw('text8e3784778668')}
         </p>
         <CopyBlock
+          wrap
           value={url}
           label={t.raw('text7c4e5224f9d4')}
           copiedLabel={t.raw('texta26175817712')}
@@ -49,12 +51,17 @@ export function WhenWebhookAddress({
 
       {canWrite ? (
         <div className="space-y-1.5">
-          <Label htmlFor="webhook-signing-key">{t.raw('text49395b9594c2')}</Label>
+          {/* The NAME of the saved secret, not the key: the key itself never comes back to the browser. */}
+          <Label htmlFor="webhook-signing-key">{tComposer('signingSecretLabel')}</Label>
           <Input
             id="webhook-signing-key"
             value={draft.secretName}
             onChange={(e) => patch({ secretName: e.target.value.toUpperCase() })}
             placeholder="WEBHOOK_MY_TRIGGER_SECRET"
+            spellCheck={false}
+            autoComplete="off"
+            autoCorrect="off"
+            autoCapitalize="off"
             className="font-mono text-sm"
           />
           <p className="text-muted-foreground text-xs leading-relaxed text-pretty">

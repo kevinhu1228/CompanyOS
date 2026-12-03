@@ -14,6 +14,7 @@ import { Button } from '../../primitives/button';
 import { FadedScrollArea } from '../../primitives/faded-scroll-area';
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../../primitives/sidebar';
 import { useUiPathname } from '../../providers/ui-provider';
+import { ProjectBotsNavItem } from './footer/project-bots-nav';
 import { ProjectReviewNavItem } from './footer/project-review-nav';
 import { ChatSectionHeading, ProjectAgentsRows } from './project-agents-nav';
 import { CreateChannelDialog } from '../spaces/create-channel-dialog';
@@ -82,6 +83,8 @@ export function ProjectSpacesNav({
       <SidebarMenu className="gap-px" onKeyDown={moveFocus}>
         {/* The Review page, the same row the default sidebar shows first.
             Spacing, not a rule, sets Review apart from the spaces. */}
+        {/* Bots (`kortix_bot`) lead: the Bot is the point of contact. The icon rail draws its own. */}
+        {review ? <ProjectBotsNavItem projectId={projectId} /> : null}
         {review ? <ProjectReviewNavItem projectId={projectId} itemClassName="mb-2" /> : null}
         <SpaceRow
           projectId={projectId}

@@ -58,6 +58,7 @@ const WORKERS: Record<string, string> = {
   'session-model-fallback': 'worker/jobs/session-model-fallback.ts',
   'space-watcher': 'worker/jobs/space-watcher.ts',
   'space-memory': 'worker/jobs/space-memory.ts',
+  'bot-runs': 'worker/jobs/bot-runs.ts',
   'goal-reconciler': 'worker/jobs/goal-reconciler.ts',
   'eval-runner': 'worker/jobs/eval-runner.ts',
   'workspace-cache-builder': 'worker/jobs/workspace-cache-builder.ts',
@@ -94,6 +95,7 @@ const WORKERS: Record<string, string> = {
   'residential-proxy-billing': 'worker/jobs/residential-proxy-billing.ts',
   'storage-billing': 'worker/jobs/storage-billing.ts',
   'phone-usage': 'worker/jobs/phone-usage.ts',
+  'phone-texting-campaign': 'worker/jobs/phone-usage.ts',
   'product-usage-daily': 'worker/jobs/product-usage.ts',
 };
 

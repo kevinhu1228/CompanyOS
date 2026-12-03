@@ -81,7 +81,12 @@ export function useWorkspaceApps(projectId: string | null | undefined) {
   const create = useMutation({ mutationFn: (input: Parameters<typeof createApp>[1]) => createApp(projectId as string, input), ...opts });
   const update = useMutation({
     mutationFn: (args: { appId: string; input: Parameters<typeof updateApp>[2] }) => updateApp(projectId as string, args.appId, args.input),
-    ...opts,
+    // Filing in a folder is grouping only: the App lists, not the access sessions under their key
+    // (refetched, each re-mints its URL and every live preview reloads).
+    onSuccess: (_updated: unknown, args: { appId: string; input: Parameters<typeof updateApp>[2] }) =>
+      args?.input && Object.keys(args.input).every((key) => key === 'folder_id')
+        ? queryClient.invalidateQueries({ queryKey, predicate: (q) => q.queryKey[queryKey.length + 1] !== 'access' })
+        : invalidate(),
   });
   const start = useMutation({ mutationFn: (appId: string) => startApp(projectId as string, appId), ...opts });
   const stop = useMutation({ mutationFn: (appId: string) => stopApp(projectId as string, appId), ...opts });

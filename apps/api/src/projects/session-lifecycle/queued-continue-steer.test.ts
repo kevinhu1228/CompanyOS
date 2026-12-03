@@ -132,6 +132,12 @@ describe('deliverSteer', () => {
     expect(posts[2]!.opts).not.toHaveProperty('author');
   });
 
+  test('a Bot chat steer whose text carries the sender line sends no author: the model reads one sender format', async () => {
+    const stamped = { ...payload, text: '<kortix_sender id="user-1" name="Bruno Silva"/>\nhi', senderStamped: true };
+    expect(await deliverSteer(row, stamped, stamped.text, 'msg_turn1', new ProvisionTimeline('t', 'deliver'))).toBe('succeeded');
+    expect(posts[0]!.opts).not.toHaveProperty('author');
+  });
+
   test('an id its producer could not place is re-minted above the live transcript before the POST', async () => {
     // A server-minted id is dated 2 min back, and a row that waited behind the
     // turn holds an id the turn's own steps have since passed. Posted as is,

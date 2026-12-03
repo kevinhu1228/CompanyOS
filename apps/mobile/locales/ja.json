@@ -1421,5 +1421,23 @@
     "askAgentRemove": "{{title}} を外す",
     "askAgentLoadError": "「{{title}}」を添付できませんでした。タップして再試行するか、外してください。",
     "askAgentLoading": "「{{title}}」はまだ添付中です。少し待ってからもう一度送信してください。"
+  },
+  "library": {
+    "title": "ライブラリ",
+    "search": "ライブラリを検索",
+    "kindSection": "種類",
+    "showSection": "表示",
+    "kind": {
+      "all": "すべて",
+      "doc": "ドキュメント",
+      "slides": "スライド",
+      "sheet": "シート",
+      "page": "ページ",
+      "app": "アプリ"
+    },
+    "empty": "ライブラリはまだ空です",
+    "emptyFiltered": "一致する項目はありません",
+    "loadError": "ライブラリを読み込めませんでした。",
+    "openAppError": "このアプリを開けませんでした"
   }
 }

@@ -105,10 +105,13 @@ test('rename and describe default to the session’s space and PATCH it', async 
   ]);
 });
 
-test('a named space wins over the session’s; agents set replaces the list', async () => {
+test('agents set is deprecated: exit 0, a warning on stderr, no write', async () => {
   calls.length = 0;
-  expect((await kortix('agents', '#launch', 'set', 'researcher', 'writer')).code).toBe(0);
-  expect(writes()).toEqual([{ method: 'PATCH', path: `/v1/workspaces/${PROJECT}/spaces/${OTHER}`, body: { agents: ['researcher', 'writer'] } }]);
+  const result = await kortix('agents', '#launch', 'set', 'researcher', 'writer');
+  expect(result.code).toBe(0);
+  expect(result.stderr).toContain('`kortix spaces agents` is deprecated and does nothing');
+  expect(writes()).toEqual([]);
+  expect(calls.some((c) => c.path.includes('/spaces'))).toBe(false);
 });
 
 test('tabs add, move and rm send the whole new list; an unknown tab is refused before any write', async () => {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
 import {
+  KORTIX_EVENT_CATALOG,
   emitWorkspaceEvents,
   getWorkspaceEvent,
   listWorkspaceEvents,
@@ -130,5 +131,21 @@ describe('workspace events', () => {
       if (seen.length === 3) controller.abort();
     }
     expect(seen).toEqual(['77.1', '77.2', '77.3']);
+  });
+});
+
+describe('KORTIX_EVENT_CATALOG', () => {
+  test("names the events Kortix itself records, each with its origin and when it is recorded", () => {
+    const byType = new Map(KORTIX_EVENT_CATALOG.map((entry) => [entry.type, entry]));
+    expect(byType.get('change_request.merged')).toMatchObject({ origin: 'kortix', recorded: 'always' });
+    expect(byType.get('schedule.fired')).toMatchObject({ origin: 'clock', recorded: 'always' });
+    expect(byType.get('webhook.received')).toMatchObject({ origin: 'webhook' });
+    // A session's own lifecycle is recorded only while a trigger listens for it.
+    expect(byType.get('session.turn.completed')).toMatchObject({ origin: 'kortix', recorded: 'when_listened' });
+    for (const type of ['slack.message.received', 'handler.failed', 'work.claimed', 'goal.verdict']) expect(byType.has(type)).toBe(true);
+    for (const entry of KORTIX_EVENT_CATALOG) {
+      expect(entry.type).toMatch(/^[a-z0-9_-]+(\.[a-z0-9_-]+)+$/);
+      expect(entry.description.length).toBeGreaterThan(10);
+    }
   });
 });

@@ -770,6 +770,13 @@ describe('cloudSpawnSession — names, teammates, forks', () => {
     })
   })
 
+  test('subagentContextFrom marks a Kortix Bot session (all skills) only for the string all', () => {
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': 'all' }))).toEqual({ depth: 0, allSkills: true })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.bot.skills': 'all' }))).toEqual({ depth: 1, allSkills: true })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': true }))).toEqual({ depth: 0 })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': 'deploy' }))).toEqual({ depth: 0 })
+  })
+
   test('subagentContextFrom reads the handle and the team lead', () => {
     expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.agent.handle': 'researcher', 'kortix.team.lead': PARENT }))).toEqual({ depth: 1, handle: 'researcher', teamLead: PARENT })
     expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.agent.handle': 'no spaces allowed' }))).toEqual({ depth: 1 })

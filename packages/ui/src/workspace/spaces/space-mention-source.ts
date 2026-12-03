@@ -2,14 +2,13 @@
 
 import type { ProjectSpace } from '@kortix/sdk';
 import { useProjectConfig, useProjectSpaceMembers } from '@kortix/sdk/react';
-import { createElement, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import { useTranslations } from '../../i18n';
 import { useAccountMembers } from '../../internal/account-hub/use-account-members';
 import { useBillingAccountId } from '../../internal/stores/billing-account-context';
 import { useUiViewerId } from '../../providers/ui-provider';
 import type { SpaceMentionSource } from '../../session/composer/menus/space-mentions';
-import { SpaceAgentAsk } from './space-agent-ask';
 import { agentLabel } from './space-timeline';
 
 /** A display name as one `@` token, as the server reads it: `Ana Lima` → `ana-lima`. */
@@ -18,10 +17,10 @@ export function mentionSlug(name: string): string {
 }
 
 /**
- * The `@` menu of a space's composers: its people (the viewer left out) and
- * its agents, then the project's other agents (a channel only). Naming one of
- * those never adds it: the router hands work only to the space's agents, and
- * the composer asks after the send (`SpaceAgentAsk`). A person is mentioned by
+ * The `@` menu of a space's composers: its people (the viewer left out), then
+ * agents. A channel offers every project agent, the project's default first:
+ * a channel has no agents of its own, and any agent can be called from it. A
+ * DM offers only its agent. A person is mentioned by
  * email when the directory knows it, else by display name: the forms the
  * mention parser reads (`apps/api/src/projects/lib/space-posts.ts`).
  */
@@ -53,25 +52,14 @@ export function useSpaceMentionSource(projectId: string, space: ProjectSpace | u
       });
     const configAgents = (config?.agents ?? []).filter((agent) => agent.enabled !== false);
     const describe = (name: string) => configAgents.find((agent) => agent.name === name)?.description ?? null;
-    const own = space.kind === 'dm' ? (space.dm_agent_name ? [space.dm_agent_name] : []) : (space.agents ?? []);
-    // No agent list: the project's default answers here, so it reads as in the space.
     const projectDefault = config?.default_agent ?? null;
-    const inSpace = own.length > 0 ? own : projectDefault ? [projectDefault] : [];
-    const agents = [
-      ...inSpace.map((name) => ({ name, label: agentLabel(name), description: describe(name), inSpace: true })),
-      ...configAgents
-        .filter((agent) => !inSpace.includes(agent.name))
-        .map((agent) => ({ name: agent.name, label: agentLabel(agent.name), description: agent.description, inSpace: false })),
-    ];
-    const name = `#${space.slug ?? space.name}`;
-    return {
-      people,
-      agents,
-      labels: { people: t('people'), agents: t('agents'), addToSpace: t('addToSpace', { space: name }) },
-      // A DM is not editable: its agent is the only one, and no other is offered.
-      renderOutsideAsk: channel
-        ? (agent: string, done: () => void) => createElement(SpaceAgentAsk, { projectId, space: channel, agent, onDone: done })
-        : undefined,
-    };
-  }, [space, channel, members.data, directory.data, viewerId, config, t, roles, projectId]);
+    const names =
+      space.kind === 'dm'
+        ? space.dm_agent_name
+          ? [space.dm_agent_name]
+          : []
+        : [...(projectDefault ? [projectDefault] : []), ...configAgents.map((agent) => agent.name).filter((name) => name !== projectDefault)];
+    const agents = names.map((name) => ({ name, label: agentLabel(name), description: describe(name) }));
+    return { people, agents, labels: { people: t('people'), agents: t('agents') } };
+  }, [space, members.data, directory.data, viewerId, config, t, roles]);
 }

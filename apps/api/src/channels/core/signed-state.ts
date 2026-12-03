@@ -19,7 +19,8 @@ export type ChannelStatePurpose =
   | 'discord-install'
   | 'artifact-view'
   | 'phone-media'
-  | 'phone-action';
+  | 'phone-action'
+  | 'phone-audio';
 
 export interface ChannelStateEnvelope {
   exp: number;

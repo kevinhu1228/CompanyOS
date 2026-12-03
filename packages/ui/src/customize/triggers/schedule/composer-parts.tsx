@@ -4,7 +4,7 @@
 
 import { Button } from '../../../primitives/button';
 import { DisclosureTrigger } from '../../../primitives/disclosure';
-import { CaretDownIcon } from '@phosphor-icons/react';
+import { CaretDownIcon, PlugIcon } from '@phosphor-icons/react';
 
 import type { ComposerDraft } from './trigger-composer-logic';
 
@@ -34,5 +34,14 @@ export function FoldTrigger({ children }: { children: React.ReactNode }) {
         <CaretDownIcon className="size-3.5 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
       </Button>
     </DisclosureTrigger>
+  );
+}
+
+/** An app with events, as trigger screens draw it: a neutral glyph on a muted tile, never the brand's logo. */
+export function AppGlyphTile() {
+  return (
+    <span aria-hidden className="bg-muted flex size-6 shrink-0 items-center justify-center rounded-sm">
+      <PlugIcon className="text-muted-foreground size-3.5" />
+    </span>
   );
 }

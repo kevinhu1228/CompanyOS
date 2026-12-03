@@ -210,4 +210,10 @@ export interface QueuedContinueSessionPayload {
   /** Deliver as `noReply`: the message joins the transcript and no
    *  turn starts. The first message of a conversation with people. */
   noReply?: boolean;
+  /**
+   * In memory only, never enqueued: the drain stamped a Bot chat sender line
+   * on `text` and `parts` (`lib/bots/sender.ts`). Delivery then sends no
+   * `author`, so the model reads one sender format, not `[From: ..]` as well.
+   */
+  senderStamped?: boolean;
 }

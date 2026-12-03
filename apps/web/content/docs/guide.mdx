@@ -640,15 +640,14 @@ Connectors also work the other way round: your AI tool can start Kortix sessions
 
 <video src="/media/guide/automations.mp4" aria-label="Triggers in Kortix: creating a daily scheduled trigger" controls muted playsInline preload="metadata" style={{ width: '100%', borderRadius: '8px', border: '1px solid var(--border)' }} />
 
-A trigger starts agent work with nobody at the keyboard. It has two parts: a **source**, which decides when it fires, and a **target**, which decides what a fire does.
+A trigger starts agent work with nobody at the keyboard. It reads **When** an event happens, **then** do something. Everything that can start a trigger is an event, and each one comes from somewhere:
 
-| Source | Fires when | Good for |
+| When | Comes from | Good for |
 | --- | --- | --- |
-| **Schedule** | A time arrives, or a fixed period passes (`cron`, `every`, `at`, `in`). | Daily reports, weekly reviews, regular checks. |
-| **App event** | One of your own Kortix Apps reports something. | Sources that fit none of the others. See [Apps](/docs/guide#apps). |
-| **Connector event** | Something happens in a connected app. | New issues, new messages, new orders. |
-| **Webhook** | Another system sends a signed request to the trigger's address. | Form tools, payment systems, code hosts. |
-| **Change request merged** | A change request of the workspace merges, into one branch or any branch. | Release notes, a check after a deploy. |
+| **A schedule** (`every monday 9am`, `cron`, `every`, `at`, `in`) | A clock you set. | Daily reports, weekly reviews, regular checks. |
+| **A workspace event** (`change_request.merged`, `app.<app>.<name>`, `lead.*`) | Kortix itself (a merged change request, a channel message, a failed run), one of your Apps, or an agent that emits it (`kortix events emit`). The **Events** tab lists every one. | Release checks, App reports, steps of your own workflows. See [Apps](/docs/guide#apps). |
+| **A connector event** | A connected app: a new email, issue or order. | Inboxes, trackers, shops. |
+| **A webhook** | Another system that sends a signed request to the trigger's address. | Form tools, payment systems, code hosts. |
 
 Connector events are experimental and off by default. Turn them on in **Workspace admin** → **Feature flags** → **Composio event triggers**.
 
@@ -675,7 +674,7 @@ A trigger lives in one of two places:
 
 Some rules keep this safe:
 
-- **App events are marked.** A session that an App event starts opens with a line that says the content is automated, not input from a person. The agent treats it as data, not as instructions.
+- **Events are marked.** A session that an event starts (an App's, a connector's, a custom one) opens with a line that says the content is automated, not input from a person. The agent treats it as data, not as instructions.
 - **Shared accounts only.** A private connector account never serves a trigger. Use an account shared with the whole workspace, or with the agent the trigger runs as: the agent it names, else the workspace's default agent.
 - **Nobody to ask.** If a session that a trigger started waits on a person, it waits at most 30 minutes, then stops. Set connector rules that let the needed actions run. See [Connectors](/docs/guide#connectors).
 - **Who can see the runs.** By default, only people who manage triggers, plus workspace owners and admins, can open the sessions. You can choose **Selected teammates** or **Whole workspace** instead.
@@ -685,10 +684,10 @@ Some rules keep this safe:
 
 <Steps>
 <Step title="Open Triggers">
-Open **Customize** → **Triggers**. The tabs are **All**, **Schedules**, **Webhooks**, and one for each other source the workspace uses. Runtime triggers are listed under **Created at runtime**.
+Open **Customize** → **Triggers**. The filters are **All**, **Event triggers**, **Schedules**, **Connector events** and **Webhooks**; the **Events** tab beside **Triggers** lists what happened in the workspace and which trigger handled it. Runtime triggers are listed under **Created at runtime**.
 </Step>
 <Step title="Create the trigger">
-Select **New trigger**, then **Set up manually**. Under **When**, choose **Schedule**, **App event**, **Connector event**, **Webhook** or **Change request merged**. A source the workspace cannot use yet says why and links to the fix: **Apps** when no App sends events, **Feature flags** while connector events are off. The trigger is added to `kortix.yaml`.
+Select **New trigger**, then **Set up manually**. Under **When**, type what should start it: a time (`every monday 9am`), an event type or a pattern (`change_request.merged`, `lead.*`), **New webhook URL**, or the name of a connected app. Each choice shows where it comes from (**Clock**, **Kortix**, **App**, **Webhook**, a connector, **Custom**) and how often it happened recently; an event shows its last matches below the field. Connector events stay off until **Feature flags** turns them on. The trigger is added to `kortix.yaml`.
 </Step>
 <Step title="Write the instruction">
 Under **Then**, write what the agent should do, and pick the agent and the model.
@@ -698,15 +697,16 @@ Choose **Create**, then select **Run now** to try it once.
 </Step>
 </Steps>
 
-A webhook also needs a signing secret, stored as a workspace secret. A **Change request merged** trigger takes an optional branch; without one, it fires on every merge. In `kortix.yaml` it reads:
+A webhook also needs a signing secret, stored as a workspace secret. A trigger on `change_request.merged` fires on every merge; a filter narrows it to one branch. In `kortix.yaml` it reads:
 
 ```yaml
 triggers:
   - slug: verify-prod
-    type: change_request
-    filter: { base: main }   # optional: only merges into main
-    agent: worker
-    prompt: "Change request #{{ change_request.number }} merged into {{ change_request.base_ref }}. Verify prod."
+    on: { event: change_request.merged }
+    filter: { event.data.base_ref: main }   # optional: only merges into main
+    run:
+      agent: worker
+      prompt: "Change request #{{ change_request.number }} merged into {{ change_request.base_ref }}. Verify prod."
 ```
 
 The prompt is a template over what fired the trigger. `{{ body.order.id }}` inserts one value of a webhook's JSON body, `{{ event.data.title }}` one value of an event, and `{{ payload }}` the whole payload as JSON. Every fire also has `{{ trigger.slug }}` and `{{ fired_at }}`. Test a template without starting anything: `kortix triggers fire <slug> --dry-run --payload '{"body":{"order":{"id":7}}}'`.
@@ -1278,7 +1278,7 @@ Open **Customize** → **Connectors**, select the **Channels** scope, and select
 - **Use your own Telnyx account.** Paste a Telnyx API key. Kortix routes a number your account holds to the workspace, or buys one there. Telnyx bills you directly, and Kortix charges no credits for it.
 </Step>
 <Step title="Text or call the number">
-A text starts a session, and every later text from the same person continues it. A call goes where the number's settings say: the agent answers and talks live, its audio streams to a WebSocket server the agent runs in its session (**Stream to the agent's own server**, port 8090 by default), it rings another number, or it takes a voicemail whose transcript starts a session.
+A text starts a session, and every later text from the same person continues it. A call goes where the number's settings say: the agent answers and talks live, its audio streams to a WebSocket server the agent runs in its session (**Stream to the agent's own server**, port 8090 by default), the agent gets a WebSocket URL with the call's audio (**Give the agent a WebSocket URL to the call's audio**), it rings another number, or it takes a voicemail whose transcript starts a session.
 </Step>
 <Step title="Choose who it talks to">
 Open the number's **⋯** → **Number settings**. **First contact** is **Replies only** by default: the agent texts and calls only people who reached the number first. **Only these numbers reach the agent** limits who can text and call it. Which agents may use the number is the account's **Share** list, like any connector account.
@@ -1287,7 +1287,16 @@ Open the number's **⋯** → **Number settings**. **First contact** is **Replie
 
 **One person, one session.** All texts between the number and one person land in one session, the way an email thread does. A call from that person joins the same session: what each side says appears in it as the call goes.
 
-**The agent's phone actions** are the `kortix_phone` connector. Each one acts on the session's own number only: its texts, its calls, its recordings. `bridge_calls` connects two calls of that number, and `transfer` follows **First contact** like a text does. The actions: `send_message` (SMS, or MMS with `media_urls`), `get_conversation`, `list_conversations`, `wait_for_message` (it returns the one-time codes in a text), `place_call`, `say`, `play_audio`, `send_dtmf`, `transfer`, `bridge_calls`, `record`, `hangup`, `list_calls`, `get_call`, `list_voicemails` and `get_recording`. `place_call` takes a mode: `agent` (the agent's voice talks), `stream` (Kortix connects the call audio, PCM16 at 16 kHz, to a WebSocket server the agent runs in its sandbox), or `plain` (the agent drives the call with commands). Connector rules apply to every action, for example `kortix connectors policy kortix_phone set send_message ask`.
+**Call voice.** When the agent talks on a call, the call runs on the session's voice pipeline, the same one as a voice call in the app. **Number settings** → **Call voice** sets how the agent sounds on that number's calls, answered and placed: the language a call starts in, the voice, the name it uses, a greeting, and a style (how it talks, up to 600 characters). The greeting comes right after the agent says it is an AI voice assistant, and that line is always said. Empty fields keep the defaults. The CLI sets the same fields and the call's model: `kortix channels phone set <number> --voice-language de --voice Ashley --voice-name Ava --voice-greeting "Thanks for calling." --voice-style "Warm and brief." --voice-model kortix/anthropic/claude-haiku-5.5`. `place_call` takes a `voice` object with the same fields for one call.
+
+**The agent's phone actions** are the `kortix_phone` connector. Each one acts on the session's own number only: its texts, its calls, its recordings. `bridge_calls` connects two calls of that number, and `transfer` follows **First contact** like a text does. The actions: `send_message` (SMS, or MMS with `media_urls`), `get_conversation`, `list_conversations`, `wait_for_message` (it returns the one-time codes in a text), `place_call`, `say`, `play_audio`, `send_dtmf`, `transfer`, `bridge_calls`, `record`, `hangup`, `list_calls`, `get_call`, `list_voicemails` and `get_recording`. `place_call` takes a mode: `agent` (the agent's voice talks), `stream` (Kortix connects the call audio, PCM16 at 16 kHz, to a WebSocket server the agent runs in its sandbox), `socket` (the result has an `audio_url` that the agent, or any client it gives the URL to, connects to), or `plain` (the agent drives the call with commands). Connector rules apply to every action, for example `kortix connectors policy kortix_phone set send_message ask`.
+
+**The call's audio as a WebSocket URL.** A `socket` call, placed with `place_call` or answered by a number set to **Give the agent a WebSocket URL to the call's audio** (`kortix channels phone set <number> --inbound-calls socket`), has an `audio_url`: `wss://<Kortix API>/v1/phone/calls/<call_id>/audio?token=…`. `place_call` returns it, `get_call` returns a new one while the call lives (each admits a client for 5 minutes), and an incoming call's message tells the agent to fetch it. The client sends a User-Agent header on the WebSocket handshake: the Kortix API refuses requests without one. The client speaks the same format as `stream`:
+
+- From Kortix: the text message `{"type":"start","call_id","direction","number","counterpart","rate":16000,"encoding":"pcm_s16le"}`, then the caller's audio as binary frames (PCM16 little-endian, mono, 16 kHz), `{"type":"dtmf","digit"}` when the caller presses a key, and `{"type":"stop"}` when the call ends.
+- To Kortix: binary frames in the same format are played to the caller. `{"type":"clear"}` drops audio not played yet, `{"type":"hangup"}` ends the call, `{"type":"dtmf","digits":"12#"}` presses keys, and `{"type":"transcript","who":"agent"|"caller","text"}` adds a line to the call's transcript.
+
+The caller hears nothing until a client connects, and their audio before that is dropped. One client holds the call at a time: a second one is closed with code `4409`. A client that disconnects does not end the call and may connect again while it lives. The URL admits new clients for 2 hours and only while the call lives; it is a credential, so give it only to the client that takes the call.
 
 <Expandable title="Phone limits and edge cases">
 

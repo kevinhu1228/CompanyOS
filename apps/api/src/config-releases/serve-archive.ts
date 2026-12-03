@@ -40,7 +40,7 @@ import {
   treeJobs,
   TreeJobTimeoutError,
 } from './builder';
-import { variantAgent, type ConfigReleaseVariant } from './release-tree';
+import { ConfigListTimeoutError, variantAgent, type ConfigReleaseVariant } from './release-tree';
 import { VolumeReleaseTooLargeError } from './volume-release';
 import type { TreeOp, TreeOpArgs } from './tree-protocol';
 import {
@@ -303,7 +303,10 @@ const volumeRebuilds = new Map<string, Promise<{ treeId: string; archive: Buffer
  *   process found answers 404 or 413 with no provider read;
  * - concurrent requests for one `(project, version, variant)` share one rebuild;
  * - a rebuild runs in a volume build slot (`withVolumeBuildSlot`): past its
- *   bounds, `503` as the git branch answers when its tree threads are busy.
+ *   bounds, or past the file list's wall time (`ConfigListTimeoutError`),
+ *   `503` as the git branch answers when its tree threads are busy. A busy
+ *   slot is not remembered; a wall-time stop opens a busy window in which the
+ *   route answers `503` with no provider read (`rebuildVolumeArchive`).
  */
 export async function serveVolumeArchive(
   project: GitBackedProject,
@@ -339,8 +342,9 @@ export async function serveVolumeArchive(
   try {
     rebuilt = await rebuild;
   } catch (error) {
+    // A wall-time stop is a busy build, not a fact of the version (checked before its parent class, "too large").
+    if (error instanceof TreeJobBusyError || error instanceof ConfigListTimeoutError) return json(503, { error: error.message });
     if (error instanceof VolumeReleaseTooLargeError || error instanceof ConfigArchiveTooLargeError) return json(413, { error: error.message });
-    if (error instanceof TreeJobBusyError) return json(503, { error: error.message });
     throw error;
   }
   if (!rebuilt || rebuilt.treeId !== treeId) return json(404, { error: 'Not found' });

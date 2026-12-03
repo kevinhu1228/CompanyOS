@@ -1,4 +1,4 @@
-import { artifactFolders, artifacts } from "@kortix/db";
+import { apps, artifactFolders, artifacts } from "@kortix/db";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "../shared/db";
 
@@ -37,6 +37,20 @@ async function ancestry(tx: Tx, projectId: string, startId: string) {
   const chain: string[] = [];
   for (let id: string | null | undefined = startId; id && chain.length <= rows.length; id = parentOf.get(id)) chain.push(id);
   return chain;
+}
+
+/**
+ * The folder exists in this project. Read under KEY SHARE, so a delete of the
+ * folder waits for the caller's transaction, which then files an App or an
+ * artifact in it without a dangling id. With `db` it only checks.
+ */
+export async function lockGalleryFolder(tx: Tx | typeof db, projectId: string, folderId: string): Promise<boolean> {
+  const [folder] = await tx
+    .select({ id: artifactFolders.folderId })
+    .from(artifactFolders)
+    .where(and(eq(artifactFolders.projectId, projectId), eq(artifactFolders.folderId, folderId)))
+    .for("key share");
+  return !!folder;
 }
 
 export function listGalleryFolders(projectId: string) {
@@ -92,8 +106,8 @@ async function change(
     if (row.createdByUserId !== actor.userId && !actor.manageAny)
       return { status: 403 };
     if (!input) {
-      // Its subfolders and artifacts move up one level: deleting a folder never
-      // hides anything. Files paths and sharing stay intact.
+      // Its subfolders, artifacts and Apps move up one level: deleting a folder
+      // never hides anything. Files paths, sharing and App access stay intact.
       await tx
         .update(artifactFolders)
         .set({ parentFolderId: row.parentFolderId })
@@ -102,6 +116,10 @@ async function change(
         .update(artifacts)
         .set({ galleryFolderId: row.parentFolderId })
         .where(and(eq(artifacts.projectId, projectId), eq(artifacts.galleryFolderId, folderId)));
+      await tx
+        .update(apps)
+        .set({ galleryFolderId: row.parentFolderId })
+        .where(and(eq(apps.projectId, projectId), eq(apps.galleryFolderId, folderId)));
       await tx.delete(artifactFolders).where(where);
       return { status: 200 };
     }

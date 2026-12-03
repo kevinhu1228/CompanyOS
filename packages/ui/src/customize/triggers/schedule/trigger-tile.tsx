@@ -1,9 +1,11 @@
 'use client';
 
 /**
- * A trigger's clock (Paper C16): the trigger toast's entity icon with a
- * corner status dot. Every trigger type draws the clock in the list and the
- * sheet; the toast keeps its per-type glyphs.
+ * A trigger's tile (Paper C16): the glyph of what fires it, with a corner
+ * status dot. The glyph is the When field's row glyph for that origin: the
+ * clock for a schedule, the webhook glyph for a webhook, the connector glyph
+ * for a connector event, the broadcast glyph for an event trigger (legacy
+ * App and merge triggers included).
  *
  * The glyph is drawn as `EntityTile` in `packages/ui/src/primitives/toast.tsx` draws it:
  * muted, then again in the health colour under the toast's `REFLECTION_MASK`,
@@ -17,7 +19,7 @@ import { useTranslations } from '../../../i18n';
 import { CLOCK_TONE, type ClockState } from '../../../internal/lib/trigger-clock';
 import { cn } from '../../../internal/lib/utils';
 import type { ProjectTrigger } from '@kortix/sdk';
-import { ClockIcon } from '@phosphor-icons/react';
+import { BroadcastIcon, ClockIcon, PlugIcon, WebhooksLogoIcon } from '@phosphor-icons/react';
 
 import { triggerBadgeState } from './schedule-copy';
 import { LABEL_KEY } from './trigger-status-badge';
@@ -38,6 +40,14 @@ export function clockState(
   if (state === 'error') return 'failed';
   if (state !== 'live') return state;
   return trigger.last_fired_at || trigger.event?.last_event_at ? 'ok' : 'never';
+}
+
+/** What fires the trigger, as the When field draws its row. Sized by the tile's `[&_svg]:size-5`. */
+function TileGlyph({ type }: { type: ProjectTrigger['type'] }) {
+  if (type === 'cron') return <ClockIcon />;
+  if (type === 'webhook') return <WebhooksLogoIcon />;
+  if (type === 'event') return <PlugIcon />;
+  return <BroadcastIcon />;
 }
 
 const LABEL = {
@@ -74,7 +84,7 @@ export function TriggerTile({
   return (
     <span role="img" aria-label={label} title={label} className="relative size-5 shrink-0">
       <span className="text-muted-foreground absolute inset-0 flex items-center justify-center [&_svg]:size-5">
-        <ClockIcon />
+        <TileGlyph type={trigger.type} />
       </span>
       <span
         aria-hidden
@@ -84,7 +94,7 @@ export function TriggerTile({
         )}
         style={{ maskImage: REFLECTION_MASK, WebkitMaskImage: REFLECTION_MASK }}
       >
-        <ClockIcon />
+        <TileGlyph type={trigger.type} />
       </span>
       {/* The toast's badge disc (`size-3`, −0.75 offset) holding Paper's plain dot. */}
       <span

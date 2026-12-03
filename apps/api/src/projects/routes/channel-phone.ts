@@ -16,6 +16,7 @@ import type { Context } from 'hono';
 import { type ChannelDeliveryHealth, readChannelDeliveryHealth } from '../../channels/core/delivery-health';
 import { assertPhoneSpendAllowed, chargePhoneNumberRent } from '../../channels/phone/billing';
 import { destinationRefusal } from '../../channels/phone/format';
+import { parsePhoneCallVoice } from '../../channels/phone/voice';
 import {
   insertPhoneNumberAccount,
   listPhoneNumberAccounts,
@@ -68,7 +69,7 @@ import { rethrowDatabaseError } from '../../shared/database-errors';
 
 type LoadedProject = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
-const INBOUND_CALLS: readonly PhoneInboundCalls[] = ['agent', 'stream', 'forward', 'voicemail', 'reject'];
+const INBOUND_CALLS: readonly PhoneInboundCalls[] = ['agent', 'stream', 'socket', 'forward', 'voicemail', 'reject'];
 const RENT_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function registerChannelPhoneRoutes(): void {
@@ -104,7 +105,8 @@ export function registerChannelPhoneRoutes(): void {
           limit: Math.min(Number(q.limit) || 10, 50),
         });
         return c.json({
-          numbers: numbers.map((n) => ({ phone_number: n.phone_number, region: n.region, features: n.features })),
+          // The carrier's price, which credits pay 1:1 (USD): shown before a person buys.
+          numbers: numbers.map((n) => ({ phone_number: n.phone_number, region: n.region, features: n.features, monthly_cost: n.monthly_cost, upfront_cost: n.upfront_cost })),
         });
       } catch (err) {
         rethrowDatabaseError(err);
@@ -166,7 +168,7 @@ export function registerChannelPhoneRoutes(): void {
       method: 'patch',
       path: '/{workspaceId}/channels/phone/numbers/{connectionId}',
       tags: ['channels'],
-      summary: 'Update a phone number: its agent, who reaches it, what a call does, who it may contact first',
+      summary: 'Update a phone number: its agent, who reaches it, what a call does, how the agent sounds on a call, who it may contact first',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string(), connectionId: z.string() }),
@@ -307,9 +309,11 @@ async function addPhoneNumber(c: Context<AppEnv>): Promise<{ response: Response 
         type: numberType,
         areaCode: typeof body.area_code === 'string' ? body.area_code.replace(/\D/g, '') || undefined : undefined,
         contains: requested ? requested.slice(-7) : undefined,
-        limit: requested ? 20 : 1,
+        limit: requested ? 20 : 10,
       });
-      const pick = requested ? found.find((n) => n.phone_number === requested) : found[0];
+      // No number named: the cheapest available one (monthly plus setup).
+      const price = (n: (typeof found)[number]) => (n.monthly_cost ?? Number.POSITIVE_INFINITY) + (n.upfront_cost ?? 0);
+      const pick = requested ? found.find((n) => n.phone_number === requested) : [...found].sort((a, b) => price(a) - price(b))[0];
       if (!pick) {
         return {
           response: c.json(
@@ -403,7 +407,7 @@ async function parsePatch(loaded: LoadedProject, body: Record<string, unknown>):
   }
   if (body.inbound_calls !== undefined) {
     if (!INBOUND_CALLS.includes(body.inbound_calls as PhoneInboundCalls)) {
-      return { error: 'inbound_calls is agent, stream, forward, voicemail or reject', code: 'invalid_inbound_calls' };
+      return { error: 'inbound_calls is agent, stream, socket, forward, voicemail or reject', code: 'invalid_inbound_calls' };
     }
     patch.inboundCalls = body.inbound_calls as PhoneInboundCalls;
   }
@@ -432,6 +436,11 @@ async function parsePatch(loaded: LoadedProject, body: Record<string, unknown>):
     patch.outbound = body.outbound;
   }
   if (body.greeting !== undefined) patch.greeting = typeof body.greeting === 'string' && body.greeting.trim() ? body.greeting.trim().slice(0, 1000) : null;
+  if (body.voice !== undefined) {
+    const voice = parsePhoneCallVoice(body.voice);
+    if ('error' in voice) return voice;
+    patch.voice = voice.voice;
+  }
   if (typeof body.label === 'string' && body.label.trim()) patch.label = body.label;
   return patch;
 }
@@ -501,6 +510,7 @@ function numberView(a: PhoneNumberAccount, delivery?: ChannelDeliveryHealth) {
     stream_path: a.streamPath,
     outbound: a.outbound,
     greeting: a.greeting,
+    voice: a.voice,
     carrier_account: a.managed ? 'kortix' : 'own',
     created_at: a.createdAt,
     ...(delivery ? { delivery } : {}),

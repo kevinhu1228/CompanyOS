@@ -39,6 +39,7 @@ import { contract, qk } from '@kortix/sdk/react';
 import {
   FolderSimpleIcon,
   HardDriveIcon,
+  HardDrivesIcon,
   LockSimpleIcon,
   ShareNetworkIcon,
   TerminalWindowIcon,
@@ -55,6 +56,7 @@ import { DriveConflictsBar } from './drive-conflicts-bar';
 import {
   DriveFilesProvider,
   driveExplorerSource,
+  driveFolderTest,
   parentDrivePath,
   toDrivePath,
 } from './drive-explorer-source';
@@ -204,12 +206,13 @@ function FilesExplorer({ drive, projectId, projectName }: { drive: Drive; projec
   // (the folder-mount cap) is refused before any byte moves.
   const usage = useDriveUsage(drive.driveId);
   const maxUploadBytes = usage.data?.limits.fileBytes ?? null;
+  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe), [drive.sharedWithMe]);
   const source = useMemo(
     () => ({
       ...driveExplorerSource,
-      capabilities: { ...driveExplorerSource.capabilities, write: canWrite, maxUploadBytes },
+      capabilities: { ...driveExplorerSource.capabilities, write: canWrite, maxUploadBytes, driveAt: isDrive },
     }),
-    [canWrite, maxUploadBytes],
+    [canWrite, maxUploadBytes, isDrive],
   );
   const open = (p: string) => navigateToPath(p.replace(/^\//, '') || '/');
   const boxPath = useBoxPaths(drive)(path);
@@ -237,7 +240,11 @@ function FilesExplorer({ drive, projectId, projectName }: { drive: Drive; projec
   const leading = (
     <div className="flex min-w-0 items-center gap-1">
       <DriveJump drive={drive} projectName={projectName} onOpen={open} />
-      {path === '/' ? <PlaceTitle icon={HardDriveIcon} title={projectName} /> : <FolderTitle drive={drive} path={path} label={nameOfPath(path, here)} />}
+      {path === '/' ? (
+        <PlaceTitle icon={HardDrivesIcon} title={projectName} />
+      ) : (
+        <FolderTitle drive={drive} path={path} label={nameOfPath(path, here)} isDrive={isDrive(path)} />
+      )}
     </div>
   );
   // Where sessions see the folder, then Share. A folder the caller only
@@ -280,7 +287,7 @@ function FilesExplorer({ drive, projectId, projectName }: { drive: Drive; projec
           leading={leading}
           trailing={trailing}
           rootLabel={projectName}
-          rootIcon={<HardDriveIcon className="text-muted-foreground" />}
+          rootIcon={<HardDrivesIcon className="text-muted-foreground" />}
           location={location}
           pathBase={base}
           onTeamFolderCreated={
@@ -349,7 +356,7 @@ function locateInDrive(
   const shared = (drive.sharedWithMe ?? []).find((f) => isUnder(path, f.path));
   if (shared) return { icon: HardDriveIcon, label: shared.path.split('/').filter(Boolean).pop() ?? shared.path, base: shared.path };
   if (person) return { icon: UserIcon, label: nameOf(person), base: person };
-  return { icon: HardDriveIcon, label: projectName };
+  return { icon: HardDrivesIcon, label: projectName };
 }
 
 function nameOfPath(path: string, here: { label: string; base?: string }): string {
@@ -382,7 +389,7 @@ function DriveJump({ drive, projectName, onOpen }: { drive: Drive; projectName: 
           ) : null}
           {drive.sharedDrives && drive.access === 'manage' ? (
             <DropdownMenuItem onSelect={() => onOpen('/')}>
-              <HardDriveIcon className="size-4 shrink-0" />
+              <HardDrivesIcon className="size-4 shrink-0" />
               <span className="truncate">{projectName}</span>
             </DropdownMenuItem>
           ) : null}
@@ -415,7 +422,7 @@ function PlaceTitle({ icon: Glyph, title, meta }: { icon: DriveGlyph; title: str
 }
 
 /** A folder's name and who can open it: Everyone, Admins only, how many people, or its owner. */
-function FolderTitle({ drive, path, label }: { drive: Drive; path: string; label: string }) {
+function FolderTitle({ drive, path, label, isDrive }: { drive: Drive; path: string; label: string; isDrive: boolean }) {
   const t = useTranslations('drives');
   const access = useFolderAccess(drive.driveId, path);
   const audience = access.data ? folderAudience(access.data.grants) : null;
@@ -438,7 +445,7 @@ function FolderTitle({ drive, path, label }: { drive: Drive; path: string; label
       {t('audienceAdmins')}
     </>
   );
-  const glyph = personal && path === personal ? Home : inPeople ? UserIcon : FolderSimpleIcon;
+  const glyph = personal && path === personal ? Home : inPeople ? UserIcon : isDrive ? HardDriveIcon : FolderSimpleIcon;
   return <PlaceTitle icon={glyph} title={label} meta={meta} />;
 }
 

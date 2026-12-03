@@ -977,6 +977,13 @@ describe('phone numbers', () => {
     expect(updated.forward_to).toBe('+15550100009');
   });
 
+  test('updatePhoneNumber sets a number to hand its calls to a client at the audio_url (socket)', async () => {
+    nextResponse = { status: 200, body: { ...NUMBER, inbound_calls: 'socket' } };
+    const updated = await updatePhoneNumber('P1', 'c1', { inbound_calls: 'socket' });
+    expect(last()).toMatchObject({ method: 'PATCH', body: { inbound_calls: 'socket' } });
+    expect(updated.inbound_calls).toBe('socket');
+  });
+
   test('updatePhoneNumber sends who may reach it and who it may contact first', async () => {
     nextResponse = { status: 200, body: NUMBER };
     await updatePhoneNumber('P1', 'c1', {

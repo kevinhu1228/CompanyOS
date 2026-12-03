@@ -3,7 +3,7 @@
 import { useTranslations } from '@/i18n/use-translations';
 import { suggestSpaceIcon } from '@kortix/shared';
 import type { ArtifactFolder } from '@kortix/sdk';
-import { useArtifactFolderMutations, useArtifactMutations } from '@kortix/sdk/react';
+import { useArtifactFolderMutations, useArtifactMutations, useWorkspaceApps } from '@kortix/sdk/react';
 import { Button } from '@kortix/ui/button';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import {
@@ -35,9 +35,10 @@ import {
   type ProjectIconValue,
 } from '@kortix/ui/workspace/projects/modal/project-icon-field';
 import { CaretLeftIcon, DotsThreeIcon, FolderIcon, PencilSimpleIcon, TrashIcon } from '@phosphor-icons/react';
+import { cn } from '@kortix/ui';
 import { useRef, useState } from 'react';
 
-import { isArtifactDrag, readArtifactDrag } from './artifact-card';
+import { LIBRARY_ROW, ROW_ACTIONS, isLibraryDrag, readLibraryDrag } from './artifact-card';
 import { FolderMenuIcon, FolderTreeRadioItems, ROOT_FOLDER, folderSubtree } from './artifact-folder-tree';
 
 /** The drag type of a folder tile. Its id rides in `draggedFolder`: a dragover cannot read the payload. */
@@ -53,22 +54,23 @@ function folderDropAllowed(event: React.DragEvent, target: string | null) {
 }
 
 /**
- * A drop target for a dragged artifact card or folder tile: `folderId` null is
- * the root. It accepts only those two (not files or text), and a folder only
+ * A drop target for a dragged artifact or App (card or row) or folder: `folderId`
+ * null is the root. It accepts only those (not files or text), and a folder only
  * where it may go. It shows `over` while one hovers and moves it on drop.
  */
 function useArtifactDropTarget(projectId: string, folderId: string | null, name: string) {
   const t = useTranslations('artifacts');
   const { update } = useArtifactMutations(projectId);
+  const apps = useWorkspaceApps(projectId);
   const folderMutations = useArtifactFolderMutations(projectId);
   const [over, setOver] = useState(false);
   // dragenter/dragleave fire for every child: count them, so crossing a child does not flicker.
   const depth = useRef(0);
-  const accepts = (event: React.DragEvent) => isArtifactDrag(event) || folderDropAllowed(event, folderId);
+  const accepts = (event: React.DragEvent) => isLibraryDrag(event) || folderDropAllowed(event, folderId);
   const toast = { onSuccess: () => successToast(t('movedToFolder', { name })), onError: () => errorToast(t('moveFailed')) };
   return {
     over,
-    pending: update.isPending || folderMutations.update.isPending,
+    pending: update.isPending || apps.update.isPending || folderMutations.update.isPending,
     props: {
       onDragEnter: (event: React.DragEvent) => {
         if (!accepts(event)) return;
@@ -97,9 +99,10 @@ function useArtifactDropTarget(projectId: string, folderId: string | null, name:
           folderMutations.update.mutate({ folderId: moving, parent_folder_id: folderId }, toast);
           return;
         }
-        const drag = readArtifactDrag(event);
+        const drag = readLibraryDrag(event);
         if (!drag || drag.folderId === folderId) return;
-        update.mutate({ artifactId: drag.artifactId, folder_id: folderId }, toast);
+        if (drag.type === 'app') apps.update.mutate({ appId: drag.id, input: { folder_id: folderId } }, toast);
+        else update.mutate({ artifactId: drag.id, folder_id: folderId }, toast);
       },
     },
   };
@@ -206,6 +209,31 @@ export function ArtifactFolderEditor({
   );
 }
 
+/** A folder's own drag: onto another folder (or a crumb) to nest it there. */
+function useFolderDrag(folder: ArtifactFolder, folders: ArtifactFolder[]) {
+  const [dragging, setDragging] = useState(false);
+  return {
+    dragging,
+    props: {
+      draggable: folder.can_manage,
+      onDragStart: (event: React.DragEvent) => {
+        event.dataTransfer.setData(FOLDER_DRAG_TYPE, folder.folder_id);
+        event.dataTransfer.effectAllowed = 'move';
+        draggedFolder = {
+          id: folder.folder_id,
+          parentId: folder.parent_folder_id ?? null,
+          blocked: folderSubtree(folders, folder.folder_id),
+        };
+        setDragging(true);
+      },
+      onDragEnd: () => {
+        draggedFolder = null;
+        setDragging(false);
+      },
+    },
+  };
+}
+
 export function ArtifactFolderTile({
   folder,
   folders,
@@ -219,26 +247,11 @@ export function ArtifactFolderTile({
   onOpen: () => void;
 }) {
   const drop = useArtifactDropTarget(projectId, folder.folder_id, folder.name);
-  const [dragging, setDragging] = useState(false);
+  const { dragging, props: dragProps } = useFolderDrag(folder, folders);
   return (
     <div
       {...drop.props}
-      // Drag a folder onto another folder (or a crumb) to nest it there.
-      draggable={folder.can_manage}
-      onDragStart={(event) => {
-        event.dataTransfer.setData(FOLDER_DRAG_TYPE, folder.folder_id);
-        event.dataTransfer.effectAllowed = 'move';
-        draggedFolder = {
-          id: folder.folder_id,
-          parentId: folder.parent_folder_id ?? null,
-          blocked: folderSubtree(folders, folder.folder_id),
-        };
-        setDragging(true);
-      }}
-      onDragEnd={() => {
-        draggedFolder = null;
-        setDragging(false);
-      }}
+      {...dragProps}
       data-drop-over={drop.over || undefined}
       aria-busy={drop.pending || undefined}
       className={`bg-secondary/50 data-[drop-over]:bg-secondary data-[drop-over]:ring-ring flex min-w-0 items-center gap-2 rounded-md px-3 py-2 transition-[background-color,opacity] data-[drop-over]:ring-2 ${dragging ? 'opacity-40' : ''}`}
@@ -262,6 +275,55 @@ export function ArtifactFolderTile({
       </button>
       <ArtifactFolderActions folder={folder} folders={folders} projectId={projectId} />
     </div>
+  );
+}
+
+/** A folder in the list view: a row like an artifact's, that opens the folder and takes drops. */
+export function ArtifactFolderRow({
+  folder,
+  folders,
+  projectId,
+  onOpen,
+}: {
+  folder: ArtifactFolder;
+  folders: ArtifactFolder[];
+  projectId: string;
+  onOpen: () => void;
+}) {
+  const tApps = useTranslations('appsList');
+  const drop = useArtifactDropTarget(projectId, folder.folder_id, folder.name);
+  const { dragging, props: dragProps } = useFolderDrag(folder, folders);
+  return (
+    <li
+      {...drop.props}
+      {...dragProps}
+      data-drop-over={drop.over || undefined}
+      aria-busy={drop.pending || undefined}
+      data-kind="folder"
+      className={cn(LIBRARY_ROW, 'data-[drop-over]:bg-secondary data-[drop-over]:ring-ring data-[drop-over]:ring-2 data-[drop-over]:ring-inset', dragging && 'opacity-40')}
+    >
+      <span className="flex w-5 shrink-0 justify-center">
+        {drop.pending ? (
+          <Loading className="text-muted-foreground size-3.5" />
+        ) : (
+          <EntityAvatar emoji={folder.icon} glyph={folder.icon_glyph} icon={FolderIcon} label={folder.name} size="xs" />
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="focus-visible:after:ring-ring min-w-0 flex-1 truncate text-start text-sm font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-2"
+        title={folder.name}
+      >
+        {folder.name}
+      </button>
+      <span className="text-muted-foreground w-20 shrink-0 text-xs">{tApps('kind.folder')}</span>
+      <span className="hidden w-28 shrink-0 sm:block" />
+      <span className="hidden w-32 shrink-0 md:block" />
+      <span className={cn('relative z-10 flex w-7 shrink-0 justify-end has-[[data-state=open]]:opacity-100', ROW_ACTIONS)}>
+        <ArtifactFolderActions folder={folder} folders={folders} projectId={projectId} />
+      </span>
+    </li>
   );
 }
 

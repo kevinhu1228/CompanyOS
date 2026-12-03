@@ -70,6 +70,7 @@ export * from './project-search';
 export * from './goals';
 export * from './events';
 export * from './evals';
+export * from './bots';
 export * from './calendar';
 export * from './goal-file';
 export * from './notifications';

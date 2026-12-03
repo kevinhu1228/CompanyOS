@@ -23,6 +23,7 @@ import type { TriggerList } from '@kortix/api-contract';
 import { formatDurationSeconds } from '@kortix/manifest-schema';
 import { and, asc, eq, like, or, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
+import { isPlainObject } from '../../shared/json';
 import type { GitTriggerSpec, GitTriggerType } from '../triggers';
 import { parseTargetField } from '../trigger-entry';
 import { buildPublicWebhookUrl, draftToSpec, parseTriggerDraft } from './trigger-draft';
@@ -164,6 +165,10 @@ export function parseRuntimeTriggerBody(body: Record<string, unknown>, now: Date
           events: source.events ?? source.event,
           event_source: source.source ?? null,
           event_subject: source.subject ?? null,
+          // An Event trigger on one App's events (`app.<slug>.…`) takes the App's silence alert too.
+          ...(source.expect_event_within != null ? { expect_event_within: source.expect_event_within } : {}),
+          // Only events whose payload matches, as on a kortix.yaml trigger: { "event.data.base_ref": "main" }.
+          ...(isPlainObject(source.filter) ? { filter: source.filter } : {}),
         },
       };
   }
@@ -224,7 +229,7 @@ type RuntimeRow = typeof projectTriggerRuntime.$inferSelect;
 /** The source half of a list row: its type plus the fields that type uses. */
 function sourceFields(
   projectId: string,
-  spec: Pick<GitTriggerSpec, 'slug' | 'type' | 'cron' | 'runAt' | 'timezone' | 'everySeconds' | 'secretEnv' | 'event' | 'app' | 'changeRequest' | 'reminder' | 'log'>,
+  spec: Pick<GitTriggerSpec, 'slug' | 'type' | 'cron' | 'runAt' | 'timezone' | 'everySeconds' | 'secretEnv' | 'event' | 'app' | 'changeRequest' | 'reminder' | 'log' | 'expectEventWithinSeconds'>,
 ): Record<string, unknown> {
   const type = triggerSourceOf(spec.type);
   if (type === 'schedule') {
@@ -234,7 +239,12 @@ function sourceFields(
   if (type === 'webhook') return { type, secret_env: spec.secretEnv, webhook_url: buildPublicWebhookUrl(projectId, spec.slug) };
   if (type === 'event') return { type, connector: spec.event?.connector ?? null, event: spec.event?.type ?? null, account: spec.event?.account ?? null };
   if (type === 'app') return { type, app: spec.app ?? null };
-  if (type === 'log') return { type, events: spec.log?.types ?? [], source: spec.log?.source ?? null, subject: spec.log?.subject ?? null };
+  if (type === 'log') {
+    return {
+      type, events: spec.log?.types ?? [], source: spec.log?.source ?? null, subject: spec.log?.subject ?? null,
+      ...(spec.expectEventWithinSeconds ? { expect_event_within: formatDurationSeconds(spec.expectEventWithinSeconds) } : {}),
+    };
+  }
   return { type, cr_id: spec.changeRequest?.crId ?? null, base: spec.changeRequest?.base ?? null };
 }
 

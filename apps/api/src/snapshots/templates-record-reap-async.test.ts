@@ -19,7 +19,9 @@ function query(): unknown {
   });
   return chain;
 }
-mock.module('../shared/db', () => ({ db: query() }));
+// Spread the real module: modules this test loads read its other exports (withDbTransaction).
+const realDb = await import('../shared/db');
+mock.module('../shared/db', () => ({ ...realDb, db: query() }));
 
 let releaseDelete: () => void = () => {};
 const deleted: string[] = [];

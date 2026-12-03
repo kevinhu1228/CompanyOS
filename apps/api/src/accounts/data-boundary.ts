@@ -33,12 +33,12 @@
  *
  * Turning the switch on is refused while the account still uses a non-EU
  * part that a refusal at use time would not stop: Files in a non-EU region,
- * session sandboxes outside the EU (their disks hold workspace data, and a
- * restart, resume or wake starts the same box), connected chat channels
+ * session sandboxes or /workspace volumes outside the EU (they hold workspace
+ * data, and the session's next box starts there), connected chat channels
  * (their inbound messages arrive by webhook), and Composio or Pipedream
  * connections (their events arrive on their own).
  */
-import { chatInstalls, connectorConnections, connectors, drives, sessionSandboxes } from '@kortix/db';
+import { chatInstalls, connectorConnections, connectors, drives, projectSessions, sessionSandboxes } from '@kortix/db';
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 
 import { config } from '../config';
@@ -84,7 +84,7 @@ export interface DataBoundaryBlocker {
   count?: number;
 }
 
-/** A session whose sandbox keeps the workspace's data outside the EU. */
+/** A session whose sandbox or /workspace volume keeps the workspace's data outside the EU. */
 export interface ForeignSessionSandbox {
   sessionId: string;
   projectId: string;
@@ -93,28 +93,76 @@ export interface ForeignSessionSandbox {
 }
 
 /**
- * Every session of the account whose sandbox sits outside the EU. A session's
- * sandbox keeps the workspace on its disk until the session is deleted, and
- * every restart, resume or wake starts that same box. The predicate is the
- * database guard's (migration 20261202205151102).
+ * Stored keys, never renamed: `RETIRED_EXTERNAL_ID_KEY`
+ * (platform/services/retired-sandbox-row.ts) and `WORKSPACE_VOLUME_SESSION_KEY`
+ * (platform/services/workspace-volume.ts). Named here so this module does not
+ * load their import graphs.
+ */
+const RETIRED_EXTERNAL_ID_KEY = 'ephemeralRetiredExternalId';
+const WORKSPACE_VOLUME_KEY = 'workspace_volume';
+
+/** True for a sandbox row outside the EU: the database guard's predicate (migration 20261202205151102). */
+export function sandboxOutsideEu(row: { provider: string; metadata: unknown }): boolean {
+  if (row.provider !== 'platinum') return true;
+  const region = ((row.metadata ?? {}) as Record<string, unknown>).platinumRegion;
+  return !(typeof region === 'string' ? region : 'eu').startsWith('eu');
+}
+
+/** True for a /workspace volume outside the EU (`location` null = the Platinum home region, EU). */
+export function workspaceVolumeOutsideEu(location: string | null): boolean {
+  return !(location ?? 'eu').startsWith('eu');
+}
+
+/**
+ * Every session of the account that keeps workspace data outside the EU:
+ *
+ * - Its sandbox sits outside the EU. The sandbox keeps the workspace on its
+ *   disk until the session is deleted, and every restart, resume or wake
+ *   starts that same box. The predicate is the database guard's (migration
+ *   20261202205151102). A retired row (`isRetiredSandboxRow`) holds no box:
+ *   the next open boots a fresh one where the workspace's policy says.
+ * - Or its /workspace volume (`metadata.workspace_volume`,
+ *   platform/services/workspace-volume.ts) sits outside the EU, and the
+ *   session is not deleted. Every box of the session starts in the volume's
+ *   region, also after an idle box was retired. While the switch is on, the
+ *   database refuses such a session row, new or brought back from deleted
+ *   (migration 20261203190232184).
  */
 export async function foreignSessionSandboxes(accountId: string): Promise<ForeignSessionSandbox[]> {
-  return db
-    .select({
-      sessionId: sessionSandboxes.sessionId,
-      projectId: sessionSandboxes.projectId,
-      provider: sessionSandboxes.provider,
-      region: sql<string | null>`${sessionSandboxes.metadata}->>'platinumRegion'`,
-    })
-    .from(sessionSandboxes)
-    .where(
-      and(
-        eq(sessionSandboxes.accountId, accountId),
-        ne(sessionSandboxes.status, 'archived'),
-        sql`(${sessionSandboxes.provider} <> 'platinum' or coalesce(${sessionSandboxes.metadata}->>'platinumRegion', 'eu') not like 'eu%')`,
+  const volumeRegion = sql<string | null>`${projectSessions.metadata}->${WORKSPACE_VOLUME_KEY}->>'location'`;
+  const [boxes, volumes] = await Promise.all([
+    db
+      .select({
+        sessionId: sessionSandboxes.sessionId,
+        projectId: sessionSandboxes.projectId,
+        provider: sessionSandboxes.provider,
+        region: sql<string | null>`${sessionSandboxes.metadata}->>'platinumRegion'`,
+      })
+      .from(sessionSandboxes)
+      .where(
+        and(
+          eq(sessionSandboxes.accountId, accountId),
+          ne(sessionSandboxes.status, 'archived'),
+          sql`(${sessionSandboxes.provider} <> 'platinum' or coalesce(${sessionSandboxes.metadata}->>'platinumRegion', 'eu') not like 'eu%')`,
+          sql`not (${sessionSandboxes.status} = 'stopped' and ${sessionSandboxes.externalId} is null and ${sessionSandboxes.metadata} ? ${RETIRED_EXTERNAL_ID_KEY})`,
+        ),
       ),
-    )
-    .orderBy(sessionSandboxes.sessionId);
+    db
+      .select({ sessionId: projectSessions.sessionId, projectId: projectSessions.projectId, region: volumeRegion })
+      .from(projectSessions)
+      .where(
+        and(
+          eq(projectSessions.accountId, accountId),
+          sql`not (${projectSessions.metadata} ? 'deletedAt')`,
+          sql`coalesce(${volumeRegion}, 'eu') not like 'eu%'`,
+        ),
+      ),
+  ]);
+  const sessions = new Map(boxes.map((box) => [box.sessionId, box]));
+  for (const volume of volumes) {
+    if (!sessions.has(volume.sessionId)) sessions.set(volume.sessionId, { ...volume, provider: 'platinum' });
+  }
+  return [...sessions.values()].sort((a, b) => a.sessionId.localeCompare(b.sessionId));
 }
 
 /**

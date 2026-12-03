@@ -85,6 +85,32 @@ export function toDrivePath(p: string | null | undefined): string {
 
 const fromDrivePath = (p: string) => p.replace(/^\/+/, '');
 
+/** Top-level folders that hold others' drives: a person's, an agent's, a space's, a bot's. Folders, never drives. */
+const DRIVE_HOLDERS: readonly string[] = ['/Users', '/Agents', '/Spaces', '/Bots'];
+/** Top-level folders that hold other folders (private channels'): folders, never drives. */
+const HOLDERS: readonly string[] = [...DRIVE_HOLDERS, '/Channels'];
+
+/**
+ * A folder that is a drive of its own: every top-level folder but the
+ * holders (Company and each shared Drive), and each folder of a drive holder
+ * (`/Users/<name>`, `/Agents/<agent>`, `/Spaces/<id>`, `/Bots/<id>`). Each
+ * mounts in a session on its own, under /drives. Everything inside one is a
+ * folder. A shared Drive deeper in the tree is known only from the caller's
+ * `Drive.sharedWithMe` (see `driveFolderTest`).
+ */
+function isDriveAt(path: string): boolean {
+  const p = toDrivePath(path);
+  const parts = p.split('/').filter(Boolean);
+  if (parts.length === 1) return !HOLDERS.includes(p);
+  return parts.length === 2 && DRIVE_HOLDERS.includes(`/${parts[0]}`);
+}
+
+/** {@link isDriveAt}, plus the shared Drives the caller reaches wherever they sit. */
+export function driveFolderTest(sharedWithMe: ReadonlyArray<{ path: string }> | undefined): (path: string) => boolean {
+  const shared = new Set((sharedWithMe ?? []).map((f) => f.path));
+  return (path) => isDriveAt(path) || shared.has(toDrivePath(path));
+}
+
 const idle = <T,>(): ExplorerQueryResult<T> => ({
   data: undefined,
   isLoading: false,
@@ -281,6 +307,7 @@ export const driveExplorerSource: FileExplorerSource = {
     // The API refuses to rename, move or delete these (`structural` in
     // apps/api/src/drives/routes.ts): never offer it.
     fixedAt: (path) => /^\/(Company|Users(\/[^/]+)?)$/.test(toDrivePath(path)),
+    driveAt: isDriveAt,
   },
   useFileViewerSource: useDriveFileViewerSource,
   useFileList: useDriveFileList,

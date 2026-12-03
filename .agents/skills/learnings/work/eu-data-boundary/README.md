@@ -96,6 +96,25 @@ had no check).
   session unseen: the owner can restore it for 30 days. Web:
   **Delete sessions** on the blocker row. CLI: `kortix accounts data-boundary
   delete-sessions --yes`.
+- A restore keeps that promise while the switch is on
+  (`restore-session.ts`). The guard refuses an archived row brought back
+  outside the EU, so a Platinum row loses its region, and a row of another
+  provider is replaced by a retired Platinum row with the same id. The next
+  open (`allocateRuntimeOnOpen`) starts every box of a boundary account on
+  Platinum and records it on the session: a stored `daytona` is the old box's,
+  not a choice. A retired row (a restored session) holds no box and is not a
+  `sandbox` blocker.
+- A session on a /workspace volume outside the EU is a `sandbox` blocker
+  while it is not deleted, also after its idle box was retired: every box of
+  the session starts in the volume's region (`applyWorkspaceVolume`). With
+  the switch on, its restore answers 403 `data_boundary` (`sandbox_region`)
+  instead of leaving a session that cannot start. It restores while the
+  switch is off. Found on dev 2026-12-03: the restore passed and the start
+  failed with the boundary refusal. The database refuses such a
+  `project_sessions` row while the switch is on, new or brought back from
+  deleted (migration 20261203190232184): POST /sessions opens the volume
+  before it writes the row, so a create in flight at the turn-on is refused
+  at the row (Strix, #13601).
 
 ## Models (llm-gateway/data-boundary.ts, dispatch.ts)
 
@@ -134,6 +153,8 @@ the EU without refusing anything:
    models keep the warning (decision 3). Old sessions with a non-EU sandbox
    are deleted in one action, through the normal session delete, so each stays
    restorable for 30 days.
+9. Dictation (2026-12-03): not paused for Inworld and Google before
+   2027-01-09; their rows stay effective 2027-01-09.
 
 ## Open parts and follow-ups
 
@@ -151,6 +172,14 @@ the EU without refusing anything:
   Then dictation stops refusing boundary workspaces.
 - Push notifications: hard-blocked. A content-free push would still send a
   device token to Expo/Apple/Google (outside the EU).
+- Files outside the EU: the blocker says "Move or delete it first", but no
+  user surface moves or deletes the Files drive. Only the operator script
+  `apps/api/scripts/move-drives-region.ts --drive <id> --to home` moves it.
+  Only workspaces that ran with the `us_region` flag have one.
+- Deleted sessions keep their /workspace volume outside the EU for the 30-day
+  trash window, also with the switch on (the purge deletes it). Open
+  question: delete those volumes at once for a boundary account, and restore
+  such a session with an empty /workspace in the EU?
 - The `us_region` flag is still listed for a boundary account (the registry's
   `available()` cannot see the account); turning it on answers 403.
 - Marketing and the subprocessors page: claim "EU data boundary" only when

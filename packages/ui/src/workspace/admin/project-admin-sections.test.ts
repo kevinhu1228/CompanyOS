@@ -82,7 +82,7 @@ describe('Workspace settings rail — the shared registry', () => {
     expect(WORKSPACE_SETTINGS_GROUPS).toBe(REGISTRY_GROUPS);
     expect(WORKSPACE_SETTINGS_GROUPS.map((group) => [group.id, [...group.sections]])).toEqual([
       ['workspace', ['general', 'security', 'branding', 'api-keys', 'capture']],
-      ['library', ['agents', 'models', 'connectors', 'secrets', 'skills', 'drives', 'apps', 'triggers', 'sandbox', 'git', 'repo']],
+      ['library', ['agents', 'models', 'connectors', 'secrets', 'skills', 'drives', 'apps', 'triggers', 'events', 'sandbox', 'git', 'repo']],
       ['evals', ['evals', 'eval-datasets', 'eval-tasks', 'eval-jobs']],
       ['people', ['members', 'groups', 'roles', 'identity', 'audit']],
       ['billing', ['plan', 'usage']],
@@ -119,6 +119,7 @@ describe('Workspace settings rail — the shared registry', () => {
     expect(SECTION_FOR_ACCOUNT_TAB.settings).toBe('security');
     expect(SECTION_FOR_ACCOUNT_TAB['access-projects']).toBe('members');
     expect(SECTION_FOR_ACCOUNT_TAB.billing).toBe('plan');
+    expect(SECTION_FOR_ACCOUNT_TAB.help).toBe('help');
   });
 
   test('the en catalog holds the registry labels, word for word', () => {

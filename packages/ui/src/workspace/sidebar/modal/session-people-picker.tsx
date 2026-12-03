@@ -23,23 +23,30 @@ import { useWorkspacePeople } from '../../session-spaces/space-people';
 /**
  * "Specific people" in the session access dialog: add people and groups
  * (several at once) and the people with access, owner first. It edits the
- * dialog's selection only; the dialog's Save writes it.
+ * dialog's selection only; the dialog's Save writes it. Without a session
+ * (a Bot's people), `accountId` lists the groups and `ownerId` names the owner.
  */
 export function SessionPeoplePicker({
   projectId,
   session,
   value,
   onChange,
+  accountId: accountIdProp,
+  ownerId: ownerIdProp,
 }: {
   projectId: string;
   session: ProjectSession | null;
   value: SharingSelection;
   onChange: (next: SharingSelection) => void;
+  /** The account whose groups can be added, when there is no session. */
+  accountId?: string | null;
+  /** The owner's user id, when there is no session. */
+  ownerId?: string | null;
 }) {
   const t = useTranslations('sessionShare');
   const { accountApiEnabled } = useUiHostConfig();
   const people = useWorkspacePeople(projectId, true);
-  const accountId = session?.account_id ?? null;
+  const accountId = session?.account_id ?? accountIdProp ?? null;
   const groupsQuery = useQuery({
     queryKey: ['account-groups', accountId],
     queryFn: () => listGroups(accountId!),
@@ -69,12 +76,13 @@ export function SessionPeoplePicker({
   );
   const byId = useMemo(() => new Map(candidates.map((candidate) => [candidate.id, candidate])), [candidates]);
 
-  const ownerId = session?.created_by ?? null;
+  const ownerId = session?.created_by ?? ownerIdProp ?? null;
   const excludeIds = useMemo(
     () => new Set([ownerId, ...value.memberIds, ...value.groupIds].filter((id): id is string => !!id)),
     [ownerId, value.memberIds, value.groupIds],
   );
-  const owner: ShareCandidate = {
+  const known = !session && ownerId ? byId.get(ownerId) : undefined;
+  const owner: ShareCandidate = known ?? {
     id: ownerId ?? 'owner',
     kind: 'member',
     label: session?.owner_name || session?.owner_email || t('owner'),

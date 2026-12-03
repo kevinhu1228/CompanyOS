@@ -23,6 +23,7 @@ import {
 import { deliverQueuedContinue, deliverSteer } from './queued-continue-delivery';
 import { PromptDeliveryRefused } from './prompt-delivery-refusal';
 import { drainSessionLifecycleQueue } from './drain';
+import { botSenderPrefix, stampBotPrompt } from '../lib/bots/sender';
 
 const ANSWER_CHECK_RETRY_BASE_MS = 5_000;
 const MAX_ANSWER_CHECK_FAILURES = 3;
@@ -68,10 +69,38 @@ async function wakeAfterAdmission(row: SessionLifecycleCommandRow): Promise<void
   }
 }
 
+/**
+ * The prompt with its Bot chat sender line (`lib/bots/sender.ts`). Only a
+ * person's own prompt is stamped: a `noReply` notice or an agent session's
+ * message has no person. A `/` command is never stamped (`stampBotPrompt`).
+ * A stamped prompt is delivered without `author`. A failed read sends the
+ * prompt unstamped, with `author` as before.
+ */
+async function stampBotChatSender(row: SessionLifecycleCommandRow, payload: QueuedContinueSessionPayload,
+  text: string): Promise<{ payload: QueuedContinueSessionPayload; text: string }> {
+  const person = payload.noReply === true || payload.authorSessionId ? null : row.actorUserId;
+  if (!person) return { payload, text };
+  try {
+    const sender = await botSenderPrefix(row.sessionId!, person);
+    if (!sender) return { payload, text };
+    const stamped = stampBotPrompt(text, payload.parts, sender);
+    if (!stamped) return { payload, text };
+    return {
+      payload: { ...payload, text: stamped.text, ...(stamped.parts ? { parts: stamped.parts } : {}), senderStamped: true },
+      text: stamped.text,
+    };
+  } catch (error) {
+    logger.warn('[session-lifecycle] bot sender read failed; sending unstamped', {
+      sessionId: row.sessionId, commandId: row.commandId, error,
+    });
+    return { payload, text };
+  }
+}
+
 export async function executeQueuedContinue(
   row: SessionLifecycleCommandRow,
 ): Promise<'succeeded' | 'queued' | 'failed'> {
-  const payload = row.payload as unknown as QueuedContinueSessionPayload;
+  let payload = row.payload as unknown as QueuedContinueSessionPayload;
   let text = typeof payload.text === 'string' ? payload.text : '';
   const hasBody = !!text || (payload.parts?.length ?? 0) > 0;
   if (!row.sessionId || !hasBody) {
@@ -81,6 +110,9 @@ export async function executeQueuedContinue(
     });
     return 'failed';
   }
+  // A Bot chat is shared by its members (D6): each person's prompt names its
+  // sender, and the stamped body is what both deliveries post and the log keeps.
+  ({ payload, text } = await stampBotChatSender(row, payload, text));
   const tl = new ProvisionTimeline(row.commandId, 'deliver');
   const admitted = await admitQueuedContinue(row, tl);
   if (typeof admitted === 'object') return deliverSteer(row, payload, text, admitted.steerInto, tl);

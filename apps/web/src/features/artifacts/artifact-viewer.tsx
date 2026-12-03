@@ -63,7 +63,7 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 
 import { ArtifactFolderPath } from './artifact-folder-tree';
 import { ArtifactFrame, artifactFrameKey, printArtifact } from '@kortix/ui/artifacts';
-import { VISIBILITY_ICON, relativeTime } from './artifact-meta';
+import { VISIBILITY_ICON, libraryHref, relativeTime } from './artifact-meta';
 import { AskAgentSheet } from './ask-agent-sheet';
 import { DocEditor, type DocSaveStatus } from './doc-editor';
 import { ShareArtifactDialog } from './share-artifact-dialog';
@@ -132,6 +132,7 @@ export function ArtifactViewer(props: ArtifactViewerProps) {
 function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewerProps) {
   const embedded = !!onClose;
   const t = useTranslations('artifacts');
+  const tApps = useTranslations('appsList');
   const locale = useLocale();
   const router = useRouter();
   const [version, setVersion] = useState<string | undefined>(undefined);
@@ -298,7 +299,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
                 </Button>
               ) : embedded ? undefined : (
                 <Button size="sm" variant="outline" asChild>
-                  <Link href={`/workspaces/${projectId}/artifacts`}>{t('back')}</Link>
+                  <Link href={libraryHref(projectId)}>{t('back')}</Link>
                 </Button>
               )
             }
@@ -354,7 +355,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
               <>
                 <BreadcrumbItem className="shrink-0">
                   <BreadcrumbLink asChild>
-                    <Link href={`/workspaces/${projectId}/artifacts`}>{t('title')}</Link>
+                    <Link href={libraryHref(projectId)}>{tApps('library')}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator>
@@ -765,7 +766,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
           pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifactId}:`), true);
           successToast(t('removed'));
           if (onClose) onClose();
-          else router.push(`/workspaces/${projectId}/artifacts`);
+          else router.push(libraryHref(projectId, artifact?.folder_id));
         }}
       />
     </div>

@@ -126,12 +126,24 @@ export function typedDriveBlob(blob: Blob, filePath: string): Blob {
   return type === blob.type ? blob : new Blob([blob], { type });
 }
 
+/** Unknown bytes are tried as text up to this size. */
 const TEXT_LIMIT = 2 * 1024 * 1024;
+/**
+ * A file typed as text (HTML, Markdown, CSV, JSON, SVG, source) is text up to
+ * this size. A self-contained HTML page inlines its images and is often over
+ * 2 MiB; read as base64 it reached the viewer as "can't be previewed".
+ */
+const TYPED_TEXT_LIMIT = 24 * 1024 * 1024;
+
+function typedAsText(type: string): boolean {
+  return /^text\//.test(type) || /(?:json|xml|svg|javascript|yaml|toml)/.test(type);
+}
 
 /** Bytes as the viewer's content shape: UTF-8 text when they are, base64 otherwise. */
 export async function blobToFileContent(blob: Blob): Promise<FileContent> {
-  const head = new Uint8Array(await blob.slice(0, TEXT_LIMIT + 1).arrayBuffer());
-  if (head.length <= TEXT_LIMIT) {
+  const limit = typedAsText(blob.type) ? TYPED_TEXT_LIMIT : TEXT_LIMIT;
+  const head = new Uint8Array(await blob.slice(0, limit + 1).arrayBuffer());
+  if (head.length <= limit) {
     try {
       return { type: 'text', content: new TextDecoder('utf-8', { fatal: true }).decode(head) };
     } catch {

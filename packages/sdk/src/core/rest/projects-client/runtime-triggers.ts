@@ -101,18 +101,26 @@ export interface CreateRuntimeTriggerInput {
     | { type: 'webhook'; secret_env: string }
     | { type: 'event'; connector: string; event: string; config?: Record<string, unknown>; account?: string }
     /**
-     * `expect_event_within` (5m to 30d, e.g. `1h`): no event from the App for
-     * that long alerts the trigger's owner once; the next event clears it.
+     * @deprecated An Event source on the App's events: `{ type: 'log', event: 'app.<slug>.*', expect_event_within }`.
+     * Still accepted.
      */
     | { type: 'app'; app: string; expect_event_within?: string }
+    /**
+     * @deprecated An Event source on merges: `{ type: 'log', event: 'change_request.merged', filter: { 'event.data.base_ref': '<branch>' } }`.
+     * Still accepted.
+     */
     | { type: 'change_request'; cr_id?: string; base?: string }
     /**
-     * An event of the workspace event log: `event` is one
-     * type glob or a list (`"sales.*"`, `"*.message.received"`); `source` and
-     * `subject` narrow it. A trigger that wakes its own session on an event is
-     * how an agent waits for something to happen.
+     * An event of the workspace event log: `event` is one type glob or a list
+     * (`"sales.*"`, `"app.crm.*"`, `"change_request.merged"`); `source` and
+     * `subject` narrow it, and `filter` matches fields of its payload
+     * (`{ "event.data.base_ref": "main" }`). On one App's events,
+     * `expect_event_within` (5m to 30d, e.g. `1h`) alerts the owner once when
+     * the App sends nothing for that long; its next event clears it. A trigger
+     * that wakes its own session on an event is how an agent waits for
+     * something to happen.
      */
-    | { type: 'log'; event: string | string[]; source?: string; subject?: string };
+    | { type: 'log'; event: string | string[]; source?: string; subject?: string; filter?: Record<string, unknown>; expect_event_within?: string };
   target:
     | { session_id: string }
     | { agent: string }

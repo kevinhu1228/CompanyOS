@@ -1426,5 +1426,23 @@
     "askAgentRemove": "Rimuovi {{title}}",
     "askAgentLoadError": "Impossibile allegare «{{title}}». Toccalo per riprovare o rimuovilo.",
     "askAgentLoading": "«{{title}}» è ancora in allegato. Invia di nuovo tra un attimo."
+  },
+  "library": {
+    "title": "Libreria",
+    "search": "Cerca nella libreria",
+    "kindSection": "Tipo",
+    "showSection": "Mostra",
+    "kind": {
+      "all": "Tutti",
+      "doc": "Documenti",
+      "slides": "Slide",
+      "sheet": "Fogli",
+      "page": "Pagine",
+      "app": "App"
+    },
+    "empty": "La tua libreria è ancora vuota",
+    "emptyFiltered": "Nessun risultato",
+    "loadError": "Impossibile caricare la libreria.",
+    "openAppError": "Impossibile aprire questa app"
   }
 }

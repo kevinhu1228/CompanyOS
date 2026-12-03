@@ -1,5 +1,6 @@
 /**
- * The silence alert of app triggers. An app trigger with `expect_event_within`
+ * The silence alert of the triggers that hear an App (a `type: app` one, or an
+ * Event trigger on `app.<slug>.…`). Such a trigger with `expect_event_within`
  * expects its App to post at least that often. Every App POST to the trigger
  * stamps `last_event_at` (app-events.ts), deduplicated events included: a
  * watcher posts the same content id while nothing changes. When the stamp (or,
@@ -52,18 +53,25 @@ export async function checkAppTriggerSilence(now = new Date(), force = false): P
   if (!force && now.getTime() - lastCheckAt < APP_TRIGGER_SILENCE_CHECK_EVERY_MS) return null;
   lastCheckAt = now.getTime();
   const result = await db.execute(sql`
-    select r.project_id, p.account_id, r.slug, r.schedule_spec->>'app' as app,
+    select r.project_id, p.account_id, r.slug, h.app,
            (r.schedule_spec->>'expectEventWithinSeconds')::bigint as window_seconds,
            coalesce(r.last_event_at, r.updated_at) as heard_at
       from kortix.project_trigger_runtime r
       join kortix.projects p on p.project_id = r.project_id and p.status = 'active'
-     where r.trigger_type = 'app'
+      -- The App it hears: a type: app trigger names it; an Event trigger's types do (app.<slug>.…, one App: the parser allows the window only then).
+      cross join lateral (
+        select case when r.trigger_type = 'app' then r.schedule_spec->>'app'
+                    else substring(r.schedule_spec->'log'->'types'->>0 from '^app[.]([a-z0-9_-]+)[.]') end as app
+      ) h
+     where r.trigger_type in ('app', 'log')
+       and h.app is not null
        and r.enabled is not false
        and r.alert_failing_since is null
        -- A repair trigger hears only Kortix (kortix.app.*), which never counts as the App posting: no window applies.
        and coalesce(r.schedule_spec->'filter'->>'event.name', '') not like 'kortix.app.%'
+       and coalesce(r.schedule_spec->'log'->'types'->>0, '') !~ '^app[.][a-z0-9_-]+[.](silent|recovered|crashed)$'
        -- A trigger whose App was deleted (a session trigger an App delete leaves to its owner) is not a silent App.
-       and exists (select 1 from kortix.apps a where a.project_id = r.project_id and a.slug = r.schedule_spec->>'app' and a.deleted_at is null)
+       and exists (select 1 from kortix.apps a where a.project_id = r.project_id and a.slug = h.app and a.deleted_at is null)
        -- Only a whole number of seconds up to 30 days: a stored value the parser
        -- would refuse (an older server, a hand edit) must not fail the whole pass.
        and (r.schedule_spec->>'expectEventWithinSeconds') ~ '^[0-9]{1,7}$'

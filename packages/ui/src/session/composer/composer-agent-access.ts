@@ -93,16 +93,14 @@ export function chatStartAgent(
 
 /**
  * The agents anyone who posts in this channel may run, granted or not (the
- * server's `channelAgentNames`): the channel's agents,
- * else the project default. None in a DM or with no space: its own rules apply.
+ * server's `channelAgentNames`): the project default. A channel has no agents
+ * of its own. None in a DM or with no space: its own rules apply.
  */
 export function channelRunnableAgents(
-  space: Pick<ProjectSpace, 'agents' | 'kind'> | null | undefined,
+  space: Pick<ProjectSpace, 'kind'> | null | undefined,
   projectDefault: string | null | undefined,
 ): string[] {
-  if (space?.kind !== 'channel') return [];
-  const agents = space.agents ?? [];
-  return agents.length > 0 ? [...agents] : projectDefault ? [projectDefault] : [];
+  return space?.kind === 'channel' && projectDefault ? [projectDefault] : [];
 }
 
 /**

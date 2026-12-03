@@ -1,27 +1,44 @@
 'use client';
 
-import Link from '@/components/site-link';
 import { useTranslations } from '@/i18n/use-translations';
 import type { App, Artifact, ArtifactKind } from '@kortix/sdk';
-import { prefetchArtifact } from '@kortix/sdk/react';
-import { cn } from '@kortix/ui';
-import { PREVIEW_TILE_ASPECT } from '@kortix/ui/apps';
-import { ArtifactFrame, artifactFrameKey } from '@kortix/ui/artifacts';
 import { Tabs, TabsList, TabsTrigger } from '@kortix/ui/tabs';
-import { useQueryClient } from '@tanstack/react-query';
-
-import { artifactHref } from '@/features/artifacts/artifact-meta';
+import {
+  AppWindowIcon,
+  BrowserIcon,
+  FilePdfIcon,
+  FileTextIcon,
+  PresentationChartIcon,
+  SquaresFourIcon,
+  TableIcon,
+  type Icon,
+} from '@phosphor-icons/react';
 
 /**
- * The Apps page shows everything agents make: deployed Apps and the
- * artifacts they publish (slides, sheets, docs, PDFs, other pages), one
- * gallery with a tab per kind.
+ * The library (`/apps`, named Library) shows everything agents make: the
+ * Apps they deploy and the artifacts they publish, one gallery with a tab per
+ * kind. A PDF is a document: it sits under Docs and keeps its own label.
  */
 export type { ArtifactKind };
-export const LIBRARY_TABS = ['all', 'app', 'slides', 'sheet', 'doc', 'pdf', 'page'] as const;
+export const LIBRARY_TABS = ['all', 'doc', 'slides', 'sheet', 'page', 'app'] as const;
 export type LibraryTab = (typeof LIBRARY_TABS)[number];
 
+/** What one card or row shows: an App, or an artifact of one kind. */
+export type LibraryKind = ArtifactKind | 'app';
 export type LibraryItem = { type: 'app'; app: App } | { type: 'artifact'; artifact: Artifact; kind: ArtifactKind };
+
+/** One glyph per kind, the same in the empty states, the list rows and the Create menu. */
+export const KIND_ICON: Record<LibraryKind, Icon> = {
+  app: AppWindowIcon,
+  doc: FileTextIcon,
+  pdf: FilePdfIcon,
+  slides: PresentationChartIcon,
+  sheet: TableIcon,
+  page: BrowserIcon,
+};
+
+/** The glyph a tab's empty state draws: its kind's, and the grid for All. */
+export const TAB_ICON: Record<LibraryTab, Icon> = { ...KIND_ICON, all: SquaresFourIcon };
 
 /** The picked tab takes the default button's fill; the rest stay transparent. Shared by `/apps` and `/apps/new`. */
 export const LIBRARY_TAB_ACTIVE = 'data-[state=active]:bg-action data-[state=active]:text-action-foreground';
@@ -39,6 +56,16 @@ export function artifactKind(artifact: Artifact): ArtifactKind {
   return artifact.entry.toLowerCase().endsWith('.pdf') ? 'pdf' : 'page';
 }
 
+export function itemKind(item: LibraryItem): LibraryKind {
+  return item.type === 'app' ? 'app' : item.kind;
+}
+
+/** The tab an item is listed under: its kind's, and Docs for a PDF. */
+export function itemTab(item: LibraryItem): Exclude<LibraryTab, 'all'> {
+  const kind = itemKind(item);
+  return kind === 'pdf' ? 'doc' : kind;
+}
+
 export function itemName(item: LibraryItem): string {
   return item.type === 'app' ? item.app.name : item.artifact.title;
 }
@@ -52,81 +79,35 @@ export function itemTimes(item: LibraryItem): { created: string; updated: string
   return { created: source.created_at, updated: source.updated_at };
 }
 
-/** The tab row: All, then only the kinds the project has. Nothing until the lists load. */
+/**
+ * The tab row: All, then every kind, always. A kind with nothing in it keeps
+ * its tab and shows its own empty state, so the row never shifts as the lists
+ * load or a delete empties a kind.
+ */
 export function LibraryTabs({
   value,
   onValueChange,
-  counts,
+  tabs = LIBRARY_TABS,
 }: {
   value: LibraryTab;
   onValueChange: (next: LibraryTab) => void;
-  counts: Record<LibraryTab, number> | null;
+  /** The tabs this project offers: every kind where artifacts exist, All and Apps elsewhere. */
+  tabs?: readonly LibraryTab[];
 }) {
   const t = useTranslations('appsList');
-  if (!counts) return null;
-  const tabs = LIBRARY_TABS.filter((tab) => tab === 'all' || counts[tab] > 0);
   return (
-    <Tabs value={value} onValueChange={(next) => onValueChange(next as LibraryTab)}>
-      {/* Many kinds outgrow a phone: the row scrolls sideways. */}
+    <Tabs value={value} onValueChange={(next) => onValueChange(next as LibraryTab)} className="min-w-0">
+      {/* Six tabs outgrow a phone: the row scrolls sideways inside a padded
+          wrapper (an `overflow-x-auto` on the list itself clips the active pill). */}
       <div className="-m-1 [scrollbar-width:none] overflow-x-auto p-1">
         <TabsList variant="secondary" size="xs" aria-label={t('tabsLabel')} className="w-max">
           {tabs.map((tab) => (
-            <TabsTrigger
-              key={tab}
-              value={tab}
-              data-testid={`apps-tab-${tab}`}
-              size="xs"
-              className={LIBRARY_TAB_ACTIVE}
-            >
+            <TabsTrigger key={tab} value={tab} data-testid={`apps-tab-${tab}`} size="xs" className={LIBRARY_TAB_ACTIVE}>
               {t(`tabs.${tab}`)}
             </TabsTrigger>
           ))}
         </TabsList>
       </div>
     </Tabs>
-  );
-}
-
-/**
- * An artifact in the gallery: the same 16:9 bordered thumbnail and one-line
- * caption as an App's card, so the All tab reads as one grid. The page itself
- * is the preview (scaled to a quarter, inert). The tile opens the artifact.
- */
-export function ArtifactTile({ projectId, artifact, kind }: { projectId: string; artifact: Artifact; kind: ArtifactKind }) {
-  const t = useTranslations('appsList');
-  const queryClient = useQueryClient();
-  const warm = () => void prefetchArtifact(queryClient, projectId, artifact.artifact_id).catch(() => {});
-  return (
-    <li>
-      <Link
-        href={artifactHref(projectId, artifact.artifact_id)}
-        onPointerEnter={warm}
-        onFocus={warm}
-        className="group block w-full text-left focus-visible:outline-none"
-        data-testid="library-artifact"
-        data-kind={kind}
-      >
-        <div
-          className={cn(
-            PREVIEW_TILE_ASPECT,
-            'bg-popover duration-normal group-focus-visible:ring-ring/50 relative overflow-hidden rounded-lg border transition-transform ease-out group-hover:-translate-y-1 group-focus-visible:ring-2',
-          )}
-        >
-          {artifact.view_url ? (
-            <ArtifactFrame
-              frameKey={artifactFrameKey(artifact)}
-              preview
-              src={artifact.view_url}
-              title={artifact.title}
-              className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
-            />
-          ) : null}
-        </div>
-        <div className="mt-3 flex items-center gap-2">
-          <h3 className="text-foreground min-w-0 flex-1 truncate text-sm font-medium">{artifact.title}</h3>
-          <span className="text-muted-foreground shrink-0 text-xs">{t(`kind.${kind}`)}</span>
-        </div>
-      </Link>
-    </li>
   );
 }

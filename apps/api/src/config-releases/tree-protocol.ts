@@ -13,6 +13,7 @@ import {
   agentReleaseFiles,
   buildConfigArchive,
   ConfigArchiveTooLargeError,
+  ConfigListTimeoutError,
   isComposedSource,
   listConfigFiles,
   readComposedRelease,
@@ -136,16 +137,18 @@ export function serializeError(error: unknown): SerializedError {
 }
 
 /**
- * The error a serialized one stands for. `ConfigArchiveTooLargeError` is
- * rebuilt, so `instanceof` holds; any other keeps its name, message and
+ * The error a serialized one stands for. `ConfigArchiveTooLargeError` and its
+ * `ConfigListTimeoutError` are rebuilt, so `instanceof` holds; any other keeps its name, message and
  * fields (`isObjectFetchTooLarge` reads the name).
  */
 export function deserializeError(serialized: SerializedError, requestId?: number): Error {
   const { name, message, fields } = serialized;
   const error =
-    name === 'ConfigArchiveTooLargeError'
-      ? new ConfigArchiveTooLargeError(Number(fields.limit), typeof fields.actualBytes === 'number' ? fields.actualBytes : undefined)
-      : Object.assign(new Error(message), fields);
+    name === 'ConfigListTimeoutError'
+      ? new ConfigListTimeoutError()
+      : name === 'ConfigArchiveTooLargeError'
+        ? new ConfigArchiveTooLargeError(Number(fields.limit), typeof fields.actualBytes === 'number' ? fields.actualBytes : undefined)
+        : Object.assign(new Error(message), fields);
   error.name = name;
   if (requestId !== undefined) Object.assign(error, { [REQUEST_ID]: requestId });
   return error;

@@ -1426,5 +1426,23 @@
     "askAgentRemove": "Retirer {{title}}",
     "askAgentLoadError": "Impossible de joindre « {{title}} ». Touchez-le pour réessayer, ou retirez-le.",
     "askAgentLoading": "« {{title}} » est encore en cours d’ajout. Renvoyez dans un instant."
+  },
+  "library": {
+    "title": "Bibliothèque",
+    "search": "Rechercher dans la bibliothèque",
+    "kindSection": "Type",
+    "showSection": "Afficher",
+    "kind": {
+      "all": "Tout",
+      "doc": "Documents",
+      "slides": "Diapositives",
+      "sheet": "Feuilles",
+      "page": "Pages",
+      "app": "Apps"
+    },
+    "empty": "Votre bibliothèque est encore vide",
+    "emptyFiltered": "Aucun résultat",
+    "loadError": "Impossible de charger la bibliothèque.",
+    "openAppError": "Impossible d’ouvrir cette app"
   }
 }

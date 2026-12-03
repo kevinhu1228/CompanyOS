@@ -128,6 +128,7 @@ const RESOURCE_PAGES: Partial<Record<ProjectAdminResourceKey, SectionPage>> = {
   skills: lazyPage(() => import('../../customize/skills/skills-page'), (m) => m.SkillsPage),
   drives: lazyPage(() => import('../../customize/agents/agent-drives-section'), (m) => m.AgentDrivesSection),
   triggers: lazyPage(() => import('../../customize/triggers/triggers-page'), (m) => m.TriggersPage),
+  events: lazyPage(() => import('../../customize/triggers/events/events-page'), (m) => m.EventsPage),
   evals: lazyPage(() => import('../../customize/evals/evals-page'), (m) => m.EvalsPage),
   'eval-datasets': lazyPage(() => import('../../customize/evals/eval-datasets-page'), (m) => m.EvalDatasetsPage),
   'eval-tasks': lazyPage(() => import('../../customize/evals/eval-tasks-page'), (m) => m.EvalTasksPage),

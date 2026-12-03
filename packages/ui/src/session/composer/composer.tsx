@@ -32,11 +32,11 @@ import {
   memo,
   Suspense,
   useCallback,
-  useContext,
   useEffect,
   useId,
   useLayoutEffect,
   useMemo,
+  useContext,
   useRef,
   useState,
   useSyncExternalStore,
@@ -44,6 +44,7 @@ import {
 import { extractClipboardFiles } from './clipboard-files';
 import { createDriveChipSync, type DriveChipSync, driveUploadName, drivePathsIn, withoutDriveChips } from './drive-mentions';
 import type { DriveMentionSource } from './menus/mention-menu';
+import { SpaceMentionContext } from './menus/space-mentions';
 import { mergeFailedSubmissionFiles } from './composer-draft-recovery';
 import { resolveComposerResetOnSend, type ComposerSendReset } from './composer-reset';
 import { disownSentAttachmentPreviews, revokeUnsentPreview } from './sent-attachment-previews';
@@ -128,7 +129,6 @@ import { useMenuRevalidation } from './hooks/use-file-search';
 import { useLatestRef } from './hooks/use-latest-ref';
 import { controlToOpenFor, hostSlashActions, localizedSlashActions, slashActionShown, type SlashAction } from './menus/slash-actions';
 import type { SlashFile } from './menus/slash-files';
-import { outsideAgentMentions, SpaceMentionContext } from './menus/space-mentions';
 import { promptHistoryEntries, stepPromptHistory } from './prompt-history';
 import { QuoteList } from './quote-list';
 import { createSubmitLatch } from './submit-latch';
@@ -423,6 +423,18 @@ export interface SessionChatInputProps {
    */
   hideAgentPicker?: boolean;
   /**
+   * The host owns the model (a Bot): the `/` menu drops its Switch model and
+   * Set reasoning effort rows. Pass no `onModelChange` either, so the toolbar
+   * draws no picker. Default false.
+   */
+  hideModelPicker?: boolean;
+  /**
+   * The host shows the conversation space meter elsewhere (a Bot shows it in its
+   * header): the underbar drops its ring. `messages` still feed prompt history.
+   * Default false.
+   */
+  hideContextMeter?: boolean;
+  /**
    * The agent picker shows the agent's tile alone, its name in the tooltip
    * and the menu. A narrow inline toolbar (a channel's thread panel) gives
    * the model name the width instead.
@@ -672,15 +684,6 @@ function ComposerImpl(props: SessionChatInputProps) {
   const tThreads = useTranslations('threads');
 
   const dockId = `composer-slash-dock-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
-
-  // Inside a space (flag `chat`): the agents a sent message named from outside
-  // it. Mentioning one never adds it; the line above the card asks first.
-  const spaceMentions = useContext(SpaceMentionContext);
-  const spaceMentionsRef = useRef(spaceMentions);
-  useEffect(() => {
-    spaceMentionsRef.current = spaceMentions;
-  }, [spaceMentions]);
-  const [outsideAsk, setOutsideAsk] = useState<string[]>([]);
 
   const [attachedFiles, setAttachedFiles] = useState<AttachedFile[]>([]);
   // Synchronous mirror of `attachedFiles`, for the one reader that cannot
@@ -1188,6 +1191,8 @@ function ComposerImpl(props: SessionChatInputProps) {
     },
     [driveChipSync, handleEditorDocChange],
   );
+  // Inside a space (flag `chat`) the `@` menu lists people and agents only.
+  const spaceMentions = useContext(SpaceMentionContext);
   const driveMentions = useMemo<DriveMentionSource | null>(
     // A host that keeps files in its own store (`takeFiles`) gets no Drive rows.
     () =>
@@ -1749,12 +1754,13 @@ function ComposerImpl(props: SessionChatInputProps) {
     ],
   );
 
+  const hideModelPicker = props.hideModelPicker ?? false;
   const slashActions = useMemo(() => {
     // Rows whose handler this host did not provide are dropped, not shown
     // dead — the `set-scope` lesson in `slash-actions.ts`: a row that
     // highlights, offers "Use", and does nothing is worse than no row.
     // A row whose control the host hides is dropped too (`slashActionShown`).
-    const host = { modelPickerEnabled, contextMeterEnabled, runtimeSlashEnabled };
+    const host = { modelPickerEnabled: modelPickerEnabled && !hideModelPicker, contextMeterEnabled, runtimeSlashEnabled };
     const available = localizedSlashActions(tI18nComplete).filter((action) => {
       if (!slashActionShown(action.id, host)) return false;
       if (action.id === 'switch-agent') return canSwitchAgent;
@@ -1776,7 +1782,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     }).concat(hostSlashActions(hostSlashRows));
   }, [
     selectedAgent, agents, agentLabels, canSwitchAgent, onCompactClick, onContextClick, contextUsage, tI18nComplete,
-    modelPickerEnabled, contextMeterEnabled, runtimeSlashEnabled, hostSlashRows,
+    modelPickerEnabled, hideModelPicker, contextMeterEnabled, runtimeSlashEnabled, hostSlashRows,
   ]);
 
   const handleSelectAction = useCallback(
@@ -2024,8 +2030,6 @@ function ComposerImpl(props: SessionChatInputProps) {
       // right after the paint (`deliverAfterPaint`), so the next Send never waits
       // behind them. The host releases the uploads after its POST; a send it keeps
       // on screen as failed still holds them for its Retry.
-      const outside = spaceMentionsRef.current ? outsideAgentMentions(spaceMentionsRef.current, trimmed) : [];
-      if (outside.length > 0) setOutsideAsk(outside);
       await runComposerSend({
         submission: attachmentSubmission,
         controller: promptAttachments,
@@ -2376,10 +2380,6 @@ function ComposerImpl(props: SessionChatInputProps) {
     quotes,
     quoteListLabels,
     handleRemoveQuote,
-    spaceAsk:
-      outsideAsk.length > 0 && spaceMentions?.renderOutsideAsk
-        ? spaceMentions.renderOutsideAsk(outsideAsk[0]!, () => setOutsideAsk((list) => list.slice(1)))
-        : null,
   };
 
   return (

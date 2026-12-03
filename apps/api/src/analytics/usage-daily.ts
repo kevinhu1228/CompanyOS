@@ -25,7 +25,7 @@
 import { platformSettings } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 
-import { connectorAppLabel } from '../connectors/analytics';
+import { connectorAppLabel } from '../connectors/app-label';
 import { accountOwnersByJoinDate } from '../iam/membership-read';
 import { db } from '../shared/db';
 import {

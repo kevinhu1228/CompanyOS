@@ -586,7 +586,7 @@ describe('kortix triggers — events', () => {
 
   test('help documents the event type and its flags', async () => {
     const result = await runCli(['triggers', '--help']);
-    for (const fragment of ['connector events, App events, and merged change requests', '--connector <slug>', '--account <label>', '--source <adapter>', '--default-account', '--event <TYPE>', '--config <key=value>', '--config-json <json>', 'events --connector <slug>', 'event.data.<field>']) {
+    for (const fragment of ['a connector event, or any event of the workspace log', '--connector <slug>', '--account <label>', '--source <adapter>', '--default-account', '--event <TYPE>', '--config <key=value>', '--config-json <json>', 'events --connector <slug>', 'event.data.<field>']) {
       expect(result.stdout).toContain(fragment);
     }
   });
@@ -674,7 +674,7 @@ describe('kortix triggers — events', () => {
   test('unknown --type names all four types', async () => {
     const result = await runCli(['triggers', 'add', 'x', '--type', 'bogus', '--prompt', 'x']);
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain('cron, webhook, event, or app');
+    expect(result.stderr).toContain('cron, webhook, event, or log');
   });
 
   test('events prints the table and config fields; --json prints the raw response', async () => {
@@ -1441,16 +1441,17 @@ describe('kortix triggers — app triggers', () => {
   test('help documents the app type and --app', async () => {
     const result = await runCli(['triggers', '--help']);
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain('App options (--type app)');
+    expect(result.stdout).toContain('App events. An App POSTs events');
     expect(result.stdout).toContain('$KORTIX_APP_EVENTS_URL');
   });
 
-  test('add writes an app trigger block to kortix.yaml', async () => {
+  test('add --type app writes an Event trigger on the App\'s events to kortix.yaml, and says so', async () => {
     const result = await runCli(['triggers', 'add', 'bank-reply', '--type', 'app', '--app', 'bank-replies', '--prompt', 'Reply: {{ event.data.subject }}']);
     expect(result.code).toBe(0);
+    expect(result.stderr).toContain('--type app is an Event trigger now: --type log --event "app.bank-replies.*"');
     const text = manifestText();
-    expect(text).toMatch(/event: ["']?\*["']?/);
-    expect(text).toContain('app: bank-replies');
+    expect(text).toContain('event: app.bank-replies.*');
+    expect(text).not.toContain('app: bank-replies');
     expect(text).toContain('prompt: "Reply: {{ event.data.subject }}"');
     expect(text).not.toContain('cron:');
     expect(text).not.toContain('timezone:');
@@ -1480,9 +1481,9 @@ describe('kortix triggers — app triggers', () => {
     const noApp = await runCli(['triggers', 'add', 'a', '--type', 'app', '--prompt', 'x']);
     expect([noApp.code, noApp.stderr.includes('app triggers need --app <slug>')]).toEqual([2, true]);
     const withCron = await runCli(['triggers', 'add', 'b', '--type', 'app', '--app', 'w', '--cron', '0 0 9 * * *', '--prompt', 'x']);
-    expect([withCron.code, withCron.stderr.includes('--cron is not valid on an app trigger')]).toEqual([2, true]);
+    expect([withCron.code, withCron.stderr.includes('--cron is not valid on an Event trigger')]).toEqual([2, true]);
     const cronWithApp = await runCli(['triggers', 'add', 'c', '--type', 'cron', '--cron', '0 0 9 * * *', '--app', 'w', '--prompt', 'x']);
-    expect([cronWithApp.code, cronWithApp.stderr.includes('--app is only valid on an app trigger')]).toEqual([2, true]);
+    expect([cronWithApp.code, cronWithApp.stderr.includes('--app names the App of --type app')]).toEqual([2, true]);
     expect(manifestText()).not.toContain('slug: a');
   });
 });

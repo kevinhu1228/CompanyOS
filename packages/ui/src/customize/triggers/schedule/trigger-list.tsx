@@ -20,7 +20,7 @@ import { Fragment, type ReactNode } from 'react';
 import { describeNextRun, describeWhen, triggerName, triggerSubtitle } from './schedule-copy';
 import { TriggerTile } from './trigger-tile';
 
-/** "next in 5 minutes", "next in 3 hours", "next in 2 days"; "On event" for webhooks and app events; "Paused" while paused. */
+/** "next in 5 minutes", "next in 3 hours", "next in 2 days"; "On call" for a webhook; "On event" for every event trigger; "Paused" while paused. */
 export function nextRunLabel(
   trigger: Pick<ProjectTrigger, 'type' | 'enabled' | 'next_fire_at' | 'next_cron_at' | 'auto_paused_at' | 'auto_paused_code'>,
   t: UiTranslator,
@@ -36,9 +36,13 @@ export function nextRunLabel(
   }
   // An auto-pause (KRTX-1721) is runtime state: the manifest still says enabled.
   if (!trigger.enabled || trigger.auto_paused_at) return t.raw('texte159b06187d3');
+  // Say what fires it: a webhook runs when it is called, any other trigger but a schedule on an event.
+  if (trigger.type === 'webhook') return t.raw('triggerOnCall');
   if (trigger.type !== 'cron') return t.raw('text84b05fbb7f76');
   const iso = trigger.next_cron_at ?? trigger.next_fire_at;
   if (!iso || Number.isNaN(Date.parse(iso))) return '—';
+  // A slot that came due and has not run yet (the scheduler picks it up within a minute): not "next in 0 minutes".
+  if (Date.parse(iso) - now < 60_000) return t.raw('triggerDueNow');
   // `always`: "in 1 day", never "tomorrow", so the label always reads "next in <n> <unit>".
   return t('text27a2c8b3a0d2', { value0: nextRunIn(iso, new Intl.RelativeTimeFormat(locale, { numeric: 'always' }), now) });
 }
@@ -46,7 +50,6 @@ export function nextRunLabel(
 export function TriggerList({
   triggers,
   groups,
-  eventNames,
   selectedSlug,
   runningSlug = null,
   onOpen,
@@ -58,7 +61,6 @@ export function TriggerList({
   runningSlug?: string | null;
   /** Rows under a heading each (the App events view, by app). Replaces `triggers`' order. */
   groups?: { key: string; heading: ReactNode; triggers: ProjectTrigger[] }[];
-  eventNames?: ReadonlyMap<string, string>;
   selectedSlug: string | null;
   onOpen: (trigger: ProjectTrigger) => void;
   /** The project-wide pause switch is on: every clock shows paused. */
@@ -76,7 +78,6 @@ export function TriggerList({
       key={trigger.slug}
       trigger={trigger}
       now={now}
-      eventNames={eventNames}
       selected={!selection && trigger.slug === selectedSlug}
       running={trigger.slug === runningSlug}
       onOpen={() => onOpen(trigger)}
@@ -107,10 +108,110 @@ export function TriggerList({
   );
 }
 
+/**
+ * A list row's box: one height, one inset. One variable paints the row and the
+ * clock's dot disc, so the cutout always matches: rest = card, hover = muted
+ * at 60% over card, open = muted. A row that opens nothing has no hover.
+ */
+export function triggerRowClass(selected: boolean, interactive: boolean): string {
+  return cn(
+    'flex h-14 w-full items-center gap-3 rounded-md px-3 outline-none',
+    'transition-[background-color] duration-(--duration-fast)',
+    'bg-(--row-surface) [--row-surface:var(--card)]',
+    selected
+      ? '[--row-surface:var(--muted)]'
+      : interactive
+        ? 'hover:[--row-surface:color-mix(in_oklab,var(--muted)_60%,var(--card))] focus-visible:[--row-surface:color-mix(in_oklab,var(--muted)_60%,var(--card))]'
+        : '',
+  );
+}
+
+/**
+ * A row's cells (Paper C03): the tile in a fixed 20 px slot, the name over
+ * `<event or schedule> → <do>`, and the trailing next run over the last run.
+ * The kortix.yaml rows and the runtime rows draw the same cells.
+ */
+export function TriggerRowCells({
+  trigger,
+  now,
+  running,
+  projectPaused,
+  name,
+  subtitle,
+  lead,
+  nextLabel,
+  lastTitle,
+}: {
+  trigger: ProjectTrigger;
+  now: number;
+  running: boolean;
+  projectPaused: boolean;
+  name: string;
+  subtitle: string | null;
+  /** Replaces the tile in its slot (select mode's checkbox). */
+  lead?: ReactNode;
+  /** Replaces the next-run label (a fired one-shot reads Done). */
+  nextLabel?: string;
+  /** The last run's hover text (its error). */
+  lastTitle?: string;
+}) {
+  const t = useTranslations('hardcodedUi.i18nComplete');
+  const tAutoPause = useTranslations('triggerAutoPause');
+  const locale = useLocale();
+  // Paused by the account state (no credits, no model): the cause shows in the row, the reason on hover.
+  const setupPaused = Boolean(trigger.enabled && trigger.auto_paused_at && trigger.auto_paused_code);
+  return (
+    <>
+      {/* One fixed 20 px slot: the tile, or the checkbox in select mode. Nothing shifts. */}
+      <span className="flex size-5 shrink-0 items-center justify-center">
+        {lead ?? <TriggerTile trigger={trigger} projectPaused={projectPaused} running={running} surface="row" />}
+      </span>
+      {/* No gap and tight leading: the two lines read as one block, centred on the tile. */}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span title={name} className="text-foreground truncate text-sm leading-tight font-medium">
+          {name}
+        </span>
+        {subtitle ? <span className="text-muted-foreground truncate text-xs leading-tight">{subtitle}</span> : null}
+      </span>
+      {/* min-w, not w: a fixed width let a wider label spill over the name (KRTX-4380). */}
+      <span className="flex min-w-24 shrink-0 flex-col items-end text-xs tabular-nums">
+        <span
+          title={
+            projectPaused
+              ? undefined
+              : setupPaused
+                ? (trigger.auto_paused_reason ?? undefined)
+                : (describeNextRun(trigger) ?? undefined)
+          }
+          className={cn(
+            'whitespace-nowrap',
+            // A cause the person must act on reads like a live trigger, not muted like a plain pause.
+            (setupPaused || (trigger.enabled && !trigger.auto_paused_at)) && !projectPaused && !nextLabel
+              ? 'text-foreground'
+              : 'text-muted-foreground',
+          )}
+        >
+          {/* The project switch stops every schedule: never show a next run it will not make. */}
+          {nextLabel ??
+            nextRunLabel(projectPaused ? { ...trigger, enabled: false } : trigger, t, locale, now, tAutoPause)}
+        </span>
+        {running ? (
+          <span className="flex h-4 items-center">
+            <SessionDotMatrix sessionId={trigger.slug} size={14} className="shrink-0" />
+          </span>
+        ) : (
+          <span title={lastTitle} className="text-muted-foreground whitespace-nowrap">
+            {lastRunLabel(trigger, t, locale, now)}
+          </span>
+        )}
+      </span>
+    </>
+  );
+}
+
 function TriggerRow({
   trigger,
   now,
-  eventNames,
   selected,
   running,
   onOpen,
@@ -120,7 +221,6 @@ function TriggerRow({
 }: {
   trigger: ProjectTrigger;
   now: number;
-  eventNames?: ReadonlyMap<string, string>;
   selected: boolean;
   running: boolean;
   onOpen: () => void;
@@ -129,78 +229,21 @@ function TriggerRow({
   onToggle: (range: boolean) => void;
   projectPaused: boolean;
 }) {
-  const t = useTranslations('hardcodedUi.i18nComplete');
-  const tAutoPause = useTranslations('triggerAutoPause');
-  const locale = useLocale();
   const name = triggerName(trigger);
-  const subtitle = triggerSubtitle(
-    name,
-    describeWhen(trigger, eventNames),
-    trigger.prompt_template,
-  );
   const selecting = checked !== null;
-  // Paused by the account state (no credits, no model): the cause shows in the row, the reason on hover.
-  const setupPaused = Boolean(trigger.enabled && trigger.auto_paused_at && trigger.auto_paused_code);
-  const rowClass = cn(
-    'flex h-14 w-full items-center gap-3 rounded-md px-3 text-left outline-none',
-    'transition-[background-color] duration-(--duration-fast)',
-    // One variable paints the row and the clock's dot disc, so the cutout
-    // always matches: rest = card, hover = muted at 60% over card, open = muted.
-    'bg-(--row-surface) [--row-surface:var(--card)]',
-    selected || checked
-      ? '[--row-surface:var(--muted)]'
-      : 'hover:[--row-surface:color-mix(in_oklab,var(--muted)_60%,var(--card))] focus-visible:[--row-surface:color-mix(in_oklab,var(--muted)_60%,var(--card))]',
-  );
+  const rowClass = cn(triggerRowClass(selected || Boolean(checked), true), 'text-left');
   const cells = (
-    <>
-      {/* One fixed 20 px slot: the clock, or the checkbox in select mode. Nothing shifts. */}
-      <span className="flex size-5 shrink-0 items-center justify-center">
-        {selecting ? (
-          <Checkbox checked={checked} tabIndex={-1} aria-hidden className="pointer-events-none" />
-        ) : (
-          <TriggerTile
-            trigger={trigger}
-            projectPaused={projectPaused}
-            running={running}
-            surface="row"
-          />
-        )}
-      </span>
-      {/* No gap and tight leading: the two lines read as one block, centred on the clock. */}
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span title={name} className="text-foreground truncate text-sm leading-tight font-medium">
-          {name}
-        </span>
-        {subtitle ? (
-          <span className="text-muted-foreground truncate text-xs leading-tight">{subtitle}</span>
-        ) : null}
-      </span>
-      {/* min-w, not w: a fixed width let a wider label spill over the name (KRTX-4380). */}
-      <span className="flex min-w-24 shrink-0 flex-col items-end text-xs tabular-nums">
-        <span
-          title={projectPaused ? undefined : setupPaused ? (trigger.auto_paused_reason ?? undefined) : describeNextRun(trigger) ?? undefined}
-          className={cn(
-            'whitespace-nowrap',
-            // A cause the person must act on reads like a live trigger, not muted like a plain pause.
-            (setupPaused || (trigger.enabled && !trigger.auto_paused_at)) && !projectPaused
-              ? 'text-foreground'
-              : 'text-muted-foreground',
-          )}
-        >
-          {/* The project switch stops every schedule: never show a next run it will not make. */}
-          {nextRunLabel(projectPaused ? { ...trigger, enabled: false } : trigger, t, locale, now, tAutoPause)}
-        </span>
-        {running ? (
-          <span className="flex h-4 items-center">
-            <SessionDotMatrix sessionId={trigger.slug} size={14} className="shrink-0" />
-          </span>
-        ) : (
-          <span className="text-muted-foreground whitespace-nowrap">
-            {lastRunLabel(trigger, t, locale, now)}
-          </span>
-        )}
-      </span>
-    </>
+    <TriggerRowCells
+      trigger={trigger}
+      now={now}
+      running={running}
+      projectPaused={projectPaused}
+      name={name}
+      subtitle={triggerSubtitle(name, describeWhen(trigger), trigger.prompt_template)}
+      lead={
+        selecting ? <Checkbox checked={checked} tabIndex={-1} aria-hidden className="pointer-events-none" /> : undefined
+      }
+    />
   );
 
   if (selecting) {

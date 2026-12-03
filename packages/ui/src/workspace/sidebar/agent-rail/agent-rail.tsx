@@ -24,7 +24,7 @@ import { TooltipProvider } from '../../../primitives/tooltip';
 import { KortixLogo } from '../../../primitives/kortix-logo';
 import { useSidebar } from '../../../primitives/sidebar';
 import { useUiPathname } from '../../../providers/ui-provider';
-import { RailButton } from '../project-rail';
+import { RAIL_HINT_OFFSET, RailButton } from '../project-rail';
 import { PinnedRailItem, type PinnablePage } from '../rail-pins';
 import { PROJECT_PLACE, samePlace, type RailPlace } from './place';
 
@@ -145,7 +145,7 @@ export function AgentRail({
       {/* First, the workspace: the switcher's own menu, its tile only (`data-collapsible=icon` hides the name). */}
       {workspace ? (
         <>
-          <Hint side="right" alignOffset={0} label={projectName}>
+          <Hint side="right" align="center" alignOffset={0} sideOffset={RAIL_HINT_OFFSET} avoidCollisions={false} label={projectName}>
             <div data-collapsible="icon" className="group flex w-9 shrink-0 justify-center [&_[data-sidebar=menu-button]]:size-9 [&_[data-sidebar=menu-button]]:justify-center">
               {workspace}
             </div>
@@ -170,7 +170,7 @@ export function AgentRail({
                 <KortixLogo variant="icon" size={14} />
               </span>
             ) : (
-              <AgentMark slug={agent.name} size={21} tile={28} />
+              <AgentMark slug={agent.name} size={21} tile={28} hint={false} />
             )}
           </PlaceButton>
         );
@@ -264,7 +264,7 @@ function PlaceButton({
   children: ReactNode;
 }) {
   return (
-    <Hint side="right" alignOffset={0} label={label}>
+    <Hint side="right" align="center" alignOffset={0} sideOffset={RAIL_HINT_OFFSET} avoidCollisions={false} label={label}>
       <Button
         type="button"
         variant="ghost"

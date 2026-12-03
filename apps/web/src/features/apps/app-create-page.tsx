@@ -20,7 +20,7 @@ import { APP_CREATE_KINDS, type AppCreateKind } from './app-templates';
  */
 export function AppCreatePage({ projectId }: { projectId: string }) {
   const t = useTranslations('appCreate');
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tApps = useTranslations('appsList');
   const can = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_SESSION_START);
   const appsHref = `${uiRoutes().project(projectId)}/apps`;
   // `?kind=` from an empty tab on `/apps`: a PDF starts as a doc, any other page as an App.
@@ -38,7 +38,7 @@ export function AppCreatePage({ projectId }: { projectId: string }) {
               href={appsHref}
               className="text-muted-foreground hover:text-foreground focus-visible:ring-ring shrink-0 rounded-sm text-sm outline-none focus-visible:ring-2"
             >
-              {tI18nComplete.raw('text89dd748442c1')}
+              {tApps('library')}
             </Link>
             <CaretRightIcon className="text-muted-foreground size-3 shrink-0" aria-hidden />
           </>

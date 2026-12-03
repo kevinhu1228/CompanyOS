@@ -1,7 +1,7 @@
 'use client';
 
-import { useFeatureFlag } from '@kortix/sdk/react';
-import { CirclesThreePlusIcon, DotsThreeIcon, MagnifyingGlassIcon, PushPinSlashIcon } from '@phosphor-icons/react';
+import { useBots, useFeatureFlag } from '@kortix/sdk/react';
+import { CirclesThreePlusIcon, DotsThreeIcon, MagnifyingGlassIcon, PushPinSlashIcon, RobotIcon } from '@phosphor-icons/react';
 import { useState, type MouseEvent, type ReactNode } from 'react';
 
 import { useTranslations } from '../../i18n';
@@ -17,6 +17,8 @@ import { Kbd, KbdGroup } from '../../primitives/kbd';
 import { Popover, PopoverContent, PopoverTrigger } from '../../primitives/popover';
 import { SidebarMenu, useSidebar } from '../../primitives/sidebar';
 import { UiLink as Link, useUiPathname } from '../../providers/ui-provider';
+import { botIdFromPath } from '../bots/bot-sidebar-list';
+import { BotMarkTile, BotNeedsYouBadge, botsNeedingYou } from '../bots/bot-status';
 import { ProjectNavItems } from './project-nav-items';
 import { isRailPanelPage, type RailPanelPage } from './rail-page-panel';
 import { PinnedRailItem, useRailPins, type PinnablePage } from './rail-pins';
@@ -27,13 +29,17 @@ const modSymbol = isMac ? '⌘' : 'Ctrl';
 // `!`: Button's own `[&_svg:not([class*='size-'])]:size-4` is more specific and kept every
 // Phosphor glyph at its own size while Home (which carries a size class) took ours.
 export const RAIL_CONTROL = 'shrink-0 rounded-md [&_svg]:size-4.5!';
+/** The gap between a `size-9` rail item and its name; a `size-8` control adds 2px so every name starts at one x. */
+export const RAIL_HINT_OFFSET = 10;
 
 /**
  * The project's icon rail (desktop, flag `sidebar_rail`): fixed at the
  * window's left edge beside the sidebar panel, on screen whether the panel is
  * open or not.
  *
- * Top: Home (the panel's sessions), Search (the command palette), Spaces
+ * Top: Home (the panel's sessions), Bots (`kortix_bot`: an orange corner dot
+ * while any Bot waits on the viewer, the count in its hint; on a Bot's page
+ * that Bot's mark sits right under it), Search (the command palette), Spaces
  * (`session_groups`), the pages pinned from More (each More row has a pin;
  * kept per workspace in this browser; right-click or double-click one to hide
  * it), then More (a menu of every other page: Review, Drive, Apps, Calendar,
@@ -42,7 +48,7 @@ export const RAIL_CONTROL = 'shrink-0 rounded-md [&_svg]:size-4.5!';
  * toggle hides the panel, never the rail.
  *
  * Hovering Home shows the panel on the sessions, hovering Spaces on the
- * spaces, Apps, Artifacts or Goals on that page's items, and Customize on the
+ * spaces, Bots, Apps, Artifacts or Goals on that page's items, and Customize on the
  * workspace settings list, wherever the page is. Collapsed, the hover peeks
  * the panel (the same hover intent as the edge strip it replaces); docked
  * open, it swaps the panel's list until the pointer leaves the rail and the panel.
@@ -57,7 +63,7 @@ export function ProjectRail({
   onPreviewLeave,
 }: {
   projectId: string;
-  /** A hover on Home, Spaces, Customize, Apps, Artifacts or Goals: the panel shows that list. */
+  /** A hover on Home, Spaces, Customize, Bots, Apps, Artifacts or Goals: the panel shows that list. */
   onPeek: (section: 'home' | 'spaces' | 'customize' | RailPanelPage) => void;
   /** Docked open: a hover on one of those items starts the panel's list preview. */
   onPreviewEnter: () => void;
@@ -72,6 +78,7 @@ export function ProjectRail({
   const t = useTranslations('sidebar');
   const tRail = useTranslations('sidebar.iconRail');
   const tGroups = useTranslations('sidebar.sessionGroups');
+  const tBot = useTranslations('botPage');
   const { state, toggleSidebar, peekEnter, peekLeave } = useSidebar();
   const pathname = useUiPathname();
   const collapsed = state === 'collapsed';
@@ -89,6 +96,22 @@ export function ProjectRail({
   const groupsOn = useFeatureFlag(projectId, 'session_groups').enabled;
   const spacesHref = groupsOn ? (uiRoutes().sessionSpaces?.(projectId) ?? null) : null;
   const onSpaces = !!spacesHref && !!pathname && (pathname === spacesHref || pathname.startsWith(`${spacesHref}/`));
+  // Kortix Bot (`kortix_bot`): bots work in the background and bring back a result. One page, under Home.
+  const botOn = useFeatureFlag(projectId, 'kortix_bot').enabled;
+  const botHref = botOn ? (uiRoutes().bots?.(projectId) ?? null) : null;
+  // The template library is part of Bots: the rail keeps Bots current there.
+  const botTemplatesHref = botOn ? (uiRoutes().botTemplates?.(projectId) ?? null) : null;
+  const onBot =
+    !!pathname &&
+    ((!!botHref && (pathname === botHref || pathname.startsWith(`${botHref}/`))) ||
+      (!!botTemplatesHref && pathname === botTemplatesHref));
+  // The Bots page's cache entry (archived included): the rail adds no request of its own.
+  const bots = useBots(botHref ? projectId : null, { archived: true });
+  const needsYou = botsNeedingYou(bots.data ?? []);
+  // On `/bot/<botId>` the open Bot gets its own rail item under Bots, until the route leaves it.
+  const openBotId = botIdFromPath(projectId, pathname);
+  const openBot = openBotId ? (bots.data ?? []).find((bot) => bot.bot_id === openBotId) : undefined;
+  const openBotHref = openBot ? (uiRoutes().bots?.(projectId, openBot.bot_id) ?? null) : null;
   // `chat` on: Review is the first row of the panel's Spaces list, so More leaves it out.
   const chat = useFeatureFlag(projectId, 'chat').enabled;
 
@@ -147,11 +170,46 @@ export function ProjectRail({
       <RailButton
         label={tRail('home')}
         href={uiRoutes().project(projectId)}
-        current={!settingsOpen && !onSpaces}
+        current={!settingsOpen && !onSpaces && !onBot}
         {...hoverShows('home')}
       >
         <Home />
       </RailButton>
+      {botHref ? (
+        <RailButton
+          label={
+            needsYou > 0 ? (
+              <span className="flex items-center gap-1.5">
+                {tRail('bot')}
+                <BotNeedsYouBadge count={needsYou} />
+              </span>
+            ) : (
+              tRail('bot')
+            )
+          }
+          ariaLabel={needsYou > 0 ? tBot('rail.needsYou', { count: needsYou }) : tRail('bot')}
+          href={botHref}
+          current={onBot}
+          {...hoverShows('bots')}
+        >
+          <RobotIcon />
+          {needsYou > 0 ? (
+            // A 6px dot on the button's top-right corner, cut out of the rail by a 2px ring
+            // in the rail's own background (`bg-background`), so it reads on hover and current fills too.
+            <span aria-hidden className="bg-kortix-orange ring-background absolute top-1 right-1 size-1.5 rounded-full ring-2" />
+          ) : null}
+        </RailButton>
+      ) : null}
+      {openBot && openBotHref ? (
+        <RailButton
+          label={openBot.name}
+          href={openBotHref}
+          current
+          className="[&_[data-slot=agent-mark]>svg]:size-auto!"
+        >
+          <BotMarkTile bot={openBot} />
+        </RailButton>
+      ) : null}
       {onOpenSearch ? (
         <RailButton
           label={
@@ -202,7 +260,7 @@ export function ProjectRail({
             No counts here. */}
         <PopoverContent side="right" align="start" className="w-56 p-1" onClick={() => setMoreOpen(false)}>
           <SidebarMenu>
-            <ProjectNavItems projectId={projectId} review={!chat} customize={false} pin={railPins} counts={false} />
+            <ProjectNavItems projectId={projectId} review={!chat} bots={false} customize={false} pin={railPins} counts={false} />
           </SidebarMenu>
         </PopoverContent>
       </Popover>
@@ -252,6 +310,7 @@ export function RailButton({
   onClick,
   onPointerEnter,
   onPointerLeave,
+  className: extraClassName,
   children,
 }: {
   label: ReactNode;
@@ -262,12 +321,21 @@ export function RailButton({
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
+  className?: string;
   children: ReactNode;
 }) {
   const name = ariaLabel ?? (typeof label === 'string' ? label : undefined);
-  const className = cn(RAIL_CONTROL, 'text-muted-foreground hover:text-foreground', current && 'bg-sidebar-accent text-foreground');
+  // `relative`: a corner overlay (the Bots needs-you dot) positions against the button.
+  const className = cn(
+    RAIL_CONTROL,
+    'relative text-muted-foreground hover:text-foreground',
+    current && 'bg-sidebar-accent text-foreground',
+    extraClassName,
+  );
   return (
-    <Hint side="right" alignOffset={0} label={label}>
+    // Always to the right, centred on the item, at the same distance from the rail as the larger
+    // agent tiles (`size-9`, offset 10): never flipped over the item above or below.
+    <Hint side="right" align="center" alignOffset={0} sideOffset={RAIL_HINT_OFFSET + 2} avoidCollisions={false} label={label}>
       {href ? (
         <Button asChild variant="ghost" size="icon-base" className={className}>
           <Link

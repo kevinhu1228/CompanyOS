@@ -1,5 +1,6 @@
 import {
   AppWindowIcon,
+  BroadcastIcon,
   ChartBarIcon,
   DatabaseIcon,
   ListChecksIcon,
@@ -56,6 +57,7 @@ export type ProjectAdminResourceKey = Extract<
   | 'connectors'
   | 'skills'
   | 'triggers'
+  | 'events'
   | 'evals'
   | 'eval-datasets'
   | 'eval-tasks'
@@ -186,6 +188,8 @@ export const PROJECT_ADMIN_RESOURCES: readonly ProjectAdminResource[] = [
   // Triggers: kortix.yaml triggers and runtime triggers (loops) on one page.
   // The key stays `triggers`: it is the URL segment, and live links name it.
   { key: 'triggers', icon: TimerIcon, capability: 'triggers', host: false },
+  // Events: the workspace event log, what happened and what reacted. It reads with the Triggers rule.
+  { key: 'events', icon: BroadcastIcon, capability: 'triggers', host: false },
   // Evals (flag `evals`): every member reads scores; starting a job needs project.session.start (the API's rule).
   { key: 'evals', icon: ChartBarIcon, capability: null, host: false, flag: 'evals', memberOpen: true },
   { key: 'eval-datasets', icon: DatabaseIcon, capability: null, host: false, flag: 'evals', memberOpen: true },

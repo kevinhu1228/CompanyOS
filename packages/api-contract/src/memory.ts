@@ -67,8 +67,17 @@ export type MemorySourceKind = z.infer<typeof MemorySourceKindSchema>;
  */
 export const MY_KORTIX_MEMORY_LAYER_KEY = 'mykortix';
 
-/** A layer in a route path: `company`, `mykortix` (the caller's My Kortix memory), or the space id of a channel or DM. */
-export const MemoryLayerKeySchema = z.union([z.literal('company'), z.literal(MY_KORTIX_MEMORY_LAYER_KEY), z.string().uuid()]);
+/**
+ * A layer in a route path: `company`, `mykortix` (the caller's My Kortix
+ * memory), the space id of a channel or DM, or a Bot's key (`bot:<bot_id>`,
+ * `bot:<bot_id>:me`; see `botMemoryLayerKey` in bots.ts).
+ */
+export const MemoryLayerKeySchema = z.union([
+  z.literal('company'),
+  z.literal(MY_KORTIX_MEMORY_LAYER_KEY),
+  z.string().uuid(),
+  z.string().regex(/^bot:[0-9a-f-]{36}(:me)?$/i),
+]);
 export type MemoryLayerKey = z.infer<typeof MemoryLayerKeySchema>;
 
 /** Who last changed a page: front-matter `updated_by`, else `system`. */

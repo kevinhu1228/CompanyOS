@@ -95,6 +95,18 @@ beforeAll(async () => {
   // A repair trigger with a window of its own: Kortix never stamps it, so no window applies.
   await seed('repair-window', 'status-watch', { event: 'kortix.app.recovered', expect: 600, heardMinutesAgo: 25 });
   await seed('quiet-work', 'quiet-watch', { event: 'tick', expect: 600, heardMinutesAgo: 25 });
+  // Event triggers on the App's events: one hears the App (a work trigger), one only Kortix's crash report.
+  const eventTrigger = (slug: string, types: string[]) => db.insert(projectTriggerRuntime).values({
+    projectId: project.project_id, slug, triggerType: 'log', enabled: true, scheduleRevision: 'e'.repeat(64),
+    scheduleSpec: {
+      slug, path: `kortix.yaml#triggers.${slug}`, name: slug, type: 'log', agent: 'default', model: null, enabled: true,
+      promptTemplate: 'x', cron: null, runAt: null, timezone: 'UTC', secretEnv: null, sessionMode: 'fresh', pinnedSessionId: null,
+      sessionKey: null, filter: null, log: { types, source: null, subject: null },
+    },
+    updatedAt: new Date(Date.now() - 120 * MIN),
+  });
+  await eventTrigger('event-work', ['app.status-watch.*']);
+  await eventTrigger('event-crashed', ['app.status-watch.crashed']);
 });
 
 afterAll(async () => {
@@ -143,11 +155,12 @@ test('the App posts again: the alert ends and kortix.app.recovered reaches its l
 
 test('a crashing App: one crash alert per work trigger, kortix.app.crashed once, then recovered', async () => {
   const at = Date.now();
-  expect(await raiseAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch', episode: `rt-1:${at}`, restarts: 3 })).toBe(2); // work, any
+  expect(await raiseAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch', episode: `rt-1:${at}`, restarts: 3 })).toBe(3); // work, any, event-work
   expect((await runtime('work')).alertSource).toBe('crash');
   expect((await runtime('any')).alertSource).toBe('crash');
+  expect((await runtime('event-work')).alertSource).toBe('crash');
   // The repair listeners get the event, not an alert.
-  for (const slug of ['repair', 'back', 'crashed', 'repair-window']) expect((await runtime(slug)).alertFailingSince).toBeNull();
+  for (const slug of ['repair', 'back', 'crashed', 'repair-window', 'event-crashed']) expect((await runtime(slug)).alertFailingSince).toBeNull();
   const work = await inbox('work');
   expect(work.at(-1)).toMatchObject({ kind: 'automation_failed', body: expect.stringContaining(crashMessage('status-watch', 3)) });
   expect((await rows('crashed')).map((row) => row.name)).toEqual(['kortix.app.crashed']);
@@ -157,7 +170,7 @@ test('a crashing App: one crash alert per work trigger, kortix.app.crashed once,
   expect(await rows('crashed')).toHaveLength(1);
   expect(await inbox('work')).toHaveLength(work.length);
 
-  expect(await clearAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch' })).toBe(2);
+  expect(await clearAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch' })).toBe(3);
   expect((await runtime('work')).alertFailingSince).toBeNull();
   expect((await inbox('work')).at(-1)?.kind).toBe('automation_recovered');
   expect((await rows('back')).map((row) => row.line.data)).toEqual([{ trigger: 'work', cause: 'silence' }, { cause: 'crash' }]);

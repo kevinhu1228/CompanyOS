@@ -5,11 +5,13 @@ import { signChannelState } from '../core/signed-state';
 import { assertPhoneSpendAllowed } from './billing';
 import { closePhoneMedia } from './media';
 import { isPhoneSenderAllowed, normalizeE164, type PhoneNumberAccount, telnyxAccountFor } from './numbers';
+import { phoneCallEndedEvent, recordPhoneEvent } from './events';
 import type { PhoneEventOwner } from './owner';
 import { phoneEvent, PHONE_VOICEMAIL_EVENT } from './session';
 import { recordChannelFailure } from '../core/delivery-health';
 import { destinationRefusal } from './format';
 import { appendToPhoneCall, counterpartReachedNumber, countOutbound, insertPhoneCall, type PhoneCallRow, updatePhoneCall } from './store';
+import type { PhoneCallVoice } from './voice';
 import { dialTelnyx, phoneWebhookUrl, telnyxCallAction, TelnyxApiError, telnyxStreamParams } from './telnyx-api';
 
 /**
@@ -26,13 +28,16 @@ import { dialTelnyx, phoneWebhookUrl, telnyxCallAction, TelnyxApiError, telnyxSt
  *              transcript reaches the agent as a message
  *   plain      an outbound call the agent drives with commands (say, play,
  *              send_dtmf, transfer, hang up)
+ *   socket     the call's audio waits for a client: the agent, or any client
+ *              it hands the URL to, connects to the call's `audio_url`
+ *              ({@link phoneAudioUrl}) and speaks the `stream` format
  *
  * Every call has its row before Telnyx reports on it, and the row decides
  * whose call an event is (`owner.ts`). `client_state` rides along on every
  * event; it is unsigned, so it is only a hint that must agree with the row.
  */
 
-export type PhoneCallMode = 'agent' | 'stream' | 'forward' | 'voicemail' | 'plain';
+export type PhoneCallMode = 'agent' | 'stream' | 'forward' | 'voicemail' | 'plain' | 'socket';
 
 /** What Telnyx carries through every event of a call, base64 JSON. */
 export interface PhoneClientState {
@@ -46,6 +51,8 @@ export interface PhoneClientState {
   sh?: string;
   /** voicemail: the greeting finished, recording started. */
   r?: 1;
+  /** agent: this call's own voice settings, over the number's. Only in the media token, never in `client_state`. */
+  v?: PhoneCallVoice;
 }
 
 export function encodeClientState(state: PhoneClientState): string {
@@ -71,6 +78,23 @@ function publicApiOrigin(): string {
 export function phoneMediaUrl(state: PhoneClientState): string {
   const token = signChannelState('phone-media', { ...state }, 6 * 60 * 60 * 1000);
   return `${publicApiOrigin().replace(/^http/, 'ws')}/v1/phone/media?token=${encodeURIComponent(token)}`;
+}
+
+/**
+ * How long a call's `audio_url` admits a new client. Short on purpose: the URL
+ * is a credential and lands in the session's transcript (a tool result), so a
+ * copy read later is stale. A connected client stays past it, and `get_call`
+ * mints a fresh URL while the call lives.
+ */
+const AUDIO_TOKEN_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * The WebSocket URL a client connects to for a socket-mode call's live audio:
+ * this API, with a token bound to the call's project, number and call id.
+ */
+export function phoneAudioUrl(call: Pick<PhoneCallRow, 'callId' | 'projectId' | 'connectionId'>): string {
+  const token = signChannelState('phone-audio', { p: call.projectId, c: call.connectionId, k: call.callId }, AUDIO_TOKEN_TTL_MS);
+  return `${publicApiOrigin().replace(/^http/, 'ws')}/v1/phone/calls/${call.callId}/audio?token=${encodeURIComponent(token)}`;
 }
 
 const DEFAULT_GREETING = 'Hi, you have reached the voicemail of this number. Please leave a message after the tone.';
@@ -125,17 +149,20 @@ export async function outboundRefusal(
 /**
  * Place a call from the number. `replies_only` numbers call only people who
  * texted or called them first. An agent or stream call needs the session it
- * talks from.
+ * talks from. A socket call needs none: its audio goes to whoever connects to
+ * its `audio_url`.
  */
 export async function placePhoneCall(input: {
   account: PhoneNumberAccount;
   to: string;
-  mode: 'agent' | 'stream' | 'plain';
+  mode: 'agent' | 'stream' | 'plain' | 'socket';
   sessionId: string | null;
   streamPort?: number;
   streamPath?: string;
   detectMachine?: boolean;
   timeoutSecs?: number;
+  /** agent: this call's voice settings, over the number's. */
+  voice?: PhoneCallVoice | null;
 }): Promise<PhoneCallRow> {
   const to = normalizeE164(input.to);
   if (!to) throw new PhoneCallRefusal('`to` is not a phone number: use E.164, like +14155550123');
@@ -156,7 +183,7 @@ export async function placePhoneCall(input: {
     from: account.phoneNumber,
     to,
     clientState: encodeClientState(state),
-    ...(input.mode === 'plain' ? {} : { streamUrl: phoneMediaUrl(state) }),
+    ...(input.mode === 'plain' ? {} : { streamUrl: phoneMediaUrl(input.mode === 'agent' && input.voice ? { ...state, v: input.voice } : state) }),
     detectMachine: input.detectMachine,
     timeoutSecs: input.timeoutSecs,
   });
@@ -252,14 +279,16 @@ export async function handlePhoneCallEvent(owner: PhoneEventOwner, eventType: st
       }
       return;
     }
-    case 'call.hangup':
-      await updatePhoneCall(cc, {
+    case 'call.hangup': {
+      const ended = await updatePhoneCall(cc, {
         status: 'ended',
         endedAt: new Date(occurredAt),
         hangupCause: String(payload.hangup_cause ?? '').slice(0, 64) || null,
       });
       closePhoneMedia(cc, 'call ended');
+      if (ended) await recordPhoneEvent(ended.projectId, phoneCallEndedEvent(ended));
       return;
+    }
     case 'call.cost': {
       const amount = Number(payload.total_cost ?? payload.cost?.amount ?? payload.amount);
       // The cost shown on the row; billing charges Telnyx's detail records (billing.ts).
@@ -304,7 +333,7 @@ async function answerIncomingCall(account: PhoneNumberAccount, payload: Record<s
     callLegId: typeof payload.call_leg_id === 'string' ? payload.call_leg_id : null,
     sessionId: null,
   });
-  const live = mode === 'agent' || mode === 'stream';
+  const live = mode === 'agent' || mode === 'stream' || mode === 'socket';
   const state: PhoneClientState = { ...callState(call), ...(mode === 'stream' ? { sp: account.streamPort, sh: account.streamPath } : {}) };
   const answer = {
     client_state: encodeClientState(state),
@@ -325,7 +354,9 @@ async function answerIncomingCall(account: PhoneNumberAccount, payload: Record<s
         call:
           mode === 'stream'
             ? { call_control_id: cc, call_id: call.callId, mode, port: account.streamPort, path: account.streamPath }
-            : { call_control_id: cc, call_id: call.callId, mode },
+            : mode === 'socket'
+              ? { call_control_id: cc, call_id: call.callId, mode }
+              : { call_control_id: cc, call_id: call.callId, mode },
       }),
     );
   }

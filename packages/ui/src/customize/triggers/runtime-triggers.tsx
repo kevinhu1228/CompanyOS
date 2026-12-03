@@ -3,67 +3,133 @@
 /**
  * The runtime half of the Triggers page: triggers stored in the database, not
  * kortix.yaml — loops, and rows an agent or the CLI created with
- * `POST /triggers/runtime`. Each row reads as name, source, target, next run, last
- * run, on/off. The kortix.yaml half above it keeps its own editor; a runtime
- * row only pauses, runs once, or goes.
+ * `POST /triggers/runtime`. Each row is the kortix.yaml list's row: the tile
+ * of what fires it with its status dot, the name over
+ * `<event or schedule> → <do>`, and the next run over the last run. A runtime
+ * row has no editor; its ⋯ menu pauses or resumes it, runs it once, or
+ * deletes it.
  *
  * It renders nothing while the project has none, so a project without runtime
  * triggers sees the page it saw before.
  */
-import type { UnifiedTrigger } from '@kortix/sdk';
-import { useUnifiedTriggers } from '@kortix/sdk/react';
-import { PlayIcon, TrashIcon } from '@phosphor-icons/react';
+import { parseDurationSeconds } from '@kortix/manifest-schema';
+import type { ProjectTrigger, UnifiedTrigger } from '@kortix/sdk';
+import { useNow, useUnifiedTriggers } from '@kortix/sdk/react';
+import { DotsThreeIcon, PauseIcon, PlayIcon, TrashIcon } from '@phosphor-icons/react';
 import { useEffect, useRef, useState } from 'react';
 
 import { useLocale, useTranslations } from '../../i18n';
-import { relativeTime } from '../../internal/lib/relative-time';
 import { Button } from '../../primitives/button';
-import { ButtonGroup } from '../../primitives/button-group';
 import { ConfirmDialog } from '../../primitives/confirm-dialog';
-import { Hint } from '../../primitives/hint';
-import { InlineMeta } from '../../primitives/inline-meta';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../../primitives/dropdown-menu';
 import { Label } from '../../primitives/label';
 import Loading from '../../primitives/loading';
-import { Switch } from '../../primitives/switch';
 import { errorToast } from '../../primitives/toast';
-import { cn } from '../../internal/lib/utils';
 import { useUiSearchParams } from '../../providers/ui-provider';
+import { describeTriggerEvent, triggerSubtitle } from './schedule/schedule-copy';
 import { readTriggerSheet } from './schedule/trigger-filter';
+import { TriggerRowCells, triggerRowClass } from './schedule/trigger-list';
 
-/** Source labels: the strings the trigger kinds already show, plus the merge. */
-const SOURCE_KEY: Record<UnifiedTrigger['source']['type'], string> = {
-  schedule: 'textf4830a1dae29',
-  webhook: 'text4814f62c108d',
-  event: 'textca395c4d19b2',
-  app: 'text5441e7146193',
-  change_request: 'text5ffd973e20ed',
-  // An event of the workspace event log.
-  log: 'text4e1f49a9c8ae',
+/** The kortix.yaml kind a runtime source reads as: a schedule is a `cron` row. */
+const VIEW_TYPE: Record<UnifiedTrigger['source']['type'], ProjectTrigger['type']> = {
+  schedule: 'cron',
+  webhook: 'webhook',
+  event: 'event',
+  app: 'app',
+  change_request: 'change_request',
+  log: 'log',
 };
+
+/**
+ * A runtime row as the kortix.yaml row reads it, so both lists share one row,
+ * one tile and one sentence. Only the fields those read are filled.
+ */
+export function runtimeTriggerView(a: UnifiedTrigger): ProjectTrigger {
+  const source = a.source;
+  const schedule = source.type === 'schedule';
+  const cron = schedule && source.cron ? (source.cron.trim().split(/\s+/).length === 5 ? `0 ${source.cron.trim()}` : source.cron) : null;
+  const every = schedule && source.every ? parseDurationSeconds(String(source.every)) : null;
+  return {
+    slug: a.id,
+    path: '',
+    name: a.name ?? '',
+    type: VIEW_TYPE[source.type],
+    agent: a.agent,
+    model: null,
+    // A fired one-shot is finished, not paused: its row says Done.
+    enabled: a.state !== 'paused',
+    cron,
+    every_seconds: every,
+    run_at: schedule && !cron && !every ? (source.at ?? null) : null,
+    timezone: source.timezone ?? 'UTC',
+    secret_env: source.secret_env ?? null,
+    app: source.app ?? null,
+    filter: source.type === 'change_request' && source.base ? { base: source.base } : null,
+    log: source.type === 'log' ? { types: source.events ?? [], source: source.source ?? null, subject: source.subject ?? null } : null,
+    event:
+      source.type === 'event'
+        ? {
+            connector: source.connector ?? '',
+            account: source.account ?? null,
+            type: source.event ?? '',
+            config: {},
+            provider: null,
+            app: null,
+            status: 'active',
+            error: null,
+            last_event_at: null,
+          }
+        : null,
+    target: a.target.kind === 'app' ? { app: a.target.app, path: '/', method: 'POST' } : null,
+    prompt_template: a.prompt,
+    session_mode: 'fresh',
+    session_id: null,
+    session_key: null,
+    session_access: { mode: 'private', memberIds: [], groupIds: [] },
+    auto_paused_at: a.auto_paused ? (a.last_fired_at ?? new Date(0).toISOString()) : null,
+    next_fire_at: a.state === 'active' ? a.next_fire_at : null,
+    last_fired_at: a.last_fired_at,
+    last_status: a.last_status,
+    last_error: a.last_error,
+    webhook_url: source.webhook_url ?? null,
+    run: null,
+    mode: null,
+    interval_seconds: null,
+    expect_event_within_seconds: null,
+  };
+}
+
+/** What a fire does: "Run sales", "Wake Weekly review" (a session), "Call orders" (an App). */
+export function runtimeThenText(target: UnifiedTrigger['target']): string {
+  if (target.kind === 'session') return `Wake ${target.session_name || target.session_id.slice(0, 8)}`;
+  if (target.kind === 'app') return `Call ${target.app}`;
+  return `Run ${target.agent}`;
+}
+
+/** The row's sentence: `<event or schedule> → <do>`, as the kortix.yaml rows read. */
+export function runtimeWhenText(a: UnifiedTrigger): string {
+  return `${describeTriggerEvent(runtimeTriggerView(a))} → ${runtimeThenText(a.target)}`;
+}
+
+/** The row's name: its own, else the first line of its prompt, else its sentence. */
+export function runtimeName(a: UnifiedTrigger): string {
+  const first = a.prompt
+    .split('\n')
+    .map((line) => line.trim())
+    .find(Boolean);
+  return a.name?.trim() || first || runtimeWhenText(a);
+}
 
 /** `true` for a row this page lists: runtime, and (on an agent's page) one that starts that agent. */
 export function runtimeRowsFor(triggers: readonly UnifiedTrigger[], agentName: string | null): UnifiedTrigger[] {
   return triggers.filter(
     (a) => a.origin === 'runtime' && (!agentName || (a.target.kind === 'agent' && a.target.agent === agentName)),
   );
-}
-
-/** A log trigger's event: "When lead.*", "When lead.* for lead-42". Null for every other source. */
-export function logWhenText(source: UnifiedTrigger['source']): string | null {
-  if (source.type !== 'log') return null;
-  const types = (source.events ?? []).join(', ') || '*';
-  return source.subject ? `When ${types} for ${source.subject}` : `When ${types}`;
-}
-
-/** A log trigger's globs, and its subject after `for`: "lead.*", "lead.* for lead-42". */
-function logGlobText(source: UnifiedTrigger['source']): string {
-  const types = (source.events ?? []).join(', ') || '*';
-  return source.subject ? `${types} for ${source.subject}` : types;
-}
-
-function scheduleText(source: UnifiedTrigger['source']): string | null {
-  if (source.type !== 'schedule') return null;
-  return source.cron ?? source.every ?? null;
 }
 
 /** A one-shot schedule's run time (`source.at`) in the viewer's locale, or null. */
@@ -83,8 +149,11 @@ export function RuntimeTriggers({ projectId, agentName = null }: { projectId: st
   const t = useTranslations('hardcodedUi.i18nComplete');
   const locale = useLocale();
   const triggers = useUnifiedTriggers(projectId);
+  // A 30 s tick for the countdowns, as the kortix.yaml list does.
+  const now = useNow(30_000);
   const [deleteTarget, setDeleteTarget] = useState<UnifiedTrigger | null>(null);
   const rows = sortRuntimeRows(runtimeRowsFor(triggers.data?.triggers ?? [], agentName));
+  const projectPaused = triggers.data?.triggers_paused ?? false;
   // `?id=<runtime id>` names one row (a loop's Manage link): mark it and bring it into view once.
   const openId = readTriggerSheet(useUiSearchParams()).slug;
   const openRow = rows.some((a) => a.id === openId) ? openId : null;
@@ -95,12 +164,6 @@ export function RuntimeTriggers({ projectId, agentName = null }: { projectId: st
   if (rows.length === 0) return null;
 
   const onError = (error: unknown) => errorToast((error as Error)?.message ?? String(error));
-  const target = (a: UnifiedTrigger) =>
-    a.target.kind === 'session'
-      ? t('text89919c510d89', { value0: a.target.session_name || a.target.session_id.slice(0, 8) })
-      : a.target.kind === 'agent'
-        ? t('textba6393ea2b12', { value0: a.target.agent })
-        : t('textd7846b4e605e', { value0: a.target.app });
 
   return (
     <section className="space-y-2 pt-4">
@@ -108,90 +171,73 @@ export function RuntimeTriggers({ projectId, agentName = null }: { projectId: st
         <Label>{t.raw('text41bec5c0977c')}</Label>
         <p className="text-muted-foreground text-xs">{t.raw('text8898c02a816e')}</p>
       </div>
-      <ul className="space-y-2">
+      <ul className="bg-card border-border flex flex-col rounded-lg border p-1">
         {rows.map((a) => {
-          const busy =
-            (triggers.update.isPending && triggers.update.variables?.triggerId === a.id) ||
-            (triggers.run.isPending && triggers.run.variables?.triggerId === a.id);
+          const updating = triggers.update.isPending && triggers.update.variables?.triggerId === a.id;
+          const running = triggers.run.isPending && triggers.run.variables?.triggerId === a.id;
           const done = a.state === 'done';
+          const view = runtimeTriggerView(a);
+          const name = runtimeName(a);
           const once = oneShotText(a.source, locale);
           // The API runs a fired one-shot again on request (POST …/run has no state gate).
           const runLabel = done ? t.raw('text3e310b75051c') : t.raw('text0991397702fa');
+          const toggleLabel = a.state === 'active' ? t.raw('text858e4ba7a29f') : t.raw('textd640c7421da0');
           return (
             <li
               key={a.id}
               ref={a.id === openRow ? openRef : undefined}
               data-trigger-id={a.id}
               aria-current={a.id === openRow ? 'true' : undefined}
-              className={cn(
-                'flex items-center gap-3 rounded-md border px-4 py-2',
-                a.id === openRow ? 'bg-hover' : 'bg-popover',
-              )}
+              className={triggerRowClass(a.id === openRow, false)}
             >
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <p className="text-foreground truncate text-sm font-medium">{a.name ?? a.prompt}</p>
-                <InlineMeta>
-                  {/* A log trigger names its event, not the word "Event": "When lead.* → Starts sales". */}
-                  {logWhenText(a.source) ? (
-                    <span className="min-w-0 truncate">
-                      {t.raw('textcf9c7aa24a26')} <span className="font-mono">{logGlobText(a.source)}</span> → {target(a)}
-                    </span>
-                  ) : (
-                    <span>{t.raw(SOURCE_KEY[a.source.type])}</span>
-                  )}
-                  {scheduleText(a.source) ? <span className="font-mono">{scheduleText(a.source)}</span> : null}
-                  {once ? <span>{t.raw('textd88f6d8372f4')}</span> : null}
-                  {once ? <time dateTime={a.source.at ?? undefined}>{once}</time> : null}
-                  {logWhenText(a.source) ? null : <span className="min-w-0 truncate">{target(a)}</span>}
-                  {a.state === 'active' && a.next_fire_at ? (
-                    <span>
-                      {t.raw('textb3c0ab96930c')} {relativeTime(a.next_fire_at, locale)}
-                    </span>
-                  ) : null}
-                  <span>
-                    {t.raw('text512a48218ba2')}{' '}
-                    {a.last_fired_at ? relativeTime(a.last_fired_at, locale) : t.raw('text6300ef800bb8')}
-                  </span>
-                </InlineMeta>
-                {a.last_error ? <p className="text-destructive truncate text-xs">{a.last_error}</p> : null}
-              </div>
-              {busy ? <Loading className="size-4 shrink-0" /> : null}
-              {done ? (
-                // A fired one-shot has nothing to turn on: a label, not a dead switch.
-                <span className="text-muted-foreground shrink-0 text-xs">{t.raw('text11a6767d5674')}</span>
-              ) : (
-                <Switch
-                  checked={a.state === 'active'}
-                  disabled={busy}
-                  aria-label={a.state === 'active' ? t.raw('text858e4ba7a29f') : t.raw('textd640c7421da0')}
-                  onCheckedChange={(enabled) =>
-                    triggers.update.mutate({ triggerId: a.id, enabled }, { onError })
-                  }
-                />
-              )}
-              <ButtonGroup>
-                <Hint label={runLabel}>
+              <TriggerRowCells
+                trigger={view}
+                now={now}
+                running={running}
+                // A row that runs through the workspace pause ("Run just this one") is not paused by it.
+                projectPaused={projectPaused && !a.pause_exempt}
+                name={name}
+                subtitle={triggerSubtitle(name, runtimeWhenText(a), a.prompt)}
+                // A fired one-shot is finished: "Done", with the time it was set for on hover.
+                nextLabel={done ? t.raw('text11a6767d5674') : undefined}
+                lastTitle={a.last_error ?? (done && once ? once : undefined)}
+              />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    aria-label={runLabel}
-                    disabled={busy}
+                    size="icon-sm"
+                    aria-label={`${t.raw('textf8d46c2570e7')}: ${name}`}
+                    className="text-muted-foreground shrink-0"
+                  >
+                    {updating ? <Loading className="size-4 shrink-0" /> : <DotsThreeIcon className="size-4 shrink-0" />}
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  {done ? null : (
+                    <DropdownMenuItem
+                      disabled={updating}
+                      onClick={() =>
+                        triggers.update.mutate({ triggerId: a.id, enabled: a.state !== 'active' }, { onError })
+                      }
+                    >
+                      {a.state === 'active' ? <PauseIcon /> : <PlayIcon />}
+                      {toggleLabel}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    disabled={running}
                     onClick={() => triggers.run.mutate({ triggerId: a.id }, { onError })}
                   >
-                    <PlayIcon className="size-4 shrink-0" />
-                  </Button>
-                </Hint>
-                <Hint label={t.raw('texte2d0a54968ea')}>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={t.raw('texte2d0a54968ea')}
-                    onClick={() => setDeleteTarget(a)}
-                  >
-                    <TrashIcon className="size-4 shrink-0" />
-                  </Button>
-                </Hint>
-              </ButtonGroup>
+                    <PlayIcon />
+                    {runLabel}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem variant="destructive" onClick={() => setDeleteTarget(a)}>
+                    <TrashIcon />
+                    {t.raw('texte2d0a54968ea')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </li>
           );
         })}

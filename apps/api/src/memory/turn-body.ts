@@ -28,6 +28,21 @@ export const memoryChannelsOn = ttlMemo({
 
 
 
+/**
+ * `kortix_bot` of a project where the platform stores a Drive, memoized
+ * 30 s: a Bot session's turn lists the Bot's memory (`memoryTurnContext`)
+ * whether or not `chat` is on.
+ */
+export const botMemoryOn = ttlMemo({
+  ttlMs: 30_000,
+  keyFn: (projectId: string) => projectId,
+  loader: async (projectId: string) => {
+    if (!driveStorageAvailable()) return false;
+    const [row] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
+    return resolveFeatureFlag(row?.metadata, 'kortix_bot');
+  },
+});
+
 /** The `channels` flag of a project, memoized 30 s: thread reactions go into a turn only with it on. */
 export const channelsFlagOn = ttlMemo({
   ttlMs: 30_000,

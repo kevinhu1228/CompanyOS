@@ -5,7 +5,7 @@ import {
   CalendarBlankIcon,
   FoldersIcon,
   GitPullRequestIcon,
-  GlobeSimpleIcon,
+  BooksIcon,
   HardDrivesIcon,
   PushPinIcon,
   TargetIcon,
@@ -156,11 +156,12 @@ function usePinnedFiles(projectId: string): PinnedPage {
 }
 
 function usePinnedApps(projectId: string): PinnedPage {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tLibrary = useTranslations('appsList');
   const visible = useAppsRowVisible(projectId);
   const href = uiRoutes().apps(projectId);
   if (!visible || !href) return null;
-  return { href, label: tI18nComplete.raw('text89dd748442c1'), icon: <GlobeSimpleIcon /> };
+  // The library: Apps and artifacts, named Library.
+  return { href, label: tLibrary('library'), icon: <BooksIcon weight="regular" /> };
 }
 
 function usePinnedCalendar(projectId: string): PinnedPage {

@@ -1,5 +1,5 @@
 import { asLegacyWorkspaceRoute } from '@kortix/shared/workspace-routes';
-import { upgradePhoneMediaWs } from './channels/phone/media';
+import { isPhoneAudioPath, upgradePhoneAudioWs, upgradePhoneMediaWs } from './channels/phone/media';
 import { config } from './config';
 import { getRequestUrl } from './lib/request-url';
 import { runInboundAudit } from './shared/audit-edge';
@@ -111,6 +111,11 @@ export async function dispatchInbound(
   // Telnyx's live call audio: the token names the call (channels/phone/media.ts).
   if (isWsUpgrade && url.pathname === '/v1/phone/media') {
     return upgradePhoneMediaWs(req, url, server);
+  }
+
+  // A socket-mode call's audio_url: the token names the call (channels/phone/media.ts).
+  if (isWsUpgrade && isPhoneAudioPath(url.pathname)) {
+    return upgradePhoneAudioWs(req, url, server);
   }
 
   // ── Preview WebSocket proxy ─────────────────────────────────────────

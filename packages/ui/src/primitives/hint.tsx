@@ -15,6 +15,8 @@ export type HintProps = {
   alignOffset?: number;
   className?: string;
   content?: React.ReactNode;
+  /** False: the hint stays on `side` even when it does not fit there (a rail, where a flip would cover the next item). */
+  avoidCollisions?: boolean;
 } & React.ComponentProps<typeof Tooltip>;
 
 const Hint = ({
@@ -26,6 +28,7 @@ const Hint = ({
   sideOffset = 10,
   alignOffset = 10,
   content,
+  avoidCollisions,
   ...props
 }: HintProps) => {
   const tooltip = (
@@ -36,6 +39,7 @@ const Hint = ({
         align={align}
         sideOffset={sideOffset}
         alignOffset={alignOffset}
+        avoidCollisions={avoidCollisions}
         className={className}
       >
         {label ? label : content}

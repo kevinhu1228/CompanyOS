@@ -43,8 +43,11 @@ export interface PhoneEventData {
   /** A voicemail: its length and recording id. */
   voicemail?: { duration_ms: number | null; recording_id: string | null; call_id: string };
   /** A live call the agent answers by voice: its call control id. */
-  /** A live call. `stream`: its audio goes to the agent's own server (`port`, `path`); else the agent's call voice talks. */
-  call?: { call_control_id: string; call_id?: string; mode?: 'agent' | 'stream'; port?: number; path?: string };
+  /**
+   * A live call. `stream`: its audio goes to the agent's own server (`port`, `path`). `socket`: its audio waits for
+   * a client at `audio_url`. Else the agent's call voice talks.
+   */
+  call?: { call_control_id: string; call_id?: string; mode?: 'agent' | 'stream' | 'socket'; port?: number; path?: string; audio_url?: string };
 }
 
 /** Whether the project has the phone channel (`phone_channel`); off, its numbers' texts and calls are ignored. */
@@ -91,7 +94,15 @@ export async function handlePhoneEvent(event: IntegrationEvent, run: { finalAtte
   await routeChannelMessage(
     phonePort,
     {
-      target: { platform: 'phone', workspaceId: data.number, threadId: data.from, projectId, messageId: data.message_id },
+      target: {
+        platform: 'phone',
+        workspaceId: data.number,
+        threadId: data.from,
+        projectId,
+        messageId: data.message_id,
+        // A call and a voicemail are their own events in the log, not texts.
+        ...(data.voicemail ? { eventType: 'phone.voicemail.received' } : data.call ? { eventType: 'phone.call.incoming' } : {}),
+      },
       keys: {
         followUp: `phone:${data.number}:${data.message_id}`,
         create: `phone:create:${data.number}:${data.from}:${data.message_id}`,
@@ -224,6 +235,15 @@ export function phoneEnvelope(data: PhoneEventData): ChannelEnvelope {
             `Drive the call with kortix_phone actions too (say, play_audio, send_dtmf, transfer, record, hangup) and its call_id ${data.call.call_id ?? ''}.`.trim(),
             'This message needs no text answer.',
           ]
+        : data.call?.mode === 'socket'
+          ? [
+              `The call's live audio is at a WebSocket URL: get it now with ${connectorReply('kortix_phone', 'get_call', { call_id: data.call.call_id ?? '' })} (its audio_url admits a client for 5 minutes; get_call gives a fresh one while the call lives).`,
+              'Connect to it from this sandbox or from any client you hand the URL to. The caller hears nothing until a client connects, and audio before that is dropped. One client at a time; a client that disconnects may connect again while the call lives. The URL is a credential: give it only to the client that takes the call. Send a User-Agent header on the WebSocket handshake: the Kortix API refuses a request without one (403), and some clients, like Bun\'s WebSocket, send none.',
+              'The socket sends the text message {"type":"start","call_id",…,"rate":16000,"encoding":"pcm_s16le"}, then the caller\'s audio as binary PCM16LE mono 16 kHz, {"type":"dtmf","digit"} and, when the call ends, {"type":"stop"}. Binary you send back is played to the caller; you may send {"type":"clear"}, {"type":"hangup"}, {"type":"dtmf","digits"} and {"type":"transcript","who":"agent"|"caller","text"}.',
+              'Speech without installing models: POST http://127.0.0.1:6902/speech {"speak":{"text":"…","format":"wav"}} saves your voice as a 24 kHz WAV and returns its path; {"transcribe":{"file":"/path/to.wav"}} returns the words of an audio file.',
+              `Drive the call with kortix_phone actions too (say, play_audio, send_dtmf, transfer, record, hangup) and its call_id ${data.call.call_id ?? ''}. get_call returns a new audio_url while the call lives.`,
+              'This message needs no text answer.',
+            ]
         : data.call
           ? [
               'You are talking with the caller live through your call voice; what they say and what you say appear in this session as the call goes.',

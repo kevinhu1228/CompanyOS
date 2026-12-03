@@ -1358,6 +1358,13 @@ export function validateAppsV2(node: unknown, path: string, issues: ManifestIssu
   }
 }
 
+/** True when every event type names the same App (`app.<slug>.…`): the trigger hears that one App. */
+function hearsOneApp(events: unknown): boolean {
+  const types = Array.isArray(events) ? events : typeof events === 'string' ? [events] : [];
+  const apps = new Set(types.map((type) => (typeof type === 'string' ? /^app\.([a-z0-9_-]+)\./.exec(type)?.[1] ?? null : null)));
+  return types.length > 0 && apps.size === 1 && !apps.has(null);
+}
+
 /**
  * A duration-literal field (`every`, `max_lateness`, an app trigger's `expect_event_within`).
  * Returns the parsed seconds, or null when the value is absent/rejected.
@@ -1677,15 +1684,16 @@ export function validateTriggers(rawNode: unknown, path: string, issues: Manifes
         issues.push({ path: `${where}.max_lateness`, message: 'max_lateness is only valid on a cron trigger.', severity: 'error' });
       }
     }
-    // The silence alert: app triggers only, a duration of at least 5m.
+    // The silence alert: a trigger that hears one App (an app trigger, or events that all name
+    // `app.<slug>.…`), a duration of at least 5m.
     if (entry.expect_event_within !== undefined) {
-      if (type === 'app') {
+      if (type === 'app' || (type === 'log' && hearsOneApp(entry.events))) {
         const seconds = validateMonitorDuration(entry.expect_event_within, `${where}.expect_event_within`, TRIGGER_MIN_EXPECT_EVENT_WITHIN_SECONDS, issues);
         if (seconds !== null && seconds > TRIGGER_MAX_EXPECT_EVENT_WITHIN_SECONDS) {
           issues.push({ path: `${where}.expect_event_within`, message: 'must be at most 30d.', severity: 'error' });
         }
       } else {
-        issues.push({ path: `${where}.expect_event_within`, message: 'expect_event_within is only valid on an app trigger.', severity: 'error' });
+        issues.push({ path: `${where}.expect_event_within`, message: 'expect_event_within is only valid on a trigger that hears one App (on: { event: "app.<slug>.*" }).', severity: 'error' });
       }
     }
     if (type === 'cron') {

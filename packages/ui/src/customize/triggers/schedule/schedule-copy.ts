@@ -20,7 +20,6 @@ import type { UiTranslator } from '../../../i18n';
 
 import type { ProjectTrigger } from '@kortix/sdk';
 
-import { describeEventTitle } from './event-trigger-copy';
 
 export type TriggerKind = 'log' | 'cron' | 'webhook' | 'event' | 'app' | 'change_request';
 
@@ -37,17 +36,9 @@ export function isTriggerKind(type: ProjectTrigger['type']): type is TriggerKind
   return type === 'log' || type === 'cron' || type === 'webhook' || type === 'event' || type === 'app' || type === 'change_request';
 }
 
-/**
- * The kinds the composer offers, in its order. `log` (any workspace event)
- * comes first: it is the general choice, the others are presets. Every kind
- * always shows: one the project cannot use yet (`event` with the flag
- * `event_triggers` off, `app` with no App that sends events) says why in its
- * panel.
- */
-export const COMPOSER_KINDS: readonly TriggerKind[] = ['log', 'cron', 'app', 'event', 'webhook', 'change_request'];
-
 /** `every_seconds` as a sentence: "Every 5 minutes", "Every 2 hours". */
 export function describeEvery(seconds: number): string {
+  if (seconds % 86400 === 0) return seconds === 86400 ? 'Every day' : `Every ${seconds / 86400} days`;
   if (seconds % 3600 === 0) return seconds === 3600 ? 'Every hour' : `Every ${seconds / 3600} hours`;
   if (seconds % 60 === 0) return seconds === 60 ? 'Every minute' : `Every ${seconds / 60} minutes`;
   return `Every ${seconds} seconds`;
@@ -191,23 +182,29 @@ export function describeOneOff(iso: string): string {
 }
 
 /**
- * The one line that answers "when does this run?" — the same sentence in the
- * list, the detail panel, and the delete confirmation.
+ * The one line that answers "when does this run, and what does it do?":
+ * `<event or schedule> → <do>`, the same sentence in the list, the detail
+ * panel, and the delete confirmation. Every trigger reads as the event it
+ * listens to: a connector event as its log type (`connector.gmail.new_email`),
+ * a legacy App or merge trigger as `app.<slug>.<name>` or
+ * `change_request.merged`.
  */
-export function describeWhen(
-  trigger: ProjectTrigger,
-  eventNames?: ReadonlyMap<string, string>,
-): string {
-  if (trigger.type === 'webhook') return 'When a request arrives';
-  if (trigger.type === 'log') return `${describeLogWhen(trigger.log)} → ${describeThen(trigger)}`;
+export function describeWhen(trigger: ProjectTrigger): string {
+  return `${describeTriggerEvent(trigger)} → ${describeThen(trigger)}`;
+}
+
+/** The When half alone: the schedule, `Webhook`, or the event type it listens to. */
+export function describeTriggerEvent(trigger: ProjectTrigger): string {
+  if (trigger.type === 'webhook') return 'Webhook';
+  if (trigger.type === 'log') return describeLogWhen(trigger.log);
   if (trigger.type === 'change_request') {
     const base = trigger.filter?.base;
-    return typeof base === 'string' ? `When a change request merges into ${base}` : 'When a change request merges';
+    return typeof base === 'string' && base.trim() ? `change_request.merged into ${base}` : 'change_request.merged';
   }
-  if (trigger.type === 'event') return describeEventTitle(trigger.event, eventNames);
+  if (trigger.type === 'event') return connectorEventType(trigger.event);
   if (trigger.type === 'app') {
     const name = trigger.filter?.['event.name'];
-    return name ? `When ${trigger.app} emits ${name}` : `When ${trigger.app} emits an event`;
+    return `app.${trigger.app ?? '*'}.${typeof name === 'string' && name.trim() ? name.trim() : '*'}`;
   }
   if (trigger.run_at) return describeOneOff(trigger.run_at);
   if (trigger.every_seconds) return describeEvery(trigger.every_seconds);
@@ -215,17 +212,36 @@ export function describeWhen(
   return CUSTOM_TIMING_LABEL;
 }
 
-/** What a fire does, in a word: the agent it starts, or the App path it calls (`orders/placed`). */
-export function describeThen(trigger: Pick<ProjectTrigger, 'agent' | 'target'>): string {
-  const target = trigger.target;
-  if (target?.app) return `${target.app}${target.path && target.path !== '/' ? target.path : ''}`;
-  return trigger.agent;
+/** A type segment as the API writes it (`typeSegment` in `apps/api/src/projects/events/producers.ts`). */
+function typeSegment(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
 }
 
-/** "When lead.*", "When lead.* for lead-42": the type globs, then the subject when the trigger names one. */
+/** The log type a connector event is recorded under: `connector.<app>.<event>`. */
+export function connectorEventType(event: ProjectTrigger['event']): string {
+  if (!event) return 'connector.*';
+  const app = typeSegment(event.app ?? event.connector ?? '') || 'unknown';
+  const name =
+    event.type
+      .split('.')
+      .map(typeSegment)
+      .filter(Boolean)
+      .slice(0, 5)
+      .join('.') || 'event';
+  return `connector.${app}.${name}`;
+}
+
+/** What a fire does: `Run <agent>`, or `Call <app><path>` for a trigger that calls an App. */
+export function describeThen(trigger: Pick<ProjectTrigger, 'agent' | 'target'>): string {
+  const target = trigger.target;
+  if (target?.app) return `Call ${target.app}${target.path && target.path !== '/' ? target.path : ''}`;
+  return `Run ${trigger.agent}`;
+}
+
+/** "lead.*", "lead.* for lead-42": the type globs, then the subject when the trigger names one. */
 export function describeLogWhen(log: ProjectTrigger['log']): string {
   const types = log?.types.join(', ') || '*';
-  return log?.subject ? `When ${types} for ${log.subject}` : `When ${types}`;
+  return log?.subject ? `${types} for ${log.subject}` : types;
 }
 
 /** Exact cron occurrence and actual scheduled execution, explicitly in UTC. */
@@ -248,11 +264,8 @@ export function describeNextRun(trigger: ProjectTrigger): string | null {
 export function triggerName(trigger: ProjectTrigger): string {
   const named = trigger.name?.trim();
   if (named) return named;
-  if (trigger.type === 'cron') return describeWhen(trigger);
-  if (trigger.type === 'event') return describeWhen(trigger);
-  if (trigger.type === 'app') return describeWhen(trigger);
-  if (trigger.type === 'change_request') return describeWhen(trigger);
-  return 'Untitled webhook';
+  if (trigger.type === 'webhook') return 'Untitled webhook';
+  return describeTriggerEvent(trigger);
 }
 
 /* ─── Status ────────────────────────────────────────────────────────────── */
@@ -531,9 +544,10 @@ export function matchesQuery(
 }
 
 /**
- * The line under (or beside) a trigger's name: its schedule, unless that is
- * the name itself (a trigger named after its schedule); then the first line
- * of its prompt; null when there is neither, so the name stands alone.
+ * The line under (or beside) a trigger's name: `<event or schedule> → <do>`;
+ * only `<do>` when the name is the When itself (a trigger named after its
+ * schedule); else the first line of its prompt; null when there is neither,
+ * so the name stands alone.
  */
 export function triggerSubtitle(
   name: string,
@@ -541,6 +555,9 @@ export function triggerSubtitle(
   prompt: string | null | undefined,
 ): string | null {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  // A trigger named after its When (`Every Monday at 09:00`) shows only what it does: `Run default`.
+  const arrow = when.indexOf(' → ');
+  if (arrow > 0 && same(when.slice(0, arrow), name)) return when.slice(arrow + 3);
   if (when.trim() && !same(when, name)) return when;
   const first = (prompt ?? '')
     .split('\n')

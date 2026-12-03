@@ -18,7 +18,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { grantConnectionAccess } from '../../../access/access/access-dialog-share';
-import { useTranslations } from '../../../i18n';
+import { useLocale, useTranslations } from '../../../i18n';
 import {
   type PhoneNumber,
   useAddPhoneNumber,
@@ -93,6 +93,8 @@ function useNumberAccountAccess(projectId: string) {
   return { accountId, canManageConnections, everyoneLabel };
 }
 
+/** Carrier prices are USD; credits pay them 1:1. */
+const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const EMPTY_DRAFT: NewAccountDraft = { label: '', audience: 'project', picked: { memberIds: [], groupIds: [] } };
 
 type Source = 'managed' | 'own';
@@ -130,6 +132,12 @@ export function AddPhoneNumberDialog({
   const [country, setCountry] = useState('US');
   const [numberType, setNumberType] = useState<NumberType>('local');
   const [areaCode, setAreaCode] = useState('');
+  // The carrier's price, paid 1:1 from credits: a person sees it before buying.
+  const priceLine = (n: { monthly_cost?: number | null; upfront_cost?: number | null }) => {
+    if (n.monthly_cost == null) return null;
+    const monthly = USD.format(n.monthly_cost);
+    return n.upfront_cost ? t('priceLine', { monthly, setup: USD.format(n.upfront_cost) }) : t('priceMonthly', { monthly });
+  };
   const [search, setSearch] = useState<{ country: string; type: NumberType; area_code?: string; limit: number } | null>(null);
   const [picked, setPicked] = useState('');
   const [apiKey, setApiKey] = useState('');
@@ -165,7 +173,8 @@ export function AddPhoneNumberDialog({
   const ready =
     named &&
     !add.isPending &&
-    (source === 'managed' ? Boolean(picked) : apiKey.trim().length > 0 && (!ownNumber.trim() || ownNumberE164 !== null));
+    // A number need not be picked: without one, Kortix buys the cheapest available (in the area code, if one is given).
+    (source === 'managed' ? true : apiKey.trim().length > 0 && (!ownNumber.trim() || ownNumberE164 !== null));
 
   const submit = () => {
     if (!ready) return;
@@ -176,7 +185,9 @@ export function AddPhoneNumberDialog({
         label: draft.label.trim(),
         share,
         ...(source === 'managed'
-          ? { phone_number: picked, country, type: numberType }
+          ? picked
+            ? { phone_number: picked, country, type: numberType }
+            : { country, type: numberType, ...(areaCode ? { area_code: areaCode } : {}) }
           : {
               api_key: apiKey.trim(),
               ...(ownNumberE164 ? { phone_number: ownNumberE164 } : { country, type: numberType, ...(areaCode ? { area_code: areaCode } : {}) }),
@@ -231,7 +242,7 @@ export function AddPhoneNumberDialog({
           inputMode="numeric"
           value={areaCode}
           onChange={(e) => setAreaCode(e.target.value.replace(/\D/g, '').slice(0, 3))}
-          placeholder="415"
+          placeholder={t('areaCodePlaceholder')}
         />
       </Field>
     </div>
@@ -280,11 +291,17 @@ export function AddPhoneNumberDialog({
                     {results.isFetching ? <Loading className="size-4 shrink-0" /> : null}
                     {t('search')}
                   </Button>
+                  {search ? null : <p className="text-muted-foreground text-xs">{t('autoPick')}</p>}
                   {search && results.data ? (
                     results.data.length > 0 ? (
                       <RadioGroup aria-label={t('pickNumber')} value={picked} onValueChange={setPicked} className="gap-1">
                         {results.data.map((n) => (
-                          <RadioGroupItem key={n.phone_number} value={n.phone_number} label={n.phone_number} description={n.region ?? undefined} />
+                          <RadioGroupItem
+                            key={n.phone_number}
+                            value={n.phone_number}
+                            label={n.phone_number}
+                            description={[n.region, priceLine(n)].filter(Boolean).join(' · ') || undefined}
+                          />
                         ))}
                       </RadioGroup>
                     ) : (
@@ -348,11 +365,26 @@ export function AddPhoneNumberDialog({
   );
 }
 
-const CALL_MODES = ['agent', 'stream', 'forward', 'voicemail', 'reject'] as const;
+const CALL_MODES = ['agent', 'stream', 'socket', 'forward', 'voicemail', 'reject'] as const;
 type CallMode = (typeof CALL_MODES)[number];
-const CALL_MODE_KEY = { agent: 'callsAgent', stream: 'callsStream', forward: 'callsForward', voicemail: 'callsVoicemail', reject: 'callsReject' } as const;
+const CALL_MODE_KEY = { agent: 'callsAgent', stream: 'callsStream', socket: 'callsSocket', forward: 'callsForward', voicemail: 'callsVoicemail', reject: 'callsReject' } as const;
 
-/** One number's settings: what a call does, who reaches the agent, who the agent may contact first. */
+/** The languages a call can start in: the voice relay's written disclosures first, then common ones it translates. */
+const CALL_LANGUAGES = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl', 'pl', 'sr', 'hr', 'tr', 'ja', 'zh', 'ko', 'hi', 'ar'] as const;
+/** The voice relay's stock voices (`packages/voice/src/persona.ts` someVoices). Another id saved through the API or CLI is listed too. */
+const CALL_VOICES = ['Ashley', 'Chloe', 'Alex', 'Bianca', 'Casey', 'Clive', 'Elliot', 'Imogen', 'Lauren', 'Marcus', 'Selene', 'Sienna', 'Theodore', 'Tyler', 'Wade', 'Zoe'] as const;
+/** The Select value of "keep the default" (Radix refuses an empty item value). */
+const VOICE_DEFAULT = 'default';
+
+function languageName(code: string, locale: string): string {
+  try {
+    return new Intl.DisplayNames([locale], { type: 'language' }).of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+/** One number's settings: what a call does, how the agent sounds on it, who reaches the agent, who the agent may contact first. */
 export function PhoneNumberSettingsDialog({
   projectId,
   number,
@@ -365,8 +397,14 @@ export function PhoneNumberSettingsDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const t = useTranslations('phoneNumbers');
+  const locale = useLocale();
   const update = useUpdatePhoneNumber();
   const [calls, setCalls] = useState<CallMode>('agent');
+  const [voiceLanguage, setVoiceLanguage] = useState(VOICE_DEFAULT);
+  const [voiceId, setVoiceId] = useState(VOICE_DEFAULT);
+  const [voiceName, setVoiceName] = useState('');
+  const [voiceGreeting, setVoiceGreeting] = useState('');
+  const [voiceStyle, setVoiceStyle] = useState('');
   const [forwardTo, setForwardTo] = useState('');
   const [streamPort, setStreamPort] = useState('8090');
   const [greeting, setGreeting] = useState('');
@@ -381,6 +419,11 @@ export function PhoneNumberSettingsDialog({
     setForwardTo(number.forward_to ?? '');
     setStreamPort(String(number.stream_port ?? 8090));
     setGreeting(number.greeting ?? '');
+    setVoiceLanguage(number.voice?.language || VOICE_DEFAULT);
+    setVoiceId(number.voice?.voice || VOICE_DEFAULT);
+    setVoiceName(number.voice?.name ?? '');
+    setVoiceGreeting(number.voice?.greeting ?? '');
+    setVoiceStyle(number.voice?.style ?? '');
     setOutbound(number.outbound);
     setAllowed(number.sender_policy.allowed_numbers.join('\n'));
     setError(null);
@@ -409,6 +452,14 @@ export function PhoneNumberSettingsDialog({
         forward_to: forward,
         ...(calls === 'stream' ? { stream_port: port } : {}),
         greeting: greeting.trim() || null,
+        // Only the fields this dialog shows: a model set through the API or CLI stays.
+        voice: {
+          language: voiceLanguage === VOICE_DEFAULT ? null : voiceLanguage,
+          voice: voiceId === VOICE_DEFAULT ? null : voiceId,
+          name: voiceName.trim() || null,
+          greeting: voiceGreeting.trim() || null,
+          style: voiceStyle.trim() || null,
+        },
         outbound,
         sender_policy: { mode: allowedNumbers.length > 0 ? 'restricted' : 'allow_all', allowed_numbers: allowedNumbers },
       },
@@ -457,6 +508,72 @@ export function PhoneNumberSettingsDialog({
               <Input id="phone-greeting" value={greeting} onChange={(e) => setGreeting(e.target.value)} placeholder={t('greetingPlaceholder')} />
             </Field>
           ) : null}
+          <div className="space-y-3">
+            <div className="space-y-0.5">
+              <p className="text-foreground text-sm font-medium">{t('voiceSection')}</p>
+              <p className="text-muted-foreground text-xs">{t('voiceSectionHint')}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Field>
+                <Label htmlFor="phone-voice-language">{t('voiceLanguage')}</Label>
+                <Select value={voiceLanguage} onValueChange={setVoiceLanguage}>
+                  <SelectTrigger id="phone-voice-language">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={VOICE_DEFAULT}>{t('voiceDefault')}</SelectItem>
+                    {[...new Set([...CALL_LANGUAGES, ...(voiceLanguage === VOICE_DEFAULT ? [] : [voiceLanguage])])].map((code) => (
+                      <SelectItem key={code} value={code}>
+                        {languageName(code, locale)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field>
+                <Label htmlFor="phone-voice-id">{t('voiceVoice')}</Label>
+                <Select value={voiceId} onValueChange={setVoiceId}>
+                  <SelectTrigger id="phone-voice-id">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={VOICE_DEFAULT}>{t('voiceDefault')}</SelectItem>
+                    {[...new Set([...CALL_VOICES, ...(voiceId === VOICE_DEFAULT ? [] : [voiceId])])].map((id) => (
+                      <SelectItem key={id} value={id}>
+                        {id}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <Field>
+              <Label htmlFor="phone-voice-name">{t('voiceName')}</Label>
+              <Input id="phone-voice-name" maxLength={32} value={voiceName} onChange={(e) => setVoiceName(e.target.value)} placeholder={t('voiceNamePlaceholder')} />
+            </Field>
+            <Field>
+              <Label htmlFor="phone-voice-greeting">{t('voiceGreeting')}</Label>
+              <Input
+                id="phone-voice-greeting"
+                maxLength={300}
+                value={voiceGreeting}
+                onChange={(e) => setVoiceGreeting(e.target.value)}
+                placeholder={t('voiceGreetingPlaceholder')}
+              />
+              <p className="text-muted-foreground text-xs">{t('voiceGreetingHint')}</p>
+            </Field>
+            <Field>
+              <Label htmlFor="phone-voice-style">{t('voiceStyle')}</Label>
+              <Textarea
+                id="phone-voice-style"
+                minHeight={72}
+                maxLength={600}
+                value={voiceStyle}
+                onChange={(e) => setVoiceStyle(e.target.value)}
+                placeholder={t('voiceStylePlaceholder')}
+              />
+            </Field>
+          </div>
           <div className="space-y-1.5">
             <p className="text-foreground text-sm font-medium">{t('outboundLabel')}</p>
             <RadioGroup

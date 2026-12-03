@@ -1,6 +1,6 @@
-import { resolveFeatureFlag } from '../../feature-flags/registry';
 import type { ParsedManifest } from '../trigger-types';
 import { configSourceFor, configVolumeFlag, type ConfigStoreProject } from '../config-source';
+import { readConfigHead } from '../config-volume';
 import type { ConfigManifestReadOptions } from '../config-source/types';
 import { ConfigVolumeNoManifestError, VOLUME_VERSION_ID } from '../config-source/volume';
 import { configReferences, isConfigPath, isContentPath, type ConfigPathRules } from '../config-source/config-paths';
@@ -8,17 +8,25 @@ import { ConfigServedFromVolumeError } from '../manifest-io';
 
 /**
  * The config volume head version id (`vc_…`) when the workspace is served
- * from its config volume, else null (git serves it).
+ * from its config volume, else null (git serves it). The one decision: the
+ * write refusal (`volumeServedWriteRule`), the session pin, the config
+ * releases (publish, the desired release, the new-version trigger) and the
+ * box env all ask it, so they never disagree.
  *
- * The flag is read from the row's `metadata`: flag off costs no query and no
- * git call. Flag on: `head()` of the project's config store, one query when
- * the workspace has a volume head; with none, the store answers git's head
- * and this answers null.
+ * Served from the volume: the flag `config_volume` resolves on AND the
+ * workspace's `config_volumes` row holds a head that is a version id. A head
+ * row that is not one (`VOLUME_VERSION_ID`) is not served: no reader is
+ * handed an id the volume cannot read.
+ *
+ * Cost: the flag from the row's `metadata` (no query; a project without
+ * `metadata` costs one flag query while the flag is available). Flag on: one
+ * indexed read of the `config_volumes` row. Never a git call, never a
+ * Platinum call.
  */
-export async function servedConfigVolumeHead(project: ConfigStoreProject & { metadata: unknown }): Promise<string | null> {
-  if (!resolveFeatureFlag(project.metadata, 'config_volume')) return null;
-  const head = await configSourceFor(project).head();
-  return VOLUME_VERSION_ID.test(head) ? head : null;
+export async function servedConfigVolumeHead(project: Pick<ConfigStoreProject, 'projectId'> & { metadata?: unknown }): Promise<string | null> {
+  if (!(await configVolumeFlag(project as ConfigStoreProject))) return null;
+  const head = await readConfigHead(project.projectId);
+  return head && VOLUME_VERSION_ID.test(head) ? head : null;
 }
 
 /**
@@ -73,10 +81,8 @@ export async function volumeServedWriteRule(
   branch: string,
 ): Promise<VolumeServedWriteRule | null> {
   if (branch !== project.defaultBranch) return null;
-  if (!(await configVolumeFlag(project))) return null;
+  if (!(await servedConfigVolumeHead(project))) return null;
   const source = configSourceFor(project);
-  const head = await source.head();
-  if (!VOLUME_VERSION_ID.test(head)) return null;
   const manifest = await source.readManifest({ rethrowReadErrors: true }).then(
     (read) => read,
     () => undefined,

@@ -13,6 +13,7 @@ import {
   parseDurationSeconds,
   parseTriggerFilter,
 } from '@kortix/manifest-schema';
+import { listenedApp } from './lib/app-event-types';
 import { isPlainObject } from '../shared/json';
 import { agentRunCommand } from './agents/program';
 import { MANIFEST_FILENAME, runtimeManifest } from './manifest-io';
@@ -160,9 +161,10 @@ export function parseMaxLateness(
 }
 
 /**
- * An app trigger's `expect_event_within`: the silence alert. Absent → `{}`, so
- * a spec without it keeps its shape and schedule revision. Mirrors
- * `@kortix/manifest-schema`: app only, 5m to 30d.
+ * The silence alert (`expect_event_within`) of a trigger that hears one App:
+ * an app trigger, or an Event trigger whose event types all name that App
+ * (`app.<slug>.…`). Absent → `{}`, so a spec without it keeps its shape and
+ * schedule revision. Mirrors `@kortix/manifest-schema`: 5m to 30d.
  */
 export function parseExpectEventWithin(
   row: Record<string, unknown>,
@@ -170,7 +172,9 @@ export function parseExpectEventWithin(
 ): { expectEventWithinSeconds?: number } | { error: string } {
   const raw = row.expect_event_within;
   if (raw === undefined || raw === null) return {};
-  if (type !== 'app') return { error: 'expect_event_within is only valid on an app trigger' };
+  const events = Array.isArray(row.events) ? row.events.map(String) : typeof row.events === 'string' ? [row.events] : [];
+  const hearsOneApp = type === 'app' || (type === 'log' && listenedApp({ app: null, log: { types: events, source: null, subject: null } }) !== null);
+  if (!hearsOneApp) return { error: 'expect_event_within is only valid on a trigger that hears one App (events "app.<slug>.…")' };
   const parsed = parseMonitorDuration(raw, 'expect_event_within', TRIGGER_MIN_EXPECT_EVENT_WITHIN_SECONDS);
   if ('error' in parsed) return parsed;
   if (parsed.seconds > TRIGGER_MAX_EXPECT_EVENT_WITHIN_SECONDS) return { error: 'expect_event_within must be at most 30d' };
@@ -782,6 +786,8 @@ function parseTriggerEntry(
         timezone: 'UTC',
         secretEnv: null,
         log,
+        // An Event trigger on one App's events keeps the App's silence alert.
+        ...silence,
       },
     };
   }

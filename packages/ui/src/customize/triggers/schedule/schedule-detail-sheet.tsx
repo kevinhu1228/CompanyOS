@@ -4,9 +4,10 @@
  * The panel behind a row click.
  *
  * It is the trigger composer, in edit mode. The body is the same When → Then →
- * Name → Options stack built from the same pieces (`WhenSchedule`,
- * `WhenEvent`, `ThenFields`, `TriggerOptions`), over a `ComposerDraft` built
- * from the saved trigger. Nothing saves on its own: one footer, "Save changes"
+ * Name → Options stack built from the same pieces (`WhenField` and the
+ * emitter's settings under it, `ThenFields`, `TriggerOptions`), over a
+ * `ComposerDraft` built from the saved trigger. Above both tabs, the emitter's
+ * health (`EmitterHealth`): next run, last call, sign-in, last event. Nothing saves on its own: one footer, "Save changes"
  * and "Discard", appears while the draft differs from the saved trigger, and
  * Save sends one PATCH holding only the fields that changed (`triggerPatch`).
  *
@@ -82,12 +83,11 @@ import {
 import { describeLastRun, describeWhen, triggerName, triggerSubtitle } from './schedule-copy';
 import { PropertyList } from './schedule-fields';
 import { ThenFields } from './then-fields';
-import { EventCheckTimes } from './event-check-times';
+import { EmitterHealth } from './emitter-health';
 import { TriggerCallouts } from './trigger-callouts';
 import {
   type ComposerBlock,
   type ComposerDraft,
-  eventSendingApps,
   findDraftApp,
   resolveProfile,
   validate,
@@ -101,11 +101,11 @@ import { TriggerRunsPanel } from './trigger-runs-panel';
 import { TriggerTestDialog } from './trigger-test-dialog';
 import { TriggerTile } from './trigger-tile';
 import { useEventAppConnect } from './use-event-app-connect';
-import { WhenApp } from './when-app';
-import { WhenChangeRequest } from './when-change-request';
 import { WhenEvent } from './when-event';
 import { WhenEventSummary } from './when-event-summary';
-import { WhenLog, useLogPreview } from './when-log';
+import { WhenField } from './when-field';
+import type { WhenRowKind } from './when-field-logic';
+import { WhenLogFilters, useLogPreview } from './when-log';
 import { WhenSchedule } from './when-schedule';
 import { WhenWebhookAddress } from './when-webhook-address';
 
@@ -279,7 +279,7 @@ function SheetPanel({
   // Never the name twice: a trigger named after its schedule shows its prompt's first line.
   const subtitle = triggerSubtitle(
     triggerName(trigger),
-    describeWhen(trigger, eventNames),
+    describeWhen(trigger),
     trigger.prompt_template,
   );
   // The form needs the event's schema to build its settings; wait for it, never flash a half-built form.
@@ -477,6 +477,7 @@ function SheetPanel({
             </AlertDescription>
           </Alert>
         ) : null}
+        <EmitterHealth projectId={projectId} trigger={trigger} apps={appIndex} projectPaused={projectPaused} />
         {/* `forceMount`: switching to Runs keeps an unsaved draft. */}
         <TabsContent value="settings" forceMount className="data-[state=inactive]:hidden">
           {loading ? (
@@ -502,7 +503,6 @@ function SheetPanel({
           )}
         </TabsContent>
         <TabsContent value="runs" className="space-y-3 pb-8">
-          <EventCheckTimes trigger={trigger} />
           <TriggerRunsPanel
             projectId={projectId}
             trigger={trigger}
@@ -556,10 +556,6 @@ function SheetForm({
 }) {
   const t = useI18nTranslations('hardcodedUi.i18nComplete');
   const { add, canConnect } = useEventAppConnect(projectId);
-  // A null project id keeps the hook idle: only an App event trigger lists the project's Apps.
-  const kortixApps = eventSendingApps(
-    useProjectApps(trigger.type === 'app' ? projectId : null).data,
-  );
 
   // What the server holds, as a draft. A refetch that changes nothing changes nothing here.
   const server = useMemo(
@@ -580,6 +576,12 @@ function SheetForm({
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const app = findDraftApp(apps.data?.apps ?? [], draft);
+  // A connector event edits in its pickers while the catalog lists its app; else it shows as saved.
+  const editableEvent = app !== null || (!draft.appSlug && !draft.profile);
+  // An edit keeps its body kind (the field offers only its rows); a legacy App or merge trigger is an event.
+  const whenKinds = useMemo<WhenRowKind[]>(() => [base.kind], [base.kind]);
+  // The field offers `app.<slug>.*` for each App that sends events: only an event trigger asks for them.
+  const projectApps = useProjectApps(base.kind === 'log' ? projectId : null);
   const configFields = useMemo(
     () => schemaFields(draft.eventType?.config_schema),
     [draft.eventType],
@@ -687,42 +689,52 @@ function SheetForm({
         apps={appIndex}
         onEditEvent={editEvent}
       />
-      <EventCheckTimes trigger={trigger} />
 
       {canWrite ? (
         <>
           <section ref={whenRef} data-sheet-block data-block="when" className="space-y-3">
             <Label>{t.raw('textcf9c7aa24a26')}</Label>
-            {draft.kind === 'log' ? (
-              <WhenLog projectId={projectId} draft={draft} patch={patch} preview={logPreview} error={blockError('when')} />
-            ) : draft.kind === 'cron' ? (
-              <WhenSchedule draft={draft} patch={patch} error={blockError('when')} />
-            ) : draft.kind === 'webhook' ? (
-              <WhenWebhookAddress trigger={trigger} draft={draft} patch={patch} canWrite />
-            ) : draft.kind === 'app' ? (
-              <WhenApp apps={kortixApps} draft={draft} patch={patch} error={blockError('when')} />
-            ) : draft.kind === 'change_request' ? (
-              <WhenChangeRequest draft={draft} patch={patch} />
-            ) : app || (!draft.appSlug && !draft.profile) ? (
-              <WhenEvent
-                projectId={projectId}
-                apps={apps}
-                draft={draft}
-                patch={patch}
-                setDraft={setDraft}
-                configFields={configFields}
-                configErrors={configErrors}
-                canConnect={canConnect}
-                error={blockError('when')}
-              />
-            ) : (
-              <WhenEventSummary
-                trigger={trigger}
-                apps={appIndex}
-                eventNames={eventNames}
-                loading={apps.isLoading}
-              />
-            )}
+            <WhenField
+              projectId={projectId}
+              draft={draft}
+              setDraft={setDraft}
+              eventsOn={eventsEnabled}
+              connectorApps={apps}
+              kortixApps={projectApps.data}
+              kinds={whenKinds}
+              saved
+              // A schedule and a webhook edit in place; an event and a connector event pick again.
+              changeable={base.kind === 'log' || (base.kind === 'event' && editableEvent)}
+              error={blockError('when')}
+            >
+              {draft.kind === 'log' ? (
+                <WhenLogFilters draft={draft} patch={patch} preview={logPreview} />
+              ) : draft.kind === 'cron' ? (
+                <WhenSchedule draft={draft} patch={patch} error={blockError('when')} />
+              ) : draft.kind === 'webhook' ? (
+                <WhenWebhookAddress trigger={trigger} draft={draft} patch={patch} canWrite />
+              ) : editableEvent ? (
+                <WhenEvent
+                  bare
+                  projectId={projectId}
+                  apps={apps}
+                  draft={draft}
+                  patch={patch}
+                  setDraft={setDraft}
+                  configFields={configFields}
+                  configErrors={configErrors}
+                  canConnect={canConnect}
+                  error={blockError('when')}
+                />
+              ) : (
+                <WhenEventSummary
+                  trigger={trigger}
+                  apps={appIndex}
+                  eventNames={eventNames}
+                  loading={apps.isLoading}
+                />
+              )}
+            </WhenField>
           </section>
 
           <section data-sheet-block data-block="then" className="space-y-3">
@@ -769,7 +781,6 @@ function SheetForm({
         <TriggerReadOnly
           trigger={trigger}
           apps={appIndex}
-          eventNames={eventNames}
           agentLabel={agentDisplayLabel(agents, trigger.agent)}
         />
       )}

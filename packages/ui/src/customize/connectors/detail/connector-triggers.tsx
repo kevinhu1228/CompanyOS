@@ -18,7 +18,6 @@ import { TriggerComposer } from '../../triggers/schedule/trigger-composer';
 import { useTriggerControls } from '../../triggers/schedule/trigger-controls';
 import { TriggerStatusBadge } from '../../triggers/schedule/trigger-status-badge';
 import { TriggerTile } from '../../triggers/schedule/trigger-tile';
-import { useEventTitles } from '../../triggers/schedule/use-event-titles';
 import { Button } from '../../../primitives/button';
 import { Label } from '../../../primitives/label';
 import { Skeleton } from '../../../primitives/skeleton';
@@ -65,7 +64,6 @@ export function ConnectorTriggers({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const { rows, apps, isLoading, isError } = useConnectorEventTriggers(projectId, connector);
   const appIndex = indexEventApps(apps);
-  const eventNames = useEventTitles(projectId, rows, true, apps);
   const controls = useTriggerControls(projectId);
   const [creating, setCreating] = useState(false);
   if (isError) return null;
@@ -113,7 +111,7 @@ export function ConnectorTriggers({
                   <TriggerStatusBadge trigger={trigger} />
                 </span>
                 <span className="text-muted-foreground block truncate text-xs">
-                  {describeWhen(trigger, eventNames)}
+                  {describeWhen(trigger)}
                 </span>
                 {trigger.event ? (
                   <span className="text-muted-foreground block truncate text-xs">

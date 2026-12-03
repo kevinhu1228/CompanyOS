@@ -1,5 +1,5 @@
 // Expand the aggregate ECS secret before any module reads process.env.
-import { phoneMediaWsHandlers } from './channels/phone/media';
+import { phoneAudioWsHandlers, phoneMediaWsHandlers } from './channels/phone/media';
 import './environment-secret';
 // zod 4 gives `.openapi()` only to schemas built after this import, and
 // `@kortix/api-contract` builds its schemas at load. Load it before any of them.
@@ -161,6 +161,10 @@ export default {
         phoneMediaWsHandlers.open(ws as any);
         return;
       }
+      if (ws.data?.type === 'phone-audio') {
+        phoneAudioWsHandlers.open(ws as any);
+        return;
+      }
       // No other WS upgrades are accepted.
       try {
         ws.close(1011, 'unsupported websocket upgrade');
@@ -191,6 +195,10 @@ export default {
         phoneMediaWsHandlers.message(ws as any, message);
         return;
       }
+      if (ws.data?.type === 'phone-audio') {
+        phoneAudioWsHandlers.message(ws as any, message);
+        return;
+      }
     },
 
     close(ws: { data: any }) {
@@ -212,6 +220,10 @@ export default {
       }
       if (ws.data?.type === 'phone-media') {
         phoneMediaWsHandlers.close(ws as any);
+        return;
+      }
+      if (ws.data?.type === 'phone-audio') {
+        phoneAudioWsHandlers.close(ws as any);
         return;
       }
     },

@@ -34,6 +34,7 @@ import { type KeyboardEvent, type ReactElement, type ReactNode, useEffect, useRe
 import { CopyButton } from '../../../markdown/copy-button';
 import { STATUS_BORDER } from '../../../primitives/status';
 import { buildStaticFileLocalUrl } from '@kortix/sdk';
+import { sessionDriveMountPath } from '../../../internal/files/session-drive-files';
 import type { Icon as PhosphorIcon } from '@phosphor-icons/react';
 import {
   WarningIcon as AlertTriangle,
@@ -176,7 +177,10 @@ export function useShowOpenInTab(props: {
   const hasLocalhostUrl = !!parseLocalhostUrl(url) && !isAppRouteUrl(url);
   const safeExternalUrl = safeHttpUrl(url);
 
-  const isHtmlFilePath = isShowHtmlFile(type, path);
+  // A page in a session drive mount (`/drives/bot/…`) is not under /workspace, which is
+  // all the static file server serves: it opens in the file preview, which reads it
+  // through the drive API (`HtmlPreview`).
+  const isHtmlFilePath = isShowHtmlFile(type, path) && !sessionDriveMountPath(path);
   const htmlStaticUrl = isHtmlFilePath ? buildStaticFileLocalUrl(path) : '';
   const htmlStaticProxy = useProxyUrl(htmlStaticUrl);
 

@@ -30,7 +30,7 @@ mock.module('@kortix/sdk', () => ({
 }));
 
 const { qk } = await import('@kortix/sdk/react');
-const { resolveSessionDriveFile, setSessionDriveFilesScope } = await import('./session-drive-files');
+const { blobToFileContent, resolveSessionDriveFile, setSessionDriveFilesScope } = await import('./session-drive-files');
 const { readFile, readFileAsBlob } = await import('./runtime-files');
 
 const mounts = [
@@ -98,5 +98,18 @@ describe('session drive files', () => {
       { driveId: 'review', path: '/a.gif' },
       { driveId: DRIVE, path: '/Users/ana/b.gif' },
     ]);
+  });
+
+  test('a page over 2 MiB still reads as text, so the viewer renders it', async () => {
+    // A "self-contained" HTML clone inlines its images: 2.5 MB of markup.
+    const page = `<!doctype html><title>clone</title>${'<p>x</p>'.repeat(320_000)}`;
+    const content = await blobToFileContent(new Blob([page], { type: 'text/html' }));
+    expect(content.type).toBe('text');
+    expect(content.content.length).toBe(page.length);
+  });
+
+  test('bytes that are not text still come back as base64', async () => {
+    const content = await blobToFileContent(new Blob([GIF], { type: 'image/gif' }));
+    expect(content.type).toBe('binary');
   });
 });

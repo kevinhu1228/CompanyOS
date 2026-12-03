@@ -35,7 +35,7 @@ import { convergeConfigIfBehind, invalidateDesiredRelease } from './turn-start-c
 import { invalidateProjectMirror, noteSessionBranchPushed } from '../git/mirror';
 import { expireBaseTips } from '../../config-releases/base-tip';
 import { schedulePublish } from '../../config-releases/publish';
-import { servedVolumeHead } from '../../config-releases/volume-release';
+import { servedConfigVolumeHead } from './config-volume-head';
 import { isUuid } from '../../shared/validate';
 import { projectsView } from '../../workspaces/rows';
 import { errorMessage } from '../../shared/error-message';
@@ -290,13 +290,14 @@ export function notifyBaseBranchMoved(projectId: string, ref: string, context: s
  * yet: the config write path (plan task P4.1) calls it after each save.
  *
  * 1. Drops the desired release, here and on every other API process.
- * 2. Publishes the release of `versionId` under the default branch's
+ * 2. Publishes the served head under the default branch's
  *    `config_release_heads` row, so the next box boots on it, only while the
- *    workspace is served from its volume AND `versionId` is its head: with
- *    the flag off a volume release must not replace the git head row, and a
- *    late call for an older version must not replace a newer one. (Not a
- *    publish of whatever is served then (`commit` null): that also schedules
- *    the git config summary, a git read.)
+ *    workspace is served from its volume: with the flag off a volume release
+ *    must not replace the git head row. The publish reads the head itself
+ *    (`commit` null), after it takes the time its row is ordered by
+ *    (`resolvedAt`): a late call never writes an older version over a newer
+ *    one, also across API processes. Not by version id: a restore may point
+ *    the head at an older version.
  * 3. Converges every running session of the project (whatever its base ref),
  *    through the shared window, cap and queue. Each box fetches its descriptor
  *    and gets the release of the volume head. A box that cannot converge keeps
@@ -306,6 +307,25 @@ export function notifyBaseBranchMoved(projectId: string, ref: string, context: s
  * No git call. Never throws, never waits: a failure is a log line.
  */
 export function notifyConfigVersionSaved(projectId: string, versionId: string, context: string): void {
+  fanOutConfigChange(projectId, context, { publish: 'when-volume', versionId });
+}
+
+/**
+ * The flag `config_volume` turned on or off for the project (the operator
+ * route's toggle effect, `feature-flags/toggle-effects.ts`): the config kind
+ * the workspace is served from changed. Without this the default branch's
+ * `config_release_heads` row keeps the other kind until the next push or save
+ * (up to `REPUBLISH_AFTER_MS`). The steps of {@link notifyConfigVersionSaved},
+ * and the publish always runs: it reads the served tip (the volume head, or
+ * the git tip again) after it takes its time. The publish rebuilds the git
+ * config summary when its tip is a git commit.
+ */
+export function notifyConfigSourceSwitched(projectId: string, context: string): void {
+  fanOutConfigChange(projectId, context, { publish: 'always' });
+}
+
+/** The steps of {@link notifyConfigVersionSaved} and {@link notifyConfigSourceSwitched}. Never throws, never waits. */
+function fanOutConfigChange(projectId: string, context: string, opts: { publish: 'when-volume' | 'always'; versionId?: string }): void {
   try {
     invalidateDesiredRelease(projectId);
     productionTriggers().versionSaved(projectId, context);
@@ -316,16 +336,22 @@ export function notifyConfigVersionSaved(projectId: string, versionId: string, c
         .where(eq(projectsView.projectId, projectId))
         .limit(1);
       if (!project?.defaultBranch) return;
-      if ((await servedVolumeHead({ projectId, metadata: project.metadata })) === versionId) {
-        schedulePublish(projectId, project.defaultBranch, versionId);
+      const served = await servedConfigVolumeHead({ projectId, metadata: project.metadata });
+      if (served || opts.publish === 'always') {
+        schedulePublish(projectId, project.defaultBranch);
       }
       const { scheduleProjectNetworkApply } = await import('./session-network-apply');
       scheduleProjectNetworkApply(projectId, project.defaultBranch, context);
     })().catch((error: unknown) =>
-      logger.warn('[projects] config version trigger failed', { project_id: projectId, version_id: versionId, error: errorMessage(error) }),
+      logger.warn('[projects] config change trigger failed', {
+        project_id: projectId,
+        context,
+        ...(opts.versionId ? { version_id: opts.versionId } : {}),
+        error: errorMessage(error),
+      }),
     );
   } catch {
-    // A trigger must never fail the write that saved the version.
+    // A trigger must never fail the write that changed the config.
   }
 }
 

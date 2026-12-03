@@ -5,6 +5,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 import { fromTelnyx, resample, toTelnyx } from './audio';
 import { codesIn, destinationRefusal, isPhoneSenderAllowed, normalizeE164, normalizePhoneSenderPolicy } from './format';
 import { ed25519SignatureValid as telnyxSignatureValid } from './signature';
+import { mergePhoneCallVoice, parsePhoneCallVoice, phoneVoiceRelayQuery, readPhoneCallVoice } from './voice';
 
 function keyPair() {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -86,5 +87,36 @@ describe('codes in a text', () => {
     expect(codesIn('Your code is 482913. It expires in 10 minutes.')).toEqual(['482913']);
     expect(codesIn('Use G7K2QX to sign in')).toEqual(['G7K2QX']);
     expect(codesIn('Call 911 now, PASSWORD reset')).toEqual([]);
+  });
+});
+
+describe('call voice settings', () => {
+  test('a patch sets, clears and refuses fields; a model id gains its kortix/ prefix', () => {
+    expect(parsePhoneCallVoice({ language: 'DE', voice: 'Ashley', name: 'Ava', model: 'anthropic/claude-haiku-5.5', style: '  ' })).toEqual({
+      voice: { language: 'de', voice: 'Ashley', name: 'Ava', model: 'kortix/anthropic/claude-haiku-5.5', style: null },
+    });
+    expect(parsePhoneCallVoice(null)).toEqual({ voice: null });
+    expect(parsePhoneCallVoice({ tone: 'warm' })).toMatchObject({ code: 'invalid_voice' });
+    expect(parsePhoneCallVoice({ name: '<script>' })).toMatchObject({ code: 'invalid_voice' });
+    expect(parsePhoneCallVoice({ style: 'x'.repeat(601) })).toMatchObject({ code: 'invalid_voice' });
+    expect(parsePhoneCallVoice({ voice: 'a b' })).toMatchObject({ code: 'invalid_voice' });
+    expect(parsePhoneCallVoice('Ashley')).toMatchObject({ code: 'invalid_voice' });
+  });
+
+  test('a merge keeps the fields a patch leaves out and drops the cleared ones', () => {
+    const base = { language: 'en', voice: 'Ashley', greeting: 'Thanks for calling.' };
+    expect(mergePhoneCallVoice(base, { language: 'de', greeting: null })).toEqual({ language: 'de', voice: 'Ashley' });
+    expect(mergePhoneCallVoice(base, null)).toEqual(base);
+    expect(mergePhoneCallVoice(null, { voice: null })).toBeNull();
+  });
+
+  test('the relay query takes the call over the number, every value URL-encoded', () => {
+    const number = { language: 'en', voice: 'Ashley', name: 'Ava', greeting: 'Thanks for calling Acme & Co.' };
+    expect(phoneVoiceRelayQuery(number, { voice: 'Dennis', style: 'calm, brief' })).toBe(
+      '&lang=en&voice=Dennis&agent=Ava&style=calm%2C%20brief&hello=Thanks%20for%20calling%20Acme%20%26%20Co.',
+    );
+    expect(phoneVoiceRelayQuery(null, null)).toBe('');
+    // A stored value that fails the rules never reaches the relay.
+    expect(readPhoneCallVoice({ voice: 'x y', model: 'kortix/a/b', extra: 1 })).toEqual({ model: 'kortix/a/b' });
   });
 });

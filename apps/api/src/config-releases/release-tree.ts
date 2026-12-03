@@ -77,6 +77,22 @@ export class ConfigArchiveTooLargeError extends Error {
 }
 
 /**
+ * A file-list build ran past its wall-time bound (`ListBudget.pace`). A
+ * `ConfigArchiveTooLargeError`, so a git build answers it as before ("too
+ * large"; the tree thread carries it across as itself, `tree-protocol.ts`).
+ * A build from a config volume version runs on the API event loop, where a
+ * slow loop can trip it: there it is a busy build, asked again, and never
+ * remembered as over the cap (P3.6).
+ */
+export class ConfigListTimeoutError extends ConfigArchiveTooLargeError {
+  constructor() {
+    super(MAX_CONFIG_TAR_BYTES);
+    this.message = `the config file list ran past its ${MAX_LIST_MILLIS} ms time bound`;
+    this.name = 'ConfigListTimeoutError';
+  }
+}
+
+/**
  * The bound on the files an archive downloads into the mirror: the tar bound,
  * scaled with the archive cap (128 MiB for 32 MiB) so a test's smaller cap
  * needs no 128 MiB fixture. A pack is compressed and a tar is not, so a
@@ -380,6 +396,11 @@ async function gitStdin(repo: string, env: Record<string, string>, args: string[
  * limit (`tree-jobs.ts`). It gives its event loop back every
  * `WORK_PER_YIELD` units (`pace`): a call made in the API process itself (a
  * test, a measurement) never stalls it either.
+ *
+ * The wall time counts the build's own work only: time spent waiting in
+ * {@link ListBudget.outside} (a volume build's provider listing and reads)
+ * is left out. A slow provider is not a large tree; the byte and work bounds
+ * still apply to what the reads bring.
  */
 export class ListBudget {
   /** Bytes read from blobs. Every read blob ships, so the tar bound applies. */
@@ -394,8 +415,27 @@ export class ListBudget {
   work = MAX_LIST_WORK;
   /** Folder hops of a `folders` walk: a file a new folder brought in importing yet another folder. */
   folderRounds = MAX_FOLDER_ROUNDS;
-  private readonly startedAt = performance.now();
+  private readonly startedAt: number;
   private sinceYield = 0;
+  /** Waits in `outside` now running, when the first of them started, and the time all ended ones took. */
+  private waiting = 0;
+  private waitStarted = 0;
+  private waited = 0;
+
+  /** `now`: the clock in ms (tests); `performance.now` by default. */
+  constructor(private readonly now: () => number = () => performance.now()) {
+    this.startedAt = now();
+  }
+
+  /** Run `work`, a wait on something outside the build (a provider read); its time does not count to the wall time. Overlapping waits count once. */
+  async outside<T>(work: () => Promise<T>): Promise<T> {
+    if (this.waiting++ === 0) this.waitStarted = this.now();
+    try {
+      return await work();
+    } finally {
+      if (--this.waiting === 0) this.waited += this.now() - this.waitStarted;
+    }
+  }
 
   spend(axis: 'readBytes' | 'parseBytes' | 'downloadBytes' | 'gitCalls' | 'work' | 'folderRounds', amount: number): void {
     this[axis] -= amount;
@@ -414,7 +454,9 @@ export class ListBudget {
     if (this.sinceYield < WORK_PER_YIELD) return;
     this.sinceYield = 0;
     await new Promise<void>((resolveYield) => setImmediate(resolveYield));
-    if (performance.now() - this.startedAt > MAX_LIST_MILLIS) throw new ConfigArchiveTooLargeError(MAX_CONFIG_TAR_BYTES);
+    const now = this.now();
+    const waiting = this.waiting > 0 ? now - this.waitStarted : 0;
+    if (now - this.startedAt - this.waited - waiting > MAX_LIST_MILLIS) throw new ConfigListTimeoutError();
   }
 
   /** `ensureObjects` for `oids`, charged to this build. */
@@ -685,6 +727,11 @@ export function __clearReleaseTreeMemosForTests(): void {
   textReferences.clear();
   oversizedBlobs.clear();
 }
+
+/** Tests: the entries of the shared (git) parse and link memos. */
+export function __releaseTreeMemoSizesForTests(): { imports: number; references: number } {
+  return { imports: parsedImports.size, references: textReferences.size };
+}
 // replica-local: the relative references of a skill text blob; a miss only reads it again.
 const textReferences = new Map<string, string[]>();
 const MAX_PARSED_IMPORTS = 20_000;
@@ -704,6 +751,19 @@ export interface ReleaseTreeView {
   files(): Promise<Map<string, ConfigReleaseFile>>;
   /** The bytes of each blob of `blobs` that is at most `maxBlobBytes`; a missing or larger blob is absent. Charged to `budget`. */
   read(blobs: readonly string[], maxBlobBytes: number, budget: ListBudget): Promise<Map<string, Buffer>>;
+  /**
+   * The view's own parse and link memos, by blob, each bounded at
+   * `MAX_PARSED_IMPORTS`. Absent: the shared ones, whose keys are git blob ids.
+   * A view whose blob keys are not content ids across trees (a config volume
+   * version) passes its own, so its keys never evict a git entry.
+   */
+  memo?: ReleaseTreeMemo;
+}
+
+/** The parse (`imports`, by import key) and link (`references`, by blob) memos of a {@link ReleaseTreeView}. */
+export interface ReleaseTreeMemo {
+  imports: Map<string, string[]>;
+  references: Map<string, string[]>;
 }
 
 /** The tree `rootTree` of the mirror: its listing, and blobs downloaded and read in batches (`readBlobs`). */
@@ -754,7 +814,7 @@ async function importClosure(
       budget.spend('work', path.length + blob.length);
       await budget.pace();
       const key = importKey(blob, path);
-      const hit = parsedImports.get(key);
+      const hit = (view.memo?.imports ?? parsedImports).get(key);
       if (hit) known.set(key, hit);
       else unparsed.add(blob);
     }
@@ -775,7 +835,7 @@ async function importClosure(
           } catch {
             // A syntax error: the box reports it when it imports the module.
           }
-          bumpBounded(parsedImports, key, imports, MAX_PARSED_IMPORTS);
+          bumpBounded(view.memo?.imports ?? parsedImports, key, imports, MAX_PARSED_IMPORTS);
           known.set(key, imports);
           await budget.pace();
         }
@@ -1047,7 +1107,7 @@ export async function agentReleaseFilesFrom(view: ReleaseTreeView, input: AgentF
   for (const [, , blob] of texts) {
     budget.spend('work', blob.length);
     await budget.pace();
-    const hit = textReferences.get(blob);
+    const hit = (view.memo?.references ?? textReferences).get(blob);
     if (hit) links.set(blob, hit);
   }
   const unread = [...new Set(texts.map(([, , blob]) => blob).filter((blob) => !links.has(blob)))];
@@ -1059,7 +1119,7 @@ export async function agentReleaseFilesFrom(view: ReleaseTreeView, input: AgentF
       if (!bytes) continue;
       budget.spend('work', bytes.length);
       const references = relativeReferences(bytes.toString('utf8'));
-      bumpBounded(textReferences, blob, references, MAX_PARSED_IMPORTS);
+      bumpBounded(view.memo?.references ?? textReferences, blob, references, MAX_PARSED_IMPORTS);
       links.set(blob, references);
       await budget.pace();
     }

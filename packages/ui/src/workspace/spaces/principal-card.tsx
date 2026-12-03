@@ -8,11 +8,10 @@ import {
   useProjectConfig,
   useProjectSpaceMembers,
   useProjectSpaces,
-  useUpdateProjectSpace,
   useWorkspaceAgentDirectory,
 } from '@kortix/sdk/react';
-import { isMyKortixAgentName, spaceSlug } from '@kortix/shared';
-import { ChatCircleIcon, LinkSimpleIcon, PlusIcon } from '@phosphor-icons/react';
+import { spaceSlug } from '@kortix/shared';
+import { ChatCircleIcon, LinkSimpleIcon } from '@phosphor-icons/react';
 import { useCopy } from '../../internal/hooks/use-copy';
 import { SolidCheckIcon } from '../../internal/icons/solid-check-icon';
 import { ProviderLogo } from '../../internal/lib/provider-branding';
@@ -29,13 +28,12 @@ import { Button } from '../../primitives/button';
 import Hint from '../../primitives/hint';
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../../primitives/hover-card';
 import { Label } from '../../primitives/label';
-import { errorToast, successToast } from '../../primitives/toast';
+import { errorToast } from '../../primitives/toast';
 import { UserAvatar } from '../../primitives/user-avatar';
 import { UiLink as Link, useUiRouter, useUiViewer, useUiViewerId } from '../../providers/ui-provider';
 import { SpaceAvatar } from './space-avatar';
-import { isPersonalSpace, spaceDisplayName, viewerFirstName } from './space-identity';
+import { viewerFirstName } from './space-identity';
 import { agentLabel } from './space-timeline';
-import { usePersonalSpaceName } from './use-personal-space-name';
 
 /** Someone in a space: a person (by user id when known) or an agent (by name). */
 export type Principal =
@@ -62,35 +60,6 @@ export function parseProfileParam(value: string | null): Principal | null {
  * view: a card then shows no "View profile".
  */
 export const ProfileContext = createContext<((principal: Principal) => void) | null>(null);
-
-/** The space the view shows: an agent's card offers "Add to <space>". Null outside a space view. */
-export const CurrentSpaceContext = createContext<ProjectSpace | null>(null);
-
-/**
- * "Add to <current space>": agents are members of spaces. Null when the view
- * has no channel, the viewer may not edit its agents, or the agent is in it.
- */
-function useAddAgentToSpace(projectId: string, agentName: string): { label: string; run: () => void; pending: boolean } | null {
-  const t = useTranslations('spaces.profile');
-  const space = useContext(CurrentSpaceContext);
-  const update = useUpdateProjectSpace(projectId);
-  if (!space || space.kind !== 'channel' || space.can_edit !== true) return null;
-  const agents = space.agents ?? [];
-  if (agents.includes(agentName)) return null;
-  const name = space.name || space.slug || '';
-  return {
-    label: t('addTo', { space: name }),
-    pending: update.isPending,
-    run: () =>
-      update.mutate(
-        { spaceId: space.space_id, input: { agents: [...agents, agentName] } },
-        {
-          onSuccess: () => successToast(t('addedTo', { agent: agentLabel(agentName), space: name })),
-          onError: () => errorToast(t('addFailed')),
-        },
-      ),
-  };
-}
 
 /** The project's people with their name, face, email and account role. Every source is a read the UI already makes. */
 function usePeopleDirectory(projectId: string) {
@@ -299,7 +268,6 @@ function AgentSummary({ projectId, name, onOpenProfile }: { projectId: string; n
   const t = useTranslations('spaces.profile');
   const config = useProjectConfig(projectId);
   const agent = config?.agents.find((item) => item.name === name);
-  const add = useAddAgentToSpace(projectId, name);
   const router = useUiRouter();
   const { copied, copy } = useCopy({ toast: false });
   // The agent's directory entry (`channels`): its model and whether it answers.
@@ -359,12 +327,6 @@ function AgentSummary({ projectId, name, onOpenProfile }: { projectId: string; n
       <p className="text-muted-foreground truncate text-xs">
         <span className="text-foreground">{t('connectors')}</span> {apps}
       </p>
-      {add ? (
-        <Button variant="outline" size="sm" className="w-full gap-1.5" onClick={add.run} disabled={add.pending} aria-busy={add.pending || undefined}>
-          <PlusIcon className="size-3.5 shrink-0" />
-          <span className="truncate">{add.label}</span>
-        </Button>
-      ) : null}
       <div className="flex gap-2">
         {chatHref ? (
           <Button variant="outline" size="sm" className="min-w-0 flex-1 gap-1.5" onClick={() => router.push(chatHref)}>
@@ -481,15 +443,8 @@ function ProfileFact({ label, children }: { label: string; children: ReactNode }
 function AgentProfile({ projectId, name }: { projectId: string; name: string }) {
   const t = useTranslations('spaces.profile');
   const config = useProjectConfig(projectId);
-  const spaces = useProjectSpaces(projectId);
-  const personalName = usePersonalSpaceName();
   const agent = config?.agents.find((item) => item.name === name);
   const projectDefault = config?.default_agent ?? null;
-  // The spaces it works in: channels that list it, and the person's own space for My Kortix.
-  const memberOf = (spaces.data ?? []).filter(
-    (space) => !space.archived_at && (space.kind === 'channel' ? !!space.agents?.includes(name) : isPersonalSpace(space) && isMyKortixAgentName(name)),
-  );
-  const add = useAddAgentToSpace(projectId, name);
   const connectors = agent?.scope?.connectors;
   const label = agentLabel(name);
   return (
@@ -499,12 +454,6 @@ function AgentProfile({ projectId, name }: { projectId: string; name: string }) 
         <h3 className="text-lg font-semibold">{label}</h3>
         <p className="text-muted-foreground text-sm text-pretty">{agent?.description || t('agent')}</p>
       </div>
-      {add ? (
-        <Button variant="outline" size="sm" className="w-full gap-1.5" onClick={add.run} disabled={add.pending} aria-busy={add.pending || undefined}>
-          <PlusIcon className="size-3.5 shrink-0" />
-          <span className="truncate">{add.label}</span>
-        </Button>
-      ) : null}
       <dl className="divide-border divide-y">
         <ProfileFact label={t('model')}>{agent?.model || t('modelDefault')}</ProfileFact>
         <ProfileFact label={t('connectors')}>
@@ -516,14 +465,6 @@ function AgentProfile({ projectId, name }: { projectId: string; name: string }) 
         </ProfileFact>
         {projectDefault === name ? <ProfileFact label={t('projectDefault')}>{t('projectDefaultYes')}</ProfileFact> : null}
       </dl>
-      <SpaceList
-        title={t('spacesIn')}
-        spaces={memberOf}
-        projectId={projectId}
-        personalName={personalName}
-        empty={t('spacesInNone')}
-        tagFor={(space) => (space.kind === 'channel' && space.agents?.[0] === name ? t('default') : null)}
-      />
     </div>
   );
 }
@@ -575,35 +516,6 @@ function SharedSpaceRow({ projectId, space, userId }: { projectId: string; space
   const members = useProjectSpaceMembers(projectId, space.space_id);
   if (!members.data?.members.some((member) => member.user_id === userId)) return null;
   return <SpaceLinkRow projectId={projectId} space={space} name={space.name || space.slug || ''} />;
-}
-
-function SpaceList({
-  title,
-  spaces,
-  projectId,
-  personalName,
-  empty,
-  tagFor,
-}: {
-  title: string;
-  spaces: readonly ProjectSpace[];
-  projectId: string;
-  personalName: string;
-  empty: string;
-  /** A muted tag at the row's end ("Default"). */
-  tagFor?: (space: ProjectSpace) => string | null;
-}) {
-  return (
-    <section className="space-y-1">
-      <Label className="text-muted-foreground px-2 text-xs font-medium">{title}</Label>
-      {spaces.length === 0 ? <p className="text-muted-foreground px-2 py-1 text-xs">{empty}</p> : null}
-      <ul>
-        {spaces.map((space) => (
-          <SpaceLinkRow key={space.space_id} projectId={projectId} space={space} name={spaceDisplayName(space, personalName)} tag={tagFor?.(space)} />
-        ))}
-      </ul>
-    </section>
-  );
 }
 
 function SpaceLinkRow({ projectId, space, name, tag }: { projectId: string; space: ProjectSpace; name: string; tag?: string | null }) {

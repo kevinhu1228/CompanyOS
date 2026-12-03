@@ -309,7 +309,8 @@ export async function postIntoSpace(input: {
     }
   }
 
-  const threadAgent = space.kind === 'dm' ? (space.dmAgentName ?? CHAT_AGENT) : (space.agents?.[0] ?? CHAT_AGENT);
+  // A channel has no agents of its own: its threads start on the chat agent.
+  const threadAgent = space.kind === 'dm' ? (space.dmAgentName ?? CHAT_AGENT) : CHAT_AGENT;
   const started = await input.startThread({
     person,
     spaceId: space.spaceId,

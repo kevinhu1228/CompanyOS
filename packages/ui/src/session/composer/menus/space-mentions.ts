@@ -1,4 +1,4 @@
-import { createContext, type ReactNode } from 'react';
+import { createContext } from 'react';
 
 import type { MentionSection, MenuRow } from './menu-items';
 
@@ -21,28 +21,20 @@ export interface SpaceMentionPerson {
   avatarUrl?: string | null;
 }
 
-/** An agent the menu can mention: the space's own first, then the project's others. */
+/** An agent the menu can mention: a channel's project agents (the default first), or a DM's agent. */
 export interface SpaceMentionAgent {
   /** The agent's name (slug): what the message carries. */
   name: string;
   /** The display name ("My Kortix"). */
   label: string;
   description?: string | null;
-  /** False: not in this space. Naming it does not add it: the composer asks after the send (`renderOutsideAsk`). */
-  inSpace: boolean;
 }
 
 export interface SpaceMentionSource {
   people: SpaceMentionPerson[];
   agents: SpaceMentionAgent[];
-  /**
-   * The ask shown above the composer after a send named an agent from outside
-   * the space: "Add it?" for a person who may edit the space, else who to ask.
-   * `done` dismisses it. Absent: agents outside the space are not offered.
-   */
-  renderOutsideAsk?: (agent: string, done: () => void) => ReactNode;
-  /** Group headings and the "Not in #space" line, in the host's words. */
-  labels: { people: string; agents: string; addToSpace: string };
+  /** Group headings, in the host's words. */
+  labels: { people: string; agents: string };
 }
 
 export const SpaceMentionContext = createContext<SpaceMentionSource | null>(null);
@@ -81,7 +73,7 @@ function ranked<T>(items: readonly T[], score: (item: T) => number): T[] {
     .map((entry) => entry.item);
 }
 
-/** The menu's sections for a space: People, then Agents (the space's own first). */
+/** The menu's sections for a space: People, then Agents (in the source's order among equal matches). */
 export function buildSpaceMentionSections(source: SpaceMentionSource, query: string): MentionSection[] {
   let index = 0;
   const sections: MentionSection[] = [];
@@ -102,12 +94,7 @@ export function buildSpaceMentionSections(source: SpaceMentionSource, query: str
       ),
     });
   }
-  const offered = source.agents.filter((a) => a.inSpace || !!source.renderOutsideAsk);
-  // The space's own agents first among equal matches; a miss stays a miss.
-  const agents = ranked(offered, (a) => {
-    const score = mentionScore(query, [a.label, a.name]);
-    return score > 0 && a.inSpace ? score + 0.1 : score;
-  }).slice(0, LIMIT);
+  const agents = ranked(source.agents, (a) => mentionScore(query, [a.label, a.name])).slice(0, LIMIT);
   if (agents.length) {
     sections.push({
       kind: 'agent',
@@ -118,27 +105,11 @@ export function buildSpaceMentionSections(source: SpaceMentionSource, query: str
           kind: 'agent',
           label: a.label,
           value: a.name,
-          description: a.inSpace ? (a.description ?? undefined) : source.labels.addToSpace,
+          description: a.description ?? undefined,
           avatar: { kind: 'agent', key: a.name, name: a.label, url: null },
-          addToSpace: !a.inSpace,
         }),
       ),
     });
   }
   return sections;
-}
-
-/**
- * The agents outside the space that `text` names (`@name`, the token a mention
- * chip sends), in order, each once. The router never hands work to them.
- */
-export function outsideAgentMentions(source: SpaceMentionSource, text: string): string[] {
-  if (!source.renderOutsideAsk) return [];
-  const outside = new Map(source.agents.filter((a) => !a.inSpace).map((a) => [a.name.toLowerCase(), a.name]));
-  const found: string[] = [];
-  for (const match of text.matchAll(/(?:^|[^\w@])@([\w.+-]+)/g)) {
-    const name = outside.get(match[1]!.replace(/[.]+$/, '').toLowerCase());
-    if (name && !found.includes(name)) found.push(name);
-  }
-  return found;
 }

@@ -296,6 +296,25 @@ withDb("agent actions: everything is about the session's one number", () => {
 });
 
 withDb('the phone_channel flag off: every entry point stops', () => {
+  test("a number's call voice saves field by field, shows to its agent, and a per-call voice is refused off agent calls", async () => {
+    const { loadPhoneNumberAccount, updatePhoneNumberAccount } = await import('./numbers');
+    const { parsePhoneCallVoice } = await import('./voice');
+    const patch = (raw: unknown) => {
+      const parsed = parsePhoneCallVoice(raw);
+      if ('error' in parsed) throw new Error(parsed.error);
+      return parsed.voice;
+    };
+    const account = (await loadPhoneNumberAccount(second.projectId, second.connectionId))!;
+    await updatePhoneNumberAccount(account, { voice: patch({ language: 'de', voice: 'Ashley', name: 'Ava', greeting: 'Danke für Ihren Anruf.' }) });
+    const changed = await updatePhoneNumberAccount((await loadPhoneNumberAccount(second.projectId, second.connectionId))!, { voice: patch({ greeting: null, style: 'Kurz.' }) });
+    expect(changed?.voice).toEqual({ language: 'de', voice: 'Ashley', name: 'Ava', style: 'Kurz.' });
+    expect((await act(second, 'GET', 'number')).body.voice).toEqual({ language: 'de', voice: 'Ashley', name: 'Ava', style: 'Kurz.' });
+    const refused = await act(second, 'POST', 'calls', { to: CALLER, mode: 'plain', voice: { voice: 'Dennis' } });
+    expect(refused.status).toBe(400);
+    const cleared = await updatePhoneNumberAccount(changed!, { voice: null });
+    expect(cleared?.voice).toBeNull();
+  });
+
   test('texts are ignored, actions answer 403, streams are refused; on again, actions work', async () => {
     await setPhoneChannel(kortix.projectId, false);
     try {

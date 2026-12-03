@@ -131,7 +131,7 @@ export function AppCreate({
               <p className="text-muted-foreground text-xs">
                 {t.rich('artifactsNote', {
                   link: (chunks: ReactNode) => (
-                    <Link href={`${uiRoutes().project(projectId)}/artifacts`} className="text-foreground underline-offset-2 hover:underline">
+                    <Link href={`${uiRoutes().project(projectId)}/apps`} className="text-foreground underline-offset-2 hover:underline">
                       {chunks}
                     </Link>
                   ),

@@ -15,6 +15,8 @@ description: "Load to discover, install, connect, select accounts, govern, or ca
 First matching layer wins: workspace `policies:` (unoverrideable) → agent's profile rule set →
 profile base `policies:` → `sensitive: true` approval → `policy.default_mode`.
 Gateway holds credentials, enforces, executes and audits; sandbox holds only `KORTIX_TOKEN`.
+
+A connected app's events (a new email, an issue) are workspace events, `connector.<app>.<type>`, once a connector event trigger subscribes to them (`kortix triggers events --connector <slug>`, flag `event_triggers`). Hook them: `kortix-events`.
 </model>
 
 <fast-path>
@@ -102,6 +104,8 @@ kortix connectors call kortix_phone send_message '{"to":"+14155550123","text":"O
 kortix connectors call kortix_phone place_call '{"to":"+14155550123","mode":"agent"}'
 ```
 A number on "replies only" texts and calls only people who reached it first.
+`"mode":"socket"` returns `audio_url`: a WebSocket URL with the call's live
+audio that you, or any client you give it to, connect to (PCM16LE, 16 kHz).
 
 **Email** inboxes are accounts of `kortix_email`. Kortix fills in `inbox_id`:
 ```sh

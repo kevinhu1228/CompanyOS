@@ -46,6 +46,10 @@ export interface ExplorerCapabilities {
   /** True for a folder that holds the tree together (Files' `Company`, `Users`,
    *  a person's own folder): no rename, cut or delete. Absent means none. */
   fixedAt?: (path: string) => boolean;
+  /** True for a folder that is a drive of its own (Files: a shared Drive, a
+   *  person's own folder): it lists apart from folders, as a drive, and a
+   *  folder made where it answers true is made as one. Absent means none. */
+  driveAt?: (path: string) => boolean;
   /** Largest file an upload takes, in bytes; null takes any size. Absent means
    *  `MAX_UPLOAD_BYTES` (50 MB), the limit of a sandbox's own upload. */
   maxUploadBytes?: number | null;

@@ -273,22 +273,27 @@ describe('route and run', () => {
 });
 
 describe('claims', () => {
-  test('a claimed subject holds agent handlers until it is released or expires; an App handler still runs', async () => {
+  test("a claimed subject holds agent handlers until it is released or expires; an App handler and the claimer's own wake-up still run", async () => {
     await db.insert(projectTriggerRuntime).values([
       { projectId: on.project_id, slug: 'fix-bugs', triggerType: 'log', enabled: true, scheduleRevision: 'h'.repeat(64), scheduleSpec: logSpec('fix-bugs', ['bug.*']) },
       {
         projectId: on.project_id, slug: 'bug-to-tracker', triggerType: 'log', enabled: true, scheduleRevision: 'i'.repeat(64),
         scheduleSpec: logSpec('bug-to-tracker', ['bug.*'], { target: { app: 'tracker', path: '/bugs', method: 'POST' } }),
       },
+      // The claiming session waits on its subject: its wake-up is not a second run of the work.
+      {
+        projectId: on.project_id, slug: 'wake-contractor', triggerType: 'log', enabled: true, scheduleRevision: 'j'.repeat(64),
+        scheduleSpec: logSpec('wake-contractor', ['bug.*'], { sessionMode: 'pinned', pinnedSessionId: 'contractor' }),
+      },
     ]);
     const report = () => emitOne(on.project_id, { type: 'bug.reported', source: 'test', subject: 'issue/123' });
     const outcome = (runs: Array<{ slug: string; status: string }>) => Object.fromEntries(runs.map((run) => [run.slug, run.status]));
 
-    expect(outcome((await report()).runs)).toEqual({ 'fix-bugs': 'queued', 'bug-to-tracker': 'queued' });
+    expect(outcome((await report()).runs)).toEqual({ 'fix-bugs': 'queued', 'bug-to-tracker': 'queued', 'wake-contractor': 'queued' });
 
     await emitOne(on.project_id, { type: 'work.claimed', source: 'session:contractor', subject: 'issue/123', data: { by: 'a contractor', note: 'fixing it' } });
     const held = await report();
-    expect(outcome(held.runs)).toEqual({ 'fix-bugs': 'skipped', 'bug-to-tracker': 'queued' });
+    expect(outcome(held.runs)).toEqual({ 'fix-bugs': 'skipped', 'bug-to-tracker': 'queued', 'wake-contractor': 'queued' });
     expect(held.runs.find((run) => run.slug === 'fix-bugs')!.lastError).toContain('issue/123 is claimed by session:contractor');
     // Another subject is not held.
     expect(outcome((await emitOne(on.project_id, { type: 'bug.reported', source: 'test', subject: 'issue/124' })).runs)['fix-bugs']).toBe('queued');

@@ -23,8 +23,6 @@ export interface MenuRow {
   description?: string;
   /** A space's `@` menu: the row's face (a person round, an agent its mark). */
   avatar?: { kind: 'person' | 'agent'; key: string; name: string; url: string | null };
-  /** A space's `@` menu: an agent not in the space yet; picking it adds it. */
-  addToSpace?: boolean;
   /** A Drive file's bytes: one past the message limit is refused before it downloads. */
   size?: number;
   /** Longer text shown in the tooltip beside the highlighted row (a skill's description). */

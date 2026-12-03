@@ -19,15 +19,24 @@ import {
   schemaFields,
 } from './event-trigger-copy';
 import { conditionsToRows, sameConditions } from './schedule-fields';
-import type { ComposerDraft } from './trigger-composer-logic';
+import type { ComposerDraft, DraftKind } from './trigger-composer-logic';
 import {
-  APP_EVENT_NAME_PATH,
   initialDraft,
+  legacyUnchanged,
   logTypeGlobs,
   runCapFromInput,
   targetInput,
   triggerFilter,
 } from './trigger-composer-logic';
+import { legacyEventOf } from './when-field-logic';
+
+/**
+ * What Save sends. `type` appears only when a legacy `type: app` or
+ * `type: change_request` trigger gets a new event: it becomes an Event
+ * trigger (`type: log`). The API accepts `type` on PATCH and drops the old
+ * type's fields; `UpdateProjectTriggerInput` does not list it yet.
+ */
+export type TriggerPatch = UpdateProjectTriggerInput & { type?: 'log' };
 
 /** The event type the catalog has no entry for: enough to name it and keep its saved config. */
 function stubEventType(event: NonNullable<ProjectTrigger['event']>): ProjectTriggerEventType {
@@ -48,14 +57,12 @@ export function draftFromTrigger(
   saved: { eventType: ProjectTriggerEventType | null; model: ModelKey | null },
 ): ComposerDraft {
   const event = trigger.event;
-  // An App event's event name is its `event.name` condition: the When block shows it, not the conditions.
-  const { [APP_EVENT_NAME_PATH]: appEvent, base: crBase } = trigger.filter ?? {};
-  const named = trigger.type === 'app' && typeof appEvent === 'string';
-  // A change request's branch is its `base` condition: the When block shows it, not the conditions.
-  const branch = trigger.type === 'change_request' && typeof crBase === 'string' ? crBase : null;
+  // A legacy App or merge trigger reads as its event; the filter entries that name that event leave the conditions.
+  const legacy = legacyEventOf(trigger);
+  const kind: DraftKind = legacy ? 'log' : (trigger.type as DraftKind);
   const eventType = event ? (saved.eventType ?? stubEventType(event)) : null;
   return {
-    ...initialDraft({ kind: trigger.type as ComposerDraft['kind'], agent: trigger.agent }),
+    ...initialDraft({ kind, agent: trigger.agent }),
     cron: trigger.cron ?? '0 0 9 * * *',
     runAt: trigger.run_at,
     // `every: 1h` reads back as `every_seconds`: show the period, never the cron default.
@@ -69,10 +76,8 @@ export function draftFromTrigger(
     configDraft: eventType
       ? configToDraft(schemaFields(eventType.config_schema), event?.config ?? {})
       : {},
-    kortixApp: trigger.type === 'app' ? (trigger.app ?? null) : null,
-    appEvent: named ? (appEvent as string) : '',
-    crBase: branch ?? '',
-    logTypes: trigger.type === 'log' ? (trigger.log?.types ?? []).join(', ') : '',
+    legacy,
+    logTypes: legacy ? legacy.types : trigger.type === 'log' ? (trigger.log?.types ?? []).join(', ') : '',
     logSubject: trigger.type === 'log' ? (trigger.log?.subject ?? '') : '',
     logSource: trigger.type === 'log' ? (trigger.log?.source ?? '') : '',
     thenKind: trigger.target?.app ? 'app' : 'agent',
@@ -87,12 +92,8 @@ export function draftFromTrigger(
     pinnedSessionId: trigger.session_id,
     sessionKey: trigger.session_key ?? '',
     conditions: conditionsToRows(
-      named || branch !== null
-        ? Object.fromEntries(
-            Object.entries(trigger.filter ?? {}).filter(
-              ([path]) => !(named && path === APP_EVENT_NAME_PATH) && !(branch !== null && path === 'base'),
-            ),
-          )
+      legacy
+        ? Object.fromEntries(Object.entries(trigger.filter ?? {}).filter(([path]) => !(path in legacy.filter)))
         : trigger.filter,
     ),
     secretName: trigger.secret_env ?? '',
@@ -125,8 +126,8 @@ function sessionPatch(draft: ComposerDraft): UpdateProjectTriggerInput {
 export function triggerPatch(
   saved: ComposerDraft,
   draft: ComposerDraft,
-): UpdateProjectTriggerInput {
-  const out: UpdateProjectTriggerInput = {};
+): TriggerPatch {
+  const out: TriggerPatch = {};
 
   const name = (draft.nameOverride ?? '').trim();
   if (name && name !== (saved.nameOverride ?? '').trim()) out.name = name;
@@ -164,11 +165,13 @@ export function triggerPatch(
   const savedTarget = saved.thenKind === 'app' ? targetInput(saved) : null;
   if (!same(target, savedTarget)) out.target = target;
 
-  if (draft.kind === 'app' && draft.kortixApp && draft.kortixApp !== saved.kortixApp) {
-    out.app = draft.kortixApp;
-  }
-
-  if (draft.kind === 'log') {
+  if (draft.kind === 'log' && draft.legacy && !legacyUnchanged(draft)) {
+    // A new event on a legacy App or merge trigger: it becomes an Event trigger. The Do fields stay as they are.
+    out.type = 'log';
+    out.events = logTypeGlobs(draft);
+    if (draft.logSubject.trim()) out.event_subject = draft.logSubject.trim();
+    if (draft.logSource.trim()) out.event_source = draft.logSource.trim();
+  } else if (draft.kind === 'log' && !draft.legacy) {
     const types = logTypeGlobs(draft);
     if (!same(types, logTypeGlobs(saved))) out.events = types;
     // An emptied subject or source sends null: any subject, any source.

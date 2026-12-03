@@ -74,6 +74,11 @@ type AppOutputItem = OutputItemBase & {
    * output they actually wanted is the one they can't reach.
    */
   url: string;
+  /**
+   * The box the app runs in, when it is not this session's: a Bot's task runs
+   * in a box of its own, and its `localhost` is that box's.
+   */
+  sandboxId?: string;
   presentationName?: never;
 };
 

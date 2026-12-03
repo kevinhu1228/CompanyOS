@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { accountMembers, apps, notifications, projectTriggerRuntime } from '@kortix/db';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { db } from '../../shared/db';
 import { insertIntoView } from '../../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from '../../__tests__/helpers/integration-fixtures';
@@ -182,4 +182,49 @@ test('an app trigger saved through the manifest keeps its window and still raise
   await checkAppTriggerSilence(new Date(), true);
   expect((await runtime('saved')).alertSource).toBe('silence');
   expect((await inbox('saved')).map((r) => r.kind)).toEqual(['automation_failed']);
+});
+
+test("an Event trigger on one App's events takes the silence alert: kortix.yaml accepts it, the check raises it, the App's next post ends it", async () => {
+  const { extractTriggers } = await import('../triggers');
+  const { reconcileProjectTriggerRuntime } = await import('../trigger-runtime-catalog');
+  const manifest: ParsedManifest = {
+    raw: {
+      triggers: [
+        { slug: 'event-watch', name: 'Event watch', on: { event: 'app.status-watch.*' }, run: { agent: 'default', prompt: 'Status: {{ event.data.payload.status }}' }, expect_event_within: '10m' },
+        // A repair trigger hears only Kortix's reports about the App: no window applies to it.
+        { slug: 'event-repair', name: 'Event repair', on: { event: 'app.status-watch.crashed' }, run: { agent: 'default', prompt: 'Repair it' }, expect_event_within: '10m' },
+        // Events of more than one App, or not of an App: no App to be silent.
+        { slug: 'event-mixed', name: 'Event mixed', on: { event: ['app.status-watch.*', 'lead.*'] }, run: { agent: 'default', prompt: 'Mixed' }, expect_event_within: '10m' },
+      ],
+    },
+    path: 'kortix.yaml',
+  };
+  const { specs, errors } = extractTriggers(manifest);
+  expect(errors).toHaveLength(1);
+  expect(JSON.stringify(errors[0])).toContain('hears one App');
+  expect(specs.map((spec) => [spec.slug, spec.type, spec.log?.types, spec.expectEventWithinSeconds]).sort()).toEqual([
+    ['event-repair', 'log', ['app.status-watch.crashed'], 600],
+    ['event-watch', 'log', ['app.status-watch.*'], 600],
+  ]);
+  await reconcileProjectTriggerRuntime(project.project_id, specs);
+  await db.update(projectTriggerRuntime).set({ updatedAt: new Date(Date.now() - 120 * MIN) })
+    .where(and(eq(projectTriggerRuntime.projectId, project.project_id), inArray(projectTriggerRuntime.slug, ['event-watch', 'event-repair'])));
+
+  await checkAppTriggerSilence(new Date(), true);
+  expect((await runtime('event-watch')).alertSource).toBe('silence');
+  expect((await runtime('event-repair')).alertFailingSince).toBeNull();
+
+  await ingestAppEvents({ projectId: project.project_id, appId: APP_ID, appSlug: 'status-watch', events: [{ name: 'status.changed', id: 'event-watch-1', data: { status: 'ok' } }] });
+  const heard = await runtime('event-watch');
+  expect(heard.lastEventAt).not.toBeNull();
+  expect(heard.alertFailingSince).toBeNull();
+});
+
+test("an Event trigger made through the API or the CLI (not kortix.yaml) keeps its silence window", async () => {
+  const { draftToSpec, parseTriggerDraft } = await import('./trigger-draft');
+  const draft = parseTriggerDraft({ type: 'log', events: ['app.status-watch.*'], expect_event_within: '10m', name: 'api-watch', prompt_template: 'Status' }, { existingSlug: 'api-watch' });
+  if ('error' in draft) throw new Error(draft.error);
+  expect(draftToSpec(draft)).toMatchObject({ type: 'log', expectEventWithinSeconds: 600 });
+  const mixed = parseTriggerDraft({ type: 'log', events: ['app.status-watch.*', 'lead.*'], expect_event_within: '10m', name: 'mixed', prompt_template: 'x' }, { existingSlug: 'mixed' });
+  expect(mixed).toMatchObject({ error: expect.stringContaining('hears one App') });
 });

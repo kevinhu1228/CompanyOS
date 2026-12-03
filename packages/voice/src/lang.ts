@@ -125,6 +125,10 @@ const DISCLOSURES: Record<string, string> = {
 /** The AI disclosure in a language: written, translated, or English. */
 export const disclose = (lang: string) => DISCLOSURES[family(lang)] ?? book(lang)?.disclosure
 
+/** A call's own greeting in place of the disclosure's closing question ("How can I help?"): the disclosure's exact
+ * words stay, then the greeting ("Hi, I'm Ava, an AI voice assistant. Thanks for calling Acme, how can I help?"). */
+export const greeted = (disclosure: string, greeting: string) => `${disclosure.replace(/\s+[^.!?¿]*¿?[^.!?¿]*\?\s*$/u, '')} ${greeting}`
+
 /** The phrasebook, waiting up to `ms` for a new language's translation (a call's first words). */
 export async function bookSoon(lang: string, ms = 1500): Promise<Book | undefined> {
   const b = (book(lang), books[family(lang)])

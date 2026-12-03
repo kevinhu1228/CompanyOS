@@ -4,16 +4,14 @@
  *
  * People come from `project_space_members` (`added_by`, `added_at`): a row
  * whose `added_by` is the person themself is a join. A backfilled row (no
- * `added_by`) has no line. Agents come from `project_space_activity`, which
- * `updateChannel` writes when the agent list changes. Someone who left has no
- * row any more, so a leave has no line. Route: `routes/project-spaces.ts`.
+ * `added_by`) has no line. Agent lines come from `project_space_activity`,
+ * written before channels dropped agents (2026-11-28); nothing writes it now.
+ * Someone who left has no row any more, so a leave has no line. Route: `routes/project-spaces.ts`.
  */
 import { SPACE_ACTIVITY_LIMIT, type SpaceActivity, type SpaceActivityList } from '@kortix/api-contract';
 import { projectSpaceActivity, projectSpaceMembers } from '@kortix/db';
 import { desc, eq } from 'drizzle-orm';
-import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
-import { errorMessage } from '../../shared/error-message';
 import { resolveUserIdentities } from './access';
 import { memberDisplayName } from './project-space-members';
 
@@ -109,27 +107,4 @@ export async function listSpaceActivity(space: { spaceId: string; createdBy: str
   };
   const joins = members.filter((row) => !(space.createdBy && row.userId === space.createdBy && row.addedBy === space.createdBy));
   return { activity: activityLines(joins, agents, nameOf) };
-}
-
-/**
- * Record the agents `actorUserId` added to and removed from a channel: one row
- * each. Best effort: a failure is logged, never thrown, so the PATCH that
- * changed the list still succeeds.
- */
-export async function recordAgentChanges(
-  spaceId: string,
-  before: readonly string[],
-  after: readonly string[],
-  actorUserId: string | null,
-): Promise<void> {
-  const rows = [
-    ...after.filter((name) => !before.includes(name)).map((agentName) => ({ kind: 'agent_added', agentName })),
-    ...before.filter((name) => !after.includes(name)).map((agentName) => ({ kind: 'agent_removed', agentName })),
-  ];
-  if (rows.length === 0) return;
-  try {
-    await db.insert(projectSpaceActivity).values(rows.map((row) => ({ ...row, spaceId, actorUserId })));
-  } catch (error) {
-    logger.warn('[spaces] the agent change was not recorded', { space_id: spaceId, error: errorMessage(error) });
-  }
 }

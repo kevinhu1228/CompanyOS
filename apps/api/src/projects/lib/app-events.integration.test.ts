@@ -8,7 +8,7 @@
  * stubbed; every query is real.
  */
 import { afterAll, beforeAll, expect, mock, test } from 'bun:test';
-import { accountMembers, apps, projectTriggerRuntime, workspaceEvents } from '@kortix/db';
+import { accountMembers, apps, projectTriggerExecutions, projectTriggerRuntime, workspaceEvents } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
 import { insertIntoView } from '../../__tests__/helpers/compat-views';
@@ -29,7 +29,7 @@ mock.module('./sessions', () => ({
   },
 }));
 
-const { ingestAppEvents, listAppEventLog, decodeAppEventCursor, asTestEvents } = await import('./app-events');
+const { ingestAppEvents, listAppEventLog, decodeAppEventCursor, asTestEvents, emitAppPlatformEvent } = await import('./app-events');
 const { drainTriggerExecutionQueue } = await import('./trigger-scheduler');
 const { eventUsage } = await import('../../events/log');
 /** The usage bump runs after its write commits: wait for it, at most 2 s. */
@@ -97,7 +97,7 @@ test('an event no trigger listens to is in the log as unmatched, with the reason
   const event = { name: 'reply.received', id: 'msg-1', data: { subject: 'Term sheet' } };
   const first = await ingest('nobody', [event]);
   expect(first).toMatchObject({ triggers: 0, accepted: 0, deduped: 0, suppressed: 0, unmatched: 1 });
-  expect(first.hint).toBe('no trigger listens to App "nobody": add one with kortix triggers add <slug> --type app --app nobody --prompt "…" --apply');
+  expect(first.hint).toBe('no trigger listens to App "nobody": add one with kortix triggers add <slug> --type log --event "app.nobody.*" --prompt "…" --apply');
   expect(await ingest('nobody', [event])).toMatchObject({ triggers: 0, deduped: 1, unmatched: 0 });
   const before = creates.length;
   await drain();
@@ -183,6 +183,43 @@ test('an event over the size cap is kept truncated with its test mark', async ()
   await ingest('watcher', [{ name: 'reply.received', id: 'test-big', data: { subject: 'x'.repeat(10_000) } }], { test: true });
   const listed = await listAppEventLog({ projectId: project.project_id, appId: appIds.watcher!, limit: 10, eventId: 'test-big' });
   expect(listed.events.map((e) => [e.id, e.test, e.truncated, e.data])).toEqual([['test-big', true, true, null]]);
+});
+
+test("an Event trigger on an App's events (app.<slug>.*) hears its posts and test events, never Kortix's report about it; a trigger naming the report hears it", async () => {
+  const [ledger] = await db.insert(apps).values({ projectId: project.project_id, accountId: project.account_id, slug: 'ledger', name: 'ledger', routeKey: `ledger-${crypto.randomUUID().slice(0, 8)}`, accessMode: 'project' } as never).returning({ appId: apps.appId });
+  appIds.ledger = ledger!.appId;
+  // The prompt an App trigger would have: the App's payload under event.data, its name, the App.
+  const logSpec = (slug: string, types: string[]) => ({ ...spec(slug, 'ledger'), type: 'log', app: undefined, log: { types, source: null, subject: null }, promptTemplate: 'Amount {{ event.data.amount }} from {{ app.slug }} ({{ event.name }})' });
+  await db.insert(projectTriggerRuntime).values([
+    { projectId: project.project_id, slug: 'ledger-events', triggerType: 'log', enabled: true, scheduleRevision: 'l'.repeat(64), scheduleSpec: logSpec('ledger-events', ['app.ledger.*']) },
+    { projectId: project.project_id, slug: 'ledger-crash', triggerType: 'log', enabled: true, scheduleRevision: 'c'.repeat(64), scheduleSpec: logSpec('ledger-crash', ['app.ledger.crashed']) },
+  ] as never);
+  const runsOf = async (slug: string) => db.select({ source: projectTriggerExecutions.source, payload: projectTriggerExecutions.payload })
+    .from(projectTriggerExecutions).where(and(eq(projectTriggerExecutions.projectId, project.project_id), eq(projectTriggerExecutions.slug, slug)));
+
+  // Its post: the Event trigger runs, as a log run of the App's event; the repair trigger hears only Kortix.
+  expect(await ingest('ledger', [{ name: 'entry.added', id: 'l1', data: { amount: 3 } }])).toMatchObject({ triggers: 1, accepted: 1, unmatched: 0 });
+  expect((await runsOf('ledger-events')).map((run) => [run.source, (run.payload as { event?: { type?: string } }).event?.type])).toEqual([['log', 'app.ledger.entry.added']]);
+  expect(await runsOf('ledger-crash')).toEqual([]);
+  // Fired, the Event trigger reads the App's event as the App sent it: an App trigger's prompt works unchanged.
+  const before = creates.length;
+  await drain();
+  expect(creates.slice(before).map((create) => create.prompt).join('\n')).toContain('Amount 3 from ledger (entry.added)');
+
+  // A test event reaches it too, and the App's own log lists that test run.
+  expect(await ingest('ledger', [{ name: 'entry.added', id: 'test-l1', data: { amount: 1 } }], { test: true })).toMatchObject({ triggers: 1, accepted: 1 });
+  const listed = await listAppEventLog({ projectId: project.project_id, appId: ledger!.appId, limit: 10, eventId: 'test-l1' });
+  expect(listed.events.map((e) => [e.id, e.test, e.trigger])).toEqual([['test-l1', true, 'ledger-events']]);
+
+  // The App's own event named `crashed` is the App speaking: app.ledger.* hears it, the repair trigger does not.
+  expect(await ingest('ledger', [{ name: 'crashed', id: 'own-crash-1', data: { forged: true } }])).toMatchObject({ accepted: 1 });
+  expect(await runsOf('ledger-crash')).toEqual([]);
+  expect(await runsOf('ledger-events')).toHaveLength(3);
+
+  // Kortix's report about the App: only the trigger that names it exactly.
+  await emitAppPlatformEvent({ projectId: project.project_id, appSlug: 'ledger', name: 'kortix.app.crashed', id: 'crashed:ledger-1', data: { restarts: 3 } });
+  expect((await runsOf('ledger-crash')).map((run) => (run.payload as { event?: { type?: string } }).event?.type)).toEqual(['app.ledger.crashed']);
+  expect(await runsOf('ledger-events')).toHaveLength(3);
 });
 
 test("an App's log is the App's own: an App that takes a deleted App's slug reads none of its events or test runs", async () => {

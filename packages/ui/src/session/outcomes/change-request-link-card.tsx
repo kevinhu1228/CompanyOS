@@ -83,9 +83,7 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
     );
 
   const settled = cr.status === 'merged' || cr.status === 'closed';
-  const chipTone = cr.status === 'closed' ? 'neutral' : hasConflicts ? 'warning' : 'success';
-  // Merged reads purple, as a merged pull request does: the brand's purple at the tint strengths of `OUTCOME_TINT`.
-  const chip = cr.status === 'merged' ? { bg: 'bg-kortix-purple/15', fg: 'text-kortix-purple/85' } : outcomeTint(chipTone);
+  const chip = outcomeTint(cr.status === 'closed' ? 'neutral' : hasConflicts ? 'warning' : 'success');
   const facts = [
     t('openedAgo', { time: relativeTime(cr.created_at, locale, undefined, { style: 'long' }) }),
     diff.data ? t('files', { count: diff.data.files_changed }) : null,

@@ -37,11 +37,11 @@ reviewable and self-hostable.
 | Connectors | Acts in connected apps, MCP servers and HTTP APIs, with credentials kept server-side (the `kortix-connectors` skill). |
 | Secrets | Encrypted credentials, delivered only to the agents granted them. |
 | Memory and Drive | Files that outlive the session: the user's own folder and the company's shared folders (the `kortix-drives` and `kortix-memory` skills). |
-| Triggers | Schedules, webhooks, connector and App events and merged change requests start agent work, or call an App (`SKILL.md` → `<scheduling>`). |
+| Triggers | `When <event> → do`: any event (a schedule slot, a webhook, a message, a connector or App event, a merge, a custom event) starts agent work, wakes a session or calls an App (`SKILL.md` → `<events>`). |
 | Channels | Slack and Teams start sessions where the team already works (the `kortix-slack` and `kortix-teams` skills). |
 | Subagents | Splits a large job across agents that run in parallel and report back. |
 | Evals | Scores agents on lists of tasks (the Harbor format, Terminal-Bench and built-in datasets), shows a leaderboard, and compares two jobs task by task: the proof that a change to an agent or a model made it better (flag `evals`, the `kortix-evals` skill). |
-| Event log | The workspace runs on events: every message, prompt, webhook, schedule slot, connector and App event, merge and custom event is in one log, in order, forever, and every trigger is a handler of events. A handler starts an agent, wakes a session or runs App code (`--run-app`), built at run time with no commit; each event shows what happened to it; `kortix events claim` keeps two agents off one piece of work; `kortix events watch` and watcher Apps turn anything into events (the `kortix-events` skill). |
+| Event log | The workspace runs on events: every message, prompt, webhook, schedule slot, connector and App event, merge, goal change, failed run and custom event is in one log, kept a year. Every trigger is a handler of events, built at run time or in `kortix.yaml`. Agents emit what they did, so each finished piece of work starts the next one: the company keeps reacting by itself. Each event shows what happened to it; `kortix events claim` keeps two agents off one piece of work; watcher Apps turn anything into events (the `kortix-events` skill). |
 | Models | Kortix-managed models (Platinum Inference) or the workspace's own provider keys, all through the Kortix LLM gateway (`kortix models ls`). |
 | Other AI tools | Claude, ChatGPT, Cursor and other MCP clients reach Kortix through its hosted MCP server. |
 

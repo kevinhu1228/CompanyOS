@@ -1427,5 +1427,23 @@
     "askAgentRemove": "Remove {{title}}",
     "askAgentLoadError": "Couldn't attach “{{title}}”. Tap it to try again, or remove it.",
     "askAgentLoading": "“{{title}}” is still attaching. Send again in a moment."
+  },
+  "library": {
+    "title": "Library",
+    "search": "Search library",
+    "kindSection": "Kind",
+    "showSection": "Show",
+    "kind": {
+      "all": "All",
+      "doc": "Docs",
+      "slides": "Slides",
+      "sheet": "Sheets",
+      "page": "Pages",
+      "app": "Apps"
+    },
+    "empty": "Nothing in your library yet",
+    "emptyFiltered": "Nothing matches",
+    "loadError": "Could not load your library.",
+    "openAppError": "Could not open this app"
   }
 }

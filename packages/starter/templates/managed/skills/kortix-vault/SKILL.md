@@ -15,6 +15,18 @@ key with its recovery codes. It is encrypted in Kortix and private to you:
 no other agent sees it. Every secret comes back under `caller_only`: an
 approver of a held call never sees it.
 
+Always pass `--secrets-to <file>` on a call that returns a secret
+(`save_item` with `generate_password`, `get_item`, `get_code`, `add_key`,
+`use_recovery_code`). The CLI writes `caller_only` to that file (mode 0600)
+and prints `[saved to <file>]` in place of each secret, so no password or
+code enters your session transcript. Read a value only inside the command
+that uses it, with `jq`, and delete the file when you are done:
+```sh
+F=/tmp/vault/login.json
+agent-browser fill @e5 "$(jq -r .password $F)"   # the transcript keeps this text, not the password
+rm -f $F
+```
+
 Every agent has it once the workspace turns Kortix Vault on: no install, no
 grant, no sign-in. The slug is `kortix-vault`; `kortix connectors ls` shows it.
 If it is missing, install it once:
@@ -37,29 +49,33 @@ Make an account on a site:
 ```sh
 V=kortix-vault
 # BEFORE you submit the sign-up form: save the login and get a new strong password.
-kortix connectors call $V save_item '{"url":"https://example.com/signup","login":"<email>","generate_password":true}'
+kortix connectors call $V save_item '{"url":"https://example.com/signup","login":"<email>","generate_password":true}' --secrets-to /tmp/vault/new.json
 ```
-Type `caller_only.password` into the form, then submit. The login is already
-saved, so a failed submit loses nothing: call `save_item` again with the same
-`url` and `login` and a `password` to fix it. Add `"password_symbols":false`
-for a site that refuses symbols. Then set up two-factor when the site offers
-it (below).
+Type the password from the file into the form (`"$(jq -r .password /tmp/vault/new.json)"`),
+then submit. The login is already saved, so a failed submit loses nothing:
+call `save_item` again with the same `url` and `login` and
+`"generate_password":true` to replace it. Add `"password_symbols":false` for a
+site that refuses symbols. Then set up two-factor when the site offers it
+(below).
 </sign-up>
 
 <sign-in>
 ```sh
-kortix connectors call $V get_item '{"url":"<the sign-in page URL>"}'   # or {"issuer":"GitHub"}
+kortix connectors call $V get_item '{"url":"<the sign-in page URL>"}' --secrets-to /tmp/vault/login.json   # or {"issuer":"GitHub"}
 ```
-Type `caller_only.login` and `caller_only.password`. A URL matches by its
-origin: the same scheme and port, and the saved site or a subdomain of it, so
-a password saved for https://example.com never goes to an http page or to
-example.com.evil.test. When the site then asks
-for a code: `kortix connectors call $V get_code '{"issuer":"GitHub"}'` and type
-`caller_only.code` at once. A code has at least 8 seconds left and is never
-one handed out before (sites refuse a code twice), so `get_code` can wait up
-to 30 seconds. A failed code means: call `get_code` again. When no code
-works, or the site asks for a recovery code: `use_recovery_code`. It warns
-when 2 or fewer are left: then generate a new set on the site and store it.
+Type `.login` and `.password` from the file. A URL matches by its origin: the
+same scheme and port, and the saved site or a subdomain of it, so a password
+saved for https://example.com never goes to an http page or to
+example.com.evil.test. When the site then asks for a code:
+```sh
+kortix connectors call $V get_code '{"url":"<the page URL>"}' --secrets-to /tmp/vault/code.json
+```
+and type `.code` from the file at once. A code has at least 8 seconds left and
+is never one handed out before (sites refuse a code twice), so `get_code` can
+wait up to 30 seconds. A failed code means: call `get_code` again. When no
+code works, or the site asks for a recovery code: `use_recovery_code` (also
+with `--secrets-to`). It warns when 2 or fewer are left: then generate a new
+set on the site and store it.
 </sign-in>
 
 <two-factor>
@@ -71,13 +87,15 @@ Turn on two-factor on a site:
    ```sh
    # A QR code: screenshot the page into /workspace/output/, upload it, pass the ref.
    kortix connectors upload /workspace/output/2fa-qr.png --connector $V   # prints {"$kortix_attachment":"<id>"}
-   kortix connectors call $V add_key '{"qr_image":{"$kortix_attachment":"<id>"},"url":"<page URL>"}'
+   kortix connectors call $V add_key '{"qr_image":{"$kortix_attachment":"<id>"},"url":"<page URL>"}' --secrets-to /tmp/vault/code.json
    # An otpauth:// link (the QR code's content):
-   kortix connectors call $V add_key '{"uri":"otpauth://totp/…","url":"<page URL>"}'
+   kortix connectors call $V add_key '{"uri":"otpauth://totp/…","url":"<page URL>"}' --secrets-to /tmp/vault/code.json
    # The "can't scan? enter this key" text:
-   kortix connectors call $V add_key '{"secret":"<setup key>","url":"<page URL>","login":"<login>"}'
+   kortix connectors call $V add_key '{"secret":"<setup key>","url":"<page URL>","login":"<login>"}' --secrets-to /tmp/vault/code.json
    ```
-3. Type the returned `caller_only.code` into the site to finish the setup.
+   Prefer the QR screenshot: a key or link you type into the command stays in
+   the transcript as command text.
+3. Type `.code` from the file into the site to finish the setup.
 4. When the site shows recovery (backup) codes, store them all:
    `kortix connectors call $V save_recovery_codes '{"url":"<page URL>","login":"<login>","recovery_codes":["…","…"]}'`.
 </two-factor>
@@ -97,7 +115,11 @@ Turn on two-factor on a site:
 - Never write a password, a setup key, an `otpauth://` link, a QR image, a
   recovery code or a note's content into a message, a file you keep, a
   commit or memory. Give it only to `save_item`, `add_key` or
-  `save_recovery_codes`, then delete any screenshot of it.
+  `save_recovery_codes`, then delete any screenshot of it and every
+  `--secrets-to` file.
+- Never print a secret: no `cat`, `echo` or `jq` of a `--secrets-to` file on
+  its own. Use `"$(jq -r .<key> <file>)"` only inside the command that types
+  or sends it.
 - `list_items` names your items and which secrets each holds. It never shows
   a secret.
 - A changed password: `save_item` with the same `issuer` and `login` and the
