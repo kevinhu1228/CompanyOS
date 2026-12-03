@@ -11,8 +11,11 @@
  *   follows the person the session's tokens act as, both ways. A turn of the
  *   same person, or a change of `on_behalf_of` alone, reaches no box.
  * - The project's default branch moves (`PATCH /v1/projects/:id`): the
- *   session's change no longer lands without a person, and the box remounts
- *   `/Project` read-only. The same branch again reaches no box.
+ *   session's change no longer lands without a person. The answer waits on
+ *   one statement that queues each box holding `/Project` writable as a
+ *   pending revocation, never on a provider call: the sync routes fence the
+ *   box at once, and the drive worker's pass remounts it read-only. A box that
+ *   holds it read-only is not queued. The same branch again queues nothing.
  * - A live token with a reading grant joins the session: a superseded token
  *   is reactivated (`healSupersededSessionToken`), or a legacy box's key is
  *   replaced by a new session token (`rotateKortixToken`). The box remounts
@@ -21,8 +24,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 
-const { accountTokens, sessionSandboxes } = await import('@kortix/db');
+const { accountTokens, driveMountRevocations, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
+const { authorizedSyncMounts, retryMountRevocations } = await import('../drives/service');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { invalidateProjectMirror } = await import('../projects/git/mirror');
 const { healSupersededSessionToken } = await import('../projects/lib/heal-session-token');
@@ -70,15 +74,39 @@ describe('a turn starts for another person (bindSessionTurnIdentity)', () => {
   });
 });
 
+/** The boxes of the world's project with a pending revocation. */
+async function pendingBoxes(w: World): Promise<string[]> {
+  const rows = await db
+    .select({ sandboxId: driveMountRevocations.sandboxId })
+    .from(driveMountRevocations)
+    .innerJoin(sessionSandboxes, eq(sessionSandboxes.sandboxId, driveMountRevocations.sandboxId))
+    .where(eq(sessionSandboxes.projectId, w.projectId));
+  return rows.map((r) => r.sandboxId);
+}
+
 describe("the project's default branch moves (PATCH /v1/projects/:id)", () => {
-  test("the session's change no longer lands without a person: read-only before the answer", async () => {
+  test('the answer queues each box that holds the folder writable; the sync routes fence it; the drive worker remounts it read-only', async () => {
     const w = await world('default-branch');
-    const box = await runningBox(w, await person(w, 'launcher', { projectRole: 'manager' }));
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const reader = await person(w, 'reader');
+    await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+    const writable = await runningBox(w, launcher);
+    const readOnly = await runningBox(w, launcher);
+    expect(await turnOf(w, readOnly, reader)).toBe(true);
+    await expectReadOnly(readOnly);
+    platinum.reset();
     expect((await call(w.owner.key, 'PATCH', `/v1/projects/${w.projectId}`, { default_branch: 'main' })).status).toBe(200);
-    expect(platinum.requests).toEqual([]);
+    expect(await pendingBoxes(w)).toEqual([]);
     const res = await call(w.owner.key, 'PATCH', `/v1/projects/${w.projectId}`, { default_branch: 'release' });
     expect(res.status).toBe(200);
-    await expectReadOnly(box);
+    expect(platinum.requests).toEqual([]);
+    expect(await pendingBoxes(w)).toEqual([writable.sessionId]);
+    const [row] = await db.select().from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, writable.sessionId));
+    const fenced = await authorizedSyncMounts({ sandboxId: row!.sandboxId, sessionId: row!.sessionId, accountId: w.accountId, projectId: w.projectId, metadata: row!.metadata });
+    expect(fenced.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: true });
+    expect(await retryMountRevocations()).toEqual({ retried: 1, failed: 0 });
+    await expectReadOnly(writable);
+    expect(await pendingBoxes(w)).toEqual([]);
   });
 });
 

@@ -283,8 +283,11 @@ async function credentialLevel(input: SessionRef, token: SessionToken, branches:
  * (projects/lib/session-token-grant.ts `remintSessionAgentGrant`). So does a
  * turn that hands the tokens to another person (projects/lib/on-behalf-of.ts
  * `bindSessionTurnIdentity`). A change that can only lower the level (an IAM
- * record, a token that joins the session, the project's default branch, the
- * workspace's shape) re-plans the boxes it reaches with `followAccessChange`.
+ * record, a token that joins the session, the workspace's shape) re-plans the
+ * boxes it reaches with `followAccessChange`. A move of the project's default
+ * branch queues the boxes that hold the folder writable for the drive worker
+ * (drives/service.ts `queueProjectFolderRecheck`). One pass at a time changes
+ * a box (the box's mount lease, drives/service.ts).
  */
 export async function sessionProjectFolderLevel(input: {
   accountId: string;

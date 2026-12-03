@@ -1,0 +1,197 @@
+/**
+ * Integration test (real Postgres, Platinum faked at `fetch`): one mount pass
+ * at a time per box (drives/service.ts, the box's mount lease). A pass that
+ * starts while another pass changes the box waits for it, then plans from the
+ * box and the level of its own time, so the box ends at its session's level
+ * (Config Volume Plan P6.1).
+ *
+ * Each box first holds `/drives/project` read-write: a member with a custom
+ * merger role started its session of `helper`. A reader's turn remounts it
+ * read-only. Then the launcher's turn raises it again, and the fake Platinum
+ * holds that raise's attach while the change under test happens.
+ *
+ * - A reader's turn during the raise: its pass waits, and the box ends read-only.
+ * - An IAM change during the raise (`followAccessChange`, lower only): it finds
+ *   the box although the raise took the folder out of the box's record, waits,
+ *   and the box ends without the folder.
+ * - The share of the session during the raise (`detachPersonalDrives`): the
+ *   detach waits, and the record keeps the folder the raise attached.
+ * - The lease of a holder that died: a pass waits until it expires, then runs.
+ *   A resume's pass (`reconcileSessionDrives`) waits for a held lease too. No
+ *   pass leaves its lease behind.
+ */
+import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { eq, sql } from 'drizzle-orm';
+
+const { roleAssignments, sessionSandboxes } = await import('@kortix/db');
+const { db } = await import('../shared/db');
+const { detachPersonalDrives, followAccessChange, reconcileSessionDrives, recordedDriveMounts } = await import('../drives/service');
+const { bindSessionTurnIdentity } = await import('../projects/lib/on-behalf-of');
+const { cleanupFixtures, platinum } = await import('./helpers/config-import');
+const { MERGER_ACTIONS, READER_ACTIONS, bindRole, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, world } = await import(
+  './helpers/project-folder-follow'
+);
+
+installFollowSuite('project-folder-follow-lease');
+afterAll(cleanupFixtures);
+
+type Box = Awaited<ReturnType<typeof runningBox>>;
+type Person = Awaited<ReturnType<typeof person>>;
+
+const realSleep = Bun.sleep.bind(Bun);
+let sleepSpy: { mockRestore(): void } | null = null;
+afterEach(() => {
+  sleepSpy?.mockRestore();
+  sleepSpy = null;
+});
+
+/** Resolves when a pass first waits for a box's lease (its `Bun.sleep`, which still sleeps). */
+function firstLeaseWait(): Promise<'waits'> {
+  sleepSpy?.mockRestore();
+  let waited!: (value: 'waits') => void;
+  const waits = new Promise<'waits'>((resolve) => (waited = resolve));
+  sleepSpy = spyOn(Bun, 'sleep').mockImplementation((ms) => {
+    waited('waits');
+    return realSleep(ms);
+  });
+  return waits;
+}
+
+/** Holds the next attach of the box's `/drives/project` at the fake Platinum: `reached` when it arrives, `release()` answers it. */
+function holdAttach(box: Box): { reached: Promise<void>; release: () => void } {
+  let arrived!: () => void;
+  let answer!: () => void;
+  const reached = new Promise<void>((resolve) => (arrived = resolve));
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  let holding = true;
+  platinum.onSandboxRequest = async (method, path) => {
+    if (!holding || method !== 'POST' || path !== box.mountRequest) return;
+    holding = false;
+    arrived();
+    await answered;
+  };
+  return { reached, release: () => answer() };
+}
+
+/** The lease a holder left in the box row, as another API process would: it runs out `ms` from now. */
+const holdLease = (box: Box, ms: number) =>
+  db.execute(
+    sql`update kortix.session_sandboxes set metadata = coalesce(metadata, '{}'::jsonb) || jsonb_build_object('driveMountsLease', jsonb_build_object('id', 'holder-that-died', 'untilMs', floor(extract(epoch from now()) * 1000) + ${ms}::int)) where sandbox_id = ${box.sessionId}`,
+  );
+
+async function leaseOf(box: Box): Promise<unknown> {
+  const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+  return (row?.metadata as Record<string, unknown> | null)?.driveMountsLease;
+}
+
+/** A launcher with a custom merger role, a reader, and the launcher's box, read-only after the reader's turn. */
+async function readOnlyBox(label: string) {
+  const w = await world(label);
+  const launcher = await person(w, 'launcher');
+  const merger = await bindRole(w, { type: 'user', id: launcher.userId }, await customRole(w, 'merger', MERGER_ACTIONS));
+  const reader = await person(w, 'reader');
+  await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+  const box = await runningBox(w, launcher);
+  const turn = (prompter: Person) => bindSessionTurnIdentity({ accountId: w.accountId, sessionId: box.sessionId, prompterUserId: prompter.userId });
+  expect(await turn(reader)).toBe(true);
+  await expectReadOnly(box);
+  expect(await leaseOf(box)).toBeUndefined();
+  platinum.reset();
+  return { w, launcher, reader, merger, box, turn };
+}
+
+describe('a pass that starts while another pass changes the box waits for it', () => {
+  test("a reader's turn during the launcher's raise: the box ends read-only", async () => {
+    const { launcher, reader, box, turn } = await readOnlyBox('turn');
+    const attach = holdAttach(box);
+    const raising = turn(launcher);
+    await attach.reached;
+    const waits = firstLeaseWait();
+    const lowering = turn(reader);
+    expect(await Promise.race([waits, lowering.then(() => 'ran')])).toBe('waits');
+    attach.release();
+    expect(await raising).toBe(true);
+    expect(await lowering).toBe(true);
+    const at = box.mountRequest;
+    expect(projectRequests(box)).toEqual([`DELETE ${at}`, `POST ${at}`, `DELETE ${at}`, `POST ${at}`]);
+    expect(mountOf(box)).toMatchObject({ read_only: true, subdir: '/Project' });
+    expect(await recordedProject(box)).toMatchObject({ readOnly: true });
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+
+  test('an IAM change during the raise (followAccessChange): it finds the box the raise took the folder out of, and the box ends without it', async () => {
+    const { w, launcher, merger, box, turn } = await readOnlyBox('iam');
+    const attach = holdAttach(box);
+    const raising = turn(launcher);
+    await attach.reached;
+    // The raise took the read-only mount out of the record and attaches the writable one.
+    expect(await recordedProject(box)).toBeNull();
+    await db.delete(roleAssignments).where(eq(roleAssignments.assignmentId, merger));
+    const waits = firstLeaseWait();
+    const following = followAccessChange({ projectId: w.projectId });
+    expect(await Promise.race([waits, following.then(() => 'ran')])).toBe('waits');
+    attach.release();
+    expect(await raising).toBe(true);
+    await following;
+    const at = box.mountRequest;
+    expect(projectRequests(box)).toEqual([`DELETE ${at}`, `POST ${at}`, `DELETE ${at}`]);
+    expect(mountOf(box)).toBeNull();
+    expect(await recordedProject(box)).toBeNull();
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+/** The mounts the API recorded for the box. */
+async function recordedMounts(box: Box) {
+  const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+  return recordedDriveMounts(row?.metadata);
+}
+
+describe('a private session is shared during the raise (detachPersonalDrives)', () => {
+  test("the detach waits for the raise, takes the person's folder out of the box and the record, and keeps the folder the raise recorded", async () => {
+    const { launcher, box, turn } = await readOnlyBox('share');
+    expect(await recordedMounts(box)).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    const attach = holdAttach(box);
+    const raising = turn(launcher);
+    await attach.reached;
+    const waits = firstLeaseWait();
+    const detaching = detachPersonalDrives(box.sessionId);
+    expect(await Promise.race([waits, detaching.then(() => 'ran')])).toBe('waits');
+    attach.release();
+    expect(await raising).toBe(true);
+    expect(await detaching).toBe(true);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await recordedMounts(box)).toEqual([expect.objectContaining({ mountPath: '/drives/project', subdir: '/Project', readOnly: false })]);
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+describe('the lease of a holder that died', () => {
+  test('a pass waits until it expires, then runs; a resume waits for a held lease; no pass leaves its lease', async () => {
+    const w = await world('dead-holder');
+    const launcher = await person(w, 'launcher');
+    await bindRole(w, { type: 'user', id: launcher.userId }, await customRole(w, 'merger', MERGER_ACTIONS));
+    const reader = await person(w, 'reader');
+    await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+    const box = await runningBox(w, launcher);
+    expect(await leaseOf(box)).toBeUndefined();
+    await holdLease(box, 300);
+    const waits = firstLeaseWait();
+    const lowering = bindSessionTurnIdentity({ accountId: w.accountId, sessionId: box.sessionId, prompterUserId: reader.userId });
+    expect(await Promise.race([waits, lowering.then(() => 'ran')])).toBe('waits');
+    expect(await lowering).toBe(true);
+    await expectReadOnly(box);
+    expect(await leaseOf(box)).toBeUndefined();
+
+    await holdLease(box, 60_000);
+    const resumeWaits = firstLeaseWait();
+    const resume = reconcileSessionDrives(box.sessionId);
+    expect(await Promise.race([resumeWaits, resume.then(() => 'ran')])).toBe('waits');
+    // The holder lets go: the resume's pass runs.
+    await db.execute(sql`update kortix.session_sandboxes set metadata = metadata - 'driveMountsLease' where sandbox_id = ${box.sessionId}`);
+    await resume;
+    expect(await leaseOf(box)).toBeUndefined();
+    expect(await recordedProject(box)).toMatchObject({ readOnly: true });
+  });
+});
