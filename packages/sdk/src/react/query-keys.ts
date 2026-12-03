@@ -607,6 +607,9 @@ export const qk = {
     /** `listWorkspaceEventTypes` — the types seen, with counts, for one prefix. */
     workspaceEventTypes: (id: string, prefix: string) =>
       [...qk.project.workspaceEvents(id), 'types', prefix] as const,
+    /** `listWorkspaceEventCatalog` — every event type the workspace can listen to, by source. */
+    workspaceEventCatalog: (id: string) =>
+      [...qk.project.workspaceEvents(id), 'catalog'] as const,
 
     /** Every conversation read of a project (flag `agent_rooms`): the prefix of
      *  the keys below, so a post or a read refreshes the list, the unread

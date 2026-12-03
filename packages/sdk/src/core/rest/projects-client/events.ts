@@ -226,6 +226,37 @@ export async function emitWorkspaceEvents(
 }
 
 /** The types recorded in the last `days` days (default 30, at most 90), most frequent first. */
+/** One event type a workspace can listen to, as its source declares it. */
+export interface WorkspaceEventTypeSpec {
+  /** The full type in the log: 'phone.call.incoming', 'connector.crm.deal.won'. */
+  type: string;
+  title: string;
+  description: string;
+  /** The subject pattern: 'deal:<id>'. */
+  subject: string;
+  /** Top-level data fields a trigger prompt reads as {{ event.data.<field> }}. */
+  data: Record<string, { type: string; description: string }>;
+  /** `when_listened`: recorded only while a trigger names the type. */
+  recorded?: 'always' | 'when_listened';
+}
+
+/** What emits a group of event types: Kortix itself, a connected channel, or an App connector. */
+export interface WorkspaceEventSource {
+  kind: 'kortix' | 'channel' | 'app';
+  /** The connector's slug; null for Kortix's own. */
+  connector: string | null;
+  title: string;
+  events: WorkspaceEventTypeSpec[];
+}
+
+/** Every event type the workspace can listen to, grouped by what emits it. */
+export async function listWorkspaceEventCatalog(projectId: string): Promise<WorkspaceEventSource[]> {
+  return unwrap(
+    await backendApi.get<{ sources: WorkspaceEventSource[] }>(`${eventsPath(projectId)}/catalog`),
+    'Event catalog request failed',
+  ).sources;
+}
+
 export async function listWorkspaceEventTypes(
   projectId: string,
   options: { days?: number; prefix?: string } = {},

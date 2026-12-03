@@ -5,7 +5,9 @@ import {
   emitWorkspaceEvents,
   getWorkspaceEvent,
   listWorkspaceEvents,
+  listWorkspaceEventCatalog,
   listWorkspaceEventTypes,
+  type WorkspaceEventSource,
   tailWorkspaceEvents,
   type WorkspaceEvent,
 } from './events';
@@ -110,6 +112,13 @@ describe('workspace events', () => {
   test('a refused emit throws with the server message', async () => {
     routes['POST /workspaces/p1/events'] = { status: 400, body: { error: 'type: the `email.` domain is reserved', code: 'invalid_event' } };
     await expect(emitWorkspaceEvents('p1', { type: 'email.message.received' })).rejects.toThrow('reserved');
+  });
+
+  test('listWorkspaceEventCatalog reads every event type the workspace can listen to, by source', async () => {
+    routes['GET /workspaces/p1/events/catalog'] = { status: 200, body: { sources: [{ kind: 'app', connector: 'crm', title: 'CRM', events: [{ type: 'connector.crm.deal.won', title: 'Deal won', description: 'A deal closed as won.', subject: 'deal:<id>', data: { amount: { type: 'number', description: 'Its value.' } } }] }] } };
+    const sources: WorkspaceEventSource[] = await listWorkspaceEventCatalog('p1');
+    expect(sources.map((source) => [source.kind, source.connector])).toEqual([['app', 'crm']]);
+    expect(sources[0]!.events[0]!.data.amount!.type).toBe('number');
   });
 
   test('listWorkspaceEventTypes reads the type counts', async () => {

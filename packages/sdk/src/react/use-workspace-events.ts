@@ -21,6 +21,7 @@ import {
   emitWorkspaceEvents,
   getWorkspaceEvent,
   listWorkspaceEvents,
+  listWorkspaceEventCatalog,
   listWorkspaceEventTypes,
   tailWorkspaceEvents,
   type WorkspaceEvent,
@@ -259,6 +260,16 @@ export function useWorkspaceEventDetails(
       for (const result of results) if (result.data) out.set(result.data.event.id, result.data);
       return out;
     },
+  });
+}
+
+/** Every event type the workspace can listen to, by source: Kortix, each connected channel, each App connector. */
+export function useWorkspaceEventCatalog(projectId: string | null | undefined, options: { enabled?: boolean } = {}) {
+  return useQuery({
+    queryKey: qk.project.workspaceEventCatalog(projectId ?? ''),
+    queryFn: () => listWorkspaceEventCatalog(projectId as string),
+    enabled: !!projectId && options.enabled !== false,
+    ...contract('inventory'),
   });
 }
 

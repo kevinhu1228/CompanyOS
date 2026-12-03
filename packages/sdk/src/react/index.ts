@@ -170,7 +170,7 @@ export {
 } from './use-project-triggers';
 // The workspace event log: the live list, one event with its runs, the types seen, emit.
 export {
-  useWorkspaceEvents, useWorkspaceEvent, useWorkspaceEventDetails, useWorkspaceEventTypes, useEmitWorkspaceEvents,
+  useWorkspaceEvents, useWorkspaceEvent, useWorkspaceEventDetails, useWorkspaceEventTypes, useWorkspaceEventCatalog, useEmitWorkspaceEvents,
   workspaceEventsKey, workspaceEventListKey, workspaceEventKey, workspaceEventTypesKey,
   prependWorkspaceEvents, buildWorkspaceEventDetailQueries,
   type WorkspaceEventsFilter, type WorkspaceEventsOptions,
