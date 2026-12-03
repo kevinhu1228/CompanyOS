@@ -277,7 +277,14 @@ async function credentialLevel(input: SessionRef, token: SessionToken, branches:
  * stored repository access, decided by the rule of
  * projects/lib/session-repository-access.ts and decided again at that rule's
  * points (a refusing gate, a config-release request, a new box), each of which
- * re-plans the box (`followRepositoryAccess`).
+ * re-plans the box (`followRepositoryAccess`). Rule 1 reads each token's
+ * stored agent grant: every rewrite of it re-plans the box the same way, and
+ * the prompt or gateway call that rewrote it waits
+ * (projects/lib/session-token-grant.ts `remintSessionAgentGrant`). So does a
+ * turn that hands the tokens to another person (projects/lib/on-behalf-of.ts
+ * `bindSessionTurnIdentity`). A change that can only lower the level (an IAM
+ * record, a token that joins the session, the project's default branch, the
+ * workspace's shape) re-plans the boxes it reaches with `followAccessChange`.
  */
 export async function sessionProjectFolderLevel(input: {
   accountId: string;

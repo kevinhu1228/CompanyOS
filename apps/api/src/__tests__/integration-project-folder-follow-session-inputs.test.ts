@@ -1,0 +1,120 @@
+/**
+ * Integration test (real Postgres, the real routes, Platinum faked at
+ * `fetch`): a change to an input of a session's level of the project folder
+ * (`/Project`, drives/project-folder.ts `sessionProjectFolderLevel`) that is
+ * not an IAM record or the agent grant brings the session's running box in
+ * line before the change returns (Config Volume Plan P6.1). Each box holds
+ * `/drives/project` read-write first: a project manager started its session
+ * of `helper`, whose grant lands a change on the default branch.
+ *
+ * - A turn starts for another person (`bindSessionTurnIdentity`): the box
+ *   follows the person the session's tokens act as, both ways. A turn of the
+ *   same person, or a change of `on_behalf_of` alone, reaches no box.
+ * - The project's default branch moves (`PATCH /v1/projects/:id`): the
+ *   session's change no longer lands without a person, and the box remounts
+ *   `/Project` read-only. The same branch again reaches no box.
+ * - A live token with a reading grant joins the session: a superseded token
+ *   is reactivated (`healSupersededSessionToken`), or a legacy box's key is
+ *   replaced by a new session token (`rotateKortixToken`). The box remounts
+ *   `/Project` read-only.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
+
+const { accountTokens, sessionSandboxes } = await import('@kortix/db');
+const { db } = await import('../shared/db');
+const { createAccountToken } = await import('../repositories/account-tokens');
+const { invalidateProjectMirror } = await import('../projects/git/mirror');
+const { healSupersededSessionToken } = await import('../projects/lib/heal-session-token');
+const { buildLegacyBootstrapDeps } = await import('../projects/lib/legacy-runtime-bootstrap-wiring');
+const { bindSessionTurnIdentity, clearSessionOnBehalfOfForPrompt } = await import('../projects/lib/on-behalf-of');
+const { cleanupFixtures, platinum } = await import('./helpers/config-import');
+const { READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, person, runningBox, world } = await import('./helpers/project-folder-follow');
+const { READER_PERMISSIONS, expectReadWrite, manifest, remintWorld } = await import('./helpers/project-folder-follow-remint');
+
+installFollowSuite('project-folder-follow-session-inputs');
+afterAll(cleanupFixtures);
+
+type World = Awaited<ReturnType<typeof world>>;
+type Box = Awaited<ReturnType<typeof runningBox>>;
+type Person = Awaited<ReturnType<typeof person>>;
+
+/** A turn of `prompter` in the box's session, as the prompt paths bind it. */
+const turnOf = (w: World, box: Box, prompter: Person) => bindSessionTurnIdentity({ accountId: w.accountId, sessionId: box.sessionId, prompterUserId: prompter.userId });
+
+// Each check of the box starts in the same turn as the change's return, before any other await: a
+// follow that the change did not wait for has made no provider call yet.
+describe('a turn starts for another person (bindSessionTurnIdentity)', () => {
+  test('a reader takes the turn: read-only when the bind returns; the launcher takes it back: read-write', async () => {
+    const w = await world('turn');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const reader = await person(w, 'reader');
+    await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+    const box = await runningBox(w, launcher);
+    expect(await turnOf(w, box, reader)).toBe(true);
+    await expectReadOnly(box);
+    platinum.reset();
+    expect(await turnOf(w, box, launcher)).toBe(true);
+    await expectReadWrite(box);
+  });
+
+  test('the same person again, or a change of on_behalf_of alone: nothing reaches the box', async () => {
+    const w = await world('turn-same');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const box = await runningBox(w, launcher);
+    expect(await turnOf(w, box, launcher)).toBe(false);
+    // A turn of the automation actor clears on_behalf_of; the launcher's next turn sets it again and keeps the user.
+    expect(await clearSessionOnBehalfOfForPrompt({ accountId: w.accountId, sessionId: box.sessionId, prompterUserId: null })).toBe(true);
+    expect(await turnOf(w, box, launcher)).toBe(true);
+    expect(platinum.requests).toEqual([]);
+  });
+});
+
+describe("the project's default branch moves (PATCH /v1/projects/:id)", () => {
+  test("the session's change no longer lands without a person: read-only before the answer", async () => {
+    const w = await world('default-branch');
+    const box = await runningBox(w, await person(w, 'launcher', { projectRole: 'manager' }));
+    expect((await call(w.owner.key, 'PATCH', `/v1/projects/${w.projectId}`, { default_branch: 'main' })).status).toBe(200);
+    expect(platinum.requests).toEqual([]);
+    const res = await call(w.owner.key, 'PATCH', `/v1/projects/${w.projectId}`, { default_branch: 'release' });
+    expect(res.status).toBe(200);
+    await expectReadOnly(box);
+  });
+});
+
+describe('a live token with a reading grant joins the session', () => {
+  test('a superseded token is reactivated (healSupersededSessionToken): read-only when the heal returns', async () => {
+    const w = await world('heal');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const box = await runningBox(w, launcher);
+    // The box's own key: an older token of the session, revoked before the heal's cutoff.
+    const superseded = await createAccountToken({
+      accountId: w.accountId,
+      userId: launcher.userId,
+      projectId: w.projectId,
+      sessionId: box.sessionId,
+      name: 'Session superseded',
+      agentGrant: { agent: 'helper', permissions: READER_PERMISSIONS, connectors: [] },
+      onBehalfOfUserId: launcher.userId,
+    });
+    await db.update(accountTokens).set({ status: 'revoked', revokedAt: new Date('2026-09-15T00:00:00Z') }).where(eq(accountTokens.tokenId, superseded.tokenId));
+    await db.update(sessionSandboxes).set({ config: { serviceKey: superseded.secretKey } }).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    expect(await healSupersededSessionToken(box.sessionId)).toBe(superseded.tokenId);
+    await expectReadOnly(box);
+    // Nothing is left to heal: nothing reaches the box.
+    platinum.reset();
+    expect(await healSupersededSessionToken(box.sessionId)).toBeNull();
+    expect(platinum.requests).toEqual([]);
+  });
+
+  test("a legacy box's key is replaced (rotateKortixToken) after the manifest narrowed helper: read-only when the mint returns", async () => {
+    const w = await remintWorld('legacy-key');
+    const box = await runningBox(w, await person(w, 'launcher', { projectRole: 'manager' }));
+    await db.update(sessionSandboxes).set({ config: { serviceKey: `kortix_sb_${'0'.repeat(32)}` } }).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    await w.repo.push({ 'kortix.yaml': manifest(READER_PERMISSIONS) }, 'helper lands nothing');
+    invalidateProjectMirror(w.projectId);
+    const deps = buildLegacyBootstrapDeps({ sandboxId: box.sessionId, sessionId: box.sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', externalId: box.ext, metadata: null });
+    expect(await deps.rotateKortixToken?.()).toMatch(/^kortix_/);
+    await expectReadOnly(box);
+  });
+});

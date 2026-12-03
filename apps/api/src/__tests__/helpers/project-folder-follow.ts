@@ -24,7 +24,8 @@ import { db } from '../../shared/db';
 import { insertIntoView } from './compat-views';
 import { installFakePlatinum, platinum, removeFakePlatinum } from './config-import';
 
-const MADE = { made_at: '2026-12-03T00:00:00.000Z', git_sha: 'a'.repeat(40) };
+/** The `project_folder` record of a project whose folder is made. */
+export const MADE = { made_at: '2026-12-03T00:00:00.000Z', git_sha: 'a'.repeat(40) };
 const MOUNT = '/drives/project';
 /** Opens and self-merges its change request: the session's change lands on the default branch without a person. */
 export const MERGE_GRANT: AgentGrant = { agent: 'helper', permissions: ['project.gitops.read', 'project.gitops.push', 'project.gitops.merge', 'project.file.read'], connectors: [] };

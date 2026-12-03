@@ -1612,10 +1612,16 @@ export async function reconcileSessionDrives(sessionId: string): Promise<void> {
 
 /**
  * A session's stored repository access changed (projects/lib/session-repository-access.ts,
- * at each point that decides it again): while the project folder is live, the
- * session's box gains, loses or re-levels it now, running or stopped. With the
- * flag off, one read of the project row and nothing else. Never throws:
- * `enforceDriveMounts` records a failure for the drive worker to retry.
+ * at each point that decides it again), its tokens' agent grant was
+ * rewritten (projects/lib/session-token-grant.ts `remintSessionAgentGrant`), or
+ * its tokens act as another person from this turn on
+ * (projects/lib/on-behalf-of.ts `bindSessionTurnIdentity`); the last two wait
+ * for this. While the project folder is live, the session's box
+ * gains, loses or re-levels it now, running or stopped. With the flag off,
+ * one read of the project row and nothing else. A box that is not brought in
+ * line is recorded for the drive worker to retry (`enforceDriveMounts`); only
+ * a failed read of the project row or the box row throws, and each caller
+ * catches it.
  */
 export async function followRepositoryAccess(sessionId: string, projectId: string): Promise<void> {
   if (!projectFolderLive(await projectDriveState(projectId))) return;

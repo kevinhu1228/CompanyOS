@@ -532,6 +532,14 @@ export async function reverseWorkspaceSplitRun(runId: string): Promise<void> {
   }
   await afterProjectMoved(reversed);
   await bustAccounts([reversed.fromAccountId, reversed.toAccountId]);
+  // The source holds the returned project again, so its keeper is no longer
+  // the account's one workspace: a member loses the member tier there
+  // (iam/authorize.ts `effectiveProjectRole`). That tier is an input of the
+  // level at which a session's box mounts the project folder `/Project`
+  // (drives/project-folder.ts). Every box of the source that holds it above
+  // the new level is brought in line now, after the bust, so the level is
+  // read from the new shape. `followAccessChange` never throws.
+  await import('../../drives/service').then(({ followAccessChange }) => followAccessChange({ accountId: reversed.fromAccountId }));
   await fillWorkspaceIds([reversed.fromAccountId, reversed.toAccountId]);
 }
 

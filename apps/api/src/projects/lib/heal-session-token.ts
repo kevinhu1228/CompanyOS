@@ -99,6 +99,13 @@ export async function healSupersededSessionToken(
       account_id: healed.account_id,
       user_id: healed.user_id,
     });
+    // The token counts again for the level at which the session's box mounts
+    // the project folder `/Project`: the lowest level of its live tokens
+    // (drives/project-folder.ts). A box above it is brought in line now.
+    // Loaded here, as session-sandbox.ts loads it: the drive service must not
+    // load with the session modules. `followAccessChange` never throws.
+    const { followAccessChange } = await import('../../drives/service');
+    await followAccessChange({ sessionId });
     return healed.token_id;
   } catch (error) {
     logger.warn('[service-key] could not heal the session token', {
