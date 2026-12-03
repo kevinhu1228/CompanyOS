@@ -19,7 +19,10 @@
  * A running sandbox a test registers (`platinum.sandboxes`) answers its
  * volume mounts (`GET /v1/sandboxes/:id`), a hot attach and detach
  * (`POST`/`DELETE /v1/sandboxes/:id/volumes/:mount_path`) and an exec (exit 0).
- * `onSandboxRequest` runs before each of those is answered.
+ * `onSandboxRequest` runs before each of those is answered. `unlistedMounts`
+ * leaves guest paths out of the mount list while the sandbox still holds them,
+ * and `refusedAttaches` answers a hot attach at a guest path with a refusal;
+ * `reset()` clears both.
  */
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -83,8 +86,14 @@ export const platinum = {
   sandboxes: new Map<string, Map<string, FakeSandboxMount>>(),
   /** When set, awaited before a sandbox request (`/v1/sandboxes/…`) is answered: a test looks at the world at that moment. */
   onSandboxRequest: null as ((method: string, path: string) => Promise<void>) | null,
+  /** Guest paths the mount list leaves out, though the sandbox holds them (a list that lags the box). */
+  unlistedMounts: new Set<string>(),
+  /** Guest paths whose hot attach answers this refusal instead of mounting. */
+  refusedAttaches: new Map<string, { status: number; code: string }>(),
   reset() {
     this.onSandboxRequest = null;
+    this.unlistedMounts = new Set();
+    this.refusedAttaches = new Map();
     this.requests = [];
     this.plans = [];
     this.tamper = null;
@@ -231,11 +240,15 @@ function serveSandbox(method: string, url: URL, body: Uint8Array | string | unde
   const mounts = platinum.sandboxes.get(id!);
   if (!mounts) return refuse(404, 'sandbox_not_found');
   if (method === 'GET' && what === undefined) {
-    const volume_mounts = [...mounts].map(([mount_path, m]) => ({ mount_path, volume_name: m.volume, read_only: m.read_only, subdir: m.subdir }));
+    const volume_mounts = [...mounts]
+      .filter(([mount_path]) => !platinum.unlistedMounts.has(mount_path))
+      .map(([mount_path, m]) => ({ mount_path, volume_name: m.volume, read_only: m.read_only, subdir: m.subdir }));
     return answer({ id, status: 'running', volume_mounts });
   }
   if (what === 'volumes' && mountPath) {
     if (method === 'POST') {
+      const refusal = platinum.refusedAttaches.get(mountPath);
+      if (refusal) return refuse(refusal.status, refusal.code);
       if (mounts.has(mountPath)) return refuse(409, 'path_exists');
       const plan = JSON.parse(String(body)) as { volume: string; read_only?: boolean; subdir?: string };
       mounts.set(mountPath, { volume: plan.volume, read_only: plan.read_only === true, subdir: plan.subdir ?? '/' });

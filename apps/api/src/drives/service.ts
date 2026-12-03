@@ -1474,19 +1474,21 @@ async function applyDriveToRunningSandbox(input: {
   const others = current.filter((m) => m.driveId !== plan.drive.driveId);
   const have = current.filter((m) => m.driveId === plan.drive.driveId);
   const { gone, fresh } = compareMounts(plan.drive, have, plan.mounts);
-  // A folder the plan keeps that Platinum no longer holds (a VM resumed from
-  // memory, see `attachDriveMount`) leaves the record and is attached again at its path.
+  // A folder the plan keeps that Platinum's list leaves out (a VM resumed from
+  // memory, see `attachDriveMount`) is attached again at its path. It stays in
+  // the record whatever the attach answers: a recorded folder the box lacks is
+  // the safe side (its detach answers 404, which counts as done); a folder the
+  // box holds that the record lacks would outlive a revocation.
   const lost = held ? have.filter((h) => !gone.includes(h) && !held.includes(h.mountPath)) : [];
   if (!gone.length && !fresh.length && !lost.length) return { live: true };
-  if (lost.length) await writeRecordedMounts(box.sandboxId, [...others, ...have.filter((h) => !lost.includes(h))]);
-  let kept = have.filter((h) => !gone.includes(h) && !lost.includes(h));
+  let kept = have.filter((h) => !gone.includes(h));
   for (const m of gone) {
     await detachSandboxVolume(box.externalId, m.mountPath);
     kept = kept.filter((k) => k !== m);
     await writeRecordedMounts(box.sandboxId, [...others, ...kept]);
   }
   if (fresh.length || lost.length) {
-    const placed = [...lost, ...placeNew(plan.drive, fresh, [...others, ...kept, ...lost])];
+    const placed = [...lost, ...placeNew(plan.drive, fresh, [...others, ...kept])];
     // A box mounts only a volume of its own region, and none while a region
     // move copies it. A box that booted before the drive moved keeps running
     // without the new folders; its next box mounts them. Recorded, not
@@ -1542,6 +1544,8 @@ async function applyDriveToRunningSandbox(input: {
           refused.push({ driveId: m.driveId, name: m.subdir, reason: 'unavailable', detail });
           continue;
         }
+        // A lost folder is in the record already.
+        if (kept.includes(m)) continue;
         kept = [...kept, m];
         await writeRecordedMounts(box.sandboxId, [...others, ...kept]);
       }
