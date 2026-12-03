@@ -1,6 +1,5 @@
 'use client';
 
-import { AppLogo } from '../../../workspace/projects/onboarding/app-logo';
 import { Badge } from '../../../primitives/badge';
 import { Button } from '../../../primitives/button';
 import { Disclosure, DisclosureContent } from '../../../primitives/disclosure';
@@ -27,7 +26,7 @@ import { CaretRightIcon, LinkIcon, MagnifyingGlassIcon } from '@phosphor-icons/r
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { FoldTrigger, InlineError, type PatchDraft } from './composer-parts';
+import { AppGlyphTile, FoldTrigger, InlineError, type PatchDraft } from './composer-parts';
 import { EventAccountRows } from './event-account-picker';
 import {
   type ConfigDraft,
@@ -105,7 +104,7 @@ function AppTile({ app, onPick }: { app: EventApp; onPick: () => void }) {
         onClick={onPick}
         className="hover:bg-accent/50 duration-fast flex w-full cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors"
       >
-        <AppLogo src={app.logo} />
+        <AppGlyphTile />
         <span className="min-w-0 flex-1">
           <span className="text-foreground block truncate text-sm font-medium">{app.name}</span>
           <span className="text-muted-foreground block text-xs">
@@ -214,7 +213,7 @@ function AppHeader({ app, onChange }: { app: EventApp; onChange: () => void }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   return (
     <div className="flex items-center gap-3 rounded-md border px-3 py-2">
-      <AppLogo src={app.logo} />
+      <AppGlyphTile />
       <span className="min-w-0 flex-1">
         <span className="text-foreground block truncate text-sm font-medium">{app.name}</span>
         <span className="text-muted-foreground block text-xs">
@@ -383,7 +382,7 @@ function SelectedEvent({
   const poll = describePollHint(eventType);
   return (
     <div className="flex items-center gap-3 rounded-md border px-3 py-2">
-      <AppLogo src={app.logo} />
+      <AppGlyphTile />
       <span className="min-w-0 flex-1">
         <span className="text-foreground block truncate text-sm font-medium">
           {eventType.name || humanizeEventType(eventType.type)}
@@ -545,6 +544,7 @@ export function WhenEvent({
   configErrors,
   canConnect,
   error,
+  bare = false,
 }: {
   projectId: string;
   apps: UseQueryResult<ProjectTriggerEventApps>;
@@ -557,6 +557,8 @@ export function WhenEvent({
   canConnect: boolean;
   /** The block-level problem: no app, or no event. */
   error?: string;
+  /** Under the When field's picked row, which names the app and the event: no header of its own. */
+  bare?: boolean;
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const app = findDraftApp(apps.data?.apps ?? [], draft);
@@ -578,7 +580,7 @@ export function WhenEvent({
   }
   return (
     <div className="space-y-4">
-      {draft.eventType ? (
+      {bare ? null : draft.eventType ? (
         <SelectedEvent
           app={app}
           eventType={draft.eventType}

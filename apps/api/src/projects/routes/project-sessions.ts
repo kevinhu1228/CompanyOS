@@ -295,17 +295,8 @@ export function registerProjectSessionsRoutes(): void {
         delete body.agentName;
       }
       if (space?.kind === 'channel') {
+        // A channel has no agents of its own: no agent named runs the project default.
         channelSpaceId = space.spaceId;
-        // No agent named: the channel's default (its first agent), for every
-        // client (CLI, SDK, integrations), not only the web composer.
-        // A fork keeps its source's agent.
-        if (
-          typeof body.space_id === 'string' &&
-          !normalizeString(body.agent_name ?? body.agentName) &&
-          space.agents.length > 0
-        ) {
-          body.agent_name = space.agents[0];
-        }
       }
     }
     const launchAgent = normalizeString(body.agent_name ?? body.agentName);
@@ -1150,6 +1141,8 @@ export function registerProjectSessionsRoutes(): void {
   // `session_not_deleted`: nothing to restore. 409
   // `session_sandbox_removal_pending`: the old sandbox is still being removed;
   // retry. 410 `session_purged`: past `restore_until`, the content is gone.
+  // 403 `data_boundary`: the EU data boundary is on and the session's
+  // /workspace volume is outside the EU.
 
   projectsApp.openapi(
     createRoute({
@@ -1185,7 +1178,10 @@ export function registerProjectSessionsRoutes(): void {
     if (gate.kind === 'error') return gate.response;
 
     const result = await restoreSession({ projectId, sessionId, accountId: loaded.row.accountId });
-    if ('error' in result) return c.json({ error: result.error, code: result.code }, result.status);
+    if ('error' in result) {
+      const { status, ...body } = result;
+      return c.json(body, status);
+    }
     return c.json(result);
   },
   );

@@ -12,7 +12,7 @@ import {
 } from '../command-helpers.ts';
 import { C, status } from '../style.ts';
 import { checkEventConfig, eventNextStep, surfaceEventTriggerError } from './triggers-events.ts';
-import { appFlagProblem, scheduleFlagProblem, parseEventFlags, parseFilterFlags, parseRunCapFlags, MONITOR_REMOVED, strayEventFlag } from './triggers-manifest.ts';
+import { appFlagProblem, foldAppTypeFlags, scheduleFlagProblem, parseEventFlags, parseFilterFlags, parseRunCapFlags, MONITOR_REMOVED, strayEventFlag } from './triggers-manifest.ts';
 
 // ── The LIVE path (--apply, and every `set`) ───────────────────────────────
 //
@@ -72,10 +72,12 @@ export async function triggersAddLive(
   json = false,
 ): Promise<number> {
   if (!slug) return missing('a trigger slug');
+  const folded = foldAppTypeFlags(tf);
+  if (folded) process.stderr.write(`${C.dim}${folded}${C.reset}\n`);
   const type = (tf.type ?? 'cron').toLowerCase();
   if (type === 'monitor') return fail(MONITOR_REMOVED);
   if (type !== 'cron' && type !== 'webhook' && type !== 'event' && type !== 'app' && type !== 'log') {
-    return fail('--type must be cron, webhook, event, app, or log.');
+    return fail('--type must be cron, webhook, event, or log.');
   }
   if (type === 'log' && !tf.event) return fail('log triggers need --event <type>[,<type>…], e.g. --event "sales.*".');
   if (!tf.prompt && !tf.targetApp) return fail('--prompt is required (or --target-app).');

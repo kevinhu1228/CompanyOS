@@ -147,7 +147,8 @@ async function insertEvent(tx: Tx, goal: GoalRow, event: GoalEventInput, from: s
 
 /**
  * A goal event is a workspace event too (`goal.<kind>`, subject `goal:<id>`),
- * so a handler can react to a goal's life: `on: { event: goal.completed }`.
+ * so a handler can react to a goal's life: `on: { event: goal.verdict }` with
+ * `filter: { event.data.to_state: done }` hears a goal that is done.
  * Emitted after the goal's own write commits, best effort (`produce` never
  * throws): the goal row and its history stay the source of truth. A personal goal's event reads only
  * for its creator.

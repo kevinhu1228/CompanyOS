@@ -109,7 +109,7 @@ export const TRIGGER_PATCH_SHAPE = {
     session_key: z.string().optional().openapi({ description: 'Session key template.' }),
     filter: z.record(z.string(), z.any()).optional().openapi({ description: 'Payload filter: path to a value (equals) or one operator (not, in, exists, prefix, not_prefix). null or {} clears it.' }),
     max_lateness: z.string().nullish().openapi({ description: 'Cron triggers only: the misfire bound, such as 10m (at least 1m); a slot later than this is skipped. null removes it.' }),
-    expect_event_within: z.string().nullish().openapi({ description: 'App triggers only: the silence alert, such as 30m; null removes it.' }),
+    expect_event_within: z.string().nullish().openapi({ description: 'A trigger that hears one App: the silence alert, such as 30m; null removes it.' }),
     hard_run_caps: z.boolean().optional().openapi({ description: 'Atomically cap every fire, including manual fires. No implicit override.' }),
     session_readers: z.object({ humans: z.enum(['none', 'members']).optional(), agents: z.array(z.string()).optional() }).strict().nullable().optional().openapi({ description: 'Additive read-only policy for later new sessions. null inherits the manifest default; never backfills.' }),
     max_runs_per_hour: z.number().int().min(1).nullish().openapi({ description: 'Runs per 60 minutes; null resets it to the default, 60.' }),

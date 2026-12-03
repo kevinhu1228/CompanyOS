@@ -21,6 +21,7 @@ import { projectFolderMade } from '../drives/project-folder';
 import { enforceDriveMounts } from '../drives/service';
 import { refreshRunningThreadNotes } from '../drives/space-folders';
 import {
+  notifyConfigSourceSwitched,
   reconcileEventSubscriptionsFromCatalog,
   recordChannelsReenabled,
   releaseProjectEventSubscriptions,
@@ -54,9 +55,18 @@ const reconcileProjectChannels: ToggleEffect = async ({ projectId }) => {
 const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   email_channel: reconcileProjectChannels,
   phone_channel: reconcileProjectChannels,
-  // The project folder mounts only while the flag is on (drives/project-folder.ts):
-  // running sessions gain or lose it now, stopped ones never come back with it.
-  config_volume: async ({ projectId, metadata }) => {
+  // On or off: two effects, each on its own condition; neither skips the other.
+  // 1. The workspace's config is now served from the other store (its config volume, or git).
+  //    Republish the default branch's config release at once and converge every running session,
+  //    so no new box boots the other kind for up to 20 days (Config Volume Plan P3.6). A write that
+  //    leaves the effective state as it was (on again, or a clear to the same default) republishes nothing.
+  // 2. The project folder mounts only while the flag is on (drives/project-folder.ts): running
+  //    sessions gain or lose it now, stopped ones never come back with it. Every write runs it once
+  //    the import made the folder: a box that lost the mount gets it back.
+  // The republish goes first: it never throws and never waits, so the mount follow always runs.
+  config_volume: async ({ projectId, metadata, previousMetadata }) => {
+    const unchanged = previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'config_volume') === resolveFeatureFlag(metadata, 'config_volume');
+    if (!unchanged) notifyConfigSourceSwitched(projectId, 'feature-flag:config_volume');
     if (projectFolderMade(metadata)) await enforceDriveMounts({ projectId });
   },
   // Off: drop every provider instance so no delivery outlives the switch.

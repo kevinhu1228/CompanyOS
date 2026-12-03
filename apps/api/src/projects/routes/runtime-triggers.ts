@@ -210,7 +210,7 @@ export function registerRuntimeTriggersRoutes(): void {
           name: z.string().optional().openapi({ description: 'Label.' }),
           source: z.record(z.string(), z.any()).openapi({
             description:
-              '{ type: "schedule", every | cron | at | in, timezone? } · { type: "webhook", secret_env } · { type: "event", connector, event, config?, account? } · { type: "app", app, expect_event_within? } (5m–30d: no App event for that long alerts its owner) · { type: "change_request", cr_id?, base? } · { type: "log", event | events, source?, subject? } (any workspace event type or glob)',
+              '{ type: "schedule", every | cron | at | in, timezone? } · { type: "webhook", secret_env } · { type: "event", connector, event, config?, account? } · { type: "log", event | events, source?, subject?, expect_event_within? } (any workspace event type or glob: App events are app.<slug>.<name>, a merge is change_request.merged; expect_event_within, 5m–30d, on the events of one App: no event for that long alerts its owner) · legacy, still accepted: { type: "app", app, expect_event_within? } · { type: "change_request", cr_id?, base? }',
           }),
           target: z.record(z.string(), z.any()).openapi({
             description:

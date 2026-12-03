@@ -23,6 +23,7 @@ import Link from 'next/link';
 import { Fragment, createElement, type ReactNode } from 'react';
 
 import { useTranslations } from '@/i18n/use-translations';
+import { libraryHref } from './artifact-meta';
 
 /**
  * A folder's icon alone, at menu-icon size: its glyph in its own colour, its
@@ -161,10 +162,6 @@ export function FolderTreeRadioItems({
 /** Up to this many folders show in full; a longer path keeps the first and the last. */
 const FULL_PATH = 3;
 
-function folderHref(projectId: string, folderId: string) {
-  return `/workspaces/${projectId}/artifacts?folder=${encodeURIComponent(folderId)}`;
-}
-
 function PathSeparator({ className }: { className?: string }) {
   return (
     <BreadcrumbSeparator className={className}>
@@ -187,7 +184,7 @@ function CollapsedFolders({ projectId, folders, className }: { projectId: string
         <DropdownMenuContent align="start" className="max-w-64">
           {folders.map((folder) => (
             <DropdownMenuItem key={folder.folder_id} asChild>
-              <Link href={folderHref(projectId, folder.folder_id)}>
+              <Link href={libraryHref(projectId, folder.folder_id)}>
                 <FolderMenuIcon folder={folder} />
                 <span className="truncate" title={folder.name}>
                   {folder.name}
@@ -223,7 +220,7 @@ export function ArtifactFolderPath({ projectId, folderId }: { projectId: string;
           <Fragment key={folder.folder_id}>
             <BreadcrumbItem className="hidden max-w-40 min-w-0 sm:inline-flex">
               <BreadcrumbLink asChild>
-                <Link href={folderHref(projectId, folder.folder_id)} className="truncate" title={folder.name}>
+                <Link href={libraryHref(projectId, folder.folder_id)} className="truncate" title={folder.name}>
                   {folder.name}
                 </Link>
               </BreadcrumbLink>

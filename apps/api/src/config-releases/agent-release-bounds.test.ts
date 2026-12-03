@@ -1,104 +1,18 @@
 /**
  * The per-agent file list does bounded work on repository content
- * (`agentReleaseFiles`, `ListBudget`). Each case is a repository built to
- * break one bound that a Strix review found missing (#13024, #13028): it must
- * end in a release or "too large", fast, and never stall the event loop.
- *
- * The fixture commits through one `git fast-import` per commit, into a bare
- * repository: thousands of files, and paths longer than a filesystem allows,
- * cost one process.
+ * (`agentReleaseFiles`, `ListBudget`): link scans, folder walks, import chains.
+ * Each case is a repository built to break one bound that a Strix review
+ * found missing (#13024, #13028): it must end in a release or "too large",
+ * fast, and never stall the event loop. The fixture is
+ * `__tests__/git-bounds-fixture.ts`.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { GitBackedProject } from '../projects/git/types';
-import { __clearConfigReleaseCachesForTests, buildConfigRelease } from './builder';
+import { describe, expect, test } from 'bun:test';
+import { buildConfigRelease } from './builder';
 import { refreshMirror } from '../projects/git/mirror';
-import { __clearReleaseTreeMemosForTests, agentReleaseFiles, commitRootTree, ConfigArchiveTooLargeError, ListBudget, listConfigFiles } from './release-tree';
-import { MemoryConfigArchiveStore } from './__tests__/fakes';
+import { agentReleaseFiles, commitRootTree, ConfigArchiveTooLargeError, ListBudget } from './release-tree';
+import { commit, longestStall, project, store, useGitBoundsFixture } from './__tests__/git-bounds-fixture';
 
-let root = '';
-let work = '';
-let project: GitBackedProject;
-let store: MemoryConfigArchiveStore;
-let tip: string | null = null;
-const previousCache = process.env.KORTIX_GIT_CACHE_DIR;
-
-function run(cmd: string, args: string[], cwd: string, input?: string | Buffer): string {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', input, maxBuffer: 256 * 1024 * 1024 });
-  if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${r.stderr}`);
-  return r.stdout.trim();
-}
-
-/** Commit `files` on top of the previous commit with one `git fast-import`, and push it. Each distinct body is written once. */
-function commit(files: Record<string, string>, message: string): string {
-  const chunks: Buffer[] = [];
-  const data = (body: string | Buffer) => {
-    const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
-    chunks.push(Buffer.from(`data ${bytes.length}\n`), bytes, Buffer.from('\n'));
-  };
-  const marks = new Map<string, number>();
-  for (const body of Object.values(files)) {
-    if (marks.has(body)) continue;
-    marks.set(body, marks.size + 1);
-    chunks.push(Buffer.from(`blob\nmark :${marks.size}\n`));
-    data(body);
-  }
-  chunks.push(Buffer.from('commit refs/heads/main\ncommitter T <t@kortix.invalid> 0 +0000\n'));
-  data(message);
-  if (tip) chunks.push(Buffer.from(`from ${tip}\n`));
-  for (const [path, body] of Object.entries(files)) chunks.push(Buffer.from(`M 100644 :${marks.get(body)} ${path}\n`));
-  run('git', ['fast-import', '--quiet'], work, Buffer.concat(chunks));
-  tip = run('git', ['rev-parse', 'refs/heads/main'], work);
-  run('git', ['push', '-q', '--force', 'origin', 'main'], work);
-  return tip;
-}
-
-/** Run `fn` and return the longest time, in ms, the event loop could not run a 5 ms timer. */
-async function longestStall<T>(fn: () => Promise<T>): Promise<{ result: T; stallMs: number }> {
-  let last = performance.now();
-  let stallMs = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    stallMs = Math.max(stallMs, now - last);
-    last = now;
-  }, 5);
-  try {
-    const result = await fn();
-    stallMs = Math.max(stallMs, performance.now() - last);
-    return { result, stallMs };
-  } finally {
-    clearInterval(timer);
-  }
-}
-
-beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), 'kortix-agent-release-bounds-'));
-  process.env.KORTIX_GIT_CACHE_DIR = join(root, 'git-cache');
-});
-
-afterAll(() => {
-  if (previousCache === undefined) delete process.env.KORTIX_GIT_CACHE_DIR;
-  else process.env.KORTIX_GIT_CACHE_DIR = previousCache;
-  rmSync(root, { recursive: true, force: true });
-});
-
-beforeEach(() => {
-  __clearConfigReleaseCachesForTests();
-  __clearReleaseTreeMemosForTests();
-  const id = crypto.randomUUID();
-  work = join(root, `work-${id}.git`);
-  const remote = join(root, `remote-${id}.git`);
-  run('git', ['init', '-q', '--bare', '--initial-branch=main', remote], root);
-  run('git', ['init', '-q', '--bare', '--initial-branch=main', work], root);
-  run('git', ['remote', 'add', 'origin', remote], work);
-  tip = null;
-  project = { projectId: id, repoUrl: remote, defaultBranch: 'main', manifestPath: 'kortix.yaml', gitAuthToken: 'local-test' };
-  store = new MemoryConfigArchiveStore();
-});
-
+useGitBoundsFixture();
 
 describe('agentReleaseFiles bounds', () => {
   // Strix review of #13024: repository content drives the file-list scan, so
@@ -204,22 +118,6 @@ describe('agentReleaseFiles bounds', () => {
     expect(release.files!.length).toBe(3_002);
   }, 60_000);
 
-  // Strix review 2 of #13028: a charged unit must not hide work a repository string controls,
-  // and no build may stall the event loop.
-  test('a multi-MiB import specifier at hundreds of paths never stalls the event loop', async () => {
-    const hostile = `import '../${'a'.repeat(2 * 1024 * 1024)}'\nexport const x = 1\n`;
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  fan: tools/fan.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-      'tools/fan.ts': Array.from({ length: 300 }, (_, at) => `import './h/m${at}'`).join('\n') + '\nexport default {}\n',
-    };
-    for (let at = 0; at < 300; at += 1) entries[`tools/h/m${at}.ts`] = hostile;
-    const sha = commit(entries, 'long specifiers');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(500);
-    // 300 copies of a 2 MiB module are over the tar bound: too large, never a stall.
-    expect(result.release_id).toBeNull();
-    expect(result.reason).toContain('exceed');
-  }, 60_000);
 
   test('deep and long tool paths never stall the event loop', async () => {
     const deep = Array.from({ length: 400 }, () => 'd').join('/');
@@ -256,131 +154,4 @@ describe('agentReleaseFiles bounds', () => {
     expect(result.reason).toBeNull();
     expect(result.files!.length).toBe(3_000);
   }, 120_000);
-
-  test('parsing many large modules gives the event loop back between modules', async () => {
-    const big = (at: number) => {
-      const lines = [`import './m${at + 1}'`];
-      for (let line = 0; line < 6_000; line += 1) lines.push(`export const v${line} = { k: 'value', n: ${line}, f: () => ${line} + 1 }`);
-      return `${lines.join('\n')}\n`;
-    };
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  big: tools/m0.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-    };
-    for (let at = 0; at < 40; at += 1) entries[`tools/m${at}.ts`] = big(at);
-    entries['tools/m40.ts'] = 'export const end = 1\n';
-    expect(entries['tools/m0.ts']!.length).toBeGreaterThan(300 * 1024);
-    expect(entries['tools/m0.ts']!.length).toBeLessThan(512 * 1024);
-    const sha = commit(entries, 'large modules');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(150);
-    expect(result.reason).toBeNull();
-    expect(result.files!.length).toBe(41);
-  }, 120_000);
-
-  // Strix review 4 of #13028: listing and export-ignore over a whole large tree.
-  test('a 100,000-file commit with an export-ignore rule never stalls the event loop', async () => {
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  t: tools/t.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-      '.gitattributes': 'bulk/ignored/** export-ignore\n',
-      'tools/t.ts': 'export default {}\n',
-    };
-    for (let at = 0; at < 100_000; at += 1) entries[`bulk/${at % 2 ? 'ignored' : 'kept'}/d${at % 97}/f${at}.txt`] = 'x\n';
-    const sha = commit(entries, 'a large tree');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(300);
-    expect(result.reason).toBeNull();
-    expect(result.files!.map(([path]) => path)).toEqual(['tools/t.ts']);
-  }, 120_000);
-
-  // Strix review 10 of #13028: an agent's file list can be most of the tree (here a local pi
-  // package of 100,000 files), and the list must not be copied into the tree thread on the
-  // event loop: the thread makes it, and it crosses back once.
-  test('an agent whose file list is a 100,000-file package never stalls the event loop', async () => {
-    const entries: Record<string, string> = {
-      'kortix.yaml': [
-        'project:',
-        '  name: builder-test',
-        'default_agent: kortix',
-        'extensions:',
-        '  big:',
-        '    pi: bulk',
-        'agents:',
-        '  kortix:',
-        '    prompt: Main.',
-        '    extensions: [big]',
-        '',
-      ].join('\n'),
-      'bulk/index.ts': 'export default () => {}\n',
-    };
-    for (let at = 0; at < 100_000; at += 1) entries[`bulk/d${at % 97}/f${at}.txt`] = 'x\n';
-    const sha = commit(entries, 'a large local package');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'repo-agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(100);
-    expect(result.reason).toBeNull();
-    expect(result.files!.length).toBe(100_002);
-  }, 120_000);
-
-  // Strix review 5 of #13028: every pass over repository data pays by its length and yields.
-  test('unique deep paths under an export-ignore rule never stall the event loop', async () => {
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  t: tools/t.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-      '.gitattributes': 'ignored/** export-ignore\n',
-      'tools/t.ts': 'export default {}\n',
-    };
-    for (let at = 0; at < 2_000; at += 1) entries[`u${at}/${Array.from({ length: 500 }, () => 'abc').join('/')}/f.txt`] = 'x\n';
-    const sha = commit(entries, 'unique deep paths');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(300);
-    if (result.release_id) expect(result.files!.map(([path]) => path)).toEqual(['tools/t.ts']);
-    else expect(result.reason).toContain('exceed');
-  }, 120_000);
-
-  test('a tool importing 20,000 tiny modules never stalls the event loop', async () => {
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  fan: tools/fan.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-      'tools/fan.ts': Array.from({ length: 20_000 }, (_, at) => `import './t/m${at}'`).join('\n') + '\n',
-    };
-    for (let at = 0; at < 20_000; at += 1) entries[`tools/t/m${at}.ts`] = `export const v${at} = ${at}\n`;
-    const sha = commit(entries, 'tiny modules');
-    const { result, stallMs } = await longestStall(() => buildConfigRelease(project, sha, 'agent:kortix', { store }));
-    expect(stallMs).toBeLessThan(300);
-    if (result.release_id) expect(result.files!.length).toBe(20_001);
-    else expect(result.reason).toContain('exceed');
-  }, 120_000);
-
-  // Strix review 6 of #13028: git's byte order and JavaScript's UTF-16 order differ for some
-  // non-ASCII paths, so the listing must be re-sorted, paced.
-  test('a listing git and JavaScript order differently is sorted without a stall, and lookups still find every file', async () => {
-    const entries: Record<string, string> = {
-      'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'skills:', '  notes: skills/notes', 'agents:', '  kortix:', '    prompt: Main.', '    skills: all', ''].join('\n'),
-      // Manifest paths are ASCII; the lookup still binary-searches the re-sorted non-ASCII listing.
-      'skills/notes/SKILL.md': '---\nname: notes\ndescription: Notes.\n---\nNotes.\n',
-    };
-    // U+FFFD sorts before an emoji in UTF-8 bytes (git), after it in UTF-16 units (JavaScript).
-    for (let at = 0; at < 20_000; at += 1) entries[`bulk/${at % 2 ? '\uFFFD' : '\u{1F600}'}${'n'.repeat(200)}${at}.txt`] = 'x\n';
-    const sha = commit(entries, 'non-ASCII order');
-    const mirror = await refreshMirror(project, true);
-    const rootTree = await commitRootTree(mirror, sha);
-    const { result: listed, stallMs } = await longestStall(() => listConfigFiles(mirror, rootTree!));
-    expect(stallMs).toBeLessThan(300);
-    for (let at = 1; at < listed.length; at += 1) expect(listed[at - 1]![0] < listed[at]![0]).toBe(true);
-    const release = await buildConfigRelease(project, sha, 'agent:kortix', { store });
-    expect(release.reason).toBeNull();
-    expect(release.files!.map(([path]) => path)).toEqual(['skills/notes/SKILL.md']);
-  }, 120_000);
-
-  test('a tool module over the parse bound ships but is not parsed for imports', async () => {
-    const big = `import { side } from './side'\nexport const blob = "${'a'.repeat(11 * 1024 * 1024)}"\nexport default { description: "b", parameters: { type: "object" }, execute: () => side }\n`;
-    const sha = commit(
-      {
-        'kortix.yaml': ['project:', '  name: builder-test', 'default_agent: kortix', 'tools:', '  big: tools/big.ts', 'agents:', '  kortix:', '    prompt: Main.', ''].join('\n'),
-        'tools/big.ts': big,
-        'tools/side.ts': 'export const side = 1\n',
-      },
-      'big module',
-    );
-    const release = await buildConfigRelease(project, sha, 'agent:kortix', { store });
-    expect(release.reason).toBeNull();
-    expect(release.files?.map(([path]) => path)).toEqual(['tools/big.ts']);
-  }, 60_000);
 });

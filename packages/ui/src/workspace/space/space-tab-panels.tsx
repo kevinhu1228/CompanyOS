@@ -285,7 +285,8 @@ function ArtifactsTab({ projectId, slug }: { projectId: string; slug: string }) 
               </Row>
             ))}
           </Rows>
-          <ViewAll href={filtered(href, slug)} />
+          {/* The library lists every kind: Apps and artifacts, at `/apps`. */}
+          <ViewAll href={filtered(uiRoutes().apps(projectId), slug)} />
         </>
       )}
     </ListFrame>

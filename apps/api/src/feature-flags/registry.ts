@@ -692,6 +692,27 @@ const FLAGS: readonly FeatureFlagDef[] = [
       'Off, the sidebar is unchanged. Mobile never shows the rail. No route reads it. BOX: listed in KORTIX_FEATURE_FLAGS like every enabled flag; nothing in the box reads it.',
   },
   {
+    key: 'kortix_bot',
+    name: 'Kortix Bot',
+    description:
+      'Bots: the point of contact you chat with. Each Bot has one chat, shared by everyone who uses it; the Bot runs on an agent, does the work in background ' +
+      'sessions, checks their results, asks you in its inbox when it needs a decision, and joins channels. ' +
+      'v0, not ready yet: it still needs testing across different use cases before it is turned on for a workspace.',
+    stability: 'experimental',
+    wip: true,
+    available: () => true,
+    platformDefault: () => false,
+    enforcement: 'routes',
+    enforcementNote:
+      'API: every /bots route (routes/bots.ts) answers 403 feature_disabled while off. Tables bots (current_session_id, generation), bot_members, bot_runs, ' +
+      'bot_inbox_items, bot_channels (migration 20261203165408000_bots.sql); turning it off hides them and loses no data. POST /bots/:id/chat gets or creates the Bot\'s one chat session ' +
+      '(source `bot`, lib/bots/service.ts ensureBotChat), and session create gives it the `kortix.bot.*` runtime_context keys (lib/bots/context.ts), ' +
+      'which the box reads whatever the flag says: they exist only on Bot chat sessions. A child of a Bot session is recorded as a run ' +
+      '(lib/bots/runs.ts) and settles on its turn end (subagent-notice.ts). BOX: the API writes the whole Bot prompt into `kortix.agent.instructions` ' +
+      '(lib/bots/prompt.ts), which every released kortixd reads at boot; a changed prompt replaces the chat session (`kortix.bot.version`, generation + 1). ' +
+      'WEB: the icon rail shows a Bots button under Home and /workspaces/:id/bot renders while this is on.',
+  },
+  {
     key: 'agent_rail',
     name: 'Agent rail',
     description:

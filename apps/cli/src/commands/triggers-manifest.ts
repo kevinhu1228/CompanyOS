@@ -232,11 +232,41 @@ function parseFlagDuration(
  * `--app` belongs to a `--type app` trigger, which needs it and takes no
  * schedule or webhook wiring. Event flags are refused by their own check.
  */
+/** One type segment as the API writes it: lower case, `[a-z0-9_-]`, at most 60 characters. */
+function typeSegment(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+}
+
+/** The event type of an App's event, as the API records it: `app.<slug>.<name>`, or every event of the App (`app.<slug>.*`). */
+export function appEventType(app: string, name?: string): string {
+  const slug = typeSegment(app) || 'unknown';
+  const trimmed = name?.trim();
+  if (!trimmed || trimmed === '*') return `app.${slug}.*`;
+  const parts = trimmed.replace(/^kortix\.app\./, '').split('.').map(typeSegment).filter(Boolean).slice(0, 5);
+  return `app.${slug}.${parts.length > 0 ? parts.join('.') : 'event'}`;
+}
+
+/**
+ * `--type app` is an Event trigger on the App's events now: rewrite its flags
+ * to `--type log --event "app.<slug>.<name|*>"` and return the notice naming
+ * that form, or null when there is nothing to rewrite.
+ */
+export function foldAppTypeFlags(tf: Record<string, string | undefined>): string | null {
+  if ((tf.type ?? '').toLowerCase() !== 'app' || !tf.app) return null;
+  tf.event = appEventType(tf.app, tf.event);
+  tf.type = 'log';
+  delete tf.app;
+  return `--type app is an Event trigger now: --type log --event "${tf.event}"`;
+}
+
 export function appFlagProblem(type: string, tf: Record<string, string | undefined>): string | null {
-  if (type !== 'app') return tf.app ? '--app is only valid on an app trigger (--type app).' : null;
-  if (!tf.app) return 'app triggers need --app <slug>: the App whose events fire the trigger.';
-  const stray = [['--cron', tf.cron], ['--run-at', tf.runAt], ['--timezone', tf.timezone], ['--secret-env', tf.secretEnv]].find(([, v]) => v !== undefined);
-  return stray ? `${stray[0]} is not valid on an app trigger: the App decides when to fire.` : null;
+  // An Event trigger (`--type log`, and `--type app` rewritten to it): its events decide when it runs.
+  if (type === 'log') {
+    const stray = [['--cron', tf.cron], ['--run-at', tf.runAt], ['--timezone', tf.timezone], ['--secret-env', tf.secretEnv]].find(([, v]) => v !== undefined);
+    if (stray) return `${stray[0]} is not valid on an Event trigger: its events decide when it runs.`;
+  }
+  if (type !== 'app') return tf.app ? '--app names the App of --type app (an Event trigger on its events).' : null;
+  return 'app triggers need --app <slug>: the App whose events fire the trigger.';
 }
 
 /** `--every` is a cron trigger's alternative to `--cron`; `--target-path` needs `--target-app`. */
@@ -254,13 +284,16 @@ export async function triggersAddLocal(
   opts: CtxOpts = {},
 ): Promise<number> {
   if (!slug) return missing('a trigger slug');
+  const folded = foldAppTypeFlags(tf);
+  if (folded) process.stderr.write(`${C.dim}${folded}${C.reset}\n`);
   const type = (tf.type ?? 'cron').toLowerCase();
   if (type === 'monitor') return fail(MONITOR_REMOVED);
-  if (type !== 'cron' && type !== 'webhook' && type !== 'event' && type !== 'app') {
-    return fail('--type must be cron, webhook, event, or app.');
+  if (type !== 'cron' && type !== 'webhook' && type !== 'event' && type !== 'log' && type !== 'app') {
+    return fail('--type must be cron, webhook, event, or log.');
   }
+  if (type === 'log' && !tf.event) return fail('log triggers need --event <type>[,<type>…], e.g. --event "sales.*".');
   if (!tf.prompt && !tf.targetApp) return fail('--prompt is required (or --target-app).');
-  if (type !== 'event') {
+  if (type !== 'event' && type !== 'log') {
     const stray = strayEventFlag(tf, type);
     if (stray) return fail(stray);
   }
@@ -304,8 +337,12 @@ export async function triggersAddLocal(
         ? tf.every
           ? { every: formatDurationSeconds(every!.seconds) }
           : { cron: tf.cron, ...(tf.timezone && tf.timezone !== 'UTC' ? { timezone: tf.timezone } : {}) }
-        : type === 'app'
-          ? { event: tf.event?.trim() || '*', app: tf.app }
+        : type === 'log'
+          ? (() => {
+              // Any event of the workspace log: type globs, narrowed by source and subject.
+              const events = tf.event!.split(',').map((value) => value.trim()).filter(Boolean);
+              return { event: events.length === 1 ? events[0] : events, ...(tf.source ? { source: tf.source.trim() } : {}), ...(tf.subject ? { subject: tf.subject.trim() } : {}) };
+            })()
           : type === 'event' && event
             ? {
                 event: event.event, connector: event.connector,

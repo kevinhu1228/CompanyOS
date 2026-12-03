@@ -257,6 +257,10 @@ const envSchema = z.object({
   // (`src/worker.ts`), which runs the scheduled jobs. ecs-deploy.sh sets it
   // per service, never in the shared secret blob.
   KORTIX_PROCESS_ROLE: z.enum(['all', 'web']).optional().default('all'),
+  // Set by ECS Fargate in every task. The task's private address comes from
+  // `<uri>/task`; API tasks reach each other there (a socket-mode phone call's
+  // audio, channels/phone/media.ts). Unset: one process, no peer replicas.
+  ECS_CONTAINER_METADATA_URI_V4: optStr,
   // '0' keeps the bundled model pricing / gateway model catalog and never
   // fetches the live ones. The local test stack sets both.
   KORTIX_MODEL_PRICING_LIVE_ENABLED: optStr,
@@ -1569,6 +1573,7 @@ export const config = {
   KORTIX_APPS_WORKER_ENABLED: env.KORTIX_APPS_WORKER_ENABLED,
   KORTIX_WORKERS_ENABLED: env.KORTIX_WORKERS_ENABLED,
   KORTIX_PROCESS_ROLE: env.KORTIX_PROCESS_ROLE,
+  ECS_CONTAINER_METADATA_URI_V4: env.ECS_CONTAINER_METADATA_URI_V4,
   KORTIX_MODEL_PRICING_LIVE_ENABLED: env.KORTIX_MODEL_PRICING_LIVE_ENABLED,
   KORTIX_MODEL_CATALOG_LIVE_ENABLED: env.KORTIX_MODEL_CATALOG_LIVE_ENABLED,
   HEALTH_MAX_EVENT_LOOP_LAG_MS: env.HEALTH_MAX_EVENT_LOOP_LAG_MS,

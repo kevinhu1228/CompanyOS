@@ -164,7 +164,8 @@ export async function deliverQueuedContinue(row: SessionLifecycleCommandRow, pay
         materializationKey: row.commandId,
         ...(noReply ? { noReply } : {}),
         ...(payload.bindTurnIdentity ? { bindTurnIdentity: true } : {}),
-        authorUserId: inboxPromptPersonId({ actorUserId: row.actorUserId, payload }),
+        // A Bot chat prompt names its sender in its own first line (`senderStamped`).
+        authorUserId: payload.senderStamped ? null : inboxPromptPersonId({ actorUserId: row.actorUserId, payload }),
         ...(payload.authorSessionId ? { authorSessionId: payload.authorSessionId } : {}),
         ...(payload.clientMessageId ? {} : { queuedAt: row.createdAt }),
       }, attempt > 0 ? `${row.commandId}:r${attempt}` : row.commandId, tl,
@@ -280,7 +281,7 @@ export async function deliverSteer(row: SessionLifecycleCommandRow, payload: Que
         ? steerWireMessageId(row, payload, target.externalId)
         : payload.wireMessageId!,
       // The model reads who wrote a steered message too, as for every person's prompt.
-      promptAuthorName(inboxPromptPersonId({ actorUserId: row.actorUserId, payload })),
+      promptAuthorName(payload.senderStamped ? null : inboxPromptPersonId({ actorUserId: row.actorUserId, payload })),
     ]);
     // The steer itself goes to the box directly; only its files pass the proxy's gate.
     const boundCredentialSessionId = payload.authorSessionId && payload.parts?.some((part) => part.type === 'file')

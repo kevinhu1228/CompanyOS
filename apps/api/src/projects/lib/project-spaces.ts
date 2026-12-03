@@ -82,7 +82,8 @@ export function serializeSpace(row: SpaceRow, viewer: SpaceViewer, isMember: boo
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     can_edit: canEditSpace(row, viewer),
-    agents: row.agents,
+    // Deprecated: a channel no longer has agents (any agent can be called anyway). Always empty.
+    agents: [],
     is_member: row.kind === 'dm' || row.isDefault || isMember,
     visibility: row.visibility,
     tabs: serializeTabs(row.tabs),
@@ -330,10 +331,14 @@ export async function listHiddenPrivateChannels(
   });
 }
 
-/** A channel's agents in order (the first is its default), or the project default when it lists none. */
-export function channelAgentNames(space: Pick<SpaceRow, 'agents'>, projectDefault: string | null): string[] {
-  const agents = space.agents ?? [];
-  return agents.length > 0 ? [...agents] : projectDefault ? [projectDefault] : [];
+/**
+ * The agents anyone who may post in a channel runs there without an agent
+ * grant: the project default only. A channel's legacy agent list (stored before
+ * channels dropped agents, 2026-11-28) is ignored: the API no longer shows or
+ * edits it, so it must not authorize a run.
+ */
+export function channelAgentNames(_space: Pick<SpaceRow, 'agents'>, projectDefault: string | null): string[] {
+  return projectDefault ? [projectDefault] : [];
 }
 
 /**
@@ -456,7 +461,7 @@ export async function updateChannel(
   if (!row || (row.kind === 'dm' && row.dmUserId !== userId)) return spaceNotFound();
   const hidden = !canSeeSpace(row, viewer.access);
   if (hidden && !viewer.manager) return spaceNotFound();
-  if (hidden && (input.description !== undefined || input.agents !== undefined || input.visibility !== undefined)) {
+  if (hidden && (input.description !== undefined || input.visibility !== undefined)) {
     return {
       error: {
         status: 403,
@@ -491,8 +496,7 @@ export async function updateChannel(
   }
   if (input.description !== undefined) patch.description = input.description || null;
   if (input.archived !== undefined) patch.archivedAt = input.archived ? (row.archivedAt ?? new Date()) : null;
-  // The route checked every name against the project's agents.
-  if (input.agents !== undefined) patch.agents = input.agents;
+  // `input.agents` is deprecated and ignored: released clients still send it.
   const converting = input.visibility === 'private' && row.visibility !== 'private';
   if (converting) patch.visibility = 'private';
   if (Object.keys(patch).length === 0) return { space: row };
@@ -540,16 +544,6 @@ export async function updateChannel(
       return next;
     });
     const space = updated ?? row;
-    // The timeline's "Kortix was added by Jay" lines. Best effort; never fails the PATCH.
-    if (patch.agents) {
-      await (await import('./project-space-activity')).recordAgentChanges(spaceId, row.agents ?? [], patch.agents, userId);
-    }
-    // A watched channel's feed (`spaces_proactive`): the agents added. Off the request's path.
-    if (patch.agents) {
-      void import('./space-watch/act')
-        .then(({ recordAgentsJoined }) => recordAgentsJoined(projectId, spaceId, row.agents ?? [], patch.agents ?? []))
-        .catch(() => undefined);
-    }
     if (converting) {
       bustSpaceAccess(projectId);
       // The conversion is committed: a failed audit write is logged, never a 500.

@@ -10,6 +10,7 @@
  * import it from `@/lib/icons` at the call site.
  */
 import { AlarmIcon as AlarmGlyph } from 'phosphor-react-native/src/icons/Alarm';
+import { AppWindowIcon as AppWindowGlyph } from 'phosphor-react-native/src/icons/AppWindow';
 import { ArchiveIcon as ArchiveGlyph } from 'phosphor-react-native/src/icons/Archive';
 import { ArrowBendUpLeftIcon as ArrowBendUpLeftGlyph } from 'phosphor-react-native/src/icons/ArrowBendUpLeft';
 import { ArrowClockwiseIcon as ArrowClockwiseGlyph } from 'phosphor-react-native/src/icons/ArrowClockwise';
@@ -25,6 +26,7 @@ import { ArrowsInSimpleIcon as ArrowsInSimpleGlyph } from 'phosphor-react-native
 import { ArrowsOutSimpleIcon as ArrowsOutSimpleGlyph } from 'phosphor-react-native/src/icons/ArrowsOutSimple';
 import { BellIcon as BellGlyph } from 'phosphor-react-native/src/icons/Bell';
 import { BookOpenIcon as BookOpenGlyph } from 'phosphor-react-native/src/icons/BookOpen';
+import { BooksIcon as BooksGlyph } from 'phosphor-react-native/src/icons/Books';
 import { BrainIcon as BrainGlyph } from 'phosphor-react-native/src/icons/Brain';
 import { BrowserIcon as BrowserGlyph } from 'phosphor-react-native/src/icons/Browser';
 import { BuildingsIcon as BuildingsGlyph } from 'phosphor-react-native/src/icons/Buildings';
@@ -146,6 +148,7 @@ import { PlayIcon as PlayGlyph } from 'phosphor-react-native/src/icons/Play';
 import { PlugIcon as PlugGlyph } from 'phosphor-react-native/src/icons/Plug';
 import { PlusIcon as PlusGlyph } from 'phosphor-react-native/src/icons/Plus';
 import { PresentationIcon as PresentationGlyph } from 'phosphor-react-native/src/icons/Presentation';
+import { PresentationChartIcon as PresentationChartGlyph } from 'phosphor-react-native/src/icons/PresentationChart';
 import { ProhibitIcon as ProhibitGlyph } from 'phosphor-react-native/src/icons/Prohibit';
 import { PushPinIcon as PushPinGlyph } from 'phosphor-react-native/src/icons/PushPin';
 import { PushPinSlashIcon as PushPinSlashGlyph } from 'phosphor-react-native/src/icons/PushPinSlash';
@@ -155,7 +158,6 @@ import { ReadCvLogoIcon as ReadCvLogoGlyph } from 'phosphor-react-native/src/ico
 import { RepeatIcon as RepeatGlyph } from 'phosphor-react-native/src/icons/Repeat';
 import { RobotIcon as RobotGlyph } from 'phosphor-react-native/src/icons/Robot';
 import { ScissorsIcon as ScissorsGlyph } from 'phosphor-react-native/src/icons/Scissors';
-import { SealCheckIcon as SealCheckGlyph } from 'phosphor-react-native/src/icons/SealCheck';
 import { ShareNetworkIcon as ShareNetworkGlyph } from 'phosphor-react-native/src/icons/ShareNetwork';
 import { ShieldCheckIcon as ShieldCheckGlyph } from 'phosphor-react-native/src/icons/ShieldCheck';
 import { ShieldIcon as ShieldGlyph } from 'phosphor-react-native/src/icons/Shield';
@@ -172,6 +174,7 @@ import { StackIcon as StackGlyph } from 'phosphor-react-native/src/icons/Stack';
 import { StarIcon as StarGlyph } from 'phosphor-react-native/src/icons/Star';
 import { StopCircleIcon as StopCircleGlyph } from 'phosphor-react-native/src/icons/StopCircle';
 import { SunIcon as SunGlyph } from 'phosphor-react-native/src/icons/Sun';
+import { TableIcon as TableGlyph } from 'phosphor-react-native/src/icons/Table';
 import { TargetIcon as TargetGlyph } from 'phosphor-react-native/src/icons/Target';
 import { TerminalIcon as TerminalGlyph } from 'phosphor-react-native/src/icons/Terminal';
 import { TerminalWindowIcon as TerminalWindowGlyph } from 'phosphor-react-native/src/icons/TerminalWindow';
@@ -198,6 +201,7 @@ import { XIcon as XGlyph } from 'phosphor-react-native/src/icons/X';
 import { withAppWeight, withFixedWeight } from './bind';
 
 export const AlarmIcon = withAppWeight(AlarmGlyph, 'AlarmIcon');
+export const AppWindowIcon = withAppWeight(AppWindowGlyph, 'AppWindowIcon');
 export const ArchiveIcon = withAppWeight(ArchiveGlyph, 'ArchiveIcon');
 export const ArrowBendUpLeftIcon = withAppWeight(ArrowBendUpLeftGlyph, 'ArrowBendUpLeftIcon');
 export const ArrowClockwiseIcon = withAppWeight(ArrowClockwiseGlyph, 'ArrowClockwiseIcon');
@@ -213,6 +217,9 @@ export const ArrowsInSimpleIcon = withAppWeight(ArrowsInSimpleGlyph, 'ArrowsInSi
 export const ArrowsOutSimpleIcon = withAppWeight(ArrowsOutSimpleGlyph, 'ArrowsOutSimpleIcon');
 export const BellIcon = withAppWeight(BellGlyph, 'BellIcon');
 export const BookOpenIcon = withAppWeight(BookOpenGlyph, 'BookOpenIcon');
+export const BooksIcon = withAppWeight(BooksGlyph, 'BooksIcon');
+/** The drawer's Library row: regular, lighter than the app-wide bold, as on web's sidebar. */
+export const BooksRegularIcon = withFixedWeight(BooksGlyph, 'regular', 'BooksRegularIcon');
 export const BrainIcon = withAppWeight(BrainGlyph, 'BrainIcon');
 export const BrowserIcon = withAppWeight(BrowserGlyph, 'BrowserIcon');
 export const BuildingsIcon = withAppWeight(BuildingsGlyph, 'BuildingsIcon');
@@ -342,6 +349,7 @@ export const PlayIcon = withAppWeight(PlayGlyph, 'PlayIcon');
 export const PlugIcon = withAppWeight(PlugGlyph, 'PlugIcon');
 export const PlusIcon = withAppWeight(PlusGlyph, 'PlusIcon');
 export const PresentationIcon = withAppWeight(PresentationGlyph, 'PresentationIcon');
+export const PresentationChartIcon = withAppWeight(PresentationChartGlyph, 'PresentationChartIcon');
 export const ProhibitIcon = withAppWeight(ProhibitGlyph, 'ProhibitIcon');
 export const PushPinIcon = withAppWeight(PushPinGlyph, 'PushPinIcon');
 export const PushPinSlashIcon = withAppWeight(PushPinSlashGlyph, 'PushPinSlashIcon');
@@ -351,7 +359,6 @@ export const ReadCvLogoIcon = withAppWeight(ReadCvLogoGlyph, 'ReadCvLogoIcon');
 export const RepeatIcon = withAppWeight(RepeatGlyph, 'RepeatIcon');
 export const RobotIcon = withAppWeight(RobotGlyph, 'RobotIcon');
 export const ScissorsIcon = withAppWeight(ScissorsGlyph, 'ScissorsIcon');
-export const SealCheckIcon = withAppWeight(SealCheckGlyph, 'SealCheckIcon');
 export const ShareNetworkIcon = withAppWeight(ShareNetworkGlyph, 'ShareNetworkIcon');
 export const ShieldCheckIcon = withAppWeight(ShieldCheckGlyph, 'ShieldCheckIcon');
 export const ShieldIcon = withAppWeight(ShieldGlyph, 'ShieldIcon');
@@ -368,6 +375,7 @@ export const StackIcon = withAppWeight(StackGlyph, 'StackIcon');
 export const StarIcon = withAppWeight(StarGlyph, 'StarIcon');
 export const StopCircleIcon = withAppWeight(StopCircleGlyph, 'StopCircleIcon');
 export const SunIcon = withAppWeight(SunGlyph, 'SunIcon');
+export const TableIcon = withAppWeight(TableGlyph, 'TableIcon');
 export const TargetIcon = withAppWeight(TargetGlyph, 'TargetIcon');
 export const TerminalIcon = withAppWeight(TerminalGlyph, 'TerminalIcon');
 export const TerminalWindowIcon = withAppWeight(TerminalWindowGlyph, 'TerminalWindowIcon');

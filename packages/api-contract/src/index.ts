@@ -22,6 +22,7 @@ import { SESSION_PROMPT_REASONS } from './wire-values';
 
 export * from './memory';
 export * from './goals';
+export * from './bots';
 export * from './evals';
 export * from './calendar';
 export * from './config-change';
@@ -81,6 +82,7 @@ export const FeatureFlagMapSchema = z.object({
   review_swipe: z.boolean(),
   platinum_cache: z.boolean(),
   sidebar_rail: z.boolean(),
+  kortix_bot: z.boolean(),
   agent_rail: z.boolean(),
   config_volume: z.boolean(),
   change_request_automerge: z.boolean(),
@@ -1447,9 +1449,9 @@ export const SpaceSchema = z
     /** The caller may rename, describe, archive and unarchive it: the channel's creator or a project manager. False for a DM. */
     can_edit: z.boolean(),
     /**
-     * The channel's agents, in order: the first is the channel's default for a
-     * new thread. Empty: no agent list, a new thread starts on the project's
-     * default. Always empty for a DM.
+     * @deprecated A channel has no agents (2026-11-28): any agent can be called
+     * from it. Always `[]`; kept for released clients. Removed with the
+     * `project_spaces.agents` column.
      */
     agents: z.array(z.string()),
     /**
@@ -1519,7 +1521,7 @@ export type SpaceMembersAddInput = z.infer<typeof SpaceMembersAddInputSchema>;
  * One line of a channel's activity, drawn in its timeline between messages.
  * - `member_joined`: a person joined (they added themself).
  * - `member_added`: `actor` added a person.
- * - `agent_added` / `agent_removed`: `actor` changed the channel's agents.
+ * - `agent_added` / `agent_removed`: legacy, `actor` changed the channel's agents before channels dropped agents (2026-11-28). No new ones.
  */
 export const SpaceActivitySchema = z
   .object({
@@ -1542,7 +1544,7 @@ export type SpaceActivityList = z.infer<typeof SpaceActivityListSchema>;
 /** At most this many lines in one activity read. */
 export const SPACE_ACTIVITY_LIMIT = 200;
 
-/** At most this many agents in one channel's agent list. */
+/** @deprecated At most this many names in the ignored `agents` of a space update (see {@link SpaceUpdateInputSchema}). */
 export const SPACE_AGENTS_MAX = 50;
 
 /**
@@ -1637,8 +1639,8 @@ export const SpaceUpdateInputSchema = z
     /** `true` archives the channel; `false` unarchives it. */
     archived: z.boolean().optional(),
     /**
-     * Replaces the channel's agent list, in order: the first is the default.
-     * Every name must be an agent of the project, each once. `[]` clears it.
+     * @deprecated A channel has no agents (2026-11-28). Accepted for released
+     * clients and ignored: nothing is stored or returned.
      */
     agents: z.array(z.string().trim().min(1).max(200)).max(SPACE_AGENTS_MAX).optional(),
     /**
@@ -2380,6 +2382,8 @@ export const TriggerListSchema = z.object({
   triggers_paused: z.boolean(),
   /** The account's Pause all triggers: true stops every project's triggers. Older servers omit it. */
   account_automations_paused: z.boolean().optional(),
+  /** A new webhook trigger's address is `<webhook_base_url>/<slug>`, built from the server's public URL. */
+  webhook_base_url: z.string().optional(),
   errors: z.array(z.object({ slug: z.string(), path: z.string(), error: z.string() })),
 });
 export type TriggerList = z.infer<typeof TriggerListSchema>;

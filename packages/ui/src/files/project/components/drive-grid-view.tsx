@@ -30,6 +30,7 @@ import {
   EyeIcon as Eye,
   ClockCounterClockwiseIcon as History,
   DotsThreeIcon as MoreVertical,
+  HardDriveIcon,
   PencilSimpleIcon,
   ScissorsIcon as Scissors,
   TrashIcon,
@@ -37,7 +38,7 @@ import {
 import { useTranslations } from '../../../i18n';
 import { type ComponentType, memo, type ReactNode } from 'react';
 import { useDriveRowInteractions } from './use-drive-row-interactions';
-import { DriveFolderThumbnail } from './drive-folder-thumbnail';
+import { DriveFolderThumbnail, DriveThumbnail } from './drive-folder-thumbnail';
 import { useItemSelection } from './drive-selection';
 import { SelectionCheck, SelectMenuItem } from './drive-selection-ui';
 import { FileThumbnail } from './file-thumbnail';
@@ -65,6 +66,8 @@ interface DriveGridItemProps {
   isCopied?: boolean;
   /** Still on its way up: the card shows a spinner until the server has it. */
   uploading?: boolean;
+  /** A drive, not a folder: a drive unit instead of pages, and a drive glyph by its name. */
+  drive?: boolean;
 }
 
 type DriveMenuItemComponent = ComponentType<{
@@ -292,8 +295,10 @@ const FolderCard = memo(function FolderCard({
   isDownloadingItem,
   isCut,
   isCopied,
+  drive = false,
 }: DriveGridItemProps) {
   const tHardcodedUi = useTranslations('hardcodedUi');
+  const tDrives = useTranslations('drives');
   const {
     isDragOver, isDragging, isRenaming, setIsRenaming, renameName, setRenameName,
     renameInputRef, handleDragStart, handleDragEnd, handleDragOver, handleDragEnter,
@@ -302,13 +307,14 @@ const FolderCard = memo(function FolderCard({
     node, onRename, onDropMove, onDropUpload, selectRenameInput: selectFolderRenameInput,
   });
 
-  const openFolderLabel = tHardcodedUi.raw(
-    'featuresProjectFilesComponentsDriveGridView.line209JsxTextOpenFolder',
-  );
+  const openFolderLabel = drive
+    ? tDrives('open')
+    : tHardcodedUi.raw('featuresProjectFilesComponentsDriveGridView.line209JsxTextOpenFolder');
   const copyPathLabel = tHardcodedUi.raw(
     'featuresProjectFilesComponentsDriveGridView.line231JsxTextCopyPath',
   );
   const open = () => onClick(node);
+  const Thumbnail = drive ? DriveThumbnail : DriveFolderThumbnail;
   const { selection, selected, selectMode, onClick: onItemClick } = useItemSelection(node, open);
   const folderMenuProps = {
     node,
@@ -343,7 +349,7 @@ const FolderCard = memo(function FolderCard({
             isDragging && 'opacity-30',
           )}
         >
-          <DriveFolderThumbnail
+          <Thumbnail
             path={node.path}
             className={cn(
               // Transparent at rest, so the marked border takes no space when it appears.
@@ -378,7 +384,8 @@ const FolderCard = memo(function FolderCard({
             </DropdownMenu>
           )}
 
-          <div className="flex min-w-0 items-center px-0.5">
+          <div className="flex min-w-0 items-center gap-1.5 px-0.5">
+            {drive ? <HardDriveIcon aria-hidden className="text-muted-foreground size-4 shrink-0" /> : null}
             {isRenaming ? (
               <input
                 ref={renameInputRef}
@@ -586,23 +593,34 @@ export function DriveGridView(props: DriveListingProps) {
     clipboardOperation,
     isDirDownloading,
     isFixed,
+    isDrive,
     uploadingPaths,
   } = props;
   const { onRename, onDelete, onCopy, onCut, onDropMove, onDropUpload } = listingWriteHandlers(props);
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tDrives = useTranslations('drives');
+  // Drives first, in a section of their own: a drive is never one of the folders.
+  const drives = isDrive ? dirs.filter((node) => isDrive(node.path)) : [];
+  const folders = drives.length > 0 ? dirs.filter((node) => !isDrive?.(node.path)) : dirs;
+  const sections = [
+    { key: 'drives', label: tDrives('drivesSection'), nodes: drives, drive: true },
+    { key: 'folders', label: tI18nComplete.raw('textc4d6bb200f4c'), nodes: folders, drive: false },
+  ];
   return (
     <div className="space-y-7 p-5">
-      {dirs.length > 0 && (
-        <section className="space-y-2">
-          <SectionHeader label={tI18nComplete.raw('textc4d6bb200f4c')} count={dirs.length} />
+      {sections.map((section) =>
+        section.nodes.length > 0 ? (
+        <section key={section.key} className="space-y-2">
+          <SectionHeader label={section.label} count={section.nodes.length} />
           <div
             className="grid gap-x-4 gap-y-5"
             style={{ gridTemplateColumns: "repeat(auto-fill, minmax(168px, 1fr))" }}
           >
-            {dirs.map((node) => (
+            {section.nodes.map((node) => (
               <FolderCard
                 key={node.path}
                 node={node}
+                drive={section.drive}
                 onClick={onNavigateToDir}
                 onDownload={onDownloadDir}
                 isDownloadingItem={isDirDownloading(node.path)}
@@ -618,6 +636,7 @@ export function DriveGridView(props: DriveListingProps) {
             ))}
           </div>
         </section>
+        ) : null,
       )}
 
       {files.length > 0 && (

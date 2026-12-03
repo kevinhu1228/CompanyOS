@@ -202,6 +202,21 @@ test('an App names the Apps it uses and the Apps that use it; create and update 
   expect(last()).toMatchObject({ method: 'PATCH', url: 'http://backend.test/v1/workspaces/project-1/apps/app-1', body: { uses: [] } });
 });
 
+test('an App carries the gallery folder it is filed in; updateApp files it (folder_id) and unfiles it (null)', async () => {
+  const app = { app_id: 'app-1', folder_id: 'folder-1' } as App;
+  const folder: string | null | undefined = app.folder_id;
+  expect(folder).toBe('folder-1');
+  responses.push({ body: app }, { body: { ...app, folder_id: null } });
+
+  const file: UpdateAppInput = { folder_id: 'folder-1' };
+  await updateApp('project-1', 'app-1', file);
+  expect(last()).toMatchObject({ method: 'PATCH', url: 'http://backend.test/v1/workspaces/project-1/apps/app-1', body: { folder_id: 'folder-1' } });
+
+  const unfile: UpdateAppInput = { folder_id: null };
+  await updateApp('project-1', 'app-1', unfile);
+  expect(last()).toMatchObject({ method: 'PATCH', body: { folder_id: null } });
+});
+
 test('getAppAuthEnv: issuer, audience and the key set inline as a data: URL (a backend that fetches nothing verifies offline)', async () => {
   const keys = { keys: [{ kty: 'EC', kid: 'k1', crv: 'P-256', x: 'x', y: 'y' }] };
   responses.push(

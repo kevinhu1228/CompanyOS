@@ -64,8 +64,7 @@ describe('menu registry feature-flag gating', () => {
   });
 
   test('the palette honours requiresFlag for the entries that still declare one', () => {
-    // `proj-artifacts` (`artifacts`, #10842: Artifacts availability since it
-    // graduated on 2026-11-06), `proj-goals` (`goals`, KRTX-4222), `proj-calendar`
+    // `proj-spaces` (`session_groups`), `proj-bots` (`kortix_bot`), `proj-goals` (`goals`, KRTX-4222), `proj-calendar`
     // (`calendar`) and `proj-evals` (`evals`) are the flagged palette entries (Apps and Drive graduated off the flag system in
     // 2026-10 and 2026-11). The filter
     // line is the whole gate, so it is pinned literally — a rename or a fail-OPEN
@@ -74,8 +73,8 @@ describe('menu registry feature-flag gating', () => {
       (item) => item.requiresFlag && item.showIn.includes('commandPalette'),
     );
     expect(flagged.map((item) => [item.id, item.requiresFlag])).toEqual([
-      ['proj-artifacts', 'artifacts'],
       ['proj-spaces', 'session_groups'],
+      ['proj-bots', 'kortix_bot'],
       ['proj-goals', 'goals'],
       ['proj-calendar', 'calendar'],
       ['proj-evals', 'evals'],

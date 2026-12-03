@@ -952,15 +952,30 @@ const PHONE_ACTIONS: ChannelActionDef[] = [
     description:
       'Call a person from this number. mode "agent" (default): your call voice talks with them live and the call shows in this session. ' +
       '"stream": Kortix connects the call audio (PCM16LE, 16 kHz) to a WebSocket server you run in this sandbox on stream_port. ' +
+      '"socket": the result has audio_url, a WebSocket URL with the call audio that you, or any client you give it to, connect to; ' +
+      'audio before a client connects is dropped, one client at a time, and a client may reconnect while the call lives. ' +
       '"plain": you drive the call with say, play_audio, send_dtmf, transfer and hangup.',
     risk: 'write',
     properties: {
       to: PHONE_NUMBER,
-      mode: { type: 'string', enum: ['agent', 'stream', 'plain'], description: 'Who talks on the call. Default agent.' },
+      mode: { type: 'string', enum: ['agent', 'stream', 'socket', 'plain'], description: 'Who talks on the call. Default agent.' },
       stream_port: { type: 'number', description: 'stream mode: the sandbox port of your WebSocket server. Default 8090.' },
       stream_path: { type: 'string', description: 'stream mode: the path of your WebSocket server. Default /.' },
       detect_machine: { type: 'boolean', description: 'Tell a person from voicemail; get_call shows answered_by.' },
       timeout_secs: { type: 'number', description: 'How long it rings, up to 120. Default 30.' },
+      voice: {
+        type: 'object',
+        description:
+          'agent mode: how your call voice sounds on this call, over the number\'s settings (get_number shows them). Only the fields you pass change.',
+        properties: {
+          language: { type: 'string', description: 'The language the call starts in: en, de, fr, es, pt-BR.' },
+          voice: { type: 'string', description: 'A voice id, like Ashley or Dennis.' },
+          name: { type: 'string', description: 'What the assistant calls itself, up to 32 characters.' },
+          style: { type: 'string', description: 'How it talks: persona and instructions for this call, up to 600 characters.' },
+          greeting: { type: 'string', description: 'Its first line, said right after it says it is an AI voice assistant. Up to 300 characters.' },
+          model: { type: 'string', description: 'The agent model of the call, like kortix/anthropic/claude-haiku-5.5.' },
+        },
+      },
     },
     required: ['to'],
   },
@@ -982,7 +997,7 @@ const PHONE_ACTIONS: ChannelActionDef[] = [
     method: 'calls/{call_id}',
     verb: 'GET',
     name: 'Get call',
-    description: 'One call: its status, who answered, its transcript lines and recordings.',
+    description: 'One call: its status, who answered, its transcript lines and recordings. A live socket call also has a new audio_url.',
     risk: 'read',
     properties: { call_id: PHONE_CALL_ID },
     required: ['call_id'],
@@ -1085,6 +1100,103 @@ const PHONE_ACTIONS: ChannelActionDef[] = [
     risk: 'read',
     properties: { recording_id: { type: 'string', description: 'The recording id from get_call or list_voicemails.' } },
     required: ['recording_id'],
+  },
+];
+
+/**
+ * An event type a connector emits into the workspace event log, for the
+ * catalog and the trigger "When" picker. Field names follow
+ * `KORTIX_EVENT_CATALOG` in `@kortix/sdk`.
+ */
+export interface ConnectorEventType {
+  /** The full type as it lands in the log: 'phone.call.incoming'. Channels and Kortix built-ins use their own domain; third-party connectors get connector.<slug>.<type>. */
+  type: string;
+  /** Short label for the picker: 'Incoming call'. */
+  title: string;
+  /** One sentence: what happened. */
+  description: string;
+  /** The subject pattern: 'phone:<number>:<counterpart>'. */
+  subject: string;
+  /** Top-level data fields a trigger's prompt can read as {{ event.data.<field> }}. */
+  data: Record<string, { type: 'string' | 'number' | 'boolean' | 'object' | 'array'; description: string }>;
+  /** 'always' (default) or 'when_listened' (recorded only while a trigger names the type). */
+  recorded?: 'always' | 'when_listened';
+}
+
+const PHONE_SUBJECT = 'phone:<number>:<counterpart>';
+
+/** What a workspace phone number records in the event log (channels/core/channel-event.ts, channels/phone/events.ts). */
+export const PHONE_EVENTS: readonly ConnectorEventType[] = [
+  {
+    type: 'phone.message.received',
+    title: 'Text received',
+    description: 'A text to a workspace phone number from a sender the number admits.',
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: 'The text, e.g. "Can we move to 3pm?"' },
+      sender: { type: 'string', description: "The sender's number in E.164, e.g. +15555550123." },
+      workspace_id: { type: 'string', description: 'The workspace number that received it, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the sender's number." },
+      message_id: { type: 'string', description: "The carrier's message id." },
+    },
+  },
+  {
+    type: 'phone.message.failed',
+    title: 'Text not delivered',
+    description: 'A text a workspace phone number sent that the carrier did not deliver, with the reason.',
+    subject: PHONE_SUBJECT,
+    data: {
+      number: { type: 'string', description: 'The workspace number that sent it, in E.164.' },
+      to: { type: 'string', description: 'The recipient, in E.164, e.g. +15555550123.' },
+      message_id: { type: 'string', description: "The carrier's message id." },
+      error: { type: 'string', description: 'Why it was not delivered, in plain words.' },
+      codes: { type: 'array', description: "The carrier's error codes, e.g. [\"40010\"] (no approved US texting registration)." },
+    },
+  },
+  {
+    type: 'phone.call.incoming',
+    title: 'Incoming call',
+    description: "A call to a workspace phone number, answered as the number's call setting says (agent voice, stream, socket, forward, voicemail or reject).",
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: 'A line for the session, e.g. "Incoming phone call from +15555550123."' },
+      sender: { type: 'string', description: "The caller's number in E.164." },
+      workspace_id: { type: 'string', description: 'The workspace number called, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the caller's number." },
+      message_id: { type: 'string', description: 'call-<carrier call control id>.' },
+    },
+  },
+  {
+    type: 'phone.call.ended',
+    title: 'Call ended',
+    description: 'A call of a workspace phone number ended, with its length, transcript and recordings.',
+    subject: PHONE_SUBJECT,
+    data: {
+      call_id: { type: 'string', description: 'The call id get_call takes.' },
+      number: { type: 'string', description: 'The workspace number, in E.164.' },
+      counterpart: { type: 'string', description: 'The other side, in E.164.' },
+      direction: { type: 'string', description: 'inbound or outbound.' },
+      mode: { type: 'string', description: 'agent, stream, socket, forward, voicemail or plain.' },
+      answered: { type: 'boolean', description: 'Whether the call was answered.' },
+      duration_secs: { type: 'number', description: 'Seconds from answer to hang-up; null when not answered.' },
+      hangup_cause: { type: 'string', description: "The carrier's reason, e.g. normal_clearing, user_busy, timeout." },
+      answered_by: { type: 'string', description: 'human, machine or not_sure, when machine detection ran.' },
+      transcript: { type: 'array', description: 'The lines of the call: [{ who, text, at }].' },
+      recordings: { type: 'array', description: 'Recording ids get_recording takes.' },
+    },
+  },
+  {
+    type: 'phone.voicemail.received',
+    title: 'Voicemail received',
+    description: 'A voicemail left on a workspace phone number, with its transcript.',
+    subject: PHONE_SUBJECT,
+    data: {
+      text: { type: 'string', description: "The voicemail's transcript." },
+      sender: { type: 'string', description: "The caller's number in E.164." },
+      workspace_id: { type: 'string', description: 'The workspace number, in E.164.' },
+      thread_id: { type: 'string', description: "The conversation: the caller's number." },
+      voicemail: { type: 'object', description: '{ duration_ms, recording_id, call_id }.' },
+    },
   },
 ];
 

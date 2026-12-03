@@ -10,10 +10,11 @@
 import { projectTriggerRuntime } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
-import { emitAppPlatformEvent, isAppPlatformEvent } from './app-events';
+import type { GitTriggerSpec } from '../trigger-types';
+import { emitAppPlatformEvent } from './app-events';
+import { hearsApp, hearsAppSql, hearsOnlyKortix } from './app-trigger-rows';
 import { clearTriggerAlert, raiseTriggerHealthAlert } from './trigger-alerts';
 
-const namesApp = (appSlug: string) => sql`${projectTriggerRuntime.scheduleSpec} ->> 'app' = ${appSlug}`;
 
 /** The alert body: what stopped, what Kortix did, where to look. Pure. */
 export function crashMessage(appSlug: string, restarts: number): string {
@@ -41,12 +42,13 @@ export async function raiseAppCrashAlerts(input: {
   const rows = await db
     .select({ slug: projectTriggerRuntime.slug, enabled: projectTriggerRuntime.enabled, scheduleSpec: projectTriggerRuntime.scheduleSpec })
     .from(projectTriggerRuntime)
-    .where(and(eq(projectTriggerRuntime.projectId, input.projectId), eq(projectTriggerRuntime.triggerType, 'app'), namesApp(input.appSlug)));
+    .where(and(eq(projectTriggerRuntime.projectId, input.projectId), hearsAppSql(input.appSlug)));
   const error = crashMessage(input.appSlug, input.restarts);
   let raised = 0;
   for (const row of rows) {
-    const event = (row.scheduleSpec as { filter?: Record<string, unknown> | null } | null)?.filter?.['event.name'];
-    if (row.enabled === false || (typeof event === 'string' && isAppPlatformEvent(event))) continue;
+    const spec = row.scheduleSpec as unknown as GitTriggerSpec | null;
+    // A repair trigger hears only Kortix's reports about the App: the crash is its event, not its alert.
+    if (row.enabled === false || !spec || !hearsApp(spec, input.appSlug) || hearsOnlyKortix(spec)) continue;
     if (await raiseTriggerHealthAlert({ projectId: input.projectId, slug: row.slug, error, source: 'crash' })) raised += 1;
   }
   const [open] = await db
@@ -54,9 +56,8 @@ export async function raiseAppCrashAlerts(input: {
     .from(projectTriggerRuntime)
     .where(and(
       eq(projectTriggerRuntime.projectId, input.projectId),
-      eq(projectTriggerRuntime.triggerType, 'app'),
       eq(projectTriggerRuntime.alertSource, 'crash'),
-      namesApp(input.appSlug),
+      hearsAppSql(input.appSlug),
     ));
   const since = open?.since ? new Date(open.since).getTime() : null;
   const episode = since !== null ? `${input.appSlug}:${since}` : input.episode;
@@ -79,9 +80,8 @@ export async function clearAppCrashAlerts(input: { projectId: string; appSlug: s
     .from(projectTriggerRuntime)
     .where(and(
       eq(projectTriggerRuntime.projectId, input.projectId),
-      eq(projectTriggerRuntime.triggerType, 'app'),
       eq(projectTriggerRuntime.alertSource, 'crash'),
-      namesApp(input.appSlug),
+      hearsAppSql(input.appSlug),
     ));
   let cleared = 0;
   for (const row of rows) {

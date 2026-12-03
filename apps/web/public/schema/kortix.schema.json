@@ -884,7 +884,7 @@
               "app": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-                "description": "Flat form of `on.app`, with `type: app`."
+                "description": "Older form of an Event trigger on an App's events, with `type: app`. Write `on: { event: app.<slug>.<name> }` instead; it still runs."
               },
               "target": {
                 "description": "Flat form of `run.app`, `run.path`, `run.method` and `run.payload`: `{ app, path, method, payload }`.",
@@ -1235,8 +1235,7 @@
                       "enum": [
                         "cron",
                         "webhook",
-                        "event",
-                        "log"
+                        "event"
                       ]
                     }
                   },
@@ -1473,7 +1472,7 @@
               "expect_event_within": {
                 "type": "string",
                 "pattern": "^([1-9][0-9]*)(s|m|h|d)$",
-                "description": "App events only, `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it."
+                "description": "On one App's events (`on: { event: app.<slug>.… }`), `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it."
               },
               "overlap": {
                 "type": "string",
@@ -1607,12 +1606,12 @@
                       "event": {
                         "type": "string",
                         "pattern": "\\S",
-                        "description": "With `on.app`: the App event name, or `\"*\"` for every event."
+                        "description": "Older form, still accepted: with `on.app`, the App event name or `\"*\"`. Write `on: { event: app.<slug>.<name> }` instead."
                       },
                       "app": {
                         "type": "string",
                         "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-                        "description": "The App's slug. The trigger fires on that App's events."
+                        "description": "Older form, still accepted: the App's slug. Write `on: { event: app.<slug>.* }` instead."
                       }
                     }
                   },

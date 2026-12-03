@@ -633,7 +633,7 @@ describe('kortix_schedules follow-through', () => {
     fakeKortix(`'triggers add ${TEXT} --on=cr-merged --cr=42 --json') echo '${trigger('{"type":"change_request","cr_id":"42","base":null}')}' ;;
   'triggers add ${TEXT} --on=webhook --secret-env=ORDERS_SECRET --json') echo '${trigger('{"type":"webhook","secret_env":"ORDERS_SECRET","webhook_url":"https://api.example.com/v1/webhooks/proj_1/trigger.cccccccccccc"}')}' ;;
   'triggers add ${TEXT} --on=event --connector=gmail --event=GMAIL_NEW_GMAIL_MESSAGE --config={"labelIds":"INBOX"} --json') echo '${trigger('{"type":"event","connector":"gmail","event":"GMAIL_NEW_GMAIL_MESSAGE"}')}' ;;
-  'triggers add ${TEXT}'*' --on=app --app=shop --json') echo '${trigger('{"type":"app","app":"shop"}')}' ;;`)
+  'triggers add ${TEXT} --on=app --app=shop --event=order.paid --json') echo '${trigger('{"type":"log","events":["app.shop.order.paid"],"source":null,"subject":null}')}' ;;`)
     const merged = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'cr_merged', cr: '42' })
     expect(merged.card.title).toBe('Will wake when change request 42 merges')
     expect(merged.data).toMatchObject({ id: 'trigger.cccccccccccc', on: 'cr_merged', condition: 'change request 42 merges', next_fire: null })
@@ -643,10 +643,10 @@ describe('kortix_schedules follow-through', () => {
     expect(hook.data).toMatchObject({ webhook_url: 'https://api.example.com/v1/webhooks/proj_1/trigger.cccccccccccc' })
     const mail = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'connector_event', connector: 'gmail', event: 'GMAIL_NEW_GMAIL_MESSAGE', config: { labelIds: 'INBOX' } })
     expect(mail.card.title).toBe('Will wake when gmail sends GMAIL_NEW_GMAIL_MESSAGE')
-    // `--on app` has no event filter: the text tells the woken turn which event matters.
+    // `--on app --event` is an Event source on that one App event (app.shop.order.paid).
     const app = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'app_event', app: 'shop', event: 'order.paid' })
     expect(app.card.title).toBe('Will wake when App shop sends order.paid')
-    expect(argvs()[3]).toBe(`triggers add ${TEXT} (This wakes on every event from App shop; act only on "order.paid" and end the turn on any other.) --on=app --app=shop --json`)
+    expect(argvs()[3]).toBe(`triggers add ${TEXT} --on=app --app=shop --event=order.paid --json`)
     expect(argvs()).toHaveLength(4)
   })
 

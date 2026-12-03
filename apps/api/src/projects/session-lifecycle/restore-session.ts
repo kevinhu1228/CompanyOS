@@ -18,14 +18,34 @@
  *    turns the session-log restore at boot on for its boxes
  *    (`session-sandbox-env-build.ts`, as `lostRecoveredAt` does for a lost
  *    session). Without it, the box booted an empty conversation and the
- *    session showed none of its history.
+ *    session showed none of its history;
+ *  - with the EU data boundary on, the row keeps no place outside the EU: the
+ *    database guard refuses an archived row brought back there (migration
+ *    20261202205151102), and the next box must start in the EU anyway. A
+ *    Platinum row loses its region. A row of another provider cannot change
+ *    its provider, so a retired Platinum row with the same id takes its
+ *    place. Either way the next open claims a retired row in the home region
+ *    and boots on Platinum in the EU (`allocateRuntimeOnOpen`). This is the
+ *    restore that "Delete sessions" on the boundary's blocker promises. A
+ *    session whose /workspace volume is outside the EU is refused with 403
+ *    `data_boundary`: every box of the session starts in the volume's region
+ *    (`applyWorkspaceVolume`), so it could not start. It restores while the
+ *    switch is off.
  *
  * Public links and connector tokens the delete revoked stay revoked.
  */
 import { projectSessions, sessionContentPurges, sessionSandboxes } from '@kortix/db';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 
+import {
+  accountDataBoundary,
+  type DataBoundaryRefusalBody,
+  dataBoundaryRefusal,
+  sandboxOutsideEu,
+  workspaceVolumeOutsideEu,
+} from '../../accounts/data-boundary';
 import { RETIRED_EXTERNAL_ID_KEY } from '../../platform/services/retired-sandbox-row';
+import { recordedWorkspaceVolume } from '../../platform/services/workspace-volume';
 import { db } from '../../shared/db';
 import { qualifiedColumn } from '../../shared/sql-qualified-column';
 import {
@@ -33,6 +53,7 @@ import {
   PROVIDER_REMOVED_KEY,
   attemptArchivedBoxRemoval,
 } from '../reaping/archived-box-removal';
+import { EU_BOUNDARY_SANDBOX_PROVIDER } from '../lib/provider-precedence';
 import { SESSION_DELETE_ROWS_DAYS, sessionRestoreUntil } from '../session-log-purge';
 import { STALE_PENDING_PROVISIONING_MS } from '../session-open/stopped-wake-result';
 import { type SessionSandboxRow, transitionSandbox, transitionSession } from './status-transitions';
@@ -48,7 +69,8 @@ export const RESTORED_AT_KEY = 'restoredAt';
 
 export type RestoreSessionResult =
   | { ok: true }
-  | { status: 404 | 409 | 410; error: string; code?: string };
+  | { status: 404 | 409 | 410; error: string; code?: string }
+  | ({ status: 403 } & DataBoundaryRefusalBody);
 
 const TOMBSTONE_KEYS = ['deletedAt', 'deletedBy'] as const;
 const REMOVAL_KEYS = [
@@ -135,15 +157,50 @@ export async function restoreSession(input: {
   const restoreUntil = sessionRestoreUntil(deletedAt);
   if (session.purgedAt || (restoreUntil && now >= restoreUntil)) return PURGED;
 
+  const boundary = await accountDataBoundary(accountId);
+  const volume = recordedWorkspaceVolume(sessionId, session.metadata);
+  if (boundary && volume && workspaceVolumeOutsideEu(volume.location)) {
+    return { status: 403, ...dataBoundaryRefusal('sandbox_region') };
+  }
+
   const [sandbox] = await db
     .select()
     .from(sessionSandboxes)
     .where(eq(sessionSandboxes.sessionId, sessionId))
     .limit(1);
   if (sandbox?.status === 'archived' && (await archivedBoxRemains(sandbox, now))) return REMOVAL_PENDING;
+  const archived = sandbox?.status === 'archived' ? sandbox : null;
+  // The row still names the box the checks above saw, and that box is
+  // confirmed removed.
+  const sameRemovedBox = archived?.externalId
+    ? and(eq(sessionSandboxes.externalId, archived.externalId), sql`${sessionSandboxes.metadata} ? ${PROVIDER_REMOVED_KEY}`)
+    : isNull(sessionSandboxes.externalId);
+  // Inside the EU data boundary the row keeps no place outside the EU (header).
+  const leavesEu = archived !== null && sandboxOutsideEu(archived) && boundary !== null;
+  const replaceRow = leavesEu && archived.provider !== EU_BOUNDARY_SANDBOX_PROVIDER;
 
   try {
     await db.transaction(async (tx) => {
+      if (replaceRow) {
+        // Before the tombstone goes: the identity guard lets a row that names
+        // a box go only while its session is deleted, and never changes a
+        // row's provider (migration 20261010040239500).
+        const replaced = await tx
+          .delete(sessionSandboxes)
+          .where(and(eq(sessionSandboxes.sandboxId, archived.sandboxId), eq(sessionSandboxes.status, 'archived'), sameRemovedBox))
+          .returning({ sandboxId: sessionSandboxes.sandboxId });
+        if (replaced.length === 0) throw new RestoreLost(REMOVAL_PENDING);
+        await tx.insert(sessionSandboxes).values({
+          sandboxId: archived.sandboxId,
+          sessionId,
+          accountId: archived.accountId,
+          projectId: archived.projectId,
+          provider: EU_BOUNDARY_SANDBOX_PROVIDER,
+          status: 'stopped',
+          externalId: null,
+          metadata: { [RETIRED_EXTERNAL_ID_KEY]: archived.externalId ?? '', sessionRestoredAt: now.toISOString() },
+        });
+      }
       const restored = await transitionSession(
         'restore',
         sessionId,
@@ -161,27 +218,20 @@ export async function restoreSession(input: {
       );
       if (!restored) throw new RestoreLost(NOT_DELETED);
 
-      if (sandbox?.status === 'archived') {
+      if (archived && !replaceRow) {
         const retired = await transitionSandbox(
           'restore',
-          sandbox.sandboxId,
+          archived.sandboxId,
           {
             at: now,
             // The identity guard admits a null external id only with this
             // marker naming the old one (migration 20261010040239500).
             columns: { externalId: null },
             metadata: {
-              strip: REMOVAL_KEYS,
-              merge: { [RETIRED_EXTERNAL_ID_KEY]: sandbox.externalId ?? '', sessionRestoredAt: now.toISOString() },
+              strip: leavesEu ? [...REMOVAL_KEYS, 'platinumRegion'] : REMOVAL_KEYS,
+              merge: { [RETIRED_EXTERNAL_ID_KEY]: archived.externalId ?? '', sessionRestoredAt: now.toISOString() },
             },
-            // The row still names the box the checks above saw, and that box
-            // is confirmed removed.
-            guard: sandbox.externalId
-              ? and(
-                  eq(sessionSandboxes.externalId, sandbox.externalId),
-                  sql`${sessionSandboxes.metadata} ? ${PROVIDER_REMOVED_KEY}`,
-                )
-              : isNull(sessionSandboxes.externalId),
+            guard: sameRemovedBox,
           },
           tx,
         );

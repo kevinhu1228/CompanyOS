@@ -112,7 +112,7 @@ export interface SessionPanelValue {
   closeDetail: () => void;
   openTerminal: () => void;
   closeTerminal: () => void;
-  openBrowser: (target?: { url?: string; title?: string }) => void;
+  openBrowser: (target?: { url?: string; title?: string; sandboxId?: string }) => void;
   openFiles: (changes?: boolean) => void;
   openAudit: () => void;
   openReminders: () => void;
@@ -475,7 +475,7 @@ export function SessionPanelProvider({
       if (output.kind === 'app') {
         track('deliverable_opened', { kind: output.kind, source });
         openDetail({
-          key: `app:${output.url || 'landing'}`,
+          key: `app:${output.sandboxId ? `${output.sandboxId}:` : ''}${output.url || 'landing'}`,
           title: displayName,
           hideHeader: true,
           padded: false,
@@ -491,7 +491,8 @@ export function SessionPanelProvider({
               <AppPreview
                 url={output.url ?? ''}
                 name={displayName}
-                historyKey={sessionId}
+                sandboxId={output.sandboxId}
+                historyKey={output.sandboxId ? `${sessionId}:${output.sandboxId}` : sessionId}
                 projectId={projectId}
                 shareContext={
                   projectId && projectSessionId
@@ -655,7 +656,7 @@ export function SessionPanelProvider({
    * mistaken for one if it ever leaked into a siblings list.
    */
   const openBrowser = useCallback(
-    (target?: { url?: string; title?: string }) => {
+    (target?: { url?: string; title?: string; sandboxId?: string }) => {
       // A targeted request (a `show` preview button, a localhost link in chat)
       // names the exact page it wants. Without honoring it the browser would
       // open on the first running app instead — right surface, wrong page.

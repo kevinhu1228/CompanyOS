@@ -73,7 +73,7 @@ const modSymbol = isMac ? '⌘' : 'Ctrl';
  * Workspace pages with a centered bottom composer: home, one session (not the
  * Sessions list), and `/setup`, whose modal opens over home with its banner.
  */
-const CENTERED_COMPOSER_ROUTE = /\/workspaces\/[^/]+(?:\/setup|\/sessions\/[^/]+(?:\/.*)?)?\/?$/;
+const CENTERED_COMPOSER_ROUTE = /\/workspaces\/[^/]+(?:\/setup|\/sessions\/[^/]+(?:\/.*)?|\/bot(?:\/[^/]+)?)?\/?$/;
 /** Workspace pages whose composer runs to the right edge: chat, DMs, channels, Spaces. */
 const FULL_COMPOSER_ROUTE = /\/workspaces\/[^/]+\/(?:c|chat|dm|spaces)(?:\/.*)?$/;
 export function ProjectSidebar({
@@ -113,8 +113,8 @@ export function ProjectSidebar({
    */
   menu?: ReactNode;
 }) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('sidebar');
+  const tLibrary = useTranslations('appsList');
   const tCommon = useTranslations('common');
   const { state, setOpenMobile, toggleSidebar, peek } = useSidebar();
   const isExpanded = state === 'expanded';
@@ -148,7 +148,7 @@ export function ProjectSidebar({
   const spacesHref = groupsOn ? (uiRoutes().sessionSpaces?.(projectId) ?? null) : null;
   const spacesOpen = !!spacesHref && !!pathname && (pathname === spacesHref || pathname.startsWith(`${spacesHref}/`));
   const showingSpaces = railed && !showingSettings && (peeking ? peekSection === 'spaces' : spacesOpen);
-  // Apps (with the artifacts), Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
+  // Bots, Apps (with the artifacts), Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
   const showingPage: RailPanelPage | null =
     railed && !showingSettings && !showingSpaces
       ? peeking
@@ -156,7 +156,13 @@ export function ProjectSidebar({
         : railPanelPageOf(projectId, pathname)
       : null;
   const pageLabel =
-    showingPage === 'apps' ? tI18nComplete.raw('text89dd748442c1') : showingPage === 'goals' ? t('goals') : '';
+    showingPage === 'bots'
+      ? t('iconRail.bot')
+      : showingPage === 'apps'
+        ? tLibrary('library')
+        : showingPage === 'goals'
+          ? t('goals')
+          : '';
   // New space, from the Spaces title row (rail only).
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   // Chat on, rail: the panel shows the chats or the sessions.
@@ -185,6 +191,14 @@ export function ProjectSidebar({
     },
     [choosePlace, openAgentComposer, router, projectId],
   );
+  // The agent rail has no agent picker in the composer: on the home (the new-session
+  // composer), the composer's agent is the agent whose sidebar is open.
+  const onHome = !!pathname && pathname.replace(/\/$/, '').endsWith(`/workspaces/${projectId}`);
+  const homeAgent = agentRail && onHome && railPlace.place.kind === 'agent' ? railPlace.place.name : null;
+  useEffect(() => {
+    if (homeAgent) openAgentComposer(homeAgent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per agent shown on the home, not per render
+  }, [homeAgent]);
   const tGroups = useTranslations('sidebar.sessionGroups');
   // Mounted outside <Sidebar>: the mobile sheet unmounts its content on close.
   const [computerConnectOpen, setComputerConnectOpen] = useState(false);

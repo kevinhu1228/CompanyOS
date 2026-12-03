@@ -15,7 +15,7 @@ import { printable } from './apps-events.ts';
 const HELP = help`Usage: kortix events <subcommand> [options]
 
 The workspace event log: every occurrence in the workspace, in order and kept
-forever. Messages from Slack, Teams, Telegram, Discord and email, webhooks,
+365 days. Messages from Slack, Teams, Telegram, Discord and email, webhooks,
 schedules, connector and App events, change request merges, and the custom
 events people, agents and Apps emit. A trigger with \`on: { event: "<type>" }\`
 reacts to any of them (kortix triggers add … --on log --event <type>).

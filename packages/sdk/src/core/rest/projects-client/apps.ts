@@ -221,6 +221,13 @@ export interface App {
   labels?: string[];
   /** Where Kortix shows the App. Optional for wire compatibility; absent means the defaults. */
   display?: AppDisplay;
+  /**
+   * The gallery folder the App is filed in (`listArtifactFolders`): the same
+   * folders artifacts use. `null`: the gallery root. Grouping only: it never
+   * changes who may open the App, and it is not in `kortix.yaml`. Optional for
+   * wire compatibility with a server that predates it.
+   */
+  folder_id?: string | null;
   /** Machines per process group; a group not listed runs one. Optional for wire compatibility. */
   scale?: Record<string, number>;
   /** The active release's services and their URLs. Optional for wire compatibility. */
@@ -282,6 +289,12 @@ export interface UpdateAppInput {
   display?: AppDisplay;
   /** Moves an external App to another https URL (`409 app_not_external` for an App Kortix runs). */
   external_url?: string;
+  /**
+   * Files the App in a gallery folder; `null` moves it to the root. Needs
+   * `project.app.write`, like any App update. `404 folder_not_found` for a
+   * folder of another workspace. Alone it does not change `updated_at`.
+   */
+  folder_id?: string | null;
 }
 
 /**

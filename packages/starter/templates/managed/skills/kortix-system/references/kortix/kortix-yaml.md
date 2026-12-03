@@ -172,14 +172,16 @@ triggers:
   - slug: nightly-sync
     on: { every: 24h }
     run: { app: crm-sync, path: /sync }
-  - slug: handle-reply
-    on: { event: reply.received, app: inbox-poller }
+  - slug: handle-reply         # an App's event: app.<app>.<event name>
+    on: { event: app.inbox-poller.reply.received }
     run: { prompt: "Answer {{ event.data.subject }}." }
-  - slug: verify-prod          # flat form: a merged change request has no on: shape
-    type: change_request
-    filter: { base: main }     # optional: merges into main only
-    agent: writer
-    prompt: "CR #{{ change_request.number }} merged. Verify prod."
+  - slug: verify-prod          # a merged change request
+    on: { event: change_request.merged }
+    filter: { event.data.base_ref: main }   # optional: merges into main only
+    run: { agent: writer, prompt: "CR #{{ change_request.number }} merged. Verify prod." }
+  - slug: qualify-lead         # any event: one an agent, an App or a person emits
+    on: { event: "lead.*", subject: "acme-*" }
+    run: { prompt: "Qualify {{ event.subject }}: {{ event.data.note }}" }
 ```
 
 | `on:` | Fires |
@@ -188,7 +190,7 @@ triggers:
 | `every` | Each fixed period: `5m`, `2h`; at least `60s`. |
 | `at` | Once, at an ISO-8601 instant. |
 | `webhook: { secret: <NAME> }` | On a signed `POST /v1/webhooks/workspaces/<workspace_id>/<slug>` (the older `/v1/webhooks/projects/<workspace_id>/<slug>` answers the same). |
-| `event: <name> \| "*"`, `app: <slug>` | When that App posts the event (`../scheduling.md` → Watch 24/7). |
+| `event: <type, glob or list>` (+ `subject`, `source` globs) | When a workspace event of that type is recorded: an App's (`app.<slug>.<name>`), a merge (`change_request.merged`), a channel message, a goal, `handler.failed`, a custom one (`kortix events emit`). Every type: the `kortix-events` skill. `expect_event_within: 1h` on one App's events: the silence alert (`../scheduling.md` → Watch 24/7). |
 | `event: <TYPE>`, `connector: <slug>` | When the connected app reports that event (flag `event_triggers`; types: `kortix triggers events --connector <slug>`). |
 
 | `run:` | Does |
@@ -203,9 +205,8 @@ triggers:
   long-lived session), `keyed` (with `session_key`), `pinned` (with
   `session_id`).
 - `run:` takes `prompt` or `app`, never both.
-- `type: change_request` fires once per merged change request of the
-  workspace. `filter.base` is the branch it must merge into (any when absent);
-  other `filter` keys match the payload as on any trigger.
+- Older App and merge trigger forms still run. Write new ones as Event
+  triggers, as above.
 - Webhook auth: `X-Kortix-Signature: sha256=<hex>` (or `X-Hub-Signature-256`)
   = HMAC-SHA256 of `<timestamp>.<body>` with the secret, plus the
   **required** `X-Kortix-Timestamp` (epoch seconds, within 5 minutes), so a
@@ -226,10 +227,11 @@ adds fixed values under the fire's own keys; `kortix triggers fire <slug>
 | Fire | Variables |
 | --- | --- |
 | Every fire | `trigger.slug`, `trigger.type` |
+| Event (`on: { event }`) | `fired_at`, `event.id`, `.type`, `.source`, `.subject`, `.time`, `.data.*`, `.actor`, `.caused_by`, `.root_id`, `.depth` |
 | Schedule | `cron.schedule`, `cron.timezone`, `cron.scheduled_for`, `cron.last_scheduled_for` (empty on the first fire). No `fired_at`. |
 | Webhook | `fired_at`, `body.*`, `headers.content_type`, `headers.user_agent`, `headers.forwarded_for` |
-| App event | `event.name`, `event.data.*`, `event.id`, `event.emitted_at`, `app.slug` |
-| Change request merged | `fired_at`, `change_request.cr_id`, `.number`, `.title`, `.base_ref`, `.head_ref`, `.merge_commit_sha` |
+| An App's event | also `event.name`, `event.emitted_at`, `app.slug`; `event.data.*` is what the App posted |
+| A merge (`change_request.merged`) | also `change_request.cr_id`, `.number`, `.title`, `.base_ref`, `.head_ref`, `.merge_commit_sha` |
 | Manual fire (`kortix triggers fire`) | `source`, `actor`, `message`; `--payload` deep-merges over them |
 
 ## Problems

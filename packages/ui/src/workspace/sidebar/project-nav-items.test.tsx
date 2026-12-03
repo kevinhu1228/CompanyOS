@@ -162,7 +162,7 @@ test('a project with an App and an artifact has ONE library row, to the Apps pag
   artifacts = [doc];
   allowed = new Set([PROJECT_ACTIONS.PROJECT_APP_DEPLOY, PROJECT_ACTIONS.PROJECT_APP_ADMIN]);
   const host = await mountNav();
-  expect(libraryRows(host)).toEqual(['Apps /workspaces/p1/apps']);
+  expect(libraryRows(host)).toEqual(['Library /workspaces/p1/apps']);
 });
 
 test("the row's hover card lists the App and the artifact once each, each to its own page", async () => {
@@ -190,7 +190,7 @@ test('an admins-only App is in the card for an admin and absent for a member who
 test('a member who cannot deploy, in a project with artifacts and no Apps, keeps the one row', async () => {
   artifacts = [doc];
   const host = await mountNav();
-  expect(libraryRows(host)).toEqual(['Apps /workspaces/p1/apps']);
+  expect(libraryRows(host)).toEqual(['Library /workspaces/p1/apps']);
 });
 
 test('no Artifacts, no App and no right to deploy: no row at all', async () => {

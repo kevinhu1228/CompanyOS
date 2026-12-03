@@ -23,6 +23,7 @@ import {
   ToolSurfaceContext,
   useToolNavigation,
 } from '../shared/infrastructure';
+import { sessionDriveMountPath } from '../../../internal/files/session-drive-files';
 import { ToolRegistry } from '../shared/registry';
 import {
   buildHtmlStaticUrl,
@@ -123,7 +124,10 @@ export function ShowTool({ call, sessionId }: ToolProps) {
   const resolvedPreviewUrl = useMemo(() => {
     const hasLocalhostUrl = !!parseLocalhostUrl(activeUrl) && !isAppRouteUrl(activeUrl);
     if (hasLocalhostUrl) return activeUrl;
-    return isShowHtmlFile(activeType, activePath) ? buildHtmlStaticUrl(activePath) : '';
+    // A page in a session drive mount (`/drives/<mount>/…`, a Bot's folder) is not under
+    // /workspace, which is all the static file server serves: `ShowContentRenderer`
+    // reads it through the drive API instead.
+    return isShowHtmlFile(activeType, activePath) && !sessionDriveMountPath(activePath) ? buildHtmlStaticUrl(activePath) : '';
   }, [activeUrl, activePath, activeType]);
   const isWebsitePreview = !!resolvedPreviewUrl;
 

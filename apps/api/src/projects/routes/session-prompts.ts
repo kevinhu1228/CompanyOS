@@ -302,8 +302,9 @@ export function registerSessionPromptsRoutes(): void {
       // prompt can SWITCH agent mid-session via `overrides.agent`. Checking only
       // at create would let a member send the first message as their granted
       // agent and every one after it as any other agent in the manifest. Falls
-      // back to the session's own agent when the prompt names none.
-      await resolveAndAuthorizeAgent(c, loaded, projectId, overrides.agent, visible.row.agentName, undefined, visible.row.spaceId);
+      // back to the session's own agent when the prompt names none. A Bot's
+      // chat also runs for whoever may use the Bot (the session id, flag `kortix_bot`).
+      await resolveAndAuthorizeAgent(c, loaded, projectId, overrides.agent, visible.row.agentName, undefined, visible.row.spaceId, visible.row.sessionId);
 
       // NO connector pre-flight here. A prompt used to be refused 409
       // `CONNECTOR_CONNECTION_REQUIRED` when a connector the session declared had

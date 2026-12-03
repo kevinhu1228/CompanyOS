@@ -115,10 +115,7 @@ const KNOWN_UPWARD: string[] = [
   'customize/settings/tabs/general-tab.tsx -> workspace/settings/use-leave-workspace.tsx',
   'customize/settings/tabs/snapshots-tab.tsx -> workspace/sidebar/footer/sandbox-alert-state.ts',
   'customize/settings/tabs/snapshots-tab.tsx -> workspace/sidebar/footer/sandbox-health.ts',
-  'customize/triggers/schedule-view.tsx -> workspace/projects/onboarding/app-logo.tsx',
-  'customize/triggers/schedule/event-apps-strip.tsx -> workspace/projects/onboarding/app-logo.tsx',
   'customize/triggers/schedule/use-event-app-connect.ts -> workspace/projects/onboarding/connect-app.ts',
-  'customize/triggers/schedule/when-event.tsx -> workspace/projects/onboarding/app-logo.tsx',
   // The workspace settings route resolves the admin sections it opens.
   'internal/account-hub/workspace-settings-route.ts -> customize/project-settings/project-admin-sections.ts',
   'internal/auth/auth-consent.tsx -> markdown/copy-button.tsx',

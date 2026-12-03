@@ -37,6 +37,21 @@ beforeEach(() => {
   predicates = [];
 });
 
+// Filing is grouping only: refreshing the App list must not re-mint each card's access session
+// (nested under the list key), or every live preview reloads.
+test('filing an App in a folder refreshes the App list alone', async () => {
+  const update = useWorkspaceApps('p1').update as unknown as {
+    onSuccess: (data: unknown, args: { appId: string; input: Record<string, unknown> }) => Promise<unknown>;
+  };
+  await update.onSuccess({}, { appId: 'a1', input: { folder_id: 'f1' } });
+  expect(invalidated).toEqual([workspaceAppsKey('p1')]);
+  const refreshes = (queryKey: readonly unknown[]) => predicates[0]?.({ queryKey }) ?? true;
+  expect(refreshes(qk.project.apps('p1'))).toBe(true);
+  expect(refreshes(qk.project.spaceApps('p1', 's1'))).toBe(true);
+  expect(refreshes(qk.project.appAccessSession('p1', 'a1'))).toBe(false);
+  expect(refreshes(qk.project.appAccess('p1', 'a1'))).toBe(false);
+});
+
 describe('Kortix Apps React Query bindings', () => {
   test('uses stable project and App scoped query keys', () => {
     expect((useWorkspaceApps('project-1') as any).queryKey).toEqual(workspaceAppsKey('project-1'));

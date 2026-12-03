@@ -338,6 +338,7 @@ describe('useFeatureFlags', () => {
     'review_swipe',
     'platinum_cache',
     'sidebar_rail',
+    'kortix_bot',
     'agent_rail',
     'config_volume',
     'change_request_automerge',

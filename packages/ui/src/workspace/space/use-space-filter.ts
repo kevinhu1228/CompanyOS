@@ -35,8 +35,12 @@ export function useSpaceFilter(projectId: string): [string, (value: string) => v
   const onChange = (next: string) => {
     // Project-wide is a filter of this page, not a space to make active.
     setActive(next === ALL_SPACES || next === PROJECT_WIDE_SPACE ? null : next);
-    if (next === PROJECT_WIDE_SPACE) router.replace(`${pathname}?space=${PROJECT_WIDE_SPACE}`);
-    else if (param) router.replace(pathname);
+    // Only `?space=` changes: the open folder (`?folder=`) and the rest stay.
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === PROJECT_WIDE_SPACE) params.set('space', PROJECT_WIDE_SPACE);
+    else if (param) params.delete('space');
+    else return;
+    router.replace(params.size ? `${pathname}?${params}` : pathname);
   };
   return [value, onChange];
 }

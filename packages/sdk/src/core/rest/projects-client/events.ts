@@ -134,6 +134,50 @@ export interface EmittedWorkspaceEvent {
   handlers: number;
 }
 
+/** Where an event comes from: Kortix itself, a clock, a webhook call. */
+export type KortixEventOrigin = 'kortix' | 'clock' | 'webhook';
+
+export interface KortixEventCatalogEntry {
+  /** The event type, as a trigger names it. */
+  type: string;
+  origin: KortixEventOrigin;
+  /** `when_listened`: recorded only while a trigger of the workspace names this type. */
+  recorded: 'always' | 'when_listened';
+  description: string;
+}
+
+/**
+ * The events Kortix itself records, so a trigger can name one before it ever
+ * happened, most used first. App events (`app.<slug>.<name>`), connector
+ * events (`connector.<app>.<type>`) and custom ones are the workspace's own.
+ */
+export const KORTIX_EVENT_CATALOG: readonly KortixEventCatalogEntry[] = [
+  { type: 'change_request.merged', origin: 'kortix', recorded: 'always', description: 'A change request merged (subject cr:<number>; data base_ref, title).' },
+  { type: 'session.turn.completed', origin: 'kortix', recorded: 'when_listened', description: 'A session finished a turn.' },
+  { type: 'session.turn.failed', origin: 'kortix', recorded: 'when_listened', description: 'A session turn failed.' },
+  { type: 'goal.verdict', origin: 'kortix', recorded: 'always', description: 'A goal was judged (data.to_state: done, failed…).' },
+  { type: 'goal.blocked', origin: 'kortix', recorded: 'always', description: 'A goal is blocked and waits on someone.' },
+  { type: 'handler.failed', origin: 'kortix', recorded: 'always', description: 'A trigger run failed for good (caused by its event).' },
+  { type: 'slack.message.received', origin: 'kortix', recorded: 'always', description: 'A Slack message the bot admitted.' },
+  { type: 'teams.message.received', origin: 'kortix', recorded: 'always', description: 'A Teams message the bot admitted.' },
+  { type: 'email.message.received', origin: 'kortix', recorded: 'always', description: 'An email to the workspace inbox the bot admitted.' },
+  { type: 'telegram.message.received', origin: 'kortix', recorded: 'always', description: 'A Telegram message the bot admitted.' },
+  { type: 'discord.message.received', origin: 'kortix', recorded: 'always', description: 'A Discord message the bot admitted.' },
+  { type: 'phone.message.received', origin: 'kortix', recorded: 'always', description: 'A text to a workspace phone number from a sender the number admits.' },
+  { type: 'phone.message.failed', origin: 'kortix', recorded: 'always', description: 'A text a workspace phone number sent that the carrier did not deliver, with the reason.' },
+  { type: 'phone.call.incoming', origin: 'kortix', recorded: 'always', description: "A call to a workspace phone number, answered as the number's call setting says." },
+  { type: 'phone.call.ended', origin: 'kortix', recorded: 'always', description: 'A call of a workspace phone number ended, with its length, transcript and recordings.' },
+  { type: 'phone.voicemail.received', origin: 'kortix', recorded: 'always', description: 'A voicemail left on a workspace phone number, with its transcript.' },
+  { type: 'session.message.received', origin: 'kortix', recorded: 'when_listened', description: 'A person or an agent sent a session a message.' },
+  { type: 'session.created', origin: 'kortix', recorded: 'when_listened', description: 'A session started.' },
+  { type: 'goal.unblocked', origin: 'kortix', recorded: 'always', description: 'A blocked goal can continue.' },
+  { type: 'work.claimed', origin: 'kortix', recorded: 'always', description: 'Someone claimed a subject: other agent triggers hold off it.' },
+  { type: 'work.released', origin: 'kortix', recorded: 'always', description: 'A claim on a subject ended.' },
+  { type: 'schedule.fired', origin: 'clock', recorded: 'always', description: 'A schedule fired (subject: the trigger).' },
+  { type: 'webhook.received', origin: 'webhook', recorded: 'always', description: 'A signed call reached a webhook trigger (data: the body).' },
+  { type: 'trigger.fired_manually', origin: 'kortix', recorded: 'always', description: 'Someone ran a trigger now.' },
+];
+
 export interface WorkspaceEventTypeCount {
   type: string;
   count: number;

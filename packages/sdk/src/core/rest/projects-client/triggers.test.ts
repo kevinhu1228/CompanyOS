@@ -118,6 +118,14 @@ test('createProjectTrigger and updateProjectTrigger send overlap; the listing re
 });
 
 // KRTX-1721: a trigger that paused itself after a sustained run-limit breach.
+test("listProjectTriggers keeps the webhook base the API reports: a new webhook's address before it exists", async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [], webhook_base_url: 'https://api.example.test/v1/webhooks/workspaces/P1' } };
+
+  const base: string | undefined = (await listWorkspaceTriggers('P1')).webhook_base_url;
+
+  expect(base).toBe('https://api.example.test/v1/webhooks/workspaces/P1');
+});
+
 test('listProjectTriggers keeps the auto-pause the API reports', async () => {
   const reason = 'auto-paused: ran at max_runs_per_hour 60 for 2 hours in a row';
   nextResponse = {
@@ -262,6 +270,14 @@ test('updateProjectTrigger can restore private trigger-created sessions', async 
   expect(last().body).toEqual({
     session_access: { mode: 'private', memberIds: [], groupIds: [] },
   });
+});
+
+test("updateProjectTrigger turns a trigger into an Event trigger: type log with its events, the old filter cleared", async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [], triggers_paused: false } };
+
+  await updateWorkspaceTrigger('P1', 'verify-merges', { type: 'log', events: ['change_request.merged'], filter: null, expect_event_within: null });
+
+  expect(last().body).toEqual({ type: 'log', events: ['change_request.merged'], filter: null, expect_event_within: null });
 });
 
 test('the public trigger types name monitor as a first-class third type', () => {

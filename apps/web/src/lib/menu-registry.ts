@@ -45,8 +45,8 @@ import {
   FolderOpenIcon as FolderOpen,
   GitDiffIcon as GitCompareArrows,
   GlobeIcon as Globe,
+  BooksIcon as Books,
   HardDrivesIcon as HardDrives,
-  CardsThreeIcon as GalleryVerticalEnd,
   KeyIcon as KeyRound,
   StackIcon as Layers,
   LifebuoyIcon as Lifebuoy,
@@ -56,7 +56,6 @@ import {
   PaintBrushIcon as PaintBrush,
   PlugIcon as Plug,
   PlusIcon as Plus,
-  QuestionIcon as QuestionMark,
   ArrowClockwiseIcon as RefreshCw,
   BellIcon as Bell,
   ScalesIcon as Scales,
@@ -64,12 +63,13 @@ import {
   MagnifyingGlassIcon as Search,
   ShieldCheckIcon as ShieldCheck,
   SlidersHorizontalIcon as SlidersHorizontal,
+  RobotIcon as Robot,
   TargetIcon as Target,
   ChartBarIcon as ChartBar,
   CalendarBlankIcon as CalendarBlank,
   TerminalIcon as Terminal,
   TextAlignLeftIcon as TextAlignLeft,
-  TrayIcon as Tray,
+  GitPullRequestIcon as GitPullRequest,
   UserPlusIcon as UserPlus,
   UsersIcon as UsersSolid,
   ImagesSquareIcon as WallpaperIcon,
@@ -746,20 +746,6 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'files folders drive shared company my folder access share',
   },
   {
-    // The project's artifacts (flag `artifacts`): docs, slides, boards and
-    // dashboards published as pages. Only where the sidebar row shows.
-    id: 'proj-artifacts',
-    label: 'Artifacts',
-    icon: GalleryVerticalEnd,
-    group: 'navigation',
-    showIn: ['commandPalette'],
-    kind: 'navigate',
-    href: '/workspaces/{projectId}/artifacts',
-    requiresProject: true,
-    requiresFlag: 'artifacts',
-    keywords: 'artifacts artefacts artefact docs doc slides deck presentation board design dashboard page published share',
-  },
-  {
     // The workspace's Spaces: named folders of its sessions (flag
     // `session_groups`). One space is /workspaces/<id>/space/<groupId>.
     id: 'proj-spaces',
@@ -772,6 +758,20 @@ export const menuRegistry: MenuItemDef[] = [
     requiresProject: true,
     requiresFlag: 'session_groups',
     keywords: 'spaces space folders groups session groups organize',
+  },
+  {
+    // The workspace's Bots (flag `kortix_bot`): the sidebar Bots row
+    // (`project-bots-nav.tsx`) and the rail's Bots button, same icon, same route, same gate.
+    id: 'proj-bots',
+    label: 'Bots',
+    icon: Robot,
+    group: 'navigation',
+    showIn: ['commandPalette'],
+    kind: 'navigate',
+    href: '/workspaces/{projectId}/bot',
+    requiresProject: true,
+    requiresFlag: 'kortix_bot',
+    keywords: 'bots bot assistant teammate chat point of contact',
   },
   {
     // The project's goals (flag `goals`): the sidebar Goals row
@@ -829,15 +829,19 @@ export const menuRegistry: MenuItemDef[] = [
     keywords: 'repo repository git files browser explorer code',
   },
   {
+    // The library: the Apps agents deploy and the docs, slides, sheets and
+    // pages they publish, named Library, at `/apps`. One row, as the
+    // sidebar has one; it shows where the sidebar row shows (`appsRow`).
     id: 'proj-apps',
-    label: 'Apps',
-    icon: Globe,
+    label: 'Library',
+    icon: Books,
     group: 'navigation',
     showIn: ['commandPalette'],
     kind: 'navigate',
     href: '/workspaces/{projectId}/apps',
     requiresProject: true,
-    keywords: 'apps deploy deployments serverless docker static hosting urls',
+    keywords:
+      'apps deploy deployments serverless docker static hosting urls artifacts artefacts artefact docs doc slides deck presentation sheet board design dashboard page pdf published share folders library',
   },
   // `proj-config-general`, `proj-config-sandbox`, `proj-config-feature-flags`
   // are gone with `/workspaces/<id>/config` (retired 2026-09-02). General,
@@ -871,7 +875,7 @@ export const menuRegistry: MenuItemDef[] = [
     // is pinned (`command-palette.test.tsx`); this row is the capability page.
     id: 'proj-review-inbox',
     label: 'Review',
-    icon: Tray,
+    icon: GitPullRequest,
     group: 'navigation',
     showIn: ['commandPalette'],
     kind: 'navigate',
@@ -1162,19 +1166,6 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'account',
     accountTab: 'audit',
     keywords: 'audit log logs events history trail compliance',
-  },
-  {
-    id: 'account-help',
-    label: 'Workspace · Permissions help',
-    icon: QuestionMark,
-    group: 'account',
-    showIn: ['commandPalette'],
-    kind: 'account',
-    // The old `PermissionsHelpPopover`, promoted to a linkable pane. It is
-    // reference copy — no data, no mutations — and is the only pane in the
-    // Access rail nothing linked to from outside the page.
-    accountTab: 'help',
-    keywords: 'permissions help what does mean reference explain owner admin member viewer',
   },
   {
     id: 'account-tokens',

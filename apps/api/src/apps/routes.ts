@@ -58,6 +58,7 @@ import { AppObject, appJson, appsJson } from './serialize';
 import { accessibleApps } from './space-apps';
 import { commitAppFields, commitAppRemoval, manifestFieldsOf } from './app-manifest';
 import { probeFrameable } from './external';
+import { lockGalleryFolder } from '../artifacts/folders';
 import { UnknownLinkedAppError, resolveAppLinks, writeAppLinks } from './links';
 import { registerAppCapabilityRoutes } from './capability-routes';
 import { registerAppEventLogRoutes } from './event-log-routes';
@@ -72,6 +73,8 @@ import { analyticsSource } from '../middleware/analytics-source';
 import { workspaceIdParam } from '../shared/route-params';
 import { transitionAppRuntime } from './runtime-status';
 
+/** The PATCH named a gallery folder that is not in the App's project. */
+const FOLDER_NOT_FOUND = Symbol('folder_not_found');
 /** The machine bounds an App shares with a session sandbox. Stated here so the
  *  published OpenAPI schema carries the real ceiling instead of a number the
  *  runtime would refuse. */
@@ -682,7 +685,7 @@ export function registerAppsRoutes(): void {
     createRoute({
       method: 'patch', path: '/{workspaceId}/apps/{appId}', tags: ['apps'], summary: 'Update an App', ...auth,
       description:
-        '`external_url` moves an external App to another https URL (409 for an App Kortix runs). `display` replaces where Kortix shows the App (`listed`, `preview`: live | none, `parent`: the App whose detail shows it as a tab, `space` and `agent`: where it is grouped); presentation only, never a grant. `uses` replaces the Apps (by slug) this App uses; each must be a live App of the project the caller can see (400 `app_not_found` otherwise, the same for a missing App and a hidden one). A refused PATCH changes nothing. ',
+        '`external_url` moves an external App to another https URL (409 for an App Kortix runs). `folder_id` files the App in a gallery folder (`GET /artifacts/folders`; null: the root; 404 `folder_not_found` for a folder of another workspace); grouping only, it is not in kortix.yaml and does not change `updated_at`. `display` replaces where Kortix shows the App (`listed`, `preview`: live | none, `parent`: the App whose detail shows it as a tab, `space` and `agent`: where it is grouped); presentation only, never a grant. `uses` replaces the Apps (by slug) this App uses; each must be a live App of the project the caller can see (400 `app_not_found` otherwise, the same for a missing App and a hidden one). A refused PATCH changes nothing. ',
       request: {
         params: z.object({ workspaceId: z.string().uuid(), appId: z.string().uuid() }),
         body: { content: { 'application/json': { schema: z.object({
@@ -693,6 +696,7 @@ export function registerAppsRoutes(): void {
           labels: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,30}$/)).max(10).optional(),
           display: DisplaySchema.optional(),
           external_url: ExternalUrlSchema.optional(),
+          folder_id: z.string().uuid().nullable().optional(),
         }) } } },
       },
       responses: { 200: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 502, 503) },
@@ -728,15 +732,23 @@ export function registerAppsRoutes(): void {
       const sizeChanged = nextMachine.cpuCores !== current.cpuCores || nextMachine.memoryGb !== current.memoryGb
         || nextMachine.diskGb !== current.diskGb;
       // Every refusal comes before any write: the links resolve (400), the
-      // resize claims its operation (402/409), then one transaction writes the
-      // links and the row, so a refused PATCH changes nothing.
+      // folder exists (404), the resize claims its operation (402/409), then one
+      // transaction writes the links and the row, so a refused PATCH changes nothing.
       const links = body.uses === undefined ? undefined : await resolveLinksOrRefuse(c, current, body.uses, loaded.userId);
       if (links instanceof Response) return links;
+      if (body.folder_id && !(await lockGalleryFolder(db, projectId, body.folder_id))) {
+        return c.json({ error: 'Folder not found', code: 'folder_not_found' }, 404);
+      }
       // kortix.yaml owns these fields: commit them to apps.<slug> first; a
       // refused commit writes nothing, so the row never disagrees with the file.
       const declared = await commitAppFields(projectId, current.slug, manifestFieldsOf(body));
       if (!declared.ok) return c.json({ error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status);
+      // Filing an App in a folder is grouping only: alone it is not an update
+      // (the gallery sorts by updated_at), as for an artifact.
+      const touched = body.folder_id === undefined
+        || Object.entries(body).some(([key, value]) => key !== 'folder_id' && value !== undefined);
       const [row] = await db.transaction(async (tx) => {
+        if (body.folder_id && !(await lockGalleryFolder(tx, projectId, body.folder_id))) return [FOLDER_NOT_FOUND] as const;
         if (links) await writeAppLinks(tx, appId, links);
         return tx.update(apps).set({
           ...(body.name !== undefined ? { name: body.name.trim() } : {}),
@@ -748,9 +760,11 @@ export function registerAppsRoutes(): void {
           ...(body.labels !== undefined ? { labels: [...new Set(body.labels as string[])] } : {}),
           ...(body.display !== undefined ? { display: body.display } : {}),
           ...(body.external_url !== undefined ? { externalUrl: body.external_url, externalFrameable } : {}),
-          updatedAt: new Date(),
+          ...(body.folder_id !== undefined ? { galleryFolderId: body.folder_id } : {}),
+          ...(touched ? { updatedAt: new Date() } : {}),
         }).where(and(eq(apps.appId, appId), eq(apps.projectId, projectId), isNull(apps.deletedAt))).returning();
       });
+      if (row === FOLDER_NOT_FOUND) return c.json({ error: 'Folder not found', code: 'folder_not_found' }, 404);
       if (!row) return c.json({ error: 'Not found' }, 404);
       const warnings = body.external_url !== undefined ? framingWarnings(body.external_url, externalFrameable!) : [];
       return c.json({ ...(await appJson(row, loaded.userId)), warnings });

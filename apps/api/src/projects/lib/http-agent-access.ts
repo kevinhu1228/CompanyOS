@@ -24,9 +24,11 @@ export async function resolveAndAuthorizeAgent(
   action = 'project.session.start',
   /** The session's channel. See `resolveAndAuthorizeAgentAs`. */
   spaceId?: string | null,
+  /** The existing session the request acts on (a Bot chat). See `resolveAndAuthorizeAgentAs`. */
+  sessionId?: string | null,
 ): Promise<ResolvedAgentAccess> {
   const actor = await actorOf(c, loaded.row.accountId);
-  return resolveAndAuthorizeAgentAs(actor, requestOnBehalfOf(c), loaded, projectId, requestedAgent, sessionAgent, action, spaceId);
+  return resolveAndAuthorizeAgentAs(actor, requestOnBehalfOf(c), loaded, projectId, requestedAgent, sessionAgent, action, spaceId, sessionId);
 }
 
 /**

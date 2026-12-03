@@ -41,6 +41,7 @@ export function DriveCreateDialog({
   location,
   isTaken,
   askAudience = false,
+  folderIsDrive = false,
   onCreate,
   onClose,
 }: {
@@ -50,6 +51,8 @@ export function DriveCreateDialog({
   isTaken: (name: string) => boolean;
   /** Ask who can open the new folder (a Drive team folder). */
   askAudience?: boolean;
+  /** The new folder is a drive (Files' top level): the title reads "New drive". */
+  folderIsDrive?: boolean;
   onCreate: (kind: DriveCreateKind, name: string, audience?: FolderAudienceMode) => void;
   onClose: () => void;
 }) {
@@ -82,9 +85,11 @@ export function DriveCreateDialog({
           <ModalTitle>
             {shownKind === 'file'
               ? t('newFile')
-              : askAudience
-                ? t('newTeamFolder')
-                : t('newFolder')}
+              : folderIsDrive
+                ? t('newDrive')
+                : askAudience
+                  ? t('newTeamFolder')
+                  : t('newFolder')}
           </ModalTitle>
           <ModalDescription className="flex min-w-0 flex-wrap items-center gap-1 [&_svg]:size-3.5 [&_svg]:shrink-0">
             {location.icon}
@@ -113,7 +118,7 @@ export function DriveCreateDialog({
             <Field>
               {/* The title already says what the field is; the label stays for screen readers. */}
               <FieldLabel htmlFor={`${id}-name`} className="sr-only">
-                {shownKind === 'folder' ? t('folderNameLabel') : t('fileNameLabel')}
+                {shownKind === 'file' ? t('fileNameLabel') : folderIsDrive ? t('driveNameLabel') : t('folderNameLabel')}
               </FieldLabel>
               <Input
                 id={`${id}-name`}
@@ -121,7 +126,9 @@ export function DriveCreateDialog({
                 spellCheck={false}
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder={shownKind === 'folder' ? t('untitledFolder') : t('untitledFile')}
+                placeholder={
+                  shownKind === 'file' ? t('untitledFile') : folderIsDrive ? t('driveNameLabel') : t('untitledFolder')
+                }
                 aria-invalid={error ? true : undefined}
                 autoFocus
               />

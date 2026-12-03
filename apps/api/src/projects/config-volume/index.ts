@@ -300,6 +300,25 @@ function isUnknownVersion(err: unknown): boolean {
   return err instanceof DriveStorageError && (err.code === 'commit_not_found' || err.code === 'read_point_gone');
 }
 
+/** The `ConfigVersionInvalidError` for Platinum's answer `err`, which it keeps as its `cause`. */
+function unknownVersionError(at: string, err: unknown): ConfigVersionInvalidError {
+  const error = new ConfigVersionInvalidError(at, 'the config volume has no such version');
+  error.cause = err;
+  return error;
+}
+
+/**
+ * Platinum said definitively that `version` is not in this volume:
+ * `404 commit_not_found`, the cause of a `ConfigVersionInvalidError` thrown
+ * here. A version id never changes, so a caller may remember the answer.
+ * Every other failure is not: `409 index_pending` right after a commit (also
+ * after the retries), 429, 5xx, a timeout, `read_point_gone`, or a workspace
+ * with no config volume row yet.
+ */
+export function isVersionNotInVolume(err: unknown): boolean {
+  return err instanceof ConfigVersionInvalidError && err.cause instanceof DriveStorageError && err.cause.code === 'commit_not_found';
+}
+
 /**
  * Platinum's answer for a path that is not in the version: `404 path_not_found`.
  * Every other 404 (`volume_not_found`, `not_found` for a route or an org that
@@ -316,7 +335,7 @@ export async function readConfigFileBytes(cv: ConfigVolume, path: string, opts: 
   try {
     return new Uint8Array(await whileIndexPending(async () => (await readVolumeFile(cv.volume, target, undefined, at)).arrayBuffer()));
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(at ?? 'head', 'the config volume has no such version');
+    if (isUnknownVersion(err)) throw unknownVersionError(at ?? 'head', err);
     if (isMissingPath(err)) throw new RepoFileNotFoundError(path, at ?? 'head', err);
     throw err;
   }
@@ -361,7 +380,7 @@ export async function readConfigTree(cv: ConfigVolume, opts: { at?: string; pref
       cursor = page.next_cursor ?? undefined;
     } while (cursor);
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(at ?? 'head', 'the config volume has no such version');
+    if (isUnknownVersion(err)) throw unknownVersionError(at ?? 'head', err);
     if (isMissingPath(err)) return [];
     throw err;
   }
@@ -631,7 +650,7 @@ export async function restoreConfigVersion(cv: ConfigVolume, to: string, author:
   try {
     commit = await restoreVolume(cv.volume, to, configAttribution(author, message));
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(to, 'the config volume has no such version');
+    if (isUnknownVersion(err)) throw unknownVersionError(to, err);
     throw err;
   }
   const landed = commit?.id ?? (await platinumHead(cv.volume));

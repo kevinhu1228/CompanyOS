@@ -38,6 +38,7 @@ export function TriggerCallouts({
 }) {
   const t = useTranslations('hardcodedUi.i18nComplete');
   const tTriggers = useTranslations('triggers');
+  const tComposer = useTranslations('triggerComposer');
   const { connect, connecting, canConnect } = useEventAppConnect(projectId);
   const event = trigger.type === 'event' ? trigger.event : null;
   const app = event ? eventAppName(event, apps) : '';
@@ -58,7 +59,7 @@ export function TriggerCallouts({
       {event && status && trigger.enabled && !eventsEnabled && event.status === 'error' ? (
         // A designed refusal, not a failure: a person can turn the feature on.
         <Alert variant="warning">
-          <AlertTitle>{t.raw('text27ca9df9dbaa')}</AlertTitle>
+          <AlertTitle>{tComposer('composioOffTitle')}</AlertTitle>
           <AlertDescription>{status.detail}</AlertDescription>
           <AlertActions>
             <Button asChild size="sm" variant="outline">

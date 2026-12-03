@@ -57,11 +57,12 @@ describe('TriggerTile', () => {
     expect(out).toContain('text-kortix-green');
     expect(out).toContain('bg-kortix-green');
   });
-  test('every type draws the clock, an app event too', () => {
-    const clock = renderToStaticMarkup(<TriggerTile trigger={base} />);
-    const event = renderToStaticMarkup(
-      <TriggerTile trigger={{ ...base, type: 'event' } as ProjectTrigger} />,
-    );
-    expect(event).toBe(clock);
+  test('the glyph is what fires it: schedule, webhook, connector, event; legacy App and merge triggers are events', () => {
+    const of = (type: ProjectTrigger['type']) =>
+      renderToStaticMarkup(<TriggerTile trigger={{ ...base, type } as ProjectTrigger} />);
+    const kinds = ['cron', 'webhook', 'event', 'log'] as const;
+    expect(new Set(kinds.map(of)).size).toBe(kinds.length);
+    expect(of('app')).toBe(of('log'));
+    expect(of('change_request')).toBe(of('log'));
   });
 });

@@ -84,14 +84,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useColorScheme } from 'nativewind';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  CardsThreeIcon,
+  BooksRegularIcon,
   FoldersIcon,
   CaretDownIcon,
   CaretRightIcon,
   MagnifyingGlassIcon,
-  SquaresFourIcon,
   PlusIcon,
-  SealCheckIcon,
+  GitPullRequestIcon,
 } from '@/lib/icons';
 import { useDrawerProgress } from 'react-native-drawer-layout';
 import Animated, {
@@ -340,6 +339,8 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
   // Artifacts: the platform stores a Drive, and the caller may read artifacts.
   const artifactsFlag = useFeatureFlag(projectId, 'artifacts');
   const showArtifacts = artifactsRowVisible(navCans, artifactsFlag.enabled);
+  // One Library row (web's /apps): the project's artifacts and its Apps.
+  const showLibrary = showArtifacts || showApps;
 
   // The switcher row's workspace tile and name.
   const { data: project } = useProject(projectId);
@@ -693,12 +694,6 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
     [navigateOnce, onOpenPage]
   );
 
-  // Apps is a tab-store page like Review: one entry point, the drawer pill.
-  const goToApps = useCallback(
-    () => navigateOnce(() => onOpenPage('page:apps')),
-    [navigateOnce, onOpenPage]
-  );
-
   const handleOpenProjectSession = useCallback(
     (session: ProjectSession) => navigateOnce(() => onOpenProjectSession(session), false),
     [navigateOnce, onOpenProjectSession]
@@ -853,17 +848,16 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
         <View className={ROW_COLUMN}>
           <NavPill icon={MagnifyingGlassIcon} label="Search" onPress={goToSearch} />
           <NavPill icon={FoldersIcon} label="Files" onPress={goToFiles} />
-          {showArtifacts ? <NavPill icon={CardsThreeIcon} label={t('artifacts.title')} onPress={goToArtifacts} /> : null}
+          {showLibrary ? <NavPill icon={BooksRegularIcon} label={t('library.title')} onPress={goToArtifacts} /> : null}
           {showReview ? (
             <NavPill
-              icon={SealCheckIcon}
+              icon={GitPullRequestIcon}
               label="Review"
               accessibilityLabel={reviewNeedsYouCount > 0 ? `Review, ${reviewNeedsYouCount} pending` : 'Review'}
               onPress={goToReview}
               trailing={<CountBadge count={reviewNeedsYouCount} tone="waiting" />}
             />
           ) : null}
-          {showApps ? <NavPill icon={SquaresFourIcon} label="Apps" onPress={goToApps} /> : null}
         </View>
         {needsYouSessions.length > 0 ? (
           <View className={ROW_COLUMN}>
@@ -894,10 +888,8 @@ export const ProjectLeftDrawer = React.memo(function ProjectLeftDrawer({
       goToArtifacts,
       t,
       goToReview,
-      goToApps,
       showReview,
-      showApps,
-      showArtifacts,
+      showLibrary,
       reviewNeedsYouCount,
       needsYouSessions,
       needsYouBySession,

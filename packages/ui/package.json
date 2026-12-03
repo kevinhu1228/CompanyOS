@@ -393,6 +393,7 @@
     "./lib/icon-config": "./src/lib/icon-config.ts",
     "./lib/telemetry": "./src/lib/telemetry.ts",
     "./lib/utils": "./src/lib/utils.ts",
+    "./lib/z-stack": "./src/lib/z-stack.tsx",
     "./list": "./src/primitives/list.tsx",
     "./loading": "./src/primitives/loading.tsx",
     "./local-time": "./src/primitives/local-time.tsx",
@@ -533,6 +534,7 @@
     "./workspace": "./src/workspace/index.ts",
     "./workspace/admin/project-admin-dashboard": "./src/workspace/admin/project-admin-dashboard.tsx",
     "./workspace/admin/workspace-settings-rail": "./src/workspace/admin/workspace-settings-rail.tsx",
+    "./workspace/bots/bots-page": "./src/workspace/bots/bots-page.tsx",
     "./workspace/calendar/calendar-page": "./src/workspace/calendar/calendar-page.tsx",
     "./workspace/home/access-requests-bell": "./src/workspace/home/access-requests-bell.tsx",
     "./workspace/home/first-chat": "./src/workspace/home/first-chat.tsx",
@@ -2060,6 +2062,10 @@
         "types": "./dist/lib/utils.d.ts",
         "import": "./dist/lib/utils.js"
       },
+      "./lib/z-stack": {
+        "types": "./dist/lib/z-stack.d.ts",
+        "import": "./dist/lib/z-stack.js"
+      },
       "./list": {
         "types": "./dist/primitives/list.d.ts",
         "import": "./dist/primitives/list.js"
@@ -2601,6 +2607,10 @@
       "./workspace/admin/workspace-settings-rail": {
         "types": "./dist/workspace/admin/workspace-settings-rail.d.ts",
         "import": "./dist/workspace/admin/workspace-settings-rail.js"
+      },
+      "./workspace/bots/bots-page": {
+        "types": "./dist/workspace/bots/bots-page.d.ts",
+        "import": "./dist/workspace/bots/bots-page.js"
       },
       "./workspace/calendar/calendar-page": {
         "types": "./dist/workspace/calendar/calendar-page.d.ts",

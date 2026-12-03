@@ -6,8 +6,10 @@
  * (project `member` role, no agent grant at all). Agents are deny-by-default
  * for a member, so before the decision MEMBER could not prompt anything.
  *
- * - A channel's agents (else the project default) run for whoever may post in
- *   the channel: `#general`, a public channel, a private one they are in.
+ * - The project default runs for whoever may post in the channel: `#general`,
+ *   a public channel, a private one they are in. A legacy channel agent list
+ *   (stored before 2026-11-28) authorizes nothing: the API neither shows nor
+ *   edits it.
  * - Nothing widens outside a channel: a thread in no space, another agent in
  *   the channel, a private channel they are not in, the flag off.
  * - A manager who converts a channel to private is a member after.
@@ -148,8 +150,10 @@ describe('a member with no agent grant posts in a channel', () => {
     expect(res.body).toMatchObject({ state: 'queued' });
   });
 
-  test('a reply in a public channel queues on the channel’s agent (202)', async () => {
-    expect((await prompt(S.legal, keys[MEMBER]!)).status).toBe(202);
+  test('a legacy channel agent list authorizes nothing: its agent is 403 without a grant', async () => {
+    const res = await prompt(S.legal, keys[MEMBER]!);
+    expect(res.status).toBe(403);
+    expect(res.body.code).toMatch(/agent_not_accessible|no_agent_access/);
   });
 
   test('a reply in a private channel they are in queues (202)', async () => {
@@ -157,7 +161,7 @@ describe('a member with no agent grant posts in a channel', () => {
   });
 
   test('another agent in the channel is still refused: 403 no access', async () => {
-    const res = await prompt(S.legal, keys[MEMBER]!, 'kortix');
+    const res = await prompt(S.legal, keys[MEMBER]!, 'writer');
     expect(res.status).toBe(403);
     expect(res.body.code).toMatch(/agent_not_accessible|no_agent_access/);
   });
@@ -177,16 +181,18 @@ describe('a member with no agent grant posts in a channel', () => {
     expect(res.status).toBe(403);
   });
 
-  test('the create gate: a channel’s agent is approved for a member and binds; no space refuses', async () => {
+  test('the create gate: the project default is approved in a channel; a legacy listed agent and no space refuse', async () => {
     const actor = actorForUser(MEMBER, ACCOUNT);
     const [row] = await db.select().from(projects).where(eq(projects.projectId, PROJECT));
     const loaded = { row, userId: MEMBER };
-    expect(await resolveAndAuthorizeAgentAs(actor, undefined, loaded, PROJECT, 'legal', undefined, undefined, LEGAL)).toMatchObject({
-      agentName: 'legal',
-      memberTier: true,
+    await expect(
+      resolveAndAuthorizeAgentAs(actor, undefined, loaded, PROJECT, 'legal', undefined, undefined, LEGAL),
+    ).rejects.toMatchObject({ status: 403 });
+    // The project default runs, unnamed, in #general and in a channel with a legacy list.
+    expect(await resolveAndAuthorizeAgentAs(actor, undefined, loaded, PROJECT, 'kortix', undefined, undefined, LEGAL)).toMatchObject({
+      agentName: 'kortix',
       viaChannel: true,
     });
-    // #general lists no agents: the project default runs, unnamed.
     expect(await resolveAndAuthorizeAgentAs(actor, undefined, loaded, PROJECT, undefined, undefined, undefined, general)).toMatchObject({
       agentName: 'kortix',
       viaChannel: true,

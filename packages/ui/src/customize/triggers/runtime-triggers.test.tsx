@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 
 import type { UnifiedTrigger } from '@kortix/sdk';
 
-// The runtime half of the Triggers page. A one-shot that already fired
-// (`state: 'done'`) reads as finished: a "Done" label instead of a dead
-// switch, the time it was set for, and "Run again" instead of "Run now".
-// Paused and active rows keep their switch. Hooks are mocked by module.
+// The runtime half of the Triggers page draws the kortix.yaml list's row: the
+// tile, the name over `<event or schedule> → <do>`, the next run over the last
+// run, and one ⋯ menu for pause/resume, run and delete. A one-shot that
+// already fired (`state: 'done'`) reads Done. Hooks are mocked by module.
 
 const AT = '2026-10-31T20:10:00.000Z';
 
@@ -36,7 +36,7 @@ mock.module('@kortix/sdk/react', () => ({
   useUnifiedTriggers: () => ({ data: { triggers: rows }, update: idle, run: idle, remove: idle }),
 }));
 
-const { RuntimeTriggers, oneShotText, sortRuntimeRows } = await import('./runtime-triggers');
+const { RuntimeTriggers, oneShotText, runtimeWhenText, sortRuntimeRows } = await import('./runtime-triggers');
 const { TooltipProvider } = await import('../../primitives/tooltip');
 
 function render(list: UnifiedTrigger[]) {
@@ -56,31 +56,23 @@ function rowHtml(html: string, id: string): string {
   return html.slice(start, end);
 }
 
-describe('RuntimeTriggers — a fired one-shot reads as done', () => {
+describe('RuntimeTriggers — the kortix.yaml row, actions in one menu', () => {
   const done = row('trigger.done', 'done', { type: 'schedule', at: AT });
   const paused = row('trigger.paused', 'paused', { type: 'schedule', every: '4h' });
   const active = row('trigger.active', 'active', { type: 'schedule', cron: '0 9 * * *' });
 
-  test('a done row shows "Done", the one-shot time and "Run again", and no switch', () => {
-    const html = rowHtml(render([done]), 'trigger.done');
-    expect(html).toContain('>Done</span>');
-    expect(html).toContain('>Once</span>');
-    expect(html).toContain(`<time dateTime="${AT}">${oneShotText(done.source, 'en')}</time>`);
-    expect(html).toContain('aria-label="Run again"');
-    expect(html).not.toContain('aria-label="Run now"');
+  test('a done row reads Done; no row carries an inline switch or play button', () => {
+    const html = render([done, paused, active]);
+    expect(rowHtml(html, 'trigger.done')).toContain('>Done</span>');
+    expect(rowHtml(html, 'trigger.paused')).toContain('>Paused</span>');
     expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain('aria-label="Run now"');
   });
 
-  test('a paused row keeps a switch named "Resume" and "Run now"', () => {
-    const html = rowHtml(render([paused]), 'trigger.paused');
-    expect(html).toMatch(/role="switch"[^>]*aria-label="Resume"|aria-label="Resume"[^>]*role="switch"/);
-    expect(html).toContain('aria-label="Run now"');
-    expect(html).not.toContain('>Done</span>');
-  });
-
-  test('an active row keeps a switch named "Pause"', () => {
+  test('every row has one ⋯ menu named after it', () => {
     const html = rowHtml(render([active]), 'trigger.active');
-    expect(html).toMatch(/role="switch"[^>]*aria-label="Pause"|aria-label="Pause"[^>]*role="switch"/);
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain(': trigger.active"');
   });
 
   test('done rows list after active and paused rows', () => {
@@ -89,6 +81,20 @@ describe('RuntimeTriggers — a fired one-shot reads as done', () => {
       html.indexOf(`data-trigger-id="${id}"`),
     );
     expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+});
+
+describe('runtimeWhenText: `<event or schedule> → <do>`', () => {
+  test('each source and target reads as the kortix.yaml rows do', () => {
+    const at = (source: UnifiedTrigger['source'], target: UnifiedTrigger['target']) =>
+      runtimeWhenText({ ...row('x', 'active', source), target });
+    expect(at({ type: 'log', events: ['lead.created'] }, { kind: 'agent', agent: 'sales' })).toBe('lead.created → Run sales');
+    expect(at({ type: 'schedule', cron: '0 9 * * 1' }, { kind: 'session', session_id: 'abcdef0123', session_name: 'Weekly review' })).toBe(
+      'Every Monday at 09:00 → Wake Weekly review',
+    );
+    expect(at({ type: 'schedule', every: '4h' }, { kind: 'session', session_id: 'abcdef0123' })).toBe('Every 4 hours → Wake abcdef01');
+    expect(at({ type: 'webhook' }, { kind: 'app', app: 'orders' })).toBe('Webhook → Call orders');
+    expect(at({ type: 'change_request', base: 'main' }, { kind: 'agent', agent: 'qa' })).toBe('change_request.merged into main → Run qa');
   });
 });
 

@@ -248,14 +248,14 @@ describe('ProjectLeftDrawer renders', () => {
     expect(selected[0]).toStartWith('Child 6, sub-session of ');
   });
 
-  test('the nav pills are Search, Files, Review and Apps: Notifications is the home bell', async () => {
+  test('the nav pills are Search, Files, Library and Review: Notifications is the home bell', async () => {
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'Review', 'Apps']);
+    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'library.title', 'Review']);
   });
 
-  test('a plain member sees neither Review nor Apps; an existing App brings Apps back', async () => {
+  test('a plain member sees neither Review nor Library; an existing App brings Library back', async () => {
     held = ['project.review.read'];
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
@@ -267,24 +267,24 @@ describe('ProjectLeftDrawer renders', () => {
       tree.unmount();
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'Apps']);
+    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'library.title']);
   });
 
-  test('Artifacts follows Files when the project stores a Drive and the caller may read artifacts', async () => {
+  test('Library follows Files when the project stores a Drive and the caller may read artifacts', async () => {
     artifactsAvailable = true;
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'artifacts.title', 'Review', 'Apps']);
+    expect([...new Set(navPills.map((props) => props.label))]).toEqual(['Search', 'Files', 'library.title', 'Review']);
   });
 
-  test('no Drive, or no read leaf, hides Artifacts', async () => {
+  test('no Drive, or no read leaf, and no App hides Library', async () => {
     held = ['project.review.read'];
     artifactsAvailable = true;
     await act(async () => {
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect(navPills.map((props) => props.label)).not.toContain('artifacts.title');
+    expect(navPills.map((props) => props.label)).not.toContain('library.title');
     held = ['project.artifact.read'];
     artifactsAvailable = false;
     navPills = [];
@@ -292,7 +292,7 @@ describe('ProjectLeftDrawer renders', () => {
       tree.unmount();
       tree = create(React.createElement(Drawer.ProjectLeftDrawer, { projectId: 'proj', ...handlers, open: true }));
     });
-    expect(navPills.map((props) => props.label)).not.toContain('artifacts.title');
+    expect(navPills.map((props) => props.label)).not.toContain('library.title');
   });
 
 });
@@ -336,10 +336,9 @@ describe('ProjectLeftDrawer closes before it navigates', () => {
 
   test.each([
     ['Files', 'route:files'],
-    ['artifacts.title', 'route:artifacts'],
+    ['library.title', 'route:artifacts'],
     ['Search', 'route:sessions'],
     ['Review', 'page:page:review'],
-    ['Apps', 'page:page:apps'],
   ])('%s: the close lands in a frame of its own, the navigation in the next', async (label, move) => {
     await mount();
     await press(label);

@@ -1301,7 +1301,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `max_runs_per_hour` | integer, 1 or more | `60` | Runs the trigger starts in any 60 minutes. |
 | `max_runs_per_day` | integer, 1 or more | — | Runs the trigger starts in a UTC day. |
 | `max_lateness` | string | — | Schedules only, `60s` or more. A missed fire later than this does not run. |
-| `expect_event_within` | string | — | App events only, `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it. |
+| `expect_event_within` | string | — | On one App's events (`on: { event: app.<slug>.… }`), `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it. |
 | `overlap` | `skip`, `allow` | `skip` for a schedule, `allow` for others | `skip` holds a fire while the previous run is active. With `run.session: reuse`, `pinned` or `keyed`: while the previous prompt still waits in that session. |
 | `on` | map | required | What fires the trigger: a schedule (`cron`, `every` or `at`), a webhook, a connector event, an App event, or any event of the workspace event log (`event` alone). |
 | `on.cron` | string | — | A 6-field cron expression, seconds first: `"0 0 9 * * 1"` is 09:00 every Monday. A trigger fires at most once every 60 seconds. |
@@ -1310,8 +1310,8 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `on.at` | string | — | One fire at an ISO-8601 time, such as `2026-06-01T09:00:00Z`. |
 | `on.webhook` | map | — | Fire on a signed request to the trigger's webhook URL. |
 | `on.webhook.secret` | string | required | The name of the secret that signs requests to the trigger's webhook. |
-| `on.event` | string | — | With `on.app`: the App event name, or `"*"` for every event. |
-| `on.app` | string | — | The App's slug. The trigger fires on that App's events. |
+| `on.event` | string | — | Older form, still accepted: with `on.app`, the App event name or `"*"`. Write `on: { event: app.<slug>.<name> }` instead. |
+| `on.app` | string | — | Older form, still accepted: the App's slug. Write `on: { event: app.<slug>.* }` instead. |
 | `on.subject` | string | — | Only events about this subject (a thread, a session, a goal), or a glob. |
 | `run` | map | required | What a fire runs: an agent turn, or a call to an App. `prompt` is required unless `app` is set or the agent is a program agent (`agents.<name>.run`), whose input defaults to the payload. |
 | `run.agent` | string | `default_agent`. A program agent (`agents.<name>.run`) runs its command with the prompt as input | A declared agent. |
@@ -1340,7 +1340,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `events` | list | — | Flat form of `on.event` without a connector or App, with `type: log`. |
 | `event_source` | string | — | Flat form of `on.source`, with `type: log`. |
 | `event_subject` | string | — | Flat form of `on.subject`, with `type: log`. |
-| `app` | string | — | Flat form of `on.app`, with `type: app`. |
+| `app` | string | — | Older form of an Event trigger on an App's events, with `type: app`. Write `on: { event: app.<slug>.<name> }` instead; it still runs. |
 | `target` | map | — | Flat form of `run.app`, `run.path`, `run.method` and `run.payload`: `{ app, path, method, payload }`. |
 | `every` | string | — | Flat form of `on.every`, with `type: cron`. |
 
@@ -1719,7 +1719,7 @@ A result that arrives later must wake the session that waits for it. Every agent
 - **One line to the person:** "I'll check for replies every 3 hours until 14 Nov, or until all 12 answer."
 - **Each fire** checks, acts and reports what changed. When the condition holds or the end date passes, the agent removes every loop and trigger it set (`kortix loops rm`, `kortix triggers rm`).
 - **The session that can check owns the wake-up.** A background child that sent the emails sets its own loop. Each later turn of that child, a loop fire included, delivers one notice to its parent, so My Kortix hears every check.
-- **Session event triggers** are runtime triggers whose target is the session (`--session`, the default inside one). Sources: `cr-merged`, `webhook`, `event` (a connector), `app`. A fire arrives as `[REMINDER trigger.<id> — … trigger (<source>) …]`; a loop fire as `[REMINDER reminder.<id> — …]`. Neither is a user message.
+- **Session event triggers** are runtime triggers whose target is the session (`--session`, the default inside one). Sources: `webhook`, `event` (a connector), and any workspace event through `log` (`--on log --event "<type or glob>"`). `--on app --app <slug>` and `--on cr-merged --cr <number>` are shortcuts for the Event source on `app.<slug>.*` and `change_request.merged`. A fire arrives as `[REMINDER trigger.<id> — … trigger (<source>) …]`; a loop fire as `[REMINDER reminder.<id> — …]`. Neither is a user message.
 - **App events are the 24/7 watcher.** An App runs apart from every session: an `every` trigger calls it (no session, no model), it posts an App event only when the source changed, and a session trigger (`--on app`) or a `kortix.yaml` trigger wakes the agent. An event `id` built from the content makes an unchanged source fire nothing: Kortix accepts each `id` once per trigger for 30 days. See [Triggers and App events](#triggers-and-app-events).
 - **Loops off.** `403 feature_disabled` means the workspace turned Loops off (flag `reminders`). The agent says so and uses a one-off `at` trigger meanwhile.
 
@@ -3281,6 +3281,14 @@ with `display` replaces it whole, and `{}` restores the defaults. An unknown
 key (the keys are `listed`, `preview`, `parent`, `space` and `agent`), a `preview` other than `live` or `none`, or a malformed `parent` answers
 `400`.
 
+The same `PATCH` with `folder_id` files the App in a folder of the Artifacts
+library, the folders that artifacts use (`GET /v1/workspaces/<workspace_id>/artifacts/folders`).
+`null` moves it back to the root. A folder of another workspace answers
+`404 folder_not_found`. A folder is grouping only: it never changes who may
+open the App, `kortix.yaml` does not hold it, and a deploy never moves the App.
+Filing needs `project.app.write`, like any App update. Deleting a folder moves
+its Apps and artifacts up one level.
+
 <Callout type="warning">
 Never put access settings, passwords or member ids in `kortix.yaml`. Set them
 with `kortix apps access`. See [App access](/docs/developers#app-access).
@@ -3702,7 +3710,7 @@ An App can start agents, and triggers can call it.
 
 | You want | Use |
 |---|---|
-| An agent to run when the App sees something | The App posts an App event to `$KORTIX_APP_EVENTS_URL` with `Authorization: Bearer $KORTIX_APP_TOKEN`. A trigger with `on: { event, app }` picks the agent. See [App events](/docs/guide#triggers). |
+| An agent to run when the App sees something | The App posts an App event to `$KORTIX_APP_EVENTS_URL` with `Authorization: Bearer $KORTIX_APP_TOKEN`. Kortix records it as the workspace event `app.<slug>.<name>`; an Event trigger on it (`on: { event: app.<slug>.<name> }`, or `app.<slug>.*` for every name) picks the agent. Its prompt reads `{{ event.data.<field> }}` (what the App posted), `{{ event.name }}` and `{{ app.slug }}`. The older `on: { event, app }` still runs. See [App events](/docs/guide#triggers). |
 | The App called on a schedule or an event | A trigger with `run: { app, path, method, payload }`. Kortix wakes an on-demand App and sends the request. No session, no model. See [Call an App](/docs/guide#triggers). |
 | The App to call itself later | `POST /v1/workspaces/<workspace_id>/apps/<app_id>/runs` with the App token: `run_after` or `run_at`. See [Call an App](/docs/guide#triggers). |
 
@@ -3751,9 +3759,9 @@ waits up to 60 s for the outcome and exits `0` only when a trigger fired.
 `trigger` (CLI `--trigger <slug>`) sends the test to that one trigger, so a
 test of one automation starts no other on the same event.
 
-**Know when a watcher stops.** Add `expect_event_within` (5m to 30d) to the
-App trigger: `on: { event: status.changed, app: status-watch }` plus
-`expect_event_within: 30m`, or `kortix triggers add … --expect-event-within
+**Know when a watcher stops.** Add `expect_event_within` (5m to 30d) to an
+Event trigger on the App's events: `on: { event: app.status-watch.status.changed }`
+plus `expect_event_within: 30m`, or `kortix triggers add … --expect-event-within
 30m`. It watches the App, not one event name: when the App posts nothing at
 all for that long, the trigger's watchers get one "automation failed" notice;
 the App's next post sends "recovered". Every post counts, whatever its name,
@@ -3764,12 +3772,14 @@ sees no change still counts as alive. A test event does not count.
 `kortix.app.silent` when a silence alert opens (`data.trigger`,
 `data.last_heard_at`), `kortix.app.crashed` when an always-on App stopped 3
 times in an hour and Kortix stopped restarting it, and `kortix.app.recovered`
-when the App posts again or runs again. Each reaches only a trigger whose event
-is that exact name, never `event: "*"`, and none counts as the App posting:
+when the App posts again or runs again. They are recorded as
+`app.<slug>.silent`, `app.<slug>.crashed` and `app.<slug>.recovered`. Each
+reaches only a trigger that names that exact type, never `app.<slug>.*`, and
+none counts as the App posting:
 
 ```yaml
 - slug: status-watch-repair
-  on: { event: kortix.app.silent, app: status-watch }
+  on: { event: app.status-watch.silent }
   run: { prompt: "status-watch went quiet. Read kortix apps logs status-watch, fix it, deploy again." }
 ```
 

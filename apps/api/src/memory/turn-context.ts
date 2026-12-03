@@ -4,8 +4,11 @@
  * memory files this thread reads, which the harness appends to that turn's
  * system prompt. Titles come from file names (no file is read), at the
  * thread's mount paths. The agent reads and writes the files through its
- * mounts. Null when `chat` is off, the thread is in no space, or
- * the project has no Drive: the body is then forwarded byte for byte.
+ * mounts. A Bot session (its runtime context, or its root's, names the
+ * Bot: `kortix.bot.id`) is in no space: it lists the Bot's memory instead,
+ * under `kortix_bot` (`botTurnLayers`). Null when the thread is in no space
+ * and is no Bot session, its flag is off, or the project has no Drive: the
+ * body is then forwarded byte for byte.
  */
 import { MEMORY_TURN_SYSTEM_MAX_CHARS, type MemoryPageType } from '@kortix/api-contract';
 import type { MemoryThreadLoadLayer } from '@kortix/db';
@@ -15,10 +18,11 @@ import { logger } from '../lib/logger';
 import { db } from '../shared/db';
 import { ttlMemo } from '../shared/ttl-memo';
 import { layerFiles, pageIdOf, titleFromName, typeOf } from './files';
+import { botTurnMemory } from '../projects/surface';
 import { dmAgentsOf, type Layer } from './layers';
 import { volumeOps } from './volume-ops';
-import { layerFolders, type PlannedLayer, readThreadRow, threadPlan } from './thread-layers';
-import { memoryChannelsOn } from './turn-body';
+import { layerFolders, type PlannedLayer, readThreadRow, type ThreadRow, threadPlan } from './thread-layers';
+import { botMemoryOn, memoryChannelsOn } from './turn-body';
 
 export { isMemoryTurnRoute, withMemoryTurn, withoutClientSystem } from './turn-body';
 
@@ -97,11 +101,60 @@ const listed = ttlMemo({
   loader: async (layer: Layer) => (await layerFiles(layer)).pages,
 });
 
-/** The layers a thread's turn reads, as files at its mount paths; null for a thread in no space or a project without Drive. */
-export async function threadTurnLayers(sessionId: string, prompterUserId: string | null): Promise<{ layers: TurnLayer[]; loaded: boolean } | null> {
+/**
+ * The Bot layers of a Bot session's turn (flag `kortix_bot`), as files at
+ * the session's mount paths: the shared layer at /drives/bot/Memory (every
+ * Bot session mounts the Bot's folder, `planSessionDrives`). A layer the
+ * session does not mount is "not mounted in this thread", as for a space.
+ * Null for a session that is no Bot session.
+ */
+async function botTurnLayers(row: ThreadRow, sessionId: string, prompterUserId: string | null): Promise<{ layers: TurnLayer[]; loaded: boolean } | null> {
+  if (!(await botMemoryOn(row.project_id))) return null;
+  const planned = await botTurnMemory(row.project_id, sessionId, prompterUserId);
+  if (!planned) return null;
+  const drive = await findProjectDrive(row.project_id);
+  if (!drive) return null;
+  const mounts = (await readSessionDriveMounts(sessionId)) as NotesMount[];
+  const layers = await Promise.all(
+    planned.map(async (bot): Promise<TurnLayer> => {
+      const root = bot.root!;
+      const layer: Layer = {
+        key: bot.key,
+        scope: bot.scope,
+        spaceId: null,
+        name: bot.name,
+        projectId: row.project_id,
+        drive,
+        root,
+        agentFolder: null,
+        skip: [],
+        readOnly: false,
+        isDefault: false,
+        canWrite: false,
+      };
+      const files = (await listed(layer)).map((file) => ({ rel: file.rel, title: titleFromName(file.rel), type: typeOf(undefined, file.rel, null) }));
+      return { key: bot.key, scope: bot.scope, name: bot.name, mountPath: mountedAt(root, mounts), dmUserId: bot.personalOf, files };
+    }),
+  );
+  return { layers, loaded: row.loaded === true };
+}
+
+/**
+ * The layers a thread's turn reads, as files at its mount paths; for a Bot
+ * session, the Bot's layers. Null for a thread in no space that is no Bot
+ * session, or a project without Drive. `on.spaces` false (`chat` off): a
+ * thread in a space lists nothing.
+ */
+export async function threadTurnLayers(
+  sessionId: string,
+  prompterUserId: string | null,
+  on: { spaces: boolean } = { spaces: true },
+): Promise<{ layers: TurnLayer[]; loaded: boolean } | null> {
   const row = await readThreadRow(sessionId);
-  const plan = row && threadPlan(row);
-  if (!row || !plan || !volumeOps().available()) return null;
+  if (!row || !volumeOps().available()) return null;
+  const plan = threadPlan(row);
+  if (!plan) return botTurnLayers(row, sessionId, prompterUserId);
+  if (!on.spaces) return null;
   const drive = await findProjectDrive(row.project_id);
   if (!drive) return null;
   const read = prompterUserId === null ? plan : promptLayers(plan, prompterUserId);
@@ -153,10 +206,15 @@ export interface MemoryTurnContext {
   loaded: MemoryThreadLoadLayer[];
 }
 
-/** Flag on and the thread in a space: one thread query, one grants query for a DM, one listing per layer folder (30 s cache). */
+/**
+ * `chat` on and the thread in a space, or `kortix_bot` on and a Bot session:
+ * one thread query, one grants query for a DM (a Bot session: one runtime
+ * context query, the Bot and its grants), one listing per layer folder (30 s cache).
+ */
 export async function memoryTurnContext(projectId: string, sessionId: string, prompterUserId: string): Promise<MemoryTurnContext | null> {
-  if (!(await memoryChannelsOn(projectId))) return null;
-  const thread = await threadTurnLayers(sessionId, prompterUserId);
+  const spaces = await memoryChannelsOn(projectId);
+  if (!spaces && !(await botMemoryOn(projectId))) return null;
+  const thread = await threadTurnLayers(sessionId, prompterUserId, { spaces });
   if (!thread) return null;
   const { system, pageIds } = memorySystem(thread.layers);
   logger.info('memory.turn_context', {

@@ -731,6 +731,27 @@ export const qk = {
     goal: (id: string, goalId: string) => [...qk.project.goals(id), 'goal', goalId] as const,
     /** `listProjectGoalEvents` — one goal's audit trail. */
     goalEvents: (id: string, goalId: string) => [...qk.project.goals(id), 'events', goalId] as const,
+    /** Every Bot read of a project (flag `kortix_bot`). Each key below starts with it. */
+    bots: (id: string) => [...qk.project.scope(id), 'bots'] as const,
+    /** Both `listBots` lists (with and without archived). A Bot write invalidates it. */
+    botLists: (id: string) => [...qk.project.bots(id), 'list'] as const,
+    /** `listBots`, without (`false`) or with (`true`) the archived Bots. */
+    botList: (id: string, archived: boolean) => [...qk.project.botLists(id), archived ? 'archived' : 'active'] as const,
+    /** `getBot` — one Bot. A leaf: invalidating it leaves its chat, runs, inbox and channels alone. */
+    bot: (id: string, botId: string) => [...qk.project.bots(id), 'bot', botId] as const,
+    /** `openBotChat` — the one chat of a Bot, shared by everyone who uses it. */
+    botChat: (id: string, botId: string) => [...qk.project.bots(id), 'chat', botId] as const,
+    /** `listBotRuns` — one Bot's runs. */
+    botRuns: (id: string, botId: string) => [...qk.project.bots(id), 'runs', botId] as const,
+    /** `listBotInbox` — one Bot's inbox; with a status, that filter of it (under the unfiltered key). */
+    botInbox: (id: string, botId: string, status?: string) =>
+      status
+        ? ([...qk.project.bots(id), 'inbox', botId, status] as const)
+        : ([...qk.project.bots(id), 'inbox', botId] as const),
+    /** `listBotChannels` — the Channels one Bot is a member of. */
+    botChannels: (id: string, botId: string) => [...qk.project.bots(id), 'channels', botId] as const,
+    /** `listBotMembers` — the people and groups one Bot is shared with. */
+    botMembers: (id: string, botId: string) => [...qk.project.bots(id), 'members', botId] as const,
     /** `listWorkspaceEvalSuites` — the `evals:` suites of kortix.yaml. Every eval key starts with it. */
     evals: (id: string) => [...qk.project.scope(id), 'evals'] as const,
     /** `listWorkspaceEvalJobs`, filtered by suite (`''`: every suite). */

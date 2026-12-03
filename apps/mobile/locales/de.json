@@ -1426,5 +1426,23 @@
     "askAgentRemove": "{{title}} entfernen",
     "askAgentLoadError": "„{{title}}“ konnte nicht angehängt werden. Tippe darauf, um es erneut zu versuchen, oder entferne es.",
     "askAgentLoading": "„{{title}}“ wird noch angehängt. Sende gleich noch einmal."
+  },
+  "library": {
+    "title": "Bibliothek",
+    "search": "Bibliothek durchsuchen",
+    "kindSection": "Art",
+    "showSection": "Anzeigen",
+    "kind": {
+      "all": "Alle",
+      "doc": "Dokumente",
+      "slides": "Folien",
+      "sheet": "Tabellen",
+      "page": "Seiten",
+      "app": "Apps"
+    },
+    "empty": "Deine Bibliothek ist noch leer",
+    "emptyFiltered": "Keine Treffer",
+    "loadError": "Bibliothek konnte nicht geladen werden.",
+    "openAppError": "App konnte nicht geöffnet werden"
   }
 }

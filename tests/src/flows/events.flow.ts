@@ -109,16 +109,20 @@ flow(
         if (shown.exitCode !== 0 || (JSON.parse(shown.stdout) as { event: Event }).event.id !== event.id) throw new Error(`show: ${shown.all.slice(0, 600)}`);
       });
 
-      await ctx.step('a claim holds the handler: the CLI claims deal-9, an event of it runs nothing, a release frees it', async () => {
+      await ctx.step("a claim holds the handler: the session's own claim keeps its own wake-up; a teammate's claim holds it, a release frees it", async () => {
         const env = { KORTIX_TOKEN: session.secret, KORTIX_API_URL: ctx.env.apiUrl, KORTIX_PROJECT_ID: project.id, KORTIX_SESSION_ID: session.sessionId };
-        const claimed = await sandbox.run(['events', 'claim', 'deal-9', '--for', '2h', '--note', 'negotiating'], { env });
-        if (claimed.exitCode !== 0 || !claimed.stdout.includes('Claimed')) throw new Error(`claim: ${claimed.all.slice(0, 400)}`);
+        // The session claims deal-9 and waits on it: its own wake-up is not a second run of the work.
+        const own = await sandbox.run(['events', 'claim', 'deal-9', '--for', '2h', '--note', 'negotiating'], { env });
+        if (own.exitCode !== 0 || !own.stdout.includes('Claimed')) throw new Error(`claim: ${own.all.slice(0, 400)}`);
+        const woken = (await owner.post(EVENTS, { type: 'deal.stage.changed', subject: 'deal-9', data: { stage: 'call' } }, { params })).status(201).json<{ events: Emitted[] }>().events[0]!;
+        if (woken.handlers !== 1) throw new Error(`the claimer's own wake-up queued ${woken.handlers} runs`);
+        // A teammate (the owner, as a person) claims it: the session's handler holds off.
+        (await owner.post(EVENTS, { type: 'work.claimed', subject: 'deal-9', data: { ttl_seconds: 7200, note: 'negotiating' } }, { params })).status(201);
         const held = (await owner.post(EVENTS, { type: 'deal.stage.changed', subject: 'deal-9', data: { stage: 'proposal' } }, { params })).status(201).json<{ events: Emitted[] }>().events[0]!;
         if (held.handlers !== 0) throw new Error(`a claimed subject still queued ${held.handlers} runs`);
         const detail = (await owner.get(ONE, { params: { ...params, eventId: held.id } })).status(200).json<Detail & { handlers: Array<{ reason: string | null }> }>();
         if (detail.handled !== 'skipped' || !detail.handlers[0]?.reason?.includes('deal-9 is claimed')) throw new Error(`held: ${JSON.stringify(detail.handlers)}`);
-        const released = await sandbox.run(['events', 'release', 'deal-9'], { env });
-        if (released.exitCode !== 0) throw new Error(`release: ${released.all.slice(0, 400)}`);
+        (await owner.post(EVENTS, { type: 'work.released', subject: 'deal-9' }, { params })).status(201);
         const freed = (await owner.post(EVENTS, { type: 'deal.stage.changed', subject: 'deal-9', data: { stage: 'won' } }, { params })).status(201).json<{ events: Emitted[] }>().events[0]!;
         if (freed.handlers !== 1) throw new Error(`after release: ${freed.handlers} runs`);
       });

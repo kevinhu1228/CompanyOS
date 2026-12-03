@@ -30,7 +30,9 @@ import {
   FileXIcon as FileWarning,
   ArrowCounterClockwiseIcon as RotateCcw,
 } from '@phosphor-icons/react';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { sessionDriveMountPath } from '../../internal/files/session-drive-files';
+import { useFileContent } from '../runtime/hooks/use-file-content';
 import { useHostPreviewUrl } from '../../providers/use-host-preview-url';
 import { useSessionIds } from '../../providers/session-ids';
 import { useUiPreviewUrlResolver, type UiPreviewUrlResolver } from '../../providers/ui-provider';
@@ -93,6 +95,9 @@ type HtmlPreviewProps = {
 export function HtmlPreview(props: HtmlPreviewProps) {
   // A host-resolved preview retries by mounting again: the resolver runs once per mount.
   const [attempt, setAttempt] = useState(0);
+  // A page in a session drive mount (`/drives/<mount>/…`) is not under /workspace,
+  // so the static file server cannot serve it: it is read through the drive API.
+  if (sessionDriveMountPath(props.path)) return <DriveHtmlPreview key={attempt} {...props} onRetry={() => setAttempt((n) => n + 1)} />;
   return <HtmlPreviewFrame key={attempt} {...props} onHostRetry={() => setAttempt((n) => n + 1)} />;
 }
 
@@ -160,6 +165,68 @@ function HtmlPreviewFrame({
     // popups and downloads run, and the origin is opaque — it cannot read this
     // app's DOM, cookies or storage. Withholding `allow-scripts` instead would
     // make every interactive page a screenshot.
+    <iframe
+      key={`${path}:${reloadKey ?? ''}`}
+      src={url}
+      title={fileName}
+      className={cn(HTML_PREVIEW_IFRAME_CLASS, className)}
+      sandbox={framePolicy('document', url).sandbox}
+    />
+  );
+}
+
+/**
+ * A page in a session drive mount (a Bot's `/drives/bot/…`): read through the
+ * drive API and shown from a blob URL in the same `document` frame, so its
+ * origin stays opaque. Its relative assets do not resolve (there is no server
+ * behind it); a self-contained page, which is what an agent writes, renders whole.
+ */
+function DriveHtmlPreview({
+  path,
+  fileName,
+  className,
+  reloadKey,
+  pendingLabel = 'Starting preview server…',
+  onRetry,
+}: HtmlPreviewProps & { onRetry: () => void }) {
+  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const { data, error, refetch } = useFileContent(path);
+  const html = data?.content ?? null;
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (html === null) return;
+    const objectUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+      setUrl((current) => (current === objectUrl ? null : current));
+    };
+  }, [html]);
+  useEffect(() => {
+    if (reloadKey !== undefined) void refetch();
+  }, [reloadKey, refetch]);
+
+  if (error) {
+    return (
+      <div className={cn('text-muted-foreground flex h-full flex-col items-center justify-center gap-3 px-6 text-center', className)}>
+        <FileWarning className="h-5 w-5 opacity-40" />
+        <p className="max-w-xs text-xs opacity-60">{tI18nComplete.raw('texte65afdeb4024')}</p>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          <RotateCcw className="h-3.5 w-3.5" />
+          {tI18nComplete.raw('text942087cc2d41')}
+        </Button>
+      </div>
+    );
+  }
+  if (!url) {
+    return (
+      <div className={cn('text-muted-foreground flex h-full flex-col items-center justify-center gap-3', className)}>
+        <Loading className="h-5 w-5 opacity-40" />
+        <p className="text-xs opacity-50">{pendingLabel}</p>
+      </div>
+    );
+  }
+  return (
     <iframe
       key={`${path}:${reloadKey ?? ''}`}
       src={url}

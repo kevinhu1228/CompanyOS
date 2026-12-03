@@ -658,7 +658,7 @@ function onRunTriggerSchema(): JsonSchemaFragment {
       max_lateness: { ...durationSchema, description: 'Schedules only, `60s` or more. A missed fire later than this does not run.' },
       expect_event_within: {
         ...durationSchema,
-        description: 'App events only, `5m` or more. No event for this long tells the trigger\'s watchers once; the next event clears it.',
+        description: 'On one App\'s events (`on: { event: app.<slug>.… }`), `5m` or more. No event for this long tells the trigger\'s watchers once; the next event clears it.',
       },
       overlap: {
         type: 'string',
@@ -693,8 +693,8 @@ function onRunTriggerSchema(): JsonSchemaFragment {
             event: NON_BLANK_STRING, connector: NON_BLANK_STRING, account: NON_BLANK_STRING, source: NON_BLANK_STRING, config: { type: 'object' },
           }),
           source(['event', 'app'], {
-            event: { ...NON_BLANK_STRING, description: 'With `on.app`: the App event name, or `"*"` for every event.' },
-            app: { ...appSlug, description: "The App's slug. The trigger fires on that App's events." },
+            event: { ...NON_BLANK_STRING, description: 'Older form, still accepted: with `on.app`, the App event name or `"*"`. Write `on: { event: app.<slug>.<name> }` instead.' },
+            app: { ...appSlug, description: "Older form, still accepted: the App's slug. Write `on: { event: app.<slug>.* }` instead." },
           }),
           source(['event'], {
             event: {
@@ -808,7 +808,7 @@ function triggerSchema(): JsonSchemaFragment {
       event_source: { type: 'string', pattern: LOG_TRIGGER_GLOB_RE.source, description: 'Flat form of `on.source`, with `type: log`.' },
       event_subject: { type: 'string', pattern: LOG_TRIGGER_GLOB_RE.source, description: 'Flat form of `on.subject`, with `type: log`.' },
       // `type: app` only — the slug of the App whose events fire the trigger.
-      app: { type: 'string', pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$', description: 'Flat form of `on.app`, with `type: app`.' },
+      app: { type: 'string', pattern: '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$', description: 'Older form of an Event trigger on an App\'s events, with `type: app`. Write `on: { event: app.<slug>.<name> }` instead; it still runs.' },
       // A fire calls this App instead of running an agent.
       target: {
         description: 'Flat form of `run.app`, `run.path`, `run.method` and `run.payload`: `{ app, path, method, payload }`.',
@@ -902,8 +902,9 @@ function triggerSchema(): JsonSchemaFragment {
         else: { properties: { events: false, event_source: false, event_subject: false } },
       },
       {
-        // The silence alert exists only on an app trigger.
-        if: { properties: { type: { enum: ['cron', 'webhook', 'event', 'log'] } }, required: ['type'] },
+        // The silence alert exists only on a trigger that hears one App (an app trigger, or a log one on app.<slug>.…:
+        // the imperative validator checks the one App).
+        if: { properties: { type: { enum: ['cron', 'webhook', 'event'] } }, required: ['type'] },
         then: { properties: { expect_event_within: false } },
       },
       {

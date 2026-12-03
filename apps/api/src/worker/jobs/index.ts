@@ -28,6 +28,7 @@ import { startEventLogMaintenance, stopEventLogMaintenance } from './event-log-m
 import { startAuditReconciliationWorker, stopAuditReconciliationWorker } from './audit-reconciliation';
 import { startAuditWebhookWorker, stopAuditWebhookWorker } from './audit-webhook';
 import { startBillingRotation, stopBillingRotation } from './billing-rotation';
+import { startBotRunsJob, stopBotRunsJob } from './bot-runs';
 import { startCaptureWorkers, stopCaptureWorkers } from './capture';
 import { startCaptureHealthWorker, stopCaptureHealthWorker } from './capture-health';
 import { startDiscordGateway, stopDiscordGateway } from './discord-gateway';
@@ -144,6 +145,8 @@ export const JOBS: readonly Job[] = [
   // Spaces (flag `session_groups`, `memory_auto_update` on): file durable facts from idle sessions into the Space memory, 5 Spaces per tick.
   // Stale limit: 3 min between ticks + up to 5 × ~80 s of model calls, with margin.
   { ticks: { 'space-memory': 15 * MIN }, start: startSpaceMemoryJob, stop: stopSpaceMemoryJob },
+  // Bots (flag `kortix_bot`): settle child, channel and schedule runs whose session ended without a notice, 500 per tick.
+  { ticks: { 'bot-runs': 30 * MIN }, start: startBotRunsJob, stop: stopBotRunsJob },
   // Goals (flag `goals`): finishes partial creates, repairs heartbeats, flags lost owners and stalled verifications.
   { ticks: { 'goal-reconciler': 10 * MIN }, start: startGoalReconciler, stop: stopGoalReconciler },
   { ticks: { 'eval-runner': 10 * MIN }, start: startEvalRunner, stop: stopEvalRunner },
@@ -160,7 +163,7 @@ export const JOBS: readonly Job[] = [
     stop: stopResidentialProxyBillingWorker,
   },
   // Phone usage the webhooks could not charge, and each number's monthly rent, 1:1.
-  { ticks: { 'phone-usage': 45 * MIN }, start: startPhoneUsageWorker, stop: stopPhoneUsageWorker },
+  { ticks: { 'phone-usage': 45 * MIN, 'phone-texting-campaign': 45 * MIN }, start: startPhoneUsageWorker, stop: stopPhoneUsageWorker },
   // Per-workspace daily usage of triggers, connectors, apps and artifacts to PostHog. Hourly; only where POSTHOG_PROJECT_KEY is set.
   { ticks: { 'product-usage-daily': 90 * MIN }, start: startProductUsageWorker, stop: stopProductUsageWorker },
   // Volume storage Platinum metered, charged once per (volume, UTC day, charge).

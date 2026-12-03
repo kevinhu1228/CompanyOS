@@ -17,8 +17,23 @@ export function isUploadedWorkspacePath(filePath: string | null | undefined): bo
   );
 }
 
+/**
+ * A file in a session drive mount (`/drives/<mount>/…`, a Bot's `/drives/bot`). The
+ * agent writes it in its box, and the box syncs it to the Drive every ~5 s (plus a 2 s
+ * settle), so a file it shows the moment it writes it is not in the Drive yet.
+ */
+function isDriveMountPath(filePath: string | null | undefined): boolean {
+  const normalized = (filePath ?? '').replace(/^\/+/, '');
+  return normalized.startsWith('drives/');
+}
+
+/** A path whose first reads may miss a file that is on its way: a fresh upload, or a drive mount's file before the box syncs it. */
+function waitsForFile(filePath: string | null | undefined): boolean {
+  return isUploadedWorkspacePath(filePath) || isDriveMountPath(filePath);
+}
+
 export function fileReadRetryDelayMs(attempt: number, filePath?: string | null): number {
-  if (isUploadedWorkspacePath(filePath)) return UPLOADED_FILE_READ_RETRY_DELAY_MS;
+  if (waitsForFile(filePath)) return UPLOADED_FILE_READ_RETRY_DELAY_MS;
   return Math.min(1000 * Math.pow(2, attempt), 5000);
 }
 
@@ -248,7 +263,7 @@ export function shouldRetryFileRead(
   // sandbox is back.
   if (isRuntimeStartingError(error)) return false;
 
-  if (isUploadedWorkspacePath(filePath)) {
+  if (waitsForFile(filePath)) {
     if (isPermanentFileReadFailure(error) && !isMissingFileReadFailure(error)) return false;
     return failureCount < UPLOADED_FILE_READ_MAX_RETRIES;
   }

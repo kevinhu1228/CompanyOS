@@ -148,7 +148,7 @@ export async function loadTriggersForResponse(
       run: null,
       mode: null,
       interval_seconds: null,
-      // An app trigger's silence alert (`expect_event_within`); null on every other type.
+      // The silence alert (`expect_event_within`) of a trigger that hears one App; null otherwise.
       expect_event_within_seconds: spec.expectEventWithinSeconds ?? null,
       // An app trigger: when its App last posted to it (a deduplicated post and
       // a heartbeat count), and since when it has been silent past
@@ -218,6 +218,7 @@ export async function loadTriggersForResponse(
     // true, the platform won't auto-run any of them (cron sweep skips, webhooks
     // ignored), regardless of each trigger's own `enabled`.
     triggers_paused: triggersPausedForProject(project.metadata),
+    webhook_base_url: buildPublicWebhookUrl(projectId, '').replace(/\/$/, ''),
     // The account's Pause all triggers (KRTX-1721): true stops these triggers too.
     account_automations_paused: (await readAccountAutomationPause(project.accountId)) !== null,
     errors,
@@ -302,7 +303,7 @@ export interface TriggerDraft {
   secretEnv: string | null;
   /** For type=cron only — the misfire bound (`max_lateness`), in whole seconds. */
   maxLatenessSeconds?: number;
-  /** For type=app only — the silence alert (`expect_event_within`), in whole seconds. */
+  /** The silence alert (`expect_event_within`) of a trigger that hears one App, in whole seconds. */
   expectEventWithinSeconds?: number;
   /** Include manual fires in atomically reserved run caps. */
   hardRunCaps?: boolean;
@@ -425,7 +426,8 @@ export function parseTriggerDraft(
               ? parseLogDraft(body, common)
               : parseWebhookDraft(body, common);
   if ('error' in draft) return draft;
-  return { ...draft, ...(type === 'cron' ? lateness : {}), ...(type === 'app' ? silence : {}), ...caps, ...overlap, ...parsedTarget };
+  // The silence alert: an app trigger's, or an Event trigger's on one App's events (parseExpectEventWithin checks which).
+  return { ...draft, ...(type === 'cron' ? lateness : {}), ...(type === 'app' || type === 'log' ? silence : {}), ...caps, ...overlap, ...parsedTarget };
 }
 
 function parseDraftSession(body: Record<string, unknown>, type: GitTriggerType):

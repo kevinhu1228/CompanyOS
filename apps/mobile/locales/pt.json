@@ -1426,5 +1426,23 @@
     "askAgentRemove": "Remover {{title}}",
     "askAgentLoadError": "Não foi possível anexar “{{title}}”. Toque para tentar de novo ou remova.",
     "askAgentLoading": "“{{title}}” ainda está sendo anexado. Envie de novo em instantes."
+  },
+  "library": {
+    "title": "Biblioteca",
+    "search": "Pesquisar na biblioteca",
+    "kindSection": "Tipo",
+    "showSection": "Mostrar",
+    "kind": {
+      "all": "Todos",
+      "doc": "Documentos",
+      "slides": "Slides",
+      "sheet": "Planilhas",
+      "page": "Páginas",
+      "app": "Apps"
+    },
+    "empty": "Sua biblioteca ainda está vazia",
+    "emptyFiltered": "Nada corresponde",
+    "loadError": "Não foi possível carregar a biblioteca.",
+    "openAppError": "Não foi possível abrir este app"
   }
 }

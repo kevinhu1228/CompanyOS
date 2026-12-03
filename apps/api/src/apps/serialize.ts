@@ -128,6 +128,8 @@ function serializeApp(
     labels: row.labels,
     /** Where Kortix shows the App: `{ listed?, preview?: live | none, parent? }`. Presentation only. */
     display: row.display as AppDisplay,
+    /** The gallery folder the App is filed in (the artifact folders), or null at the root. Grouping only. */
+    folder_id: row.galleryFolderId ?? null,
     /** Machines per process group; a group not listed runs one. */
     scale: row.scale as Record<string, number>,
     /** The services of the active release: each with its URL (null when the host label would be too long). */

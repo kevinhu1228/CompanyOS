@@ -65,6 +65,13 @@ export class MemoryConfigArchiveStore implements ConfigArchiveStore {
   failWith: Error | null = null;
   puts = 0;
 
+  /** Forget every object and count, as a new store would. */
+  reset(): void {
+    this.objects.clear();
+    this.failWith = null;
+    this.puts = 0;
+  }
+
   async putIfAbsent(key: string, body: Buffer): Promise<PutOutcome> {
     if (this.failWith) throw this.failWith;
     this.puts += 1;

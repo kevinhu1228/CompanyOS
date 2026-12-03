@@ -21,6 +21,8 @@ import { db } from '../shared/db';
 import { insertIntoView } from '../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, seedSession, type SeededProject } from '../__tests__/helpers/integration-fixtures';
 import { actorForUser } from '../iam/actor';
+import { isRetiredSandboxRow } from '../platform/services/retired-sandbox-row';
+import { restoreSession } from '../projects/session-lifecycle/restore-session';
 import {
   finalizeComposioConnect,
   finalizePipedreamConnect,
@@ -72,6 +74,22 @@ async function lockWaiterAppears(): Promise<void> {
 
 const install = (workspaceId: string) =>
   db.insert(chatInstalls).values({ platform: 'slack', platformTeamId: workspaceId, projectId: team.project_id });
+
+/** A session row on a /workspace volume in `location` (null = the home region), as POST /sessions writes it. */
+const volumeSessionRow = (location: string | null, metadata: Record<string, unknown> = {}) => {
+  const sessionId = crypto.randomUUID();
+  return db
+    .insert(projectSessions)
+    .values({
+      sessionId,
+      accountId: team.account_id,
+      projectId: team.project_id,
+      branchName: `session/${sessionId}`,
+      createdBy: crypto.randomUUID(),
+      metadata: { ...metadata, workspace_volume: { name: `kws-${sessionId}`, location } },
+    })
+    .returning({ sessionId: projectSessions.sessionId });
+};
 
 beforeAll(async () => {
   team = await seedProject('eudb-guard');
@@ -202,6 +220,18 @@ describe('the write guard: connectors and sandboxes', () => {
     expect(await refusalOf(db.update(sessionSandboxes).set({ metadata: { platinumRegion: 'us-east' } }).where(byId))).toBe('sandbox_region');
     expect(await refusalOf(db.update(sessionSandboxes).set({ provider: 'daytona' }).where(byId))).toBe('sandbox_provider');
   });
+
+  test('with the switch on, a session on a /workspace volume outside the EU is refused, and a deleted one is not brought back', async () => {
+    const [deleted] = await volumeSessionRow('us-east', { deletedAt: '2026-12-01T00:00:00.000Z' });
+    await setAccountDataBoundary(team.account_id, 'eu');
+    expect(await refusalOf(volumeSessionRow('us-east'))).toBe('sandbox_region');
+    expect(await refusalOf(volumeSessionRow(null))).toBeNull();
+    expect(await refusalOf(volumeSessionRow('eu-central'))).toBeNull();
+    const byId = eq(projectSessions.sessionId, deleted!.sessionId);
+    // Writes that keep it deleted pass (the purge's marks); lifting the tombstone (a restore) is refused.
+    expect(await refusalOf(db.update(projectSessions).set({ metadata: sql`${projectSessions.metadata} || '{"purgeChecked": true}'::jsonb` }).where(byId))).toBeNull();
+    expect(await refusalOf(db.update(projectSessions).set({ metadata: sql`${projectSessions.metadata} - 'deletedAt'` }).where(byId))).toBe('sandbox_region');
+  });
 });
 
 describe('the turn-on', () => {
@@ -246,6 +276,25 @@ describe('the turn-on', () => {
     release.resolve();
     await turnOn;
     expect(await racing).toBe('channels');
+    expect(await accountDataBoundary(team.account_id)).toBe('eu');
+  });
+
+  test('a session row on a volume outside the EU written while the turn-on holds the lock waits, then is refused', async () => {
+    const release = deferred();
+    const locked = deferred();
+    // POST /sessions opened the volume before the turn-on and writes its row now.
+    const turnOn = db.transaction(async (tx) => {
+      await tx.execute(sql`select data_boundary from kortix.accounts where account_id = ${team.account_id} for update`);
+      locked.resolve();
+      await release.promise;
+      await tx.execute(sql`update kortix.accounts set data_boundary = 'eu' where account_id = ${team.account_id}`);
+    });
+    await locked.promise;
+    const racing = refusalOf(volumeSessionRow('us-east'));
+    await lockWaiterAppears();
+    release.resolve();
+    await turnOn;
+    expect(await racing).toBe('sandbox_region');
     expect(await accountDataBoundary(team.account_id)).toBe('eu');
   });
 
@@ -304,20 +353,23 @@ describe('the hosted-connect services', () => {
 describe('Delete sessions: the sessions that keep a sandbox outside the EU', () => {
   const admin = crypto.randomUUID();
   const member = crypto.randomUUID();
-  /** A session of `createdBy` with a stopped Daytona sandbox: one `sandbox` blocker item. */
-  const foreignSession = async (createdBy: string) => {
+  /** A session of `createdBy` with a stopped sandbox outside the EU (Daytona by default): one `sandbox` blocker item. */
+  const foreignSession = async (createdBy: string, provider: 'daytona' | 'platinum' = 'daytona', metadata: Record<string, unknown> = {}) => {
     const sessionId = await seedSession(team, createdBy);
     await db.insert(sessionSandboxes).values({
       sandboxId: crypto.randomUUID(),
       sessionId,
       accountId: team.account_id,
       projectId: team.project_id,
-      provider: 'daytona',
+      provider,
       status: 'stopped',
-      metadata: {},
+      metadata,
     });
     return sessionId;
   };
+  const sandboxOf = async (sessionId: string) =>
+    (await db.select().from(sessionSandboxes).where(eq(sessionSandboxes.sessionId, sessionId)))[0] ?? null;
+  const restore = (sessionId: string) => restoreSession({ projectId: team.project_id, sessionId, accountId: team.account_id });
   const tombstoned = async (sessionId: string) => {
     const [row] = await db.select({ metadata: projectSessions.metadata }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
     return typeof (row?.metadata as { deletedAt?: unknown } | null)?.deletedAt === 'string';
@@ -360,6 +412,77 @@ describe('Delete sessions: the sessions that keep a sandbox outside the EU', () 
 
     const byAdmin = await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id);
     expect(byAdmin).toEqual({ deleted: [session], notAllowed: 0, failed: 0 });
+  });
+
+  test('after the switch is on, a deleted session restores, and its next box cannot start outside the EU', async () => {
+    const onDaytona = await foreignSession(admin);
+    const inUsEast = await foreignSession(admin, 'platinum', { platinumRegion: 'us-east' });
+    const byAdmin = await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id);
+    expect(byAdmin.deleted.sort()).toEqual([onDaytona, inUsEast].sort());
+    expect((await enableAccountDataBoundary(team.account_id)).blockers).toEqual([]);
+
+    expect(await restore(onDaytona)).toEqual({ ok: true });
+    expect(await restore(inUsEast)).toEqual({ ok: true });
+    expect([await tombstoned(onDaytona), await tombstoned(inUsEast)]).toEqual([false, false]);
+    // Both are retired Platinum rows in the home region: the next open claims
+    // the row and boots a fresh box on Platinum in the EU.
+    for (const sessionId of [onDaytona, inUsEast]) {
+      const retired = await sandboxOf(sessionId);
+      expect(retired !== null && isRetiredSandboxRow(retired)).toBe(true);
+      expect(retired?.provider).toBe('platinum');
+      expect((retired?.metadata as Record<string, unknown>).platinumRegion).toBeUndefined();
+    }
+    expect(await accountDataBoundary(team.account_id)).toBe('eu');
+  });
+
+  test('a session restored before the turn-on holds no box, so it does not block the switch', async () => {
+    const session = await foreignSession(admin, 'platinum', { platinumRegion: 'us-east' });
+    expect((await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id)).deleted).toEqual([session]);
+    expect(await restore(session)).toEqual({ ok: true });
+    expect((await enableAccountDataBoundary(team.account_id)).blockers).toEqual([]);
+    expect(await accountDataBoundary(team.account_id)).toBe('eu');
+  });
+
+  /** A session on a /workspace volume in `location` (null = home) whose idle box was retired: the region is kept. */
+  const volumeSession = async (createdBy: string, location: string | null) => {
+    const sessionId = await foreignSession(createdBy, 'platinum', {
+      ...(location ? { platinumRegion: location } : {}),
+      ephemeralRetiredExternalId: 'box-retired-when-idle',
+    });
+    await db
+      .update(projectSessions)
+      .set({ metadata: { workspace_volume: { name: `kws-${sessionId}`, location } } })
+      .where(eq(projectSessions.sessionId, sessionId));
+    return sessionId;
+  };
+
+  test('a session whose /workspace volume is outside the EU blocks the switch after its box is retired, until it is deleted', async () => {
+    await volumeSession(admin, null);
+    const inUsEast = await volumeSession(admin, 'us-east');
+    expect(isRetiredSandboxRow((await sandboxOf(inUsEast))!)).toBe(true);
+
+    const blocker = await sandboxBlocker();
+    expect(blocker?.count).toBe(1);
+    expect(blocker?.message).toContain('Platinum us-east: 1');
+    expect(await accountDataBoundary(team.account_id)).toBeNull();
+
+    expect((await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id)).deleted).toEqual([inUsEast]);
+    expect((await enableAccountDataBoundary(team.account_id)).blockers).toEqual([]);
+  });
+
+  test('with the switch on, a deleted session whose /workspace volume is outside the EU does not restore; with it off, it does', async () => {
+    const session = await volumeSession(admin, 'us-east');
+    expect((await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id)).deleted).toEqual([session]);
+    expect((await enableAccountDataBoundary(team.account_id)).blockers).toEqual([]);
+
+    // Every box of the session starts in its volume's region, so a restore would leave a session that cannot start.
+    expect(await restore(session)).toMatchObject({ status: 403, code: 'data_boundary', feature: 'sandbox_region' });
+    expect(await tombstoned(session)).toBe(true);
+
+    await setAccountDataBoundary(team.account_id, null);
+    expect(await restore(session)).toEqual({ ok: true });
+    expect((await sandboxBlocker())?.count).toBe(1);
+    expect((await deleteDataBoundarySessions(actorForUser(admin, team.account_id), team.account_id)).deleted).toEqual([session]);
   });
 
   test('nothing to delete: an EU sandbox and an archived one stay as they are', async () => {

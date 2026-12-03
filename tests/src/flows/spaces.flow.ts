@@ -1330,64 +1330,44 @@ flow('SPACE-22', flowMeta('spaces', [ROUTES.list, ROUTES.create, ROUTES.update, 
     await world.setFeature('channels', true);
     let channelId = '';
 
-    await ctx.step('a new channel and #general have no agent list: agents []', async () => {
+    await ctx.step('a new channel and #general read agents [] (deprecated, always empty)', async () => {
       const r = await world.owner.post(SPACES, { name: 'Marketing' }, { params });
       r.status(201).body().schema(SpaceSchema).has('$.agents', []);
       channelId = r.json<Space>().space_id;
       (await world.owner.get(SPACES, { params })).status(200).body().has('$.spaces[0].slug', 'general').has('$.spaces[0].agents', []);
     });
 
-    await ctx.step('PATCH {agents: [writer, kortix]} → 200 in that order (writer is the default), and GET /spaces reads it back', async () => {
+    await ctx.step('a released client PATCHes {agents: [writer, kortix]} → 200, ignored: agents [], nothing stored', async () => {
       (await world.owner.patch(SPACE, { agents: ['writer', 'kortix'] }, { params: { ...params, spaceId: channelId } }))
-        .status(200).body().schema(SpaceSchema).has('$.agents', ['writer', 'kortix']);
-      const listed = (await world.owner.get(SPACES, { params })).json<{ spaces: (Space & { agents: string[] })[] }>().spaces;
-      const agents = listed.find((s) => s.space_id === channelId)?.agents;
-      if (JSON.stringify(agents) !== JSON.stringify(['writer', 'kortix'])) throw new Error(`listed agents ${JSON.stringify(agents)}`);
-    });
-
-    await ctx.step('make kortix the default (move it first), then remove writer → [kortix]; a rename keeps the list', async () => {
-      (await world.owner.patch(SPACE, { agents: ['kortix', 'writer'] }, { params: { ...params, spaceId: channelId } }))
-        .status(200).body().has('$.agents', ['kortix', 'writer']);
-      (await world.owner.patch(SPACE, { agents: ['kortix'] }, { params: { ...params, spaceId: channelId } }))
-        .status(200).body().has('$.agents', ['kortix']);
-      (await world.owner.patch(SPACE, { name: 'Marketing Team' }, { params: { ...params, spaceId: channelId } }))
-        .status(200).body().has('$.agents', ['kortix']);
-    });
-
-    await ctx.step('an agent the project does not have, the `default` placeholder or a repeated name → 400 invalid_agents, list unchanged', async () => {
-      for (const agents of [['no-such-agent'], ['default'], ['kortix', 'kortix']]) {
-        (await world.owner.patch(SPACE, { agents }, { params: { ...params, spaceId: channelId } }))
-          .status(400).body().has('$.code', 'invalid_agents');
-      }
-      (await world.owner.patch(SPACE, { agents: [''] }, { params: { ...params, spaceId: channelId } })).status(400);
+        .status(200).body().schema(SpaceSchema).has('$.agents', []);
+      // Names the project does not have and repeats are ignored too, never 400.
+      (await world.owner.patch(SPACE, { agents: ['no-such-agent', 'kortix', 'kortix'] }, { params: { ...params, spaceId: channelId } }))
+        .status(200).body().has('$.agents', []);
       const { rows } = await world.db.query<{ agents: string[] }>('SELECT agents FROM kortix.project_spaces WHERE space_id = $1', [channelId]);
-      if (JSON.stringify(rows[0]?.agents) !== JSON.stringify(['kortix'])) throw new Error(`stored agents ${JSON.stringify(rows[0]?.agents)}`);
+      if (JSON.stringify(rows[0]?.agents ?? []) !== '[]') throw new Error(`stored agents ${JSON.stringify(rows[0]?.agents)}`);
     });
 
-    await ctx.step('a member who did not create the channel → 403 forbidden and the list stays; agents [] clears it', async () => {
+    await ctx.step('agents beside a rename: the rename applies, agents stays []; an empty name in agents → 400 (schema)', async () => {
+      (await world.owner.patch(SPACE, { name: 'Marketing Team', agents: ['kortix'] }, { params: { ...params, spaceId: channelId } }))
+        .status(200).body().has('$.slug', 'marketing-team').has('$.agents', []);
+      (await world.owner.patch(SPACE, { agents: [''] }, { params: { ...params, spaceId: channelId } })).status(400);
+    });
+
+    await ctx.step('a member who did not create the channel → 403 forbidden, as for any edit', async () => {
       const member = await team.addMember('member');
       await team.grantProjectRole(project.id, member.userId!, 'member');
       (await ctx.client.as(member).patch(SPACE, { agents: ['writer'] }, { params: { ...params, spaceId: channelId } }))
         .status(403).body().has('$.code', 'forbidden');
-      (await world.owner.patch(SPACE, { agents: [] }, { params: { ...params, spaceId: channelId } }))
-        .status(200).body().has('$.agents', []);
     });
 
-    await ctx.step('GET activity → one line per agent change, newest first, each by the owner; refused and no-op PATCHes and the creator add none', async () => {
-      type Line = { kind: string; subject: { kind: string; id: string }; actor: { user_id: string; name: string } | null; at: string };
+    await ctx.step('GET activity → 200 with no agent line: an ignored agents PATCH records nothing', async () => {
+      type Line = { kind: string };
       const lines = (await world.owner.get(SPACE_ACTIVITY, { params: { ...params, spaceId: channelId } })).status(200).json<{ activity: Line[] }>().activity;
-      const seen = lines.map((line) => `${line.kind}:${line.subject.kind}:${line.subject.id}`);
-      // Oldest first: [] → [writer, kortix] adds both; → [kortix] removes writer; → [] removes kortix.
-      const expected = ['agent_added:agent:writer', 'agent_added:agent:kortix', 'agent_removed:agent:writer', 'agent_removed:agent:kortix'];
-      if (JSON.stringify([...seen].sort()) !== JSON.stringify([...expected].sort())) throw new Error(`activity ${JSON.stringify(seen)}`);
-      if (seen.at(-1) !== 'agent_added:agent:writer' && seen.at(-1) !== 'agent_added:agent:kortix') throw new Error(`oldest line ${seen.at(-1)}`);
-      if (seen[0] !== 'agent_removed:agent:kortix') throw new Error(`newest line ${seen[0]}`);
-      const sorted = [...lines].sort((a, b) => b.at.localeCompare(a.at));
-      if (JSON.stringify(sorted.map((l) => l.at)) !== JSON.stringify(lines.map((l) => l.at))) throw new Error('activity is not newest first');
-      if (lines.some((line) => !line.actor || line.actor.user_id !== world.ownerUserId)) throw new Error(`actors ${JSON.stringify(lines.map((l) => l.actor))}`);
+      const agentLines = lines.filter((line) => line.kind === 'agent_added' || line.kind === 'agent_removed');
+      if (agentLines.length > 0) throw new Error(`agent lines ${JSON.stringify(agentLines)}`);
     });
 
-    await ctx.step('a DM takes no agent list → 400 dm_not_editable', async () => {
+    await ctx.step('a DM is not editable → 400 dm_not_editable', async () => {
       const dm = (await world.owner.post(DM, { agent_name: 'kortix' }, { params })).status(200).json<Space>();
       (await world.owner.patch(SPACE, { agents: ['kortix'] }, { params: { ...params, spaceId: dm.space_id } }))
         .status(400).body().has('$.code', 'dm_not_editable');

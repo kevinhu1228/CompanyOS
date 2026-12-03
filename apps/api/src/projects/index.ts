@@ -100,6 +100,7 @@ import { registerLinkPreviewRoutes } from './routes/link-preview';
 import { registerMessageReactionRoutes } from './routes/message-reactions';
 import { registerSessionRemindersRoutes } from './routes/session-reminders';
 import { registerGoalRoutes } from './routes/goals';
+import { registerBotRoutes } from './routes/bots';
 import { registerEvalRoutes } from './routes/evals';
 import { registerCalendarRoutes } from './routes/calendar';
 import { registerRuntimeTriggersRoutes } from './routes/runtime-triggers';
@@ -216,6 +217,7 @@ export function registerAllProjectRoutes(): void {
   registerMessageReactionRoutes();
   registerSessionRemindersRoutes();
   registerGoalRoutes();
+  registerBotRoutes();
   registerEvalRoutes();
   registerCalendarRoutes();
   registerRuntimeTriggersRoutes();

@@ -249,34 +249,48 @@ describe('triggerPatch: an app event', () => {
   });
 });
 
-describe('an App event trigger', () => {
+describe('a legacy App or merge trigger', () => {
   const appTrigger = (filter: ProjectTrigger['filter'] = { 'event.name': 'reply.received' }) =>
     trigger({ type: 'app', cron: null, app: 'outreach', filter });
+  const mergeTrigger = () =>
+    trigger({ type: 'change_request', cron: null, filter: { base: 'main', 'change_request.title': { prefix: ['fix'] } } });
 
-  test('loads into the App event block: the App, the event name, and only the other conditions', () => {
+  test('loads as its event; the filter entries that name the event leave the conditions', () => {
     const base = saved(appTrigger({ 'event.name': 'reply.received', 'event.data.lead': { exists: true } }));
-    expect(base).toMatchObject({ kind: 'app', kortixApp: 'outreach', appEvent: 'reply.received' });
+    expect(base).toMatchObject({ kind: 'log', logTypes: 'app.outreach.reply.received' });
     expect(base.conditions).toEqual([{ path: 'event.data.lead', operator: 'exists', value: '' }]);
-    expect(triggerPatch(base, { ...base })).toEqual({});
+    expect(saved(appTrigger(null)).logTypes).toBe('app.outreach.*');
+    const merge = saved(mergeTrigger());
+    expect(merge.logTypes).toBe('change_request.merged');
+    expect(merge.conditions.map((row) => row.path)).toEqual(['change_request.title']);
   });
 
-  test('no event.name loads as any event', () => {
-    expect(saved(appTrigger(null))).toMatchObject({ kortixApp: 'outreach', appEvent: '', conditions: [] });
-  });
-
-  test('a new event name sends the whole filter; clearing it drops event.name', () => {
-    const base = saved(appTrigger({ 'event.name': 'reply.received', 'event.data.lead': 'x' }));
-    expect(triggerPatch(base, { ...base, appEvent: ' reply.bounced ' })).toEqual({
-      filter: { 'event.data.lead': 'x', 'event.name': 'reply.bounced' },
-    });
-    expect(triggerPatch(base, { ...base, appEvent: '' })).toEqual({ filter: { 'event.data.lead': 'x' } });
-    const only = saved(appTrigger());
-    expect(triggerPatch(only, { ...only, appEvent: '*' })).toEqual({ filter: null });
-  });
-
-  test('another App sends its slug', () => {
+  test('a change to the Do fields keeps its type and its event filter', () => {
     const base = saved(appTrigger());
-    expect(triggerPatch(base, { ...base, kortixApp: 'billing' })).toEqual({ app: 'billing' });
+    expect(triggerPatch(base, { ...base })).toEqual({});
+    expect(triggerPatch(base, { ...base, instruction: 'x', agent: 'support' })).toEqual({ prompt_template: 'x', agent: 'support' });
+    const merge = saved(mergeTrigger());
+    const rows = [...merge.conditions, { path: 'change_request.author', operator: 'equals' as const, value: 'bot' }];
+    // A new condition keeps the branch: the filter still names the merge it listens to.
+    expect(triggerPatch(merge, { ...merge, conditions: rows })).toEqual({
+      filter: { 'change_request.title': { prefix: ['fix'] }, 'change_request.author': 'bot', base: 'main' },
+    });
+  });
+
+  test('a new event writes an Event trigger: type log, the types, and the filter without the old event entries', () => {
+    const base = saved(appTrigger({ 'event.name': 'reply.received', 'event.data.lead': 'x' }));
+    expect(triggerPatch(base, { ...base, logTypes: 'app.outreach.*' })).toEqual({
+      type: 'log',
+      events: ['app.outreach.*'],
+      filter: { 'event.data.lead': 'x' },
+    });
+    const merge = saved(mergeTrigger());
+    expect(triggerPatch(merge, { ...merge, logSubject: 'cr-*' })).toEqual({
+      type: 'log',
+      events: ['change_request.merged'],
+      event_subject: 'cr-*',
+      filter: { 'change_request.title': { prefix: ['fix'] } },
+    });
   });
 });
 

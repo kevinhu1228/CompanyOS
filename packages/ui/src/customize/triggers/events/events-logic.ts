@@ -14,9 +14,10 @@ export const EVENT_STATE_FILTERS = ['all', 'failed', 'pending', 'ignored'] as co
 export type EventStateFilter = (typeof EVENT_STATE_FILTERS)[number];
 
 /**
- * What the Events view reads from the URL:
- * `?view=events&state=failed&types=lead.*&subject=…&event=<id>`. The types
- * live in `types`, not `type`: `?type=` is the Triggers tab's kind filter.
+ * What the Events page (`/admin/events`) reads from the URL:
+ * `?state=failed&types=lead.*&subject=…&event=<id>`. The types live in
+ * `types`, not `type`: `?type=` was the Triggers page's kind filter, and an
+ * old `?view=events` link carries both into the redirect.
  */
 export interface EventsSearch {
   state: EventStateFilter;

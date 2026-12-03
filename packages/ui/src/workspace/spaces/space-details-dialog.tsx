@@ -47,11 +47,10 @@ export type SpaceDetailsTab = 'about' | 'members';
 /**
  * A channel's details, opened from `# name` in the header or the roster's
  * "View all members": About (name, description, default agent, who can see
- * it, when it was made, Leave, Archive) and Members (one list of its people,
- * then its agents). The pencils, Archive and the agent row menus show only
- * to the channel's creator or a project manager (`can_edit`). "Add members"
- * shows to whoever may add people (`can_add`: a member, the creator, a
- * manager) or edit the channel; its picker offers each only what they may add.
+ * it, when it was made, Leave, Archive) and Members (its people). The pencils
+ * and Archive show only to the channel's creator or a project manager
+ * (`can_edit`). "Add members" shows to whoever may add people (`can_add`: a
+ * member, the creator, a manager).
  */
 export function SpaceDetailsDialog({
   space,
@@ -121,9 +120,7 @@ function AboutPane({ space, onEdit, onArchive }: { space: ProjectSpace; onEdit: 
     enabled: !!projectId,
     ...contract('config'),
   });
-  // A channel with an agent list starts a new thread on its first agent.
-  const channelDefault = space.agents?.[0] ?? null;
-  const defaultAgent = channelDefault ?? detail.data?.config.default_agent ?? null;
+  const defaultAgent = detail.data?.config.default_agent ?? null;
   const created = new Date(space.created_at).toLocaleDateString(locale, { dateStyle: 'medium' });
   // Its creator or a project manager; an older API sends no `can_edit`.
   const editable = space.can_edit !== false;
@@ -141,7 +138,7 @@ function AboutPane({ space, onEdit, onArchive }: { space: ProjectSpace; onEdit: 
           {space.description || <span className="text-muted-foreground">{t('noDescription')}</span>}
         </DetailRow>
         {defaultAgent ? (
-          <DetailRow label={t('defaultAgent')} hint={channelDefault ? t('channelDefaultHint') : t('defaultAgentHint')}>
+          <DetailRow label={t('defaultAgent')} hint={t('defaultAgentHint')}>
             <span className="flex items-center gap-2">
               <AgentMark slug={defaultAgent} size={14} />
               {agentLabel(defaultAgent)}
@@ -178,25 +175,20 @@ function AboutPane({ space, onEdit, onArchive }: { space: ProjectSpace; onEdit: 
 
 /**
  * Search and "Add members" on one row, then one flat list of everyone in the
- * channel: you, the other people A–Z by display name (never an email), then
- * the channel's agents in order, the first tagged Default. A person row's menu
- * is Leave channel on your own row and Remove on another's when you may; an
- * agent row's menu (Make default, Remove) shows to whoever may edit the
- * channel. People and agents not in the channel are only in the "Add members"
+ * channel: you, then the other people A–Z by display name (never an email). A
+ * person row's menu is Leave channel on your own row and Remove on another's
+ * when you may. People not in the channel are only in the "Add members"
  * picker. A private channel ends the list with one line on who can see it.
  * `#general` is every project member, with no menus. The search filters the list.
  */
 function MembersPane({ projectId, space, onAdd }: { projectId: string; space: ProjectSpace; onAdd: () => void }) {
   const t = useTranslations('spaces.details');
-  const editable = space.can_edit !== false;
   const name = space.slug ?? space.name;
-  const update = useUpdateProjectSpace(projectId);
   const members = useProjectSpaceMembers(projectId, space.space_id);
   const canAdd = members.data?.can_add === true;
   const [query, setQuery] = useState('');
   const needle = query.trim().toLowerCase();
 
-  const agents = useMemo(() => space.agents ?? [], [space.agents]);
   const people = useMemo(
     () =>
       [...(members.data?.members ?? [])].sort(
@@ -205,15 +197,6 @@ function MembersPane({ projectId, space, onAdd }: { projectId: string; space: Pr
     [members.data],
   );
   const shownPeople = people.filter((person) => !needle || person.name.toLowerCase().includes(needle));
-  const shownAgents = agents.filter(
-    (agent) => !needle || agentLabel(agent).toLowerCase().includes(needle) || agent.toLowerCase().includes(needle),
-  );
-
-  const save = (next: string[], done: string) =>
-    update.mutate(
-      { spaceId: space.space_id, input: { agents: next } },
-      { onSuccess: () => successToast(done), onError: () => errorToast(t('agentsFailed')) },
-    );
 
   return (
     <ModalBody className="space-y-4 pt-4">
@@ -231,7 +214,7 @@ function MembersPane({ projectId, space, onAdd }: { projectId: string; space: Pr
           />
           <InputGroupSearchClear onClick={() => setQuery('')} />
         </InputGroupSearch>
-        {canAdd || editable ? (
+        {canAdd ? (
           <Button size="sm" variant="secondary" className="shrink-0 gap-1.5" onClick={onAdd}>
             <PlusIcon className="size-4 shrink-0" />
             {t('addMembers')}
@@ -248,7 +231,7 @@ function MembersPane({ projectId, space, onAdd }: { projectId: string; space: Pr
             </div>
           ))}
         </div>
-      ) : needle && shownPeople.length + shownAgents.length === 0 ? (
+      ) : needle && shownPeople.length === 0 ? (
         <p className="text-muted-foreground px-3 py-6 text-center text-xs">{t('noMatches', { query: query.trim() })}</p>
       ) : (
         <div className="space-y-2">
@@ -263,51 +246,6 @@ function MembersPane({ projectId, space, onAdd }: { projectId: string; space: Pr
                 trailing={person.can_remove ? <PersonMenu projectId={projectId} space={space} person={person} /> : null}
               />
             ))}
-            {shownAgents.map((agent) => {
-              const isDefault = agent === agents[0];
-              const label = agentLabel(agent);
-              return (
-                <MemberRow
-                  key={agent}
-                  avatar={<AgentMark slug={agent} size={21} />}
-                  name={label}
-                  tag={isDefault ? t('defaultTag') : t('agentTag')}
-                  trailing={
-                    editable ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            className="text-muted-foreground shrink-0"
-                            aria-label={t('agentMenu', { agent: label })}
-                            disabled={update.isPending}
-                          >
-                            <DotsThreeIcon className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          {isDefault ? null : (
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                save([agent, ...agents.filter((item) => item !== agent)], t('defaultSet', { agent: label, name }))
-                              }
-                            >
-                              {t('makeDefault')}
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            onSelect={() => save(agents.filter((item) => item !== agent), t('agentRemoved', { agent: label, name }))}
-                          >
-                            {t('removeAgent', { name })}
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : null
-                  }
-                />
-              );
-            })}
           </ul>
           {space.visibility === 'private' && !needle ? (
             <p className="text-muted-foreground text-xs text-pretty">{t('privateNote', { name })}</p>

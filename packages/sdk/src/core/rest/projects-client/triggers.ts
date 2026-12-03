@@ -162,8 +162,8 @@ export interface ProjectTrigger {
   /** @deprecated The monitor box was removed; always `null`. Removed in the next major. */
   interval_seconds: number | null;
   /**
-   * For type='app' only: the silence alert (`expect_event_within`), in whole
-   * seconds. Null on every other type and when unset.
+   * The silence alert (`expect_event_within`) of a trigger that hears one
+   * App, in whole seconds. Null when unset.
    */
   expect_event_within_seconds: number | null;
   /**
@@ -308,6 +308,12 @@ export interface ProjectTriggerListing {
    * included. Manual `fire` still works. Older servers omit it.
    */
   account_automations_paused?: boolean;
+  /**
+   * A new webhook trigger's address is `<webhook_base_url>/<slug>`, built from
+   * the server's public URL: a host shows it before the trigger exists. Older
+   * servers omit it.
+   */
+  webhook_base_url?: string;
 }
 
 /** The workspace name of {@link ProjectTriggerListing}: the same type. */
@@ -344,7 +350,10 @@ export interface CreateProjectTriggerInput {
   mode?: ProjectMonitorMode;
   /** @deprecated The monitor box was removed; the API refuses monitor triggers. Removed in the next major. */
   interval?: string;
-  /** @deprecated The monitor box was removed; the API refuses monitor triggers. Removed in the next major. */
+  /**
+   * The silence alert of a trigger that hears one App (events `app.<slug>.…`,
+   * or a type='app' trigger), such as `30m` (5m to 30d).
+   */
   expect_event_within?: string;
   /** Required for type='app'. Slug of the App whose events fire the trigger; the App must exist. */
   app?: string;
@@ -411,6 +420,12 @@ export type CreateWorkspaceTriggerInput = CreateProjectTriggerInput;
 
 /** @deprecated Use `UpdateWorkspaceTriggerInput`. Kept permanently. */
 export interface UpdateProjectTriggerInput {
+  /**
+   * A new type. The API drops the old type's own fields; send the new type's
+   * with it: `{ type: 'log', events: [...] }` turns a schedule, an App or a
+   * merge trigger into an Event trigger.
+   */
+  type?: ProjectTriggerType;
   name?: string;
   prompt_template?: string;
   agent?: string;
@@ -428,9 +443,12 @@ export interface UpdateProjectTriggerInput {
   mode?: ProjectMonitorMode;
   /** @deprecated The monitor box was removed; the API refuses monitor triggers. Removed in the next major. */
   interval?: string | null;
-  /** @deprecated The monitor box was removed; the API refuses monitor triggers. Removed in the next major. */
+  /**
+   * The silence alert of a trigger that hears one App (events `app.<slug>.…`,
+   * or a type='app' trigger), such as `30m` (5m to 30d); null removes it.
+   */
   expect_event_within?: string | null;
-  /** For type='app'. Slug of the App whose events fire the trigger. */
+  /** @deprecated For type='app' only. Prefer type='log' with `events: ['app.<slug>.*']`. */
   app?: string;
   /** Call an App instead of running an agent; null clears it. */
   target?: { app: string; path?: string; method?: 'POST' | 'GET'; payload?: Record<string, unknown> } | null;

@@ -74,6 +74,18 @@ export interface UiRoutes {
    */
   sessionSpaces?: (projectId: string) => string | null;
   sessionSpace?: (projectId: string, groupId: string) => string | null;
+  /**
+   * The workspace's Bots (flag `kortix_bot`), and one Bot's page (its private
+   * chat) with `botId`. An apps/web page: a host that maps any route links it
+   * only when it maps `bots` too.
+   */
+  bots?: (projectId: string, botId?: string) => string | null;
+  /**
+   * The Bot template library (flag `kortix_bot`). Its own top-level segment,
+   * so no template path is read as a `/bot/<botId>`. An apps/web page: a host
+   * that maps any route links it only when it maps `botTemplates` too.
+   */
+  botTemplates?: (projectId: string) => string | null;
 }
 
 const DEFAULT_ROUTES = {
@@ -99,6 +111,8 @@ const DEFAULT_ROUTES = {
   inbox: () => '/inbox',
   sessionSpaces: (p: string) => `/workspaces/${p}/spaces`,
   sessionSpace: (p: string, groupId: string) => `/workspaces/${p}/space/${encodeURIComponent(groupId)}`,
+  bots: (p: string, botId?: string) => `/workspaces/${p}/bot${botId ? `/${encodeURIComponent(botId)}` : ''}`,
+  botTemplates: (p: string) => `/workspaces/${p}/bot-templates`,
 };
 
 export const defaultUiRoutes: UiRoutes = DEFAULT_ROUTES;
@@ -120,7 +134,19 @@ export function setUiRoutes(overrides: Partial<UiRoutes>): void {
   const ownsAll = Object.keys(overrides).length === 0;
   const sessionSpaces = overrides.sessionSpaces ?? (ownsAll ? DEFAULT_ROUTES.sessionSpaces : undefined);
   const sessionSpace = overrides.sessionSpace ?? (ownsAll ? DEFAULT_ROUTES.sessionSpace : undefined);
-  routes = { ...DEFAULT_ROUTES, ...overrides, ...(admin ? { admin } : {}), review, inbox, sessionSpaces, sessionSpace };
+  const bots = overrides.bots ?? (ownsAll ? DEFAULT_ROUTES.bots : undefined);
+  const botTemplates = overrides.botTemplates ?? (ownsAll ? DEFAULT_ROUTES.botTemplates : undefined);
+  routes = {
+    ...DEFAULT_ROUTES,
+    ...overrides,
+    ...(admin ? { admin } : {}),
+    review,
+    inbox,
+    sessionSpaces,
+    sessionSpace,
+    bots,
+    botTemplates,
+  };
 }
 
 export function uiRoutes(): UiRoutes {

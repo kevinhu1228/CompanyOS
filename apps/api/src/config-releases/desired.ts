@@ -27,8 +27,7 @@ import {
 import { loadAgentRosterAtCommit } from './agent-roster';
 import { releaseVariantFor, resolveSessionReleaseAgent, type DeclaredAgentRoster } from './session-agent';
 import { dbConfigReleaseLedger, PROJECT_QUARANTINE_SESSIONS, type ConfigReleaseLedger } from './quarantine';
-import { servedVolumeHead } from './volume-release';
-import { VOLUME_VERSION_ID } from '../projects/surface';
+import { servedConfigVolumeHead, VOLUME_VERSION_ID } from '../projects/surface';
 
 
 export class BaseRefUnresolvedError extends Error {
@@ -112,7 +111,7 @@ export interface DesiredReleaseDeps {
   checkBase: (project: GitBackedProject, ref: string) => Promise<string>;
   /** What the manifest declares at the release's own commit. */
   loadRoster: (project: GitBackedProject, commit: string) => Promise<DeclaredAgentRoster>;
-  /** The config volume head the workspace is served from, or null (`servedVolumeHead`). Absent: none. */
+  /** The config volume head the workspace is served from, or null (`servedConfigVolumeHead`). Absent: none. */
   volumeHead?: (project: GitBackedProject & { metadata?: unknown }) => Promise<string | null>;
 }
 
@@ -125,7 +124,7 @@ const defaultDeps: DesiredReleaseDeps = {
   // sandbox proxy root, which reaches back here through turn-start (an import cycle).
   checkBase: async (project, ref) => (await import('./base-tip')).sharedBaseTip(project, ref),
   loadRoster: loadAgentRosterAtCommit,
-  volumeHead: servedVolumeHead,
+  volumeHead: servedConfigVolumeHead,
 };
 
 /**
@@ -164,12 +163,13 @@ export async function resolveDesiredRelease(
   input: DesiredReleaseInput,
   deps: DesiredReleaseDeps = defaultDeps,
 ): Promise<DesiredRelease> {
+  // A workspace served from its config volume (Config Volume Plan P3.6):
+  // the volume head is the tip, whatever the base ref names, and no git
+  // runs. `baseSha` is then that version id. Read outside the try below: a
+  // database or provider failure here is that failure, not a bad base ref.
+  const head = deps.volumeHead ? await deps.volumeHead(input.project) : null;
   let baseSha: string;
   try {
-    // A workspace served from its config volume (Config Volume Plan P3.6):
-    // the volume head is the tip, whatever the base ref names, and no git
-    // runs. `baseSha` is then that version id.
-    const head = deps.volumeHead ? await deps.volumeHead(input.project) : null;
     // A boot whose tip the mirror already holds: the fetch would prove only
     // what session create proved (p50 ~1 s on prod, 2026-10-13, on every boot).
     const known = !head && input.bootTip ? await deps.readBase(input.project, input.baseRef).catch(() => null) : null;

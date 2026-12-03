@@ -28,6 +28,7 @@ import {
   FilePlusIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  HardDriveIcon,
   SquaresFourIcon as LayoutGrid,
   ListIcon as ListSolid,
   PlusIcon,
@@ -501,6 +502,8 @@ interface DriveNewMenuProps {
   onUploadFolder?: () => void;
   onNewFile?: () => void;
   onNewFolder?: () => void;
+  /** The folder "New folder" makes is a drive (Files' top level): it reads "New drive". */
+  newFolderIsDrive?: boolean;
   /** Drop the label and render a `+` square. For narrow panels. */
   compact?: boolean;
   /** Show the trigger, inert, with no write handler yet (a session explorer
@@ -532,6 +535,7 @@ export function DriveNewMenuItems({
   onUploadFolder,
   onNewFile,
   onNewFolder,
+  newFolderIsDrive = false,
 }: {
   Item: DriveMenuItemComponent;
   Separator: ComponentType;
@@ -539,6 +543,7 @@ export function DriveNewMenuItems({
   onUploadFolder?: () => void;
   onNewFile?: () => void;
   onNewFolder?: () => void;
+  newFolderIsDrive?: boolean;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const tDrives = useTranslations('drives');
@@ -565,8 +570,12 @@ export function DriveNewMenuItems({
       ) : null}
       {onNewFolder ? (
         <Item onClick={onNewFolder}>
-          <FolderPlusIcon className="size-3.5 shrink-0" />
-          {tI18nComplete.raw('textcf28f49ec597')}
+          {newFolderIsDrive ? (
+            <HardDriveIcon className="size-3.5 shrink-0" />
+          ) : (
+            <FolderPlusIcon className="size-3.5 shrink-0" />
+          )}
+          {newFolderIsDrive ? tDrives('newDrive') : tI18nComplete.raw('textcf28f49ec597')}
         </Item>
       ) : null}
     </>
@@ -578,6 +587,7 @@ export function DriveNewMenu({
   onUploadFolder,
   onNewFile,
   onNewFolder,
+  newFolderIsDrive,
   compact,
   disabled,
 }: DriveNewMenuProps) {
@@ -611,6 +621,7 @@ export function DriveNewMenu({
           onUploadFolder={onUploadFolder}
           onNewFile={onNewFile}
           onNewFolder={onNewFolder}
+          newFolderIsDrive={newFolderIsDrive}
         />
       </DropdownMenuContent>
     </DropdownMenu>

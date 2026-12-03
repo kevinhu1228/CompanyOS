@@ -321,7 +321,7 @@ export function registerTriggersRoutes(): void {
       method: 'post',
       path: '/{workspaceId}/triggers',
       tags: ['triggers'],
-      summary: 'Create a project trigger (cron, webhook, event or app)',
+      summary: 'Create a project trigger (a schedule, a webhook, a connector event or any workspace event)',
       description:
         'Create a trigger. It is committed to kortix.yaml. Send name, type and prompt_template, plus cron, secret_env or run by type.',
       ...auth,
@@ -329,7 +329,7 @@ export function registerTriggersRoutes(): void {
         params: z.object({ workspaceId: z.string() }),
         body: { content: { 'application/json': { schema: lenientBody({
             name: z.string().openapi({ description: 'Trigger name. The slug derives from it.' }),
-            type: z.enum(['cron', 'webhook', 'monitor', 'event', 'app']).openapi({ description: 'cron runs on a schedule, webhook runs on an HTTP call, monitor supervises a command, event runs when an app event happens on a connector, app runs when an App of this project emits an event.' }),
+            type: z.enum(['cron', 'webhook', 'event', 'log', 'app', 'change_request']).openapi({ description: 'What the trigger waits for. cron: a schedule. webhook: an HTTP call to its URL. event: a connector event (Gmail, GitHub…). log: any workspace event type or glob in events (an App\'s are app.<slug>.<name>, a merge is change_request.merged, custom ones such as lead.*). app and change_request are legacy forms of log, still accepted.' }),
             prompt_template: z.string().openapi({ description: 'Prompt the agent receives on each fire. Webhook payload templates like {{ body.x }} are allowed.' }),
             slug: z.string().optional().openapi({ description: 'Explicit slug (a-z, 0-9, _, -). Defaults to a slug of name.' }),
             agent: z.string().optional().openapi({ description: 'Agent to run. Default "default".' }),
@@ -349,8 +349,8 @@ export function registerTriggersRoutes(): void {
             run: z.string().optional().openapi({ description: 'Repo-relative command a monitor supervises. Required for a monitor.' }),
             mode: z.enum(['poll', 'stream']).optional().openapi({ description: 'Monitor mode. Required for a monitor.' }),
             interval: z.string().optional().openapi({ description: 'Poll period such as 5m. Monitors with mode poll only.' }),
-            expect_event_within: z.string().optional().openapi({ description: 'App triggers only, 5m or more, such as 30m: no App event for this long tells the trigger\'s watchers once; the next event clears it.' }),
-            app: z.string().optional().openapi({ description: 'Slug of the App whose events fire the trigger. Required for an app trigger.' }),
+            expect_event_within: z.string().optional().openapi({ description: 'A trigger that hears one App (events app.<slug>.…, or a legacy app trigger), 5m or more, such as 30m: no App event for this long tells the trigger\'s watchers once; the next event clears it.' }),
+            app: z.string().optional().openapi({ description: 'Legacy app triggers only: the App whose events fire it. Prefer type log with events ["app.<slug>.*"].' }),
             target: z.object({ app: z.string(), path: z.string().optional(), method: z.enum(['POST', 'GET']).optional(), payload: z.record(z.string(), z.any()).optional() }).nullish().openapi({ description: 'Call an App instead of running an agent: each fire wakes the App and sends the payload to method path (default POST /). prompt_template is then optional.' }),
             session_mode: z.enum(['fresh', 'reuse', 'pinned', 'keyed']).optional().openapi({ description: 'Whether each fire starts a new session, reuses one, pins one, or keys by session_key.' }),
             session_id: z.string().optional().openapi({ description: 'Session to pin when session_mode is pinned.' }),

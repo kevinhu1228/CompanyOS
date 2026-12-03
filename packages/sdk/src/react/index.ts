@@ -205,6 +205,25 @@ export {
   useWorkspaceEvalTrialFile,
 } from './use-evals';
 export {
+  useAddBotChannel,
+  useAddBotMember,
+  useAddBotMemoryNote,
+  useArchiveBot,
+  useBot,
+  useBotChannels,
+  useBotChat,
+  useBotInbox,
+  useBotMembers,
+  useBotRuns,
+  useBots,
+  useCreateBot,
+  useRemoveBotChannel,
+  useRemoveBotMember,
+  useResolveBotInboxItem,
+  useUnarchiveBot,
+  useUpdateBot,
+} from './use-bots';
+export {
   useWorkspaceCalendarActions,
   useWorkspaceCalendarItem,
   useWorkspaceCalendarItems,

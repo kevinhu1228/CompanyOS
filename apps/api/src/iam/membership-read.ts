@@ -67,6 +67,33 @@ export function countAccountMembers(accountId: string) {
     .where(eq(accountMembers.accountId, accountId));
 }
 
+/**
+ * The people of one workspace (project) of a split account, counted in one
+ * query: account owners and admins, plus every account member with an
+ * unexpired `project_members` row on the project (any role, custom roles
+ * included) or an unexpired `project_group_grants` row for a group they are
+ * in. Each person counts once. A count, not an access check: it does not
+ * read role permissions as `workspaceRoleFor` does.
+ */
+export function countWorkspaceMembers(accountId: string, projectId: string) {
+  return db.execute<{ n: number }>(sql`
+    select count(distinct am.user_id)::int as n
+      from kortix.account_members am
+     where am.account_id = ${accountId}::uuid
+       and (
+         am.account_role in ('owner', 'admin')
+         or exists (
+           select 1 from kortix.project_members pm
+            where pm.project_id = ${projectId}::uuid and pm.user_id = am.user_id
+              and (pm.expires_at is null or pm.expires_at > now()))
+         or exists (
+           select 1 from kortix.project_group_grants pg
+             join kortix.group_members gm on gm.group_id = pg.group_id
+            where pg.project_id = ${projectId}::uuid and gm.user_id = am.user_id
+              and (pg.expires_at is null or pg.expires_at > now()))
+       )`);
+}
+
 /** The full `account_members` row when the user is in the account. */
 export function accountMemberRow(accountId: string, userId: string) {
   // A malformed account id (a slug, a truncated id, a stray path segment) is

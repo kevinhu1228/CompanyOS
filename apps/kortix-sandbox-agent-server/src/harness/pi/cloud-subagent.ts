@@ -153,6 +153,12 @@ export const TEAM_LEAD_CONTEXT_KEY = 'kortix.team.lead'
  * sets a `kortix.` key (apps/api `session-runtime-context.ts`).
  */
 export const AGENT_INSTRUCTIONS_CONTEXT_KEY = 'kortix.agent.instructions'
+/**
+ * `runtime_context` key: `all` on a Kortix Bot session (apps/api
+ * `bots/keys.ts`): the session sees every workspace skill, whatever `skills:`
+ * its agent grants. Only the API sets it.
+ */
+export const BOT_SKILLS_CONTEXT_KEY = 'kortix.bot.skills'
 /** A name `agent({ name })` takes: what `send_message` addresses. */
 export const AGENT_HANDLE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/
 
@@ -217,6 +223,8 @@ export interface SubagentContext {
   agentChat?: boolean
   /** An inline agent's instructions ({@link AGENT_INSTRUCTIONS_CONTEXT_KEY}): the base system prompt. */
   instructions?: string
+  /** A Kortix Bot session ({@link BOT_SKILLS_CONTEXT_KEY} = `all`): every workspace skill is listed. */
+  allSkills?: boolean
 }
 
 /** Parse `KORTIX_SESSION_CONTEXT` (the API's JSON envelope of `runtime_context`). Malformed = a root session. */
@@ -245,6 +253,7 @@ export function subagentContextFrom(raw: string | undefined): SubagentContext {
     ...(record[WATCHER_CONTEXT_KEY] === true ? { watcher: true } : {}),
     ...(record[AGENT_CHAT_CONTEXT_KEY] === true ? { agentChat: true } : {}),
     ...(instructions ? { instructions } : {}),
+    ...(record[BOT_SKILLS_CONTEXT_KEY] === 'all' ? { allSkills: true } : {}),
   }
   const rawTools = record[SUBAGENT_TOOLS_KEY]
   if (typeof rawTools !== 'string') return named

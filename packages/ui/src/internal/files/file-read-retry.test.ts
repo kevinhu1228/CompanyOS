@@ -259,3 +259,21 @@ describe('the image wait backs off and gives up (R38)', () => {
     expect(imageWaitedOut(new Error('Failed to read file (500)'), 99)).toBe(false);
   });
 });
+
+describe('a file in a session drive mount', () => {
+  // A Bot shows a file it just wrote to /drives/bot; the box syncs it to Drive within
+  // ~5-10 s, so the first reads 404. They must keep trying, as a fresh upload does.
+  const missing = Object.assign(new Error('404 Not Found'), { status: 404 });
+  test('a 404 is retried for the sync window, every 2 s', () => {
+    expect(shouldRetryFileRead('/drives/bot/Files/a.pdf', 1, missing)).toBe(true);
+    expect(shouldRetryFileRead('drives/bot/Files/a.csv', 10, missing)).toBe(true);
+    expect(shouldRetryFileRead('/drives/bot/Files/a.pdf', UPLOADED_FILE_READ_MAX_RETRIES, missing)).toBe(false);
+    expect(fileReadRetryDelayMs(5, '/drives/bot/Files/a.pdf')).toBe(UPLOADED_FILE_READ_RETRY_DELAY_MS);
+  });
+  test('a 403 in a drive mount is still final', () => {
+    expect(shouldRetryFileRead('/drives/bot/a.pdf', 1, Object.assign(new Error('403 Forbidden'), { status: 403 }))).toBe(false);
+  });
+  test('a 404 elsewhere is still final', () => {
+    expect(shouldRetryFileRead('/workspace/a.pdf', 1, missing)).toBe(false);
+  });
+});

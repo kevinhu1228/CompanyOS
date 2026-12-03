@@ -1,6 +1,6 @@
 ---
 name: kortix-system
-description: "Operate Kortix workspaces, agents, sessions, credentials, schedules and change requests; diagnose manifest or runtime issues."
+description: "Operate Kortix workspaces, agents, sessions, credentials, events, triggers, schedules and change requests; diagnose manifest or runtime issues."
 ---
 <skill name="kortix-system">
 <live-skills>
@@ -110,6 +110,7 @@ state. Use `git` and the file tools for files and commits.
 | Hand a task to another agent | The `agent` tool (default `session: "separate"`: its own session). From a session a person started it runs in the background: the report arrives later as a message. Deeper, one call waits up to 30 min. A follow-up goes to the same agent: `send_message` to its name, or `agent` with its `task_id` or name; a new agent only for separate parallel work. Not `sessions new` + `wait-for` |
 | Tell another session something; a team's task list | `send_message` (`list_agents` lists who you can reach), `task_create`/`task_list`/`task_update` (flag `agent_teams`; a teammate starts with `agent({ name, team: true })`, its role is for its session only); from a shell `kortix sessions message <to> "…"`, `sessions reachable`, `sessions inbound <id> accept\|hold\|refuse`, `kortix tasks ls\|add\|claim\|done` |
 | Change requests, the review inbox | `kortix cr ls\|show\|diff\|merge-preview`, `kortix review ls`; My Kortix: the `kortix_change_requests` tool |
+| Events: read, emit, claim (`<events>`) | `kortix events ls\|show\|types\|tail\|emit\|claim\|release\|watch` |
 | Triggers; loops on this session (`<scheduling>`) | `kortix triggers ls\|info\|fire\|add\|set\|enable\|disable`; `kortix loop "…" --in 24h`, `kortix loops ls\|pause\|resume\|rm` |
 | Secrets | `kortix secrets ls\|set\|request\|create-service-account\|sync` |
 | Connectors and accounts | `kortix connectors …` (the `kortix-connectors` skill) |
@@ -149,18 +150,37 @@ install link. Owners, accounts, `not granted`, `undecryptable`:
 `references/kortix/credentials-and-setup-links.md`.
 </credentials>
 
+<events>
+## Everything is an event
+The workspace runs on one event log. Every message to a channel, schedule
+slot, webhook call, connector and App event, merge, goal change, failed run
+and custom event is an event. Every trigger is `when <event> → do`: start an
+agent, wake a session, or call an App.
+- **Hook any event:** `kortix triggers add "<text>" --on log --event "<glob>"`
+  wakes this session; `--agent <name>` starts a session per event;
+  `--run-app <slug>` runs code. Workspace-wide: `kortix.yaml` `on: { event: <glob> }`.
+- **Emit what you did** when work ends, so the next step reacts:
+  `kortix events emit <domain>.<object>.<verb> --subject <id> --data '<json>'`.
+- **Chains keep the company running:** each handler's work emits the next
+  event. A chain stops at 8 hops; an outside event or a schedule starts a new one.
+- **Claim before you work** on a subject: `kortix events claim <subject>`.
+- **Why did it run, or not:** `kortix events show <event-id>`.
+Load `kortix-events` before you build any handler, chain or watcher: event
+types, payloads, privacy, quotas.
+</events>
+
 <scheduling>
 ## Follow through
 Load `references/scheduling.md` before scheduling or starting a long job.
 It owns signal selection, cadence, fallback loops, end dates, quiet checks,
 watcher Apps and cleanup. Set the wake-up before ending a wait on an outside
-result; hand-offs and workflows report back without polling.
+result: an event when one exists (`<events>`), else a loop. Hand-offs and
+workflows report back without polling.
 
 A loop lives in the database; a manifest trigger follows the CR procedure.
 A scheduled run reaches only Drive folders added to its agent: load
 `kortix-drives` → scheduled runs. My Kortix uses its `kortix_schedules` tool,
 which creates automations paused until tested; never bypass it with shell writes.
-To wake on an event another session, App or tool emits: `kortix triggers add "…" --on log --event <type>` (`kortix-events`).
 </scheduling>
 
 <evals>

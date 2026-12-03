@@ -24,7 +24,9 @@ function query(): unknown {
   });
   return chain;
 }
-mock.module('../shared/db', () => ({ db: query() }));
+// Spread the real module: modules this test loads read its other exports (withDbTransaction).
+const realDb = await import('../shared/db');
+mock.module('../shared/db', () => ({ ...realDb, db: query() }));
 
 const { resolveDefaultTemplate } = await import('./templates');
 const { DEFAULT_CPU, DEFAULT_DISK_GB, DEFAULT_MEMORY_GB } = await import('./build-context');

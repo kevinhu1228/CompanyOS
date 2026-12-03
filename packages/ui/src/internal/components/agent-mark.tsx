@@ -88,6 +88,7 @@ export function AgentMark({
   tile = TILE[size],
   label,
   className,
+  hint = true,
 }: {
   slug: string;
   size?: AgentMarkSize;
@@ -96,6 +97,8 @@ export function AgentMark({
   /** The hover hint. Defaults to the agent's display name. */
   label?: string;
   className?: string;
+  /** False: the control around the mark names the agent itself (the agent rail), so the mark has no hint of its own. */
+  hint?: boolean;
 }) {
   // A mark is a face, not a name: the hover hint says whose face it is.
   const mark = (
@@ -113,6 +116,7 @@ export function AgentMark({
       <AgentMarkGlyph slug={slug} size={size} />
     </span>
   );
+  if (!hint) return mark;
   return (
     <Hint side="top" sideOffset={6} alignOffset={0} label={label ?? agentDisplayName(slug)}>
       {mark}

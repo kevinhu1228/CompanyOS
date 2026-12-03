@@ -389,6 +389,9 @@ async function issueCode(entryId: string, vault: CallerRing, ctx: Pick<VaultCont
   return { ...callerOnlyCode(now.code), expires_in_seconds: now.expiresInSeconds };
 }
 
+/** Every tool that returns a secret says how to keep it out of the session transcript. */
+const SECRETS_TO = ' From the CLI pass --secrets-to <file>: the secrets go to that file, not into your transcript; read one only inside the command that types it ("$(jq -r .password <file>)").';
+
 const ITEM_NAME = {
   id: s('The item id from list_items.'),
   label: s('Its label, or part of it.', { maxLength: NAME_MAX_CHARS }),
@@ -455,7 +458,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'save_item',
     title: 'Save a login or note',
     description:
-      'Save a site login (login, password, url) or a secure note in your own vault, encrypted in Kortix; no other agent can read it. When you sign up on a site, call this BEFORE you submit the form with generate_password: true: it returns a new strong password in caller_only.password to type in, and it is already saved. The same id, or the same site (issuer or url) and login, updates that item: only the fields you give change (a new password replaces the old one; secret_fields merge, an empty value removes one). A note with the same label updates that note. Anything else is a new item. Never shows a stored secret back except a password it generated.',
+      'Save a site login (login, password, url) or a secure note in your own vault, encrypted in Kortix; no other agent can read it. When you sign up on a site, call this BEFORE you submit the form with generate_password: true: it returns a new strong password in caller_only.password to type in, and it is already saved. The same id, or the same site (issuer or url) and login, updates that item: only the fields you give change (a new password replaces the old one; secret_fields merge, an empty value removes one). A note with the same label updates that note. Anything else is a new item. Never shows a stored secret back except a password it generated.' + SECRETS_TO,
     inputSchema: schema({
       id: s('The item to update, from list_items.'),
       issuer: s('The site, e.g. "GitHub". Defaults to the url\'s domain.', { maxLength: NAME_MAX_CHARS }),
@@ -528,7 +531,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'get_item',
     title: 'Get a login',
     description:
-      'The login, password, secret fields and secure note of one item in your vault, in caller_only: type them into the site at once and never write them anywhere else. Name the item by id, label, issuer or login, or by url: the page you are signing in on (same scheme and port; a subdomain of the saved site matches). For the two-factor code use get_code.',
+      'The login, password, secret fields and secure note of one item in your vault, in caller_only: type them into the site at once and never write them anywhere else. Name the item by id, label, issuer or login, or by url: the page you are signing in on (same scheme and port; a subdomain of the saved site matches). For the two-factor code use get_code.' + SECRETS_TO,
     inputSchema: schema(ITEM_FINDER),
     annotations: READ,
     async run(args, ctx) {
@@ -578,7 +581,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'add_key',
     title: 'Add a 2FA key',
     description:
-      'Store the two-factor key a site shows when you turn on two-factor authentication with an authenticator app (Google Authenticator, Authy, 1Password and the like: any of them works with this one). Give ONE of: uri (the otpauth:// link behind the QR code), qr_image (a screenshot of the QR code), or secret (the "can\'t scan? enter this key" text). It goes on your saved login of that site: the item named by id, else the item whose site (issuer or url, "GitHub" and github.com are one site) and login match; else a new item. Pass url (the page you are on) so it finds the login you saved at sign-up. Returns the current code in caller_only.code: type it into the site to finish the setup. Setting 2FA up again on the same login replaces the old key (sites cancel it). The key itself is never shown again. If the site also shows recovery codes, store them with save_recovery_codes.',
+      'Store the two-factor key a site shows when you turn on two-factor authentication with an authenticator app (Google Authenticator, Authy, 1Password and the like: any of them works with this one). Give ONE of: uri (the otpauth:// link behind the QR code), qr_image (a screenshot of the QR code), or secret (the "can\'t scan? enter this key" text). It goes on your saved login of that site: the item named by id, else the item whose site (issuer or url, "GitHub" and github.com are one site) and login match; else a new item. Pass url (the page you are on) so it finds the login you saved at sign-up. Returns the current code in caller_only.code: type it into the site to finish the setup. Setting 2FA up again on the same login replaces the old key (sites cancel it). The key itself is never shown again. If the site also shows recovery codes, store them with save_recovery_codes.' + SECRETS_TO,
     inputSchema: schema({
       uri: s('The otpauth://totp/... URI from the QR code.', { maxLength: URI_MAX_CHARS }),
       qr_image: s('A screenshot or image of the QR code: base64, a data: URL, or the ref `kortix connectors upload <file> --connector <slug>` prints.'),
@@ -637,7 +640,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
   {
     name: 'get_code',
     title: 'Get a 2FA code',
-    description: `The one-time code to type for one site now, in caller_only.code. Name the item by id, label, issuer, login or url. A time-based code is never one handed out before (a site refuses a code it already accepted) and has at least ${CODE_MIN_VALIDITY_SECONDS} seconds left: when needed, this waits for the next code, at most one period (30 seconds by default). A counter-based (hotp) code is new on every call. Type it at once.`,
+    description: `The one-time code to type for one site now, in caller_only.code. Name the item by id, label, issuer, login or url. A time-based code is never one handed out before (a site refuses a code it already accepted) and has at least ${CODE_MIN_VALIDITY_SECONDS} seconds left: when needed, this waits for the next code, at most one period (30 seconds by default). A counter-based (hotp) code is new on every call. Type it at once.` + SECRETS_TO,
     inputSchema: schema(ITEM_FINDER),
     annotations: READ,
     async run(args, ctx) {
@@ -697,7 +700,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'use_recovery_code',
     title: 'Use a 2FA recovery code',
     description:
-      'Hand out one unused recovery code for a site, in caller_only.code, and mark it used: each code works once. Use it only when the site asks for a recovery or backup code, or when no authenticator code is possible. When few are left, generate a new set on the site and store it with save_recovery_codes.',
+      'Hand out one unused recovery code for a site, in caller_only.code, and mark it used: each code works once. Use it only when the site asks for a recovery or backup code, or when no authenticator code is possible. When few are left, generate a new set on the site and store it with save_recovery_codes.' + SECRETS_TO,
     inputSchema: schema(ITEM_FINDER),
     annotations: WRITE,
     async run(args, ctx) {

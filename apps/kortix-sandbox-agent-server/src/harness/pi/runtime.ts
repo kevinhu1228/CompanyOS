@@ -972,7 +972,7 @@ export class PiRuntime {
         // The nested-call gate is first: pi runs `tool_call` handlers in load order and stops at the first block.
         extensions: [this.nestedCallGate(), this.presentationExtension(), this.turnExtension(), ...this.contextExtensions(), subagents(this.kortixHost()), workflow(this.kortixHost()), ...this.voiceExtensions(), ...this.multiAgentExtensions(), ...this.goalModeExtensions(), ...this.followThroughExtensions(), this.replyGuardExtension(), ...codemodeExtensions(this.codemodeMode, coding.createCodemodeExtension), ...local, ...project.extensions],
         systemPrompt: () => this.systemPrompt(),
-        skillAllowed: (name) => skillGranted(this.policy, name),
+        skillAllowed: (name) => this.skillVisible(this.policy, name),
         // Every provider a turn may switch to: the gateway, Claude subscription models, and a program agent's stand-in.
         providers: [this.models.models.getProvider(KORTIX_PROVIDER_ID), this.models.models.getProvider(CLAUDE_AGENT_PROVIDER_ID), programProvider(this.programAgents())],
         compaction: (floor) => this.compactionFor(floor),
@@ -2909,7 +2909,7 @@ export class PiRuntime {
     // pi appends the working directory (and package skills) to the root's prompt.
     // A subagent skips the root's `before_agent_start` (turnExtension): it is told today's date when it starts.
     if (child) parts.push(`Working directory: ${this.workspace}`, todayLine(this.now()))
-    const skills = this.skills.filter((skill) => skillGranted(child?.policy ?? this.policy, skill.name))
+    const skills = this.skills.filter((skill) => this.skillVisible(child?.policy ?? this.policy, skill.name))
     if (skills.length > 0) parts.push(this.coding!.formatSkillsForPrompt(skills))
     const capabilities = this.readInstruction(SECRET_CAPABILITIES_INSTRUCTION_PATH)
     if (capabilities) parts.push(capabilities)
@@ -3047,9 +3047,18 @@ export class PiRuntime {
     return this.agentName
   }
 
+  /**
+   * Whether the session lists skill `name` under `policy`. A Kortix Bot session
+   * (`kortix.bot.skills` = `all`) lists every workspace skill; any other session
+   * lists what its agent's `skills:` grant allows.
+   */
+  private skillVisible(policy: PermissionPolicy, name: string): boolean {
+    return this.subagentContext.allSkills === true || skillGranted(policy, name)
+  }
+
   /** The agent's granted skills: Kortix skills first, then skills pi loaded from packages; a name appears once. */
   skillList(): Array<Pick<Skill, 'name' | 'description' | 'filePath' | 'baseDir'>> {
-    const own = this.skills.filter((skill) => skillGranted(this.policy, skill.name))
+    const own = this.skills.filter((skill) => this.skillVisible(this.policy, skill.name))
     const seen = new Set(own.map((skill) => skill.name))
     return [...own, ...(this.pi?.skills() ?? []).filter((skill) => !seen.has(skill.name) && (seen.add(skill.name), true))]
   }

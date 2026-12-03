@@ -183,7 +183,7 @@ export async function loadPhoneCall(projectId: string, callId: string): Promise<
 
 export async function updatePhoneCall(
   callControlId: string,
-  patch: Partial<Pick<PhoneCallRow, 'status' | 'sessionId' | 'hangupCause' | 'answeredBy' | 'answeredAt' | 'endedAt' | 'mode' | 'callLegId'>> & { costUsd?: number },
+  patch: Partial<Pick<PhoneCallRow, 'status' | 'sessionId' | 'hangupCause' | 'answeredBy' | 'answeredAt' | 'endedAt' | 'mode' | 'callLegId' | 'mediaHost'>> & { costUsd?: number },
 ): Promise<PhoneCallRow | null> {
   const { costUsd, ...rest } = patch;
   const set: Record<string, unknown> = { ...rest };
@@ -236,6 +236,16 @@ export async function listPhoneCalls(input: { projectId: string; number: string;
 
 
 /** Inbound texts of one conversation since `since`: the loop guard reads it. */
+/** Whether `number` ever texted `counterpart`. */
+export async function hasTextedBefore(projectId: string, number: string, counterpart: string): Promise<boolean> {
+  const [row] = await db
+    .select({ id: phoneMessages.messageId })
+    .from(phoneMessages)
+    .where(and(eq(phoneMessages.projectId, projectId), eq(phoneMessages.number, number), eq(phoneMessages.counterpart, counterpart), eq(phoneMessages.direction, 'outbound')))
+    .limit(1);
+  return Boolean(row);
+}
+
 /** Texts `number` sent, or calls it placed, since `since`: the hourly send limit counts these. */
 export async function countOutbound(kind: 'text' | 'call', number: string, since: Date): Promise<number> {
   const table = kind === 'text' ? phoneMessages : phoneCalls;

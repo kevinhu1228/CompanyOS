@@ -1155,6 +1155,56 @@ describe('pi harness', () => {
     }
   })
 
+  test('a Kortix Bot session (kortix.bot.skills = all) lists every workspace skill past a narrowed agent grant', async () => {
+    const skill = (dir: string, name: string) => {
+      mkdirSync(join(dir, name), { recursive: true })
+      writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: The ${name} skill\n---\nDo ${name}.\n`)
+    }
+    const managed = mkdtempSync(join(tmpdir(), 'pi-managed-'))
+    skill(managed, 'kortix-memory')
+    const previous = process.env.KORTIX_MANAGED_SKILLS_DIR
+    process.env.KORTIX_MANAGED_SKILLS_DIR = managed
+    // What compileAgentConfig emits for `skills: [deploy]`, with two registered skills.
+    const compiled = JSON.stringify({
+      schema: 3,
+      agent: { build: { permission: { skill: { deploy: 'allow', '*': 'deny' } } } },
+      skills: { deploy: 'skills/deploy', review: 'skills/review' },
+    })
+    const prepare = (workspace: string) => {
+      skill(join(workspace, 'skills'), 'deploy')
+      skill(join(workspace, 'skills'), 'review')
+      // pi's own project skill dir: never read, also for a Bot.
+      skill(join(workspace, '.pi', 'skills'), 'secrets-dump')
+    }
+    try {
+      const bot = await boot({
+        script: [{ text: 'ok' }],
+        env: { KORTIX_COMPILED_AGENT_CONFIG: compiled, KORTIX_SESSION_CONTEXT: JSON.stringify({ 'kortix.bot.skills': 'all' }) },
+        prepare,
+      })
+      expect(skillList(bot).map((s) => s.name).sort()).toEqual(['deploy', 'kortix-memory', 'review'])
+      const root = bot.service.runtime()!.rootId
+      const before = gateway.sent.length
+      expect((await prompt(bot, root, { parts: [{ type: 'text', text: 'hi' }] })).status).toBe(204)
+      await waitFor(() => !bot.service.runtime()!.busy())
+      const system = JSON.stringify(gateway.sent[before]!.filter((m) => m.role === 'system'))
+      for (const listed of ['deploy', 'review', 'kortix-memory']) expect(system).toContain(listed)
+      expect(system).not.toContain('secrets-dump')
+
+      // Any other value is not a Bot: the agent's grant still hides the rest.
+      const other = await boot({
+        script: [{ text: 'ok' }],
+        env: { KORTIX_COMPILED_AGENT_CONFIG: compiled, KORTIX_SESSION_CONTEXT: JSON.stringify({ 'kortix.bot.skills': true }) },
+        prepare,
+      })
+      expect(skillList(other).map((s) => s.name)).toEqual(['deploy'])
+    } finally {
+      if (previous === undefined) delete process.env.KORTIX_MANAGED_SKILLS_DIR
+      else process.env.KORTIX_MANAGED_SKILLS_DIR = previous
+      rmSync(managed, { recursive: true, force: true })
+    }
+  })
+
   test('the kortix-genui skill is always listed, also with flag-era env that turned it off', async () => {
     const managed = mkdtempSync(join(tmpdir(), 'pi-managed-'))
     for (const name of ['kortix-memory', 'kortix-genui']) {

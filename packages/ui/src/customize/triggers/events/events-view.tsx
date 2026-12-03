@@ -6,7 +6,7 @@
  * happened to it (handled, pending, failed, skipped, ignored) with its run
  * count, and when. A row opens the event beside the list
  * (`EventDetailSplitContent`). The state tabs and the type and subject fields
- * live in the URL (`?view=events&state=…&type=…&subject=…`), so a filtered
+ * live in the URL of the Events page (`/admin/events?state=…&types=…&subject=…`), so a filtered
  * view is a link.
  *
  * Every read goes through `@kortix/sdk/react`: `useWorkspaceEvents` for the

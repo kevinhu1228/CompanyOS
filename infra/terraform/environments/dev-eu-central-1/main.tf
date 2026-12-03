@@ -315,6 +315,28 @@ resource "aws_vpc_security_group_egress_rule" "gateway_to_api" {
   description                  = "Gateway control-plane calls"
 }
 
+# API task → API task on the container port. A socket-mode phone call's Telnyx
+# stream and the client of its audio_url can land on different tasks; the task
+# the client reached proxies it to the task that holds the stream, at the
+# private address that task wrote to the call row (apps/api/src/channels/phone/media.ts).
+resource "aws_vpc_security_group_ingress_rule" "api_from_api" {
+  security_group_id            = aws_security_group.api_internal.id
+  referenced_security_group_id = aws_security_group.api_internal.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.container_port
+  to_port                      = var.container_port
+  description                  = "Phone call audio between API tasks"
+}
+
+resource "aws_vpc_security_group_egress_rule" "api_to_api" {
+  security_group_id            = aws_security_group.api_internal.id
+  referenced_security_group_id = aws_security_group.api_internal.id
+  ip_protocol                  = "tcp"
+  from_port                    = var.container_port
+  to_port                      = var.container_port
+  description                  = "Phone call audio between API tasks"
+}
+
 # ── DNS: this stack's origin hostnames ────────────────────────────────────────
 # dev-api-euc1 / gateway-dev-euc1 → this root's ALBs. The dev-api Worker decides
 # which origin serves dev-api.kortix.com, so these records never change at the

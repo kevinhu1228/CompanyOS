@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ExtraFlags } from './channels.ts';
 import { buildPhonePatch, normalizePhoneNumber, parseAllowedNumbers } from './channels-phone.ts';
 
-const NO_FLAGS: ExtraFlags = { allow: [], allowAll: false, noAgent: false, noModel: false, yes: false, noForwardTo: false, noGreeting: false };
+const NO_FLAGS: ExtraFlags = { allow: [], allowAll: false, noAgent: false, noModel: false, yes: false, noForwardTo: false, noGreeting: false, noVoice: false };
 
 describe('normalizePhoneNumber: the API rule (normalizeE164)', () => {
   test.each([
@@ -66,12 +66,29 @@ describe('buildPhonePatch: only the fields the caller named', () => {
     expect(buildPhonePatch({ ...NO_FLAGS, greeting: '' })).toEqual({ body: { greeting: null } });
   });
 
+  test('the --voice-* flags set only the fields named; an empty value or --no-voice clears', () => {
+    expect(
+      buildPhonePatch({ ...NO_FLAGS, voiceLanguage: 'de', voiceId: 'Ashley', voiceName: 'Ava', voiceStyle: 'Calm and brief.', voiceGreeting: 'Thanks for calling.', voiceModel: 'kortix/anthropic/claude-haiku-5.5' }),
+    ).toEqual({
+      body: {
+        voice: { language: 'de', voice: 'Ashley', name: 'Ava', style: 'Calm and brief.', greeting: 'Thanks for calling.', model: 'kortix/anthropic/claude-haiku-5.5' },
+      },
+    });
+    expect(buildPhonePatch({ ...NO_FLAGS, voiceGreeting: '' })).toEqual({ body: { voice: { greeting: null } } });
+    expect(buildPhonePatch({ ...NO_FLAGS, noVoice: true })).toEqual({ body: { voice: null } });
+    expect(buildPhonePatch({ ...NO_FLAGS, noVoice: true, voiceId: 'Ashley' })).toHaveProperty('error');
+  });
+
   test('stream mode carries the server port and path', () => {
     expect(buildPhonePatch({ ...NO_FLAGS, inboundCalls: 'stream', streamPort: '9000', streamPath: '/call' })).toEqual({
       body: { inbound_calls: 'stream', stream_port: 9000, stream_path: '/call' },
     });
     expect(buildPhonePatch({ ...NO_FLAGS, streamPort: '80' })).toHaveProperty('error');
     expect(buildPhonePatch({ ...NO_FLAGS, streamPath: 'call' })).toHaveProperty('error');
+  });
+
+  test('socket mode is a mode of its own: the call hands its audio_url to a client', () => {
+    expect(buildPhonePatch({ ...NO_FLAGS, inboundCalls: 'socket' })).toEqual({ body: { inbound_calls: 'socket' } });
   });
 
   test('refuses an unknown mode, an invalid number and contradicting flags', () => {

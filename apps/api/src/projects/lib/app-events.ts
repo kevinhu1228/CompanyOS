@@ -18,7 +18,10 @@ import { isUuid } from '../../shared/validate';
 import { emit } from '../events/emit';
 import { queueHandlerRuns, type HandlerRun } from '../events/handler-runs';
 import { appEvent, typeSegment } from '../events/producers';
-import { appEventPayload, appRateSkip, appTriggerMatches, type AppEventData, type Handler } from '../events/match';
+import { appEventPayload, appRateSkip, appTriggerMatches, logEventPayload, logTriggerMatches, type AppEventData, type Handler } from '../events/match';
+import type { WorkspaceEvent } from '../../events/envelope';
+import { hearsApp, hearsAppSql, hearsOnlyKortix } from './app-trigger-rows';
+import { appEventTypeGlob } from './app-event-types';
 import type { GitTriggerSpec } from '../trigger-types';
 import { APP_PLATFORM_EVENTS, isAppPlatformEventName, type AppPlatformEventName } from './app-platform-events';
 import { MONITOR_INGEST_MAX_EVENTS, truncateMonitorLine } from './monitor-events';
@@ -110,15 +113,15 @@ export interface AppEventIngestResult {
   hint?: string;
 }
 
-/** The `type: app` triggers that name an App. */
+/** The triggers that hear an App: a `type: app` one naming it, or an Event trigger on `app.<slug>.…` (app-trigger-rows.ts). */
 async function appTriggers(projectId: string, appSlug: string): Promise<Array<{ spec: GitTriggerSpec; enabled: boolean; alertSource: string | null }>> {
   const rows = await db
     .select({ enabled: projectTriggerRuntime.enabled, scheduleSpec: projectTriggerRuntime.scheduleSpec, alertSource: projectTriggerRuntime.alertSource })
     .from(projectTriggerRuntime)
-    .where(and(eq(projectTriggerRuntime.projectId, projectId), eq(projectTriggerRuntime.triggerType, 'app')));
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), hearsAppSql(appSlug)));
   return rows
-    .filter((row) => (row.scheduleSpec as { app?: string } | null)?.app === appSlug)
-    .map((row) => ({ spec: row.scheduleSpec as unknown as GitTriggerSpec, enabled: row.enabled !== false, alertSource: row.alertSource ?? null }));
+    .map((row) => ({ spec: row.scheduleSpec as unknown as GitTriggerSpec, enabled: row.enabled !== false, alertSource: row.alertSource ?? null }))
+    .filter((row) => hearsApp(row.spec, appSlug));
 }
 
 /** The event data of an App event: what the App sent, bounded at 8 KiB like before. */
@@ -135,6 +138,21 @@ function appEventData(appSlug: string, event: AppEventInput, test: boolean, plat
 }
 
 /**
+ * What a test event gives one trigger, or null when the trigger does not hear
+ * it: a `type: app` trigger gets its App payload; an Event trigger matches the
+ * event's type (`app.<slug>.<name>`) and gets the payload a real one would.
+ */
+function testRunPayload(spec: GitTriggerSpec, appId: string, event: AppEventData, now: Date): Record<string, unknown> | null {
+  if (spec.type === 'app') return appTriggerMatches(spec, event) ? appEventPayload(spec, event, now) : null;
+  const logged = {
+    id: event.id ?? `test-${randomUUID()}`, position: 0, cursor: '', type: appEventTypeGlob(event.app, event.name), source: `app:${appId}`, subject: event.app,
+    time: now.toISOString(), data: event as unknown as Record<string, unknown>, actor: { type: 'app' as const, id: appId }, session_id: null,
+    caused_by: null, root_id: null, depth: 0, audience: null,
+  } as unknown as WorkspaceEvent;
+  return logTriggerMatches(spec, logged) ? logEventPayload(spec, logged, now) : null;
+}
+
+/**
  * A test event (`POST …/events/test`) checks the wiring: it queues runs of the
  * App's triggers (only `only` when given) and never enters the log, so a real
  * event with the same id still fires later.
@@ -147,11 +165,12 @@ async function queueTestRuns(projectId: string, appId: string, triggers: readonl
   const runs: HandlerRun[] = [];
   for (const event of data) {
     for (const spec of triggers) {
-      if (!appTriggerMatches(spec, event)) continue;
-      const built = appEventPayload(spec, event, now);
+      const built = testRunPayload(spec, appId, event, now);
+      if (!built) continue;
       if (!triggerFilterMatches(spec, built)) continue;
       // The App's id, not its slug, names whose test run it is: a re-created slug never reads it.
-      const payload = { ...built, app: { ...(built.app as Record<string, unknown>), id: appId } };
+      // The App's id names whose test run it is: a re-created slug never reads it.
+      const payload = { ...built, app: { ...((built.app as Record<string, unknown> | undefined) ?? { slug: event.app }), id: appId } };
       // One slot per trigger and test event id a day: a resend returns the stored run.
       const key = createHash('sha256').update(`${spec.slug}\0${event.id ?? randomUUID()}`).digest('hex').slice(0, 40);
       const skip = await appRateSkip(projectId, handlers.get(spec.slug)!, now);
@@ -176,7 +195,7 @@ function unmatchedReason(appSlug: string, disabled: readonly string[]): string {
   if (disabled.length > 0) {
     return `every trigger on App "${appSlug}" is disabled (${disabled.join(', ')}): enable one to run it`;
   }
-  return `no trigger listens to App "${appSlug}": add one with kortix triggers add <slug> --type app --app ${appSlug} --prompt "…" --apply`;
+  return `no trigger listens to App "${appSlug}": add one with kortix triggers add <slug> --type log --event "app.${typeSegment(appSlug)}.*" --prompt "…" --apply`;
 }
 
 export async function ingestAppEvents(input: {
@@ -193,7 +212,7 @@ export async function ingestAppEvents(input: {
   const now = input.now ?? new Date();
   const named = (await appTriggers(input.projectId, input.appSlug))
     // A trigger on a kortix.app.* name hears only Kortix (emitAppPlatformEvent): an App's own event never matches it.
-    .filter((row) => !isAppPlatformEventName(String(row.spec.filter?.['event.name'] ?? '')));
+    .filter((row) => !hearsOnlyKortix(row.spec));
   const live = named.filter((row) => row.enabled && (!input.only || row.spec.slug === input.only));
   const slugs = live.map((row) => row.spec.slug);
   const heartbeats = input.events.filter((event) => event.name === HEARTBEAT_EVENT_NAME).length;
@@ -461,6 +480,7 @@ export async function listAppEventLog(input: {
          and e.type like ${`app.${typeSegment(app.slug)}.%`}
          and e.audience @> ARRAY[${`app:${input.appId}`}]::text[]
       union all
+      -- A test run keeps the App event under event: its id, name and data (an App trigger's and an Event trigger's alike).
       select x.execution_id, x.slug, x.payload->'event' || jsonb_build_object('payload', x.payload->'event'->'data'), ${status},
              x.last_error, x.session_id, x.attempts, x.created_at, x.created_at,
              case when x.status in ('succeeded', 'requeued') then x.completed_at end
