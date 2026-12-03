@@ -11,6 +11,8 @@ import {
   projectSessions,
 } from '@kortix/db';
 import { appAuthorizationForConnectorCall } from '../apps/connector-assertion';
+import { callAppTarget } from '../apps/app-call';
+import { appConnectorActionPath } from './app-connector';
 import { and, desc, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { resolveEmailApiKey } from '../channels/resend-email-api';
 import { bindSlackThreadToSession } from '../channels/slack/binding';
@@ -339,6 +341,7 @@ export function toGatewayConnector(
     connectionOwnerType: connection?.ownerType ?? null,
     slug: row.slug,
     provider: row.providerType,
+    app: row.providerType === 'app' ? String((row.config as { app?: unknown }).app ?? '') || null : null,
     platform: channelPlatform(row.config),
     baseUrl: baseUrlOf(row),
     auth,
@@ -448,6 +451,14 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     attachmentStore: connectorAttachmentStore,
     // Spec 2026-09-22 §2.5: an agent session calling a same-project Kortix App.
     appAuthorizationFor: (input) => appAuthorizationForConnectorCall(input),
+    // An App connector's action, run by the App with the account's credential for this call.
+    callAppAction: async (input) => {
+      const answer = await callAppTarget({
+        projectId: input.projectId, app: input.app, method: 'POST', path: appConnectorActionPath(input.action),
+        payload: { input: input.args, account: input.account }, headers: {}, readJson: true,
+      });
+      return { status: answer.status ?? 502, ok: answer.ok, data: answer.json ?? (answer.ok ? {} : { error: answer.error }) };
+    },
     connectorDataBoundaryRefusal: async (accountId) =>
       (await accountDataBoundary(accountId)) ? dataBoundaryRefusal('connectors').error : null,
     loadConnectorBySlug: async (projectId, slug) => {

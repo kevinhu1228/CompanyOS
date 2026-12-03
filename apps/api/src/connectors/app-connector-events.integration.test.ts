@@ -10,6 +10,7 @@ import { accountMembers, apps, connectors, projectTriggerRuntime } from '@kortix
 import { db } from '../shared/db';
 import { insertIntoView } from '../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from '../__tests__/helpers/integration-fixtures';
+import type { ConnectorEventType } from './connector-events';
 
 const { ConnectorEventsRefusal, ingestConnectorEvents, parseConnectorEventsBody } = await import('./app-connector-events');
 const { getEvent } = await import('../events/log');
@@ -18,7 +19,7 @@ const { workspaceEventCatalog } = await import('../projects/events/catalog');
 let project: SeededProject;
 let appId: string;
 
-const DECLARED = [{
+const DECLARED: ConnectorEventType[] = [{
   type: 'connector.crm.deal.won', title: 'Deal won', description: 'A deal closed as won.', subject: 'deal:<id>',
   data: { amount: { type: 'number', description: 'Its value.' } },
 }];

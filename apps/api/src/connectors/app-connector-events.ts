@@ -112,3 +112,19 @@ export async function ingestConnectorEvents(input: {
     runs: emitted.reduce((sum, item) => sum + (item.event.deduped ? 0 : item.runs.filter((run) => run.status === 'queued').length), 0),
   };
 }
+
+/**
+ * Re-read the manifest of every connector an App serves, after the App's new
+ * release went live: its actions and events may have changed. Best effort; a
+ * failure leaves the connector's last catalog and its error on the row.
+ */
+export async function refreshAppConnectors(projectId: string, accountId: string, appSlug: string): Promise<number> {
+  const rows = await db
+    .select({ connectorId: connectors.connectorId })
+    .from(connectors)
+    .where(and(eq(connectors.projectId, projectId), eq(connectors.providerType, 'app'), sql`${connectors.config}->>'app' = ${appSlug}`));
+  if (rows.length === 0) return 0;
+  const { syncProjectConnectors } = await import('./sync');
+  for (const row of rows) await syncProjectConnectors(projectId, accountId, { force: true, onlyConnectorId: row.connectorId });
+  return rows.length;
+}

@@ -411,6 +411,13 @@ async function activateDeployment(input: {
   });
 }
 
+/** A new release of an App that serves a connector may declare other actions or events: read its manifest again. */
+function refreshServedConnectors(app: { projectId: string; accountId: string; slug: string; appId: string }): void {
+  void import('../connectors/app-connector-events')
+    .then(({ refreshAppConnectors }) => refreshAppConnectors(app.projectId, app.accountId, app.slug))
+    .catch((error) => logger.error('[apps] connector refresh after deploy failed', { appId: app.appId, error: String(error) }));
+}
+
 /** The audit reference for a deployment whose context never loaded. */
 async function deploymentAuditRefFor(claimed: ClaimedDeployment): Promise<DeploymentAuditRef | null> {
   try {
@@ -597,6 +604,7 @@ async function driveStaticDeployment(input: {
     data: { previousDeploymentId: previous, hosting: 'static' },
   });
   await auditDeploymentOutcome(auditRef, { outcome: 'activated', previousDeploymentId: previous });
+  refreshServedConnectors(context.app);
   // The machines of a release this one replaced: a static App runs none.
   if (previous) {
     await teardownAppRuntimes(await releaseInstances(previous)).catch((error) => {
@@ -871,6 +879,7 @@ async function rollOutDeployment(input: {
     data: { previousDeploymentId, strategy: config.deploy.strategy },
   });
   await auditDeploymentOutcome(auditRef, { outcome: 'activated', previousDeploymentId });
+  refreshServedConnectors(app);
   await reconcileAppMachines(app.appId, { hosting }).catch((error) => {
     logger.error('[apps] machine reconcile after deploy failed', { appId: app.appId, error: String(error) });
   });

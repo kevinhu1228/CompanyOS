@@ -95,6 +95,8 @@ export interface GatewayConnector {
     | 'computer'
     /** A workspace App serving the connector contract: its actions are POST /kortix/actions/<name> on the App. */
     | 'app';
+  /** An `app` connector's App slug; absent on every other kind. */
+  app?: string | null;
   platform?: string | null;
   /** Computer connectors: the paired machine of the resolved account. Null
    *  when the machine was unpaired. */
@@ -169,6 +171,18 @@ export interface EmailConnectorContext {
 
 export interface GatewayDeps {
   loadConnectorBySlug(projectId: string, slug: string): Promise<GatewayConnector | null>;
+  /**
+   * An `app` connector's action: POST /kortix/actions/<action> on the App with
+   * `{ input, account: { label, credential } }`. The App answers the result as
+   * JSON. Optional: absent = an app connector cannot run actions here.
+   */
+  callAppAction?(input: {
+    projectId: string;
+    app: string;
+    action: string;
+    args: Record<string, unknown>;
+    account: { label: string | null; credential: string | null };
+  }): Promise<ExecResult>;
   /**
    * Spec 2026-09-22 §2.5: the `X-Kortix-App-Authorization` value for a call
    * whose base URL is a Kortix App of THIS deployment in the caller's OWN
@@ -1581,7 +1595,17 @@ async function runConnectorAction(
     const signal = AbortSignal.timeout(deadline);
     const withDeadline = <T>(work: Promise<T>) => withTimeout(work, deadline, UPSTREAM_TIMEOUT);
     let result: ExecResult;
-    if (connector.provider === 'pipedream') {
+    if (connector.provider === 'app') {
+      // A workspace App connector: the App runs the action; the account's credential travels with this one call.
+      if (!deps.callAppAction || !connector.app || action.binding.kind !== 'app') throw new Error('connector_app_unavailable: this App connector cannot run actions here');
+      result = await withDeadline(deps.callAppAction({
+        projectId: input.projectId,
+        app: connector.app,
+        action: action.binding.action,
+        args: executionArgs,
+        account: { label: connector.connectionLabel ?? null, credential: executionSecret },
+      }));
+    } else if (connector.provider === 'pipedream') {
       result = await withDeadline(
         runPipedreamAction(deps, input, connector, action.binding, executionSecret, executionArgs),
       );
