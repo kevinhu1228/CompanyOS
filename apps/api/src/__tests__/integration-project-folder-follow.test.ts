@@ -5,16 +5,20 @@
  * Plan P6.1, drives/project-folder.ts). The import made `/Project`.
  *
  * - An operator turns `config_volume` on (`PUT /v1/admin/api/projects/:id/features`):
- *   the box attaches `/drives/project`, read-only; off: the box detaches it.
+ *   the box attaches `/drives/project`, read-only; off: the box detaches it. The
+ *   same write republishes the default branch's config (Config Volume Plan P3.6):
+ *   the toggle runs both effects, and neither skips the other.
  * - The box's own config release request (`POST /v1/projects/:id/sessions/:sid/config-release`)
  *   decides its repository access again from today's rights: its launcher
  *   lost `project.file.read`, so the access turns off and the box detaches
  *   `/drives/project`; the right is back, so the box attaches it again.
+ * - The flag written on again: nothing is republished, and the mounts are still
+ *   brought in line (a box that lost `/drives/project` gets it back).
  *
  * The box is a running Platinum sandbox of the fake: every attach and detach
  * is a request it records.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import { and, eq, sql } from 'drizzle-orm';
 
 const { accountMembers, iamRoleActions, iamRoles, platformUserRoles, projectSessions, roleAssignments, sessionSandboxes } = await import('@kortix/db');
@@ -23,6 +27,9 @@ const { app } = await import('../index');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { toggleEffectsSettled } = await import('../feature-flags/toggle-effects');
+const publishModule = await import('../config-releases/publish');
+const convergence = await import('../projects/lib/session-config-convergence');
+const networkApply = await import('../projects/lib/session-network-apply');
 const { repositoryAccessFollowsSettled } = await import('../projects/lib/session-repository-access');
 const { findProjectDrive } = await import('../drives/service');
 const { insertIntoView } = await import('./helpers/compat-views');
@@ -51,6 +58,31 @@ const setFlag = (enabled: boolean) =>
     headers: { Authorization: `Bearer ${operator}`, 'content-type': 'application/json' },
     body: JSON.stringify({ feature: 'config_volume', enabled }),
   });
+/**
+ * Write the flag and wait for both toggle effects: the mounts (the effect awaits
+ * them) and the config republish it starts. Answers the branches republished:
+ * `schedulePublish` records them and runs nothing; the convergence of running
+ * sessions and the network re-apply are stubbed.
+ */
+async function flip(enabled: boolean): Promise<string[]> {
+  const republished: string[] = [];
+  const publish = spyOn(publishModule, 'schedulePublish').mockImplementation((_id, ref) => {
+    republished.push(ref);
+  });
+  const converge = spyOn(convergence, 'convergeSessionConfig').mockImplementation(async () => 'current');
+  const network = spyOn(networkApply, 'scheduleProjectNetworkApply').mockImplementation(() => {});
+  try {
+    expect((await setFlag(enabled)).status).toBe(200);
+    await toggleEffectsSettled();
+    // The republish runs behind the effect; the network re-apply is its last step: wait for it, at most 400 turns.
+    for (let i = 0; i < 400 && network.mock.calls.length === 0; i++) await new Promise((r) => setTimeout(r, 0));
+    return republished;
+  } finally {
+    publish.mockRestore();
+    converge.mockRestore();
+    network.mockRestore();
+  }
+}
 /** What the box's daemon asks at boot and on every convergence. */
 const configRelease = () =>
   app.request(`/v1/projects/${projectId}/sessions/${SESSION}/config-release`, {
@@ -123,23 +155,20 @@ afterAll(async () => {
 });
 
 describe("a running box's /drives/project follows the flag and its repository access", () => {
-  test('config_volume on: the box attaches /Project read-only; off: it detaches it', async () => {
+  test('config_volume on: the box attaches /Project read-only and the default branch is republished; off: the box detaches it and the branch is republished again', async () => {
     expect(box().has(MOUNT)).toBe(false);
     platinum.reset();
-    expect((await setFlag(true)).status).toBe(200);
-    await toggleEffectsSettled();
+    expect(await flip(true)).toEqual(['main']);
     const drive = (await findProjectDrive(projectId))!;
     expect(box().get(MOUNT)).toEqual({ volume: drive.platinumVolumeName, read_only: true, subdir: '/Project' });
     expect(platinum.requests).toContain(`POST ${MOUNT_REQUEST}`);
 
     platinum.reset();
-    expect((await setFlag(false)).status).toBe(200);
-    await toggleEffectsSettled();
+    expect(await flip(false)).toEqual(['main']);
     expect(box().has(MOUNT)).toBe(false);
     expect(platinum.requests).toContain(`DELETE ${MOUNT_REQUEST}`);
 
-    expect((await setFlag(true)).status).toBe(200);
-    await toggleEffectsSettled();
+    expect(await flip(true)).toEqual(['main']);
     expect(box().has(MOUNT)).toBe(true);
   });
 
@@ -160,6 +189,15 @@ describe("a running box's /drives/project follows the flag and its repository ac
     expect((await configRelease()).status).toBe(200);
     await repositoryAccessFollowsSettled();
     expect(await repositoryAccess()).toBe(true);
+    expect(box().get(MOUNT)).toMatchObject({ read_only: true, subdir: '/Project' });
+    expect(platinum.requests).toContain(`POST ${MOUNT_REQUEST}`);
+  });
+
+  test('config_volume written on again: nothing is republished, and a box that lost /drives/project gets it back', async () => {
+    // Platinum no longer holds the mount (a VM resumed from memory). The flag stays on.
+    box().delete(MOUNT);
+    platinum.reset();
+    expect(await flip(true)).toEqual([]);
     expect(box().get(MOUNT)).toMatchObject({ read_only: true, subdir: '/Project' });
     expect(platinum.requests).toContain(`POST ${MOUNT_REQUEST}`);
   });
