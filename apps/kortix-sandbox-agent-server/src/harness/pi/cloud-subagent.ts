@@ -84,7 +84,10 @@
  *    `runtime_context`, always runs in the background, and its
  *    `initial_context` tells it about `send_message` and the task list.
  *  - `fork` sets `fork_from_session_id` = this session: the API copies this
- *    session's history into the child, which then runs the prompt.
+ *    session's history into the child, which then runs the prompt. The box
+ *    flushes its session-log journal first (`flushHistory`, at most
+ *    `FORK_HISTORY_FLUSH_MS`), so the copy ends with the step that called
+ *    `agent`. A fork to a named agent gets `FORK_PROMPT` as `initial_context`.
  *
  * Stop (`task_stop`): {@link cloudStopChild} stops one child of this session,
  * by id or by its handle.
@@ -100,7 +103,8 @@ import { AGENT_HANDLE_KEY, TEAM_LEAD_KEY } from '@kortix/api-contract/multi-agen
 import { SUBAGENT_NOTIFY_PARENT_KEY } from '@kortix/api-contract/runtime-relay'
 import { toV1, type SessionLog, type SessionLogPage } from '@kortix/api-contract/session-log'
 import { logger } from '@/lib/log/logger'
-import type { SpawnSessionInput, SpawnSessionResult, SubagentSession } from './extensions/subagents'
+import { FORK_PROMPT, type SpawnSessionInput, type SpawnSessionResult, type SubagentSession } from './extensions/subagents'
+import { flushSessionLogJournal } from '../shared/session-log-journal'
 import { AGENT_CHAT_CONTEXT_KEY } from './agent-chat'
 import { FRONT_CONTEXT_KEY, FRONT_THREAD_CONTEXT_KEY } from './front'
 import { WATCHER_CONTEXT_KEY } from './watcher'
@@ -203,7 +207,15 @@ export interface CloudSubagentApi {
   /** Children this box is creating or waiting on right now. One counter per box, shared by every call. */
   live: { count: number }
   fetchImpl?: typeof fetch
+  /** Send this session's history to the API before a fork copies it (default: the session-log journal). True when acknowledged. */
+  flushHistory?: () => Promise<boolean>
 }
+
+/**
+ * How long a fork waits for this session's history to reach the API: the journal's
+ * attachment budget (10 s) plus its acknowledgement wait (3 s), rounded up.
+ */
+export const FORK_HISTORY_FLUSH_MS = 15_000
 
 /** What a session's own `runtime_context` says about it as a subagent. */
 export interface SubagentContext {
@@ -394,6 +406,14 @@ export async function cloudSpawnSession(
   reserveLiveSlot(api)
   try {
     await refuseOverLiveCap(api, http)
+    // The API copies this session's history from its journal, which a running turn sends
+    // at most every 5 s. Without this the copy lacks the step that called `agent`, so the
+    // fork made the same call again; and a session whose first batch was not sent yet
+    // could not fork at all (409 "Source history capture is incomplete").
+    if (input.fork) {
+      const sent = await (api.flushHistory ?? (() => flushSessionLogJournal(FORK_HISTORY_FLUSH_MS)))()
+      if (!sent) logger.warn('[cloud-subagent] fork: the history was not acknowledged before the copy', { parent: api.sessionId })
+    }
     let created: Response
     try {
       created = await http.fetchImpl(`${http.origin}/v1/workspaces/${encodeURIComponent(api.projectId)}/sessions`, {
@@ -556,7 +576,9 @@ function buildCreateBody(api: CloudSubagentApi, input: SpawnSessionInput): Recor
   }
   const teammate = input.teammate
   const handle = checkedHandle(input)
-  const context = [note, teammate ? teammate.instructions.trim() : ''].filter(Boolean).join('\n\n')
+  // A fork to a named agent runs on that agent's prompt: the fork notice rides beside it.
+  const forkNote = named && input.fork ? FORK_PROMPT : ''
+  const context = [note, forkNote, teammate ? teammate.instructions.trim() : ''].filter(Boolean).join('\n\n')
   if (context.length > INITIAL_CONTEXT_MAX_CHARS) {
     throw new Error(`Subagent instructions are ${context.length} characters; a separate subagent session takes at most ${INITIAL_CONTEXT_MAX_CHARS}.`)
   }

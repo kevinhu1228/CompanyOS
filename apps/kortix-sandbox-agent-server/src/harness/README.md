@@ -1678,6 +1678,27 @@ A person-set `parent_session_id` grants no read. `fork: true` (a full
 copy) stays opt-in: a copy is a large input, and it does not reuse the
 parent's prompt cache, because the `agent` tool text differs by depth.
 
+What a fork copies, at the moment of the call:
+
+- **The conversation.** The box flushes its session-log journal before the
+  create (`cloudSpawnSession` → `flushHistory`, at most
+  `FORK_HISTORY_FLUSH_MS` = 15 s), and the API copies the stored log
+  (`copySessionLog`). The copy ends with the step that called `agent`; that
+  call has no result in the fork. Without the flush the copy lagged up to 5 s
+  (the mid-turn journal): the fork lacked that step and made the same call
+  again, and a session whose first batch was not sent yet answered `409
+  Source history capture is incomplete`. Every fork gets `FORK_PROMPT`: the
+  system prompt of an inline fork, `initial_context` beside the prompt of a
+  named agent.
+- **`/workspace`.** A source with a `/workspace` volume (every Platinum
+  session but My Kortix) gives the fork a copy of it: apps/api commits the
+  source volume and forks it at that commit as `kws-<fork>`, in the source's
+  region (`workspace-volume.ts` `forkWorkspaceVolume`). A fork Platinum
+  refuses opens an empty volume. My Kortix has no volume: its fork gets the
+  conversation, and both sessions mount the same Drive folders.
+- **Not copied:** running processes, the box's memory, and anything outside
+  `/workspace`. The fork boots its own box.
+
 | Tool | Where | What |
 | --- | --- | --- |
 | `send_message`, `list_agents` | a box with a control plane (`session.messaging`) | `POST …/sessions/:self/peer-messages`, `GET …/sessions/:self/reachable?scope=&project_id=`. `held`, `refused`, `dropped` and an ambiguous `to` (`409`) are results with a card, never errors. |

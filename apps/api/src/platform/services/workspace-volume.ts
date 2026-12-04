@@ -23,6 +23,14 @@
  * So the record names the region, and every call about the volume and every
  * box of the session goes to that region.
  *
+ * Fork (`fork_from_session_id`): a fork of a session that has a volume starts
+ * as a copy of that volume. The source's running writes are committed first,
+ * and the new volume is a Platinum fork at that commit
+ * (`forkWorkspaceVolume`), in the source's region, with the source's cache
+ * record (its node_modules link to that pnpm store). The source keeps running.
+ * A fork that fails for any reason opens an empty volume instead: the session
+ * row exists by then, so a refused boot would leave it unstartable.
+ *
  * Workspace cache (project flag `platinum_cache`): the session's volume starts
  * as a copy of the project's newest saved workspace instead of empty. It is a
  * Platinum volume cache entry (namespace `proj:<project_id>:ws`, keys `ws-…`),
@@ -156,12 +164,18 @@ export function startWorkspaceVolume(input: {
   location: string | undefined;
   /** The project's workspace cache namespace when its `platinum_cache` flag is on: the volume starts from it. */
   cacheNamespace?: string;
+  /** A fork's source session volume (`recordedWorkspaceVolume`): the volume starts as a copy of it. */
+  forkFrom?: WorkspaceVolume | null;
 }): WorkspaceVolume | null {
-  const { sessionId } = input;
+  const { sessionId, forkFrom } = input;
   if (!workspaceVolumesEnabled()) return null;
-  const volume: WorkspaceVolume = { name: workspaceVolumeName(sessionId), location: input.location ?? null };
-  if (input.cacheNamespace) volume.cache = { namespace: input.cacheNamespace };
-  const open = volume.cache ? restoreWorkspaceVolume(sessionId, volume) : openWorkspaceVolume(sessionId, volume);
+  // A fork stays where its source's volume is: a volume is visible only in its own region.
+  const volume: WorkspaceVolume = { name: workspaceVolumeName(sessionId), location: forkFrom ? forkFrom.location : (input.location ?? null) };
+  const cacheNamespace = forkFrom ? forkFrom.cache?.namespace : input.cacheNamespace;
+  if (cacheNamespace) volume.cache = { namespace: cacheNamespace };
+  const open = forkFrom
+    ? forkWorkspaceVolume(sessionId, volume, forkFrom)
+    : volume.cache ? restoreWorkspaceVolume(sessionId, volume) : openWorkspaceVolume(sessionId, volume);
   open.catch(() => {});
   earlyOpens.set(sessionId, open);
   setTimeout(() => {
@@ -272,6 +286,50 @@ async function restoreWorkspaceVolume(sessionId: string, volume: WorkspaceVolume
     });
   }
   // A restore that created the volume before failing leaves it for this open-or-create to open.
+  await openWorkspaceVolume(sessionId, volume);
+}
+
+/**
+ * The create-time open of a fork's volume: commit the source's running writes,
+ * then fork the source at that commit under this session's volume name. Any
+ * failure opens the volume empty, as a cache restore does.
+ */
+async function forkWorkspaceVolume(sessionId: string, volume: WorkspaceVolume, source: WorkspaceVolume): Promise<void> {
+  const started = Date.now();
+  const origin = volumeOrigin(source);
+  try {
+    const commit = await platinumJson<{ commit_id?: string; head_commit_id?: string }>(
+      `/v1/volumes/${encodeURIComponent(source.name)}/commit`,
+      { method: 'POST', body: '{}', signal: AbortSignal.timeout(120_000) },
+      origin,
+    );
+    const at = commit.commit_id || commit.head_commit_id;
+    // No commit: the source volume holds nothing yet, and an empty volume is its copy.
+    if (!at) {
+      await openWorkspaceVolume(sessionId, volume);
+      return;
+    }
+    await platinumJson(
+      `/v1/volumes/${encodeURIComponent(source.name)}/fork`,
+      { method: 'POST', body: JSON.stringify({ name: volume.name, at }), signal: AbortSignal.timeout(60_000) },
+      origin,
+    );
+    logger.info(`[workspace] volume ${volume.name} forked from ${source.name}`, {
+      sessionId,
+      region: volume.location ?? 'home',
+      at,
+      ms: Date.now() - started,
+    });
+    return;
+  } catch (err) {
+    logger.warn(`[workspace] fork of ${source.name} into ${volume.name} failed; opening it empty`, {
+      sessionId,
+      region: volume.location ?? 'home',
+      error: err instanceof Error ? err.message : String(err),
+      ms: Date.now() - started,
+    });
+  }
+  // A fork that created the volume before failing leaves it for this open-or-create to open.
   await openWorkspaceVolume(sessionId, volume);
 }
 

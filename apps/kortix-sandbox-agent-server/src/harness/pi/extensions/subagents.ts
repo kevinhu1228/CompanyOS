@@ -373,7 +373,7 @@ const parametersFor = (defaultGeneral: boolean) => Type.Object({
   fork: Type.Optional(
     Type.Boolean({
       description:
-        'true: the subagent starts from a copy of this conversation instead of a fresh context, so the prompt can be short. Needs session "separate". Use it to try an alternative or to hand off a branch of the current work.',
+        'true: the subagent starts from a copy of this conversation instead of a fresh context, so the prompt can be short, and with a copy of your /workspace files when this session keeps them on a volume. Needs session "separate". Use it to try an alternative or to hand off a branch of the current work.',
     }),
   ),
   prompt: Type.String({ description: 'The task for the agent to perform' }),
@@ -465,7 +465,7 @@ function describe(types: Map<string, SubagentType>, anyProjectAgent = false, top
     '',
     'Names and forks:',
     '- name (for example "auditor") makes the subagent addressable by send_message and task_stop. Give one to every subagent you may want to talk to later. Calling agent again with the name of a finished subagent continues it; a name that still works is refused.',
-    '- fork: true starts the subagent from a copy of this conversation, so it knows everything you know; a short prompt is enough. A fork runs as your own agent.',
+    '- fork: true starts the subagent from a copy of this conversation, so it knows everything you know; a short prompt is enough. It also gets a copy of your /workspace files as they are now (not on My Kortix, whose files are in Drive), so its edits never touch yours. A fork runs as your own agent.',
     ...(teams
       ? [
           '',
@@ -633,10 +633,14 @@ function stopTool(host: KortixHost) {
   }
 }
 
-/** The fork's instructions: it continues this conversation as a branch of its own. */
+/**
+ * The fork's instructions: it continues this conversation as a branch of its own. An inline
+ * fork runs on it; a fork to a named agent gets it beside that agent's prompt (`initial_context`).
+ */
 export const FORK_PROMPT = [
   'You are a fork of the session whose conversation you see above: a copy that continues on its own, in its own session.',
-  'Do the task in the next message end to end. Your final message is returned to the session you were forked from, not shown to the person: it is your report (its shape is under Session ids).',
+  'The `agent` call that ends that conversation is the call that started you, so it has no result there. Never make it again: everything before it is context.',
+  'Do the task in the next message yourself, end to end. Your final message is returned to the session you were forked from, not shown to the person: it is your report (its shape is under Session ids).',
   'That session is your parent_session_id: read what it says after the fork with `kortix sessions log <parent_session_id>`.',
 ].join('\n')
 

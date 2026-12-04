@@ -39,6 +39,7 @@ import { ProvisionTimeline } from '../../platform/services/provision-timeline';
 import { provisionSessionSandbox } from '../../platform/services/session-sandbox';
 import { resolveSessionPlacement } from '../../platform/services/sandbox-region';
 import {
+  recordedWorkspaceVolume,
   startWorkspaceVolume,
   WORKSPACE_VOLUME_SESSION_KEY,
   workspaceCacheNamespace,
@@ -1991,6 +1992,21 @@ function createEventSource(analyticsSource: AnalyticsSource | undefined, invocat
   return typeof invocationSource === 'string' ? invocationSource : null;
 }
 
+/**
+ * The /workspace volume of a fork's source session, or null (no fork, a source
+ * without one, or one outside this project and account: `copySessionLog`
+ * refuses that source later in the same create).
+ */
+async function forkSourceWorkspaceVolume(projectId: string, accountId: string, sourceId: unknown): Promise<WorkspaceVolume | null> {
+  if (typeof sourceId !== 'string' || !sourceId) return null;
+  const [source] = await db
+    .select({ metadata: projectSessions.metadata })
+    .from(projectSessions)
+    .where(and(eq(projectSessions.sessionId, sourceId), eq(projectSessions.projectId, projectId), eq(projectSessions.accountId, accountId)))
+    .limit(1);
+  if (!source || typeof source.metadata?.deletedAt === 'string') return null;
+  return recordedWorkspaceVolume(sourceId, source.metadata);
+}
 export async function createProjectSession(rawInput: {
   attachmentSourceCommandId?: string;
   /** The `create_session` command to link the new session to, atomically. */
@@ -2077,6 +2093,8 @@ export async function createProjectSession(rawInput: {
     location: sandboxRegion.location,
     // Flag `platinum_cache`: the volume starts as the project's newest saved workspace.
     cacheNamespace: resolveFeatureFlag(project.metadata, 'platinum_cache') ? workspaceCacheNamespace(projectId) : undefined,
+    // A fork's /workspace starts as a copy of its source's.
+    forkFrom: await forkSourceWorkspaceVolume(projectId, accountId, body.fork_from_session_id),
   });
   const requestedSpace = await resolveRequestedSessionSpace(input);
   if (requestedSpace.error) return { error: requestedSpace.error };

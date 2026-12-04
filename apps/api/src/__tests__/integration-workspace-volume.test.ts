@@ -40,6 +40,7 @@ const OWNER = crypto.randomUUID();
 const PT = 'https://api.platinum.test';
 const PT_US = 'https://us-east.api.platinum.test';
 const HOUR = 3_600_000;
+const NS_PROJECT = '00000000-0000-4000-8000-000000000042';
 
 const original = {
   PLATINUM_API_URL: config.PLATINUM_API_URL,
@@ -165,6 +166,38 @@ describe('workspace_volume', () => {
     config.KORTIX_WORKSPACE_VOLUMES = 'off';
     expect(await resolveWorkspaceVolume(sessionId)).toEqual(volume);
     expect(callLines()).toEqual([`PUT ${PT_US}/v1/volumes/kws-${sessionId}`]);
+  });
+
+  test('a fork starts as a copy of its source: commit, then a fork at that commit, in the source region; a refused fork opens empty', async () => {
+    const source = { name: 'kws-source-session', location: 'us-east', cache: { namespace: `proj:${NS_PROJECT}:ws` } };
+    answer = (url) => (url.pathname.endsWith('/commit') ? Response.json({ commit_id: 'c_42' }) : Response.json({ region: 'us-east' }));
+    const sessionId = crypto.randomUUID();
+    // The project's own placement (home) loses: the source volume is visible only in us-east.
+    const volume = startWorkspaceVolume({ sessionId, location: undefined, forkFrom: source });
+    expect(volume).toEqual({ name: `kws-${sessionId}`, location: 'us-east', cache: { namespace: `proj:${NS_PROJECT}:ws` } });
+    await newSessionWithId(sessionId, volume);
+    expect(await resolveWorkspaceVolume(sessionId)).toEqual(volume);
+    expect(calls).toEqual([
+      { method: 'POST', url: `${PT_US}/v1/volumes/kws-source-session/commit`, body: '{}' },
+      { method: 'POST', url: `${PT_US}/v1/volumes/kws-source-session/fork`, body: JSON.stringify({ name: `kws-${sessionId}`, at: 'c_42' }) },
+    ]);
+
+    calls = [];
+    answer = (url) =>
+      url.pathname.endsWith('/fork')
+        ? Response.json({ code: 'volume_quota', message: 'too many volumes' }, { status: 409 })
+        : url.pathname.endsWith('/commit')
+          ? Response.json({ commit_id: 'c_43' })
+          : Response.json({ region: 'us-east' });
+    const refused = crypto.randomUUID();
+    const empty = startWorkspaceVolume({ sessionId: refused, location: undefined, forkFrom: source });
+    await newSessionWithId(refused, empty);
+    expect(await resolveWorkspaceVolume(refused)).toEqual(empty);
+    expect(callLines()).toEqual([
+      `POST ${PT_US}/v1/volumes/kws-source-session/commit`,
+      `POST ${PT_US}/v1/volumes/kws-source-session/fork`,
+      `PUT ${PT_US}/v1/volumes/kws-${refused}`,
+    ]);
   });
 
   test('on by default (unset or `on`): a new session gets a home-region volume, whatever its project stored', async () => {

@@ -16,6 +16,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { FRONT_TOOLS, fetchFrontAgents, frontAgentsFromDetail, frontAgentsSection, frontCall, frontContextBlock, frontTaskName, frontThreadFilesFrom } from '@/harness/pi/front'
+import { FORK_PROMPT } from '@/harness/pi/extensions/subagents'
 import {
   childToolAllowlist,
   cloudChildToolDetails,
@@ -207,7 +208,8 @@ describe('cloudSpawnSession — create', () => {
     expect(body.agent_name).toBe('worker')
     expect(body.fork_from_session_id).toBe(PARENT)
     expect(body.runtime_context).not.toHaveProperty('kortix.agent.instructions')
-    expect(body).not.toHaveProperty('initial_context')
+    // The named agent keeps its own prompt; the fork notice rides beside it.
+    expect(body.initial_context).toBe(FORK_PROMPT)
   })
 
   test('an inline spec: instructions, model and its tools inside the parent narrowing', async () => {
@@ -754,6 +756,24 @@ describe('cloudSpawnSession — names, teammates, forks', () => {
       metadata: { notify_parent: true, agent_handle: 'researcher', team_lead: PARENT },
       runtime_context: { 'kortix.subagent.depth': 1, 'kortix.agent.handle': 'researcher', 'kortix.team.lead': PARENT },
     })
+  })
+
+  test('a fork sends this session\'s history before the API copies it; a plain spawn does not', async () => {
+    const order: string[] = []
+    const { impl } = fakeApi({})
+    const recording = (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (init?.method === 'POST') order.push('create')
+      return impl(url, init)
+    }) as typeof fetch
+    const flushHistory = async () => {
+      order.push('flush')
+      return true
+    }
+    await cloudSpawnSession(api(recording, { flushHistory }), { title: 'Try B (fork)', agent: 'inline', systemPrompt: 'f', prompt: 'try B', background: true, fork: true }, fast)
+    expect(order).toEqual(['flush', 'create'])
+    order.length = 0
+    await cloudSpawnSession(api(recording, { flushHistory }), { title: 'Plain', agent: 'inline', systemPrompt: 'p', prompt: 'do it', background: true }, fast)
+    expect(order).toEqual(['create'])
   })
 
   test('a fork names this session as fork_from_session_id and runs as the parent agent', async () => {

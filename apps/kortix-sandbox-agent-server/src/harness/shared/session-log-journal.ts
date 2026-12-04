@@ -984,8 +984,8 @@ export function startSessionLogJournal(port: SessionLogPort, options: SessionLog
 }
 
 /** Before a turn's end is relayed. True when there is nothing left to acknowledge. */
-export function flushSessionLogJournal(): Promise<boolean> {
-  return active ? active.flush() : Promise.resolve(true)
+export function flushSessionLogJournal(timeoutMs?: number): Promise<boolean> {
+  return active ? active.flush(timeoutMs) : Promise.resolve(true)
 }
 
 /** A live message's seq changed (a queued prompt whose turn started): the v2 stream gets it again at once. */
