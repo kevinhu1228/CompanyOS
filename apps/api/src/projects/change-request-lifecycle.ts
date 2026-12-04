@@ -22,20 +22,23 @@
  *    logs one warning.
  *
  * 2. One open request per session (P1.5, `openSessionChangeRequest`): a
- *    session that opens again while its request from the same branch into the
- *    same base is open updates that request. The create answers `200` with
- *    `updated: true`; no second row is written. A create while another create
- *    of the same session runs answers `429` `CR_OPEN_BUSY` with `Retry-After`.
+ *    session that opens again while a request it opened itself from the same
+ *    branch into the same base is open updates that request. The create
+ *    answers `200` with `updated: true`; no second row is written. A create
+ *    while another create of the same session runs answers `429`
+ *    `CR_OPEN_BUSY` with `Retry-After`. The session's own create marks its row
+ *    (`opened_by_session`, change-requests.ts); a person's request that names
+ *    the session has no mark and is never updated by it.
  *
- * 3. A request a session opened closes after 7 days without activity (P1.5,
- *    `change-request-expiry.ts`, the worker job `change-request-expiry`).
+ * 3. A request a session opened itself closes after 7 days without activity
+ *    (P1.5, `change-request-expiry.ts`, the worker job `change-request-expiry`).
  */
 import { changeRequests } from '@kortix/db';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { logger } from '../lib/logger';
 import { db, withDbTransaction } from '../shared/db';
 import { manifestRefusal } from './change-request-merge';
-import { AUTO_MERGE_ORIGIN_KEY, insertChangeRequest } from './change-requests';
+import { AUTO_MERGE_ORIGIN_KEY, insertChangeRequest, OPENED_BY_SESSION_KEY, withLastActivity } from './change-requests';
 // Its own modules, not the `./git` barrel: several route suites replace the
 // barrel wholesale with `mock.module`.
 import { MergeConflictError, previewMerge, wouldBeMergeCommit } from './git/merge';
@@ -205,12 +208,15 @@ export function sessionOpenLockKey(projectId: string, sessionId: string): string
 
 /**
  * One open request per session. `values` is the row the create would insert
- * (its `originSessionId` is `sessionId`). When the session already has an
- * open request from `values.headRef` into `values.baseRef`, that request
+ * (its `originSessionId` is `sessionId`, its metadata names the session in
+ * `opened_by_session`). When the session already has an open request it
+ * opened itself from `values.headRef` into `values.baseRef`, that request
  * takes the new title, the description when the body gave one, the tips the
- * create resolved and the auto-merge marker when `values` carries it; no row
- * is written. Several open ones (opened before the flag): the newest. Else
- * the row is inserted. Null when no number could be allocated.
+ * create resolved and the auto-merge marker when `values` carries it, and its
+ * last activity is now; no row is written. A person's request that names the
+ * session is never one of them. Several open ones (opened before the flag):
+ * the newest. Else the row is inserted. Null when no number could be
+ * allocated.
  *
  * Two opens of one session at the same moment write one row: each takes a
  * transaction advisory lock keyed by project and session. Not a unique index:
@@ -238,6 +244,8 @@ export async function openSessionChangeRequest(input: {
         and(
           eq(changeRequests.projectId, values.projectId),
           eq(changeRequests.originSessionId, sessionId),
+          // The session opened it itself: a person's request that names the session is never updated.
+          sql`${changeRequests.metadata} ->> ${OPENED_BY_SESSION_KEY} = ${sessionId}`,
           eq(changeRequests.baseRef, values.baseRef),
           eq(changeRequests.headRef, values.headRef),
           eq(changeRequests.status, 'open'),
@@ -247,6 +255,7 @@ export async function openSessionChangeRequest(input: {
       .limit(1);
     if (open) {
       const marker = (values.metadata as Record<string, unknown> | null | undefined)?.[AUTO_MERGE_ORIGIN_KEY];
+      const now = new Date();
       const [row] = await db
         .update(changeRequests)
         .set({
@@ -254,11 +263,15 @@ export async function openSessionChangeRequest(input: {
           ...(input.description !== null ? { description: input.description } : {}),
           headCommitSha: values.headCommitSha,
           baseCommitSha: values.baseCommitSha,
-          updatedAt: new Date(),
+          updatedAt: now,
           // What a create writes on its row, merged so every other key stays.
-          ...(typeof marker === 'string'
-            ? { metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_ORIGIN_KEY]: marker })}::jsonb` }
-            : {}),
+          // The update is activity (lastActivityOf).
+          metadata: withLastActivity(
+            now,
+            typeof marker === 'string'
+              ? sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_ORIGIN_KEY]: marker })}::jsonb`
+              : undefined,
+          ),
         })
         // Open only: a merge or close that won the row meanwhile keeps it, and the create writes a new one.
         .where(and(eq(changeRequests.crId, open.crId), eq(changeRequests.status, 'open')))

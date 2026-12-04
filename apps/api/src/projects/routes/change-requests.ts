@@ -12,9 +12,11 @@ import {
   insertChangeRequest,
   AUTO_MERGE_ORIGIN_KEY,
   listChangeRequestsForProject,
+  OPENED_BY_SESSION_KEY,
   recordRequestedChange,
   serializeChangeRequest,
   supersededByFor,
+  withLastActivity,
 } from '../change-requests';
 import {
   getBranchDiff,
@@ -49,6 +51,7 @@ import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
+import { annotateAuditEvent } from '../../shared/audit-scope';
 import { deliverThroughQueue } from '../session-lifecycle';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -384,6 +387,14 @@ export function registerChangeRequestsRoutes(): void {
       // the session's own branch.
       const automergeOrigin =
         ownSessionRequest && resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge') ? ownSessionRequest : null;
+      // A session's own create marks the row with the session, the flag on or
+      // off: only a request the session opened itself is updated in place by
+      // its next open and expires (change-request-lifecycle.ts). A person who
+      // names a session as the origin writes no mark.
+      const marks = {
+        ...(actorIsSession && originSessionId ? { [OPENED_BY_SESSION_KEY]: originSessionId } : {}),
+        ...(automergeOrigin ? { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } : {}),
+      };
       const values = {
         accountId: loaded.row.accountId,
         projectId,
@@ -395,7 +406,7 @@ export function registerChangeRequestsRoutes(): void {
         baseCommitSha: baseSha,
         originSessionId,
         createdBy: loaded.userId,
-        ...(automergeOrigin ? { metadata: { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } } : {}),
+        ...(Object.keys(marks).length > 0 ? { metadata: marks } : {}),
       };
       // One open request per session (change-request-lifecycle.ts): with the
       // flag on, the session's own create updates its open request from this
@@ -420,6 +431,9 @@ export function registerChangeRequestsRoutes(): void {
       }
       if (!written) return c.json({ error: 'Failed to allocate CR number' }, 500);
       const cr = written.row;
+      // The audit row names the request, and says whether this create updated
+      // an open one (200) or wrote a new one (201).
+      annotateAuditEvent({ metadata: { change_request: { cr_id: cr.crId, number: cr.number }, updated: written.updated } });
 
       // Auto-merge (change-request-automerge.ts): with the project flag
       // `change_request_automerge` on, a request this agent session opened
@@ -700,8 +714,9 @@ export function registerChangeRequestsRoutes(): void {
         return c.json({ error: `Cannot edit a ${cr.status} change request` }, 409);
       }
 
+      const now = new Date();
       const updates: Partial<typeof changeRequests.$inferInsert> = {
-        updatedAt: new Date(),
+        updatedAt: now,
       };
       const title = normalizeString(body.title);
       if (title) updates.title = title;
@@ -709,7 +724,8 @@ export function registerChangeRequestsRoutes(): void {
 
       const [row] = await db
         .update(changeRequests)
-        .set(updates)
+        // An edit is activity: it keeps the request from the 7-day expiry (lastActivityOf).
+        .set({ ...updates, metadata: withLastActivity(now) })
         // Bind the write to the resolved row's canonical id (see the merge route
         // in routes/change-request-actions.ts): the raw path param may be the
         // display number, which matched the CR above but would 22P02 here.

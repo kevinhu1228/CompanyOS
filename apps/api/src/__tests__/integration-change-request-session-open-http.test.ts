@@ -6,16 +6,22 @@
  * description only when one is given. No row is written. Two opens at the same
  * moment write one row; a create never waits for another create's lock (it
  * answers 429 `CR_OPEN_BUSY`). A session with several open requests from before
- * updates the newest. A refused open leaves the open request as it was.
- * Auto-merge runs on the updated request as it runs on a created one. The flag
- * off and a person's create are the REST flow CR-21.
+ * updates the newest. A refused open leaves the open request as it was. A
+ * person's request that names the session is never the one a session's open
+ * updates. The idle clock of the 7-day expiry moves on the session's update
+ * and a person's edit, not on a read that refreshes the tips. The create's
+ * audit row names the request and says whether it updated one. Auto-merge
+ * runs on the updated request as it runs on a created one. The flag off and a
+ * person's create are the REST flow CR-21.
  *
  * Real HTTP route, real PostgreSQL and a real local git upstream.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { changeRequests, projects } from '@kortix/db';
+import { auditEvents, changeRequests, projects } from '@kortix/db';
 import { and, asc, eq, sql } from 'drizzle-orm';
+import { app } from '../index';
 import { sessionOpenLockKey } from '../projects/change-request-lifecycle';
+import { flushAuditEvents } from '../shared/audit';
 import { db } from '../shared/db';
 import { createAutomergeWorld, MANIFEST, type AutomergeWorld } from './helpers/automerge-world';
 
@@ -163,6 +169,99 @@ test('a refused open leaves the open request as it was', async () => {
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ crId: before!.crId, title: 'Valid', description: 'Why: valid', headCommitSha: head, status: 'open' });
   expect(rows[0]!.updatedAt.getTime()).toBe(before!.updatedAt.getTime());
+});
+
+test("a person's request that names the session is not the session's: the session's open writes its own request and then updates only that one", async () => {
+  const session = await world.session('reviewer', world.MANAGER);
+  await world.pushBranch(session.branch, { 'named.md': 'named\n' });
+  const person = await world.personToken(world.MANAGER);
+  const res = await world.post(crs(), person, {
+    head_ref: session.branch,
+    session_id: session.sessionId,
+    title: 'Person names the session',
+    description: 'Why: person',
+  });
+  const named = (await res.json()) as Record<string, unknown>;
+  expect(res.status, JSON.stringify(named)).toBe(201);
+  expect(named.origin_session_id).toBe(session.sessionId);
+
+  const own = await open(session.secret, session.branch, { title: 'Session, first' });
+  expect(own.status, JSON.stringify(own.body)).toBe(201);
+  expect(own.body.cr_id).not.toBe(named.cr_id);
+  const again = await open(session.secret, session.branch, { title: 'Session, second' });
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
+  expect(again.body).toMatchObject({ updated: true, cr_id: own.body.cr_id, title: 'Session, second', metadata: {} });
+
+  const rows = await requestsOf(session.sessionId);
+  expect(rows.map((row) => [row.crId, row.title, row.description, row.status])).toEqual([
+    [String(named.cr_id), 'Person names the session', 'Why: person', 'open'],
+    [String(own.body.cr_id), 'Session, second', '', 'open'],
+  ]);
+  // Only the session's own create marks the row as the session's.
+  expect(rows.map((row) => row.metadata?.opened_by_session ?? null)).toEqual([null, session.sessionId]);
+});
+
+test("the idle clock moves on the session's update and on a person's edit, never on a read that refreshes the tips", async () => {
+  const session = await world.session('reviewer', world.MANAGER);
+  await world.pushBranch(session.branch, { 'clock.md': 'one\n' });
+  const first = await open(session.secret, session.branch, { title: 'Clock' });
+  expect(first.status, JSON.stringify(first.body)).toBe(201);
+  const crId = String(first.body.cr_id);
+  const rowOf = async () => (await db.select().from(changeRequests).where(eq(changeRequests.crId, crId)))[0]!;
+  const lastActivity = (row: typeof changeRequests.$inferSelect) => row.metadata?.last_activity_at ?? null;
+  const created = await rowOf();
+  // The creation is the first activity: no mark yet.
+  expect(lastActivity(created)).toBeNull();
+
+  // The branch moves. A read refreshes the stored tips and updated_at, not the clock.
+  const person = await world.personToken(world.MANAGER);
+  const tip = await world.pushBranch(session.branch, { 'clock.md': 'two\n' }, session.branch);
+  await world.get(`${crs()}/${crId}`, person);
+  const read = await rowOf();
+  expect(read.headCommitSha).toBe(tip);
+  expect(read.updatedAt.getTime()).toBeGreaterThan(created.updatedAt.getTime());
+  expect(lastActivity(read)).toBeNull();
+
+  // A person's edit is activity.
+  const editedAt = Date.now();
+  const edit = await app.request(`${crs()}/${crId}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${person}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ title: 'Clock, edited' }),
+  });
+  expect(edit.status).toBe(200);
+  const edited = lastActivity(await rowOf());
+  expect(typeof edited).toBe('string');
+  expect(Date.parse(String(edited))).toBeGreaterThanOrEqual(editedAt);
+
+  // The session's update in place is activity.
+  const again = await open(session.secret, session.branch, { title: 'Clock, again' });
+  expect(again.status, JSON.stringify(again.body)).toBe(200);
+  expect(Date.parse(String(lastActivity(await rowOf())))).toBeGreaterThan(Date.parse(String(edited)));
+});
+
+test('the audit row of a create names the request and says whether it updated one', async () => {
+  const session = await world.session('reviewer', world.MANAGER);
+  await world.pushBranch(session.branch, { 'audit.md': 'audit\n' });
+  const created = await open(session.secret, session.branch, { title: 'Audit, new' });
+  const updated = await open(session.secret, session.branch, { title: 'Audit, update' });
+  expect([created.status, updated.status]).toEqual([201, 200]);
+  await flushAuditEvents({ waitMs: 2_000 });
+  const rows = await db
+    .select({ httpStatus: auditEvents.httpStatus, metadata: auditEvents.metadata })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.projectId, world.project.project_id),
+        eq(auditEvents.action, 'change_request.create'),
+        sql`${auditEvents.metadata} -> 'change_request' ->> 'cr_id' = ${String(created.body.cr_id)}`,
+      ),
+    )
+    .orderBy(asc(auditEvents.occurredAt));
+  expect(rows.map((row) => [row.httpStatus, row.metadata?.updated, (row.metadata?.change_request as { number?: unknown } | undefined)?.number])).toEqual([
+    [201, false, created.body.number],
+    [200, true, created.body.number],
+  ]);
 });
 
 test('auto-merge runs on the updated request as on a created one: a held request merges when the session opens it again', async () => {

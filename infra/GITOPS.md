@@ -111,9 +111,10 @@ proxy, when the agent holds `project.config.automerge`
 The per-project flag `change_request_lifecycle` is operator-only and off by default.
 It has no environment switch. On, a change request an agent session opens is
 refused at create when its `kortix.yaml` does not validate or it conflicts with
-its base branch. A session that opens again while its request is open updates
-that request (`200`, `updated: true`). The worker job `change-request-expiry`
-closes a request a session opened after 7 days without activity
+its base branch. A session that opens again while a request it opened itself
+is open updates that request (`200`, `updated: true`). The worker job
+`change-request-expiry` closes a request a session opened itself after 7 days
+without activity; a person's request never expires
 (`apps/api/src/projects/change-request-lifecycle.ts`,
 `apps/api/src/projects/change-request-expiry.ts`).
 

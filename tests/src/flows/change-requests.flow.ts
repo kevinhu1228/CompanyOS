@@ -1331,7 +1331,9 @@ flow(
  * its request from there is open, updates that request: 200 with
  * `updated: true`, the same id and number, the new title and description,
  * and the new head. No second request is written. A person's create always
- * writes a new request, and with the flag off the session's create does too.
+ * writes a new request, also one that names the session, and the session's
+ * next open updates its own request, never the person's. With the flag off
+ * the session's create writes a new request too.
  * Concurrent opens and the close after 7 days without activity are DB suites
  * (`integration-change-request-session-open-http.test.ts`,
  * `integration-change-request-expiry.test.ts`): a flow cannot move the clock.
@@ -1421,16 +1423,21 @@ flow(
         }
       });
 
-      await ctx.step("OWNER opens a change request from the same branch twice → 201 and 201, two new requests: a person's create never updates one", async () => {
+      await ctx.step("OWNER opens a change request from the same branch twice, naming the session (`session_id`) → 201 and 201, two new requests: a person's create never updates one; `builder` opens again → 200 for its own request, never OWNER's", async () => {
         const created: Cr[] = [];
         for (const title of ["Person, first", "Person, second"]) {
-          const r = await open(w.world.owner, title);
-          r.status(201).body().has("$.status", "open").has("$.title", title);
+          const r = await w.world.owner.post(crPath, { title, head_ref: head, session_id: head }, { params: w.params });
+          r.status(201).body().has("$.status", "open").has("$.title", title).has("$.origin_session_id", head);
           created.push(r.json<Cr>());
         }
         if (new Set([first.cr_id, ...created.map((cr) => cr.cr_id)]).size !== 3) throw new Error(`requests ${JSON.stringify(created)}`);
         if (created.some((cr) => cr.updated !== undefined)) throw new Error(`a person's create answered updated: ${JSON.stringify(created)}`);
-        for (const cr of created) await close(cr.cr_id);
+        const r = await open(w.builder.client, "Notes, fourth try");
+        r.status(200).body().has("$.cr_id", first.cr_id).has("$.updated", true).has("$.title", "Notes, fourth try");
+        for (const cr of created) {
+          (await w.readCr(cr.cr_id)).status(200).body().has("$.change_request.status", "open").has("$.change_request.title", cr.title);
+          await close(cr.cr_id);
+        }
       });
 
       await ctx.step("the operator turns the flag off; `builder` opens again → 201, a second open request of the session", async () => {

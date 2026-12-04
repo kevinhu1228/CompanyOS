@@ -83,8 +83,22 @@ export interface AutoMergeRecord {
 export const AUTO_MERGE_ORIGIN_KEY = 'auto_merge_origin';
 const AUTO_MERGE_LEASE_KEY = 'auto_merge_lease';
 const AUTO_MERGE_KEY = 'auto_merge';
-/** Internal keys: served as the top-level `auto_merge` and `merge_mode`, never in `metadata`. */
-const AUTO_MERGE_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY];
+/**
+ * The metadata keys the change request rules for agent sessions own on a row
+ * (change-request-lifecycle.ts, project flag `change_request_lifecycle`).
+ *
+ * - `opened_by_session`: the session whose own credential opened the request.
+ *   Only such a request is updated in place by the session's next open and
+ *   closes after 7 days without activity. A person's request that names a
+ *   session as its origin has none: `origin_session_id` alone does not say
+ *   who opened it.
+ * - `last_activity_at`: the last activity (`lastActivityOf`).
+ */
+export const OPENED_BY_SESSION_KEY = 'opened_by_session';
+const LAST_ACTIVITY_KEY = 'last_activity_at';
+
+/** Internal keys: auto-merge's are served as the top-level `auto_merge` and `merge_mode`; none is in `metadata`. */
+const INTERNAL_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY, OPENED_BY_SESSION_KEY, LAST_ACTIVITY_KEY];
 
 /** A run holds the request's lease right now: it serves `checking`. */
 function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.now()): boolean {
@@ -93,11 +107,40 @@ function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.
   return Number.isFinite(expires) && expires > now;
 }
 
-/** `metadata` as clients read it: without the keys auto-merge owns. */
+/** `autoMergeLeaseLive` as a SQL condition at `now`. */
+export function autoMergeLeaseLiveSql(now: Date): SQL {
+  return sql`coalesce((${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')::timestamptz > ${now.toISOString()}::timestamptz, false)`;
+}
+
+/**
+ * When a request last had activity, the clock of the 7-day expiry:
+ * `last_activity_at`, or its creation when nothing happened since. An update
+ * in place by its session, an edit, a request for changes, a reopen and an
+ * auto-merge hold set it (`withLastActivity`). A read that refreshes the
+ * stored tips moves `updated_at` only: who reads a request, and when, is no
+ * activity on it.
+ */
+export function lastActivityOf(row: Pick<ChangeRequestRow, 'metadata' | 'createdAt'>): Date {
+  const raw = (row.metadata as Record<string, unknown> | null)?.[LAST_ACTIVITY_KEY];
+  const at = typeof raw === 'string' ? new Date(raw) : null;
+  return at && Number.isFinite(at.getTime()) ? at : row.createdAt;
+}
+
+/** `lastActivityOf` in SQL. */
+export function lastActivitySql(): SQL {
+  return sql`coalesce((${changeRequests.metadata} ->> ${LAST_ACTIVITY_KEY})::timestamptz, ${changeRequests.createdAt})`;
+}
+
+/** The metadata of a write that is activity: `metadata` (the row's own by default) with `last_activity_at` = `at`. */
+export function withLastActivity(at: Date, metadata: SQL = sql`coalesce(${changeRequests.metadata}, '{}'::jsonb)`): SQL {
+  return sql`(${metadata}) || ${JSON.stringify({ [LAST_ACTIVITY_KEY]: at.toISOString() })}::jsonb`;
+}
+
+/** `metadata` as clients read it: without the internal keys. */
 function publicMetadata(metadata: unknown): Record<string, unknown> {
   const all = (metadata as Record<string, unknown> | null) ?? {};
-  if (!AUTO_MERGE_KEYS.some((key) => key in all)) return all;
-  return Object.fromEntries(Object.entries(all).filter(([key]) => !AUTO_MERGE_KEYS.includes(key)));
+  if (!INTERNAL_KEYS.some((key) => key in all)) return all;
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !INTERNAL_KEYS.includes(key)));
 }
 
 /** The stored record, or null for a row auto-merge never touched (or a malformed one). */
@@ -319,11 +362,13 @@ export async function recordAutoMergeHeld(
   token: string,
   options: { keepFinalHold?: boolean } = {},
 ): Promise<ChangeRequestRow | null> {
+  const now = new Date();
   const [row] = await db
     .update(changeRequests)
     .set({
-      metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_KEY]: record })}::jsonb`,
-      updatedAt: new Date(),
+      // A hold is activity: the session pushed or opened the request (lastActivityOf).
+      metadata: withLastActivity(now, sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_KEY]: record })}::jsonb`),
+      updatedAt: now,
     })
     .where(
       and(
@@ -509,11 +554,12 @@ export function closeChangeRequest(
   });
 }
 
-/** Reopen a closed request. Lost race: it is open or merged. */
+/** Reopen a closed request. Lost race: it is open or merged. A reopen is activity (`lastActivityOf`). */
 export function reopenChangeRequest(crId: string): Promise<TransitionResult<ChangeRequestRow>> {
+  const now = new Date();
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.reopen, {
     where: eq(changeRequests.crId, crId),
-    set: { closedAt: null, closedBy: null, updatedAt: new Date() },
+    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now) },
   });
 }
 
@@ -743,18 +789,23 @@ export async function recordRequestedChange(
 ): Promise<ChangeRequestRow | null> {
   const cr = await getCrById(crId, projectId);
   if (!cr) return null;
+  const now = new Date();
   // A merge of its own key, never the whole object read above: auto-merge
-  // writes its own keys (lease, record) meanwhile.
+  // writes its own keys (lease, record) meanwhile. A request for changes is
+  // activity (`lastActivityOf`).
   const [row] = await db
     .update(changeRequests)
     .set({
-      metadata: sql`jsonb_set(
-        coalesce(${changeRequests.metadata}, '{}'::jsonb),
-        '{requested_changes}',
-        (case when jsonb_typeof(${changeRequests.metadata} -> 'requested_changes') = 'array'
-              then ${changeRequests.metadata} -> 'requested_changes' else '[]'::jsonb end) || ${JSON.stringify([entry])}::jsonb
-      )`,
-      updatedAt: new Date(),
+      metadata: withLastActivity(
+        now,
+        sql`jsonb_set(
+          coalesce(${changeRequests.metadata}, '{}'::jsonb),
+          '{requested_changes}',
+          (case when jsonb_typeof(${changeRequests.metadata} -> 'requested_changes') = 'array'
+                then ${changeRequests.metadata} -> 'requested_changes' else '[]'::jsonb end) || ${JSON.stringify([entry])}::jsonb
+        )`,
+      ),
+      updatedAt: now,
     })
     // crId may be the display number ("233", "#233") that getCrById just
     // resolved — bind the write to the resolved canonical id, never the raw

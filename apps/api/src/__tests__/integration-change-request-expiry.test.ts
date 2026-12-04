@@ -2,20 +2,24 @@
  * The 7-day expiry of change requests agent sessions opened (project flag
  * `change_request_lifecycle`, Config Volume P1.5): the tick of the worker job
  * `change-request-expiry` with a fake clock (`now`). It closes an open request
- * whose session is set and whose last activity (`updated_at`) is more than 7
- * days old, writes an audit row with the reason `expired`, and tells the
- * origin session when it still exists. It keeps a younger request, a person's
- * request and every request of a project without the flag. At most 100 close
- * per tick, oldest first. The session-branch reaper then drops the branch of
- * an expired request, and never a branch another open request uses.
+ * its session opened itself whose last activity is more than 7 days old,
+ * writes an audit row with the reason `expired`, and tells the origin session
+ * when it still exists. It keeps a younger request, a person's request (also
+ * one that names the session), a request whose auto-merge lease is live and
+ * every request of a project without the flag. A read that moved `updated_at`
+ * is not activity; an update in place, a request for changes, a reopen and an
+ * auto-merge hold are. At most 100 close per tick, oldest first. The
+ * session-branch reaper then drops the branch of an expired request, and never
+ * a branch another open request uses.
  *
  * Real PostgreSQL; the rows are seeded, no git host is read.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { auditEvents, changeRequests, projectSessions, sessionLifecycleCommands } from '@kortix/db';
-import { and, asc, eq, inArray, lt, sql } from 'drizzle-orm';
-import { CHANGE_REQUEST_IDLE_DAYS, runChangeRequestExpiryTick } from '../projects/change-request-expiry';
-import { closeChangeRequest } from '../projects/change-requests';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { changeRequestExpiryDue, runChangeRequestExpiryTick } from '../projects/change-request-expiry';
+import { openSessionChangeRequest } from '../projects/change-request-lifecycle';
+import { closeChangeRequest, recordAutoMergeHeld, recordRequestedChange, reopenChangeRequest } from '../projects/change-requests';
 import { selectExpiredSessionBranches } from '../projects/maintenance';
 import { setNoticeBatchHoldForTests } from '../projects/session-notice-batch';
 import { flushAuditEvents } from '../shared/audit';
@@ -33,12 +37,27 @@ let unflagged: SeededProject;
 let bulk: SeededProject;
 let numbers = 0;
 
-/** One open request, as the create route writes it, last active at `updatedAt`. */
+/**
+ * One open request, as the create route writes it, created at `createdAt` with
+ * no activity since. A session's own create marks the row with the session
+ * (`opened_by_session`); `byPerson` seeds a person's request that names the
+ * session as its origin, which has no mark. `updatedAt` defaults to
+ * `createdAt`; `metadata` adds keys.
+ */
 async function seedRequest(
   project: SeededProject,
-  input: { originSessionId: string | null; headRef: string; updatedAt: Date; title?: string },
+  input: {
+    originSessionId: string | null;
+    headRef: string;
+    createdAt: Date;
+    updatedAt?: Date;
+    title?: string;
+    byPerson?: boolean;
+    metadata?: Record<string, unknown>;
+  },
 ): Promise<{ crId: string; number: number }> {
   numbers += 1;
+  const own = input.originSessionId !== null && !input.byPerson;
   const [row] = await db
     .insert(changeRequests)
     .values({
@@ -49,13 +68,17 @@ async function seedRequest(
       baseRef: 'main',
       headRef: input.headRef,
       originSessionId: input.originSessionId,
-      createdBy: input.originSessionId ? OWNER : PERSON,
-      createdAt: input.updatedAt,
-      updatedAt: input.updatedAt,
+      createdBy: own ? OWNER : PERSON,
+      createdAt: input.createdAt,
+      updatedAt: input.updatedAt ?? input.createdAt,
+      metadata: { ...(own ? { opened_by_session: input.originSessionId } : {}), ...input.metadata },
     })
     .returning({ crId: changeRequests.crId, number: changeRequests.number });
   return row!;
 }
+
+/** An auto-merge lease that ends `ms` after the tick's clock (negative: it ended). */
+const lease = (ms: number) => ({ auto_merge_lease: { token: crypto.randomUUID(), expires_at: new Date(NOW.getTime() + ms).toISOString() } });
 
 async function statusOf(crId: string): Promise<string | undefined> {
   const [row] = await db.select({ status: changeRequests.status }).from(changeRequests).where(eq(changeRequests.crId, crId));
@@ -99,11 +122,11 @@ describe('change request expiry', () => {
   test('closes an 8-day-old request a session opened on a flagged project; keeps the 6-day-old, the person\'s and the unflagged one', async () => {
     const session = await seedSession(flagged, OWNER);
     const branch = `session/${session}`;
-    const expired = await seedRequest(flagged, { originSessionId: session, headRef: branch, updatedAt: daysAgo(8), title: 'Old work' });
-    const young = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-young`, updatedAt: daysAgo(6) });
-    const persons = await seedRequest(flagged, { originSessionId: null, headRef: 'feature/person', updatedAt: daysAgo(30) });
+    const expired = await seedRequest(flagged, { originSessionId: session, headRef: branch, createdAt: daysAgo(8), title: 'Old work' });
+    const young = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-young`, createdAt: daysAgo(6) });
+    const persons = await seedRequest(flagged, { originSessionId: null, headRef: 'feature/person', createdAt: daysAgo(30) });
     const otherSession = await seedSession(unflagged, OWNER);
-    const elsewhere = await seedRequest(unflagged, { originSessionId: otherSession, headRef: `session/${otherSession}`, updatedAt: daysAgo(30) });
+    const elsewhere = await seedRequest(unflagged, { originSessionId: otherSession, headRef: `session/${otherSession}`, createdAt: daysAgo(30) });
 
     expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
 
@@ -145,10 +168,70 @@ describe('change request expiry', () => {
       .update(projectSessions)
       .set({ metadata: { deletedAt: daysAgo(2).toISOString() } })
       .where(eq(projectSessions.sessionId, session));
-    const expired = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}`, updatedAt: daysAgo(9) });
+    const expired = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}`, createdAt: daysAgo(9) });
     expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
     expect(await statusOf(expired.crId)).toBe('closed');
     expect(await noticesOf(session)).toEqual([]);
+  });
+
+  test("a person's request that names the session never expires; the session's own request does", async () => {
+    const session = await seedSession(flagged, OWNER);
+    const branch = `session/${session}`;
+    const own = await seedRequest(flagged, { originSessionId: session, headRef: branch, createdAt: daysAgo(30) });
+    const named = await seedRequest(flagged, { originSessionId: session, headRef: branch, createdAt: daysAgo(30), byPerson: true });
+    expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
+    expect(await statusOf(own.crId)).toBe('closed');
+    expect(await statusOf(named.crId)).toBe('open');
+  });
+
+  test('the idle clock is the last activity: a read that moved updated_at keeps no request open; an update in place, a request for changes, a reopen and an auto-merge hold do', async () => {
+    const session = await seedSession(flagged, OWNER);
+    const branch = `session/${session}`;
+    // Created 8 days ago. A read refreshed its tips yesterday: that moved updated_at only.
+    const read = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-read`, createdAt: daysAgo(8), updatedAt: daysAgo(1) });
+    // Created 30 days ago; each gets one activity now, through the function the route calls.
+    const updated = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-updated`, createdAt: daysAgo(30) });
+    const asked = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-asked`, createdAt: daysAgo(30) });
+    const reopened = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-reopened`, createdAt: daysAgo(30) });
+    const hold = lease(-DAY);
+    const held = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-held`, createdAt: daysAgo(30), metadata: hold });
+
+    const again = await openSessionChangeRequest({
+      values: {
+        accountId: flagged.account_id,
+        projectId: flagged.project_id,
+        title: 'Opened again',
+        description: '',
+        baseRef: 'main',
+        headRef: `${branch}-updated`,
+        headCommitSha: null,
+        baseCommitSha: null,
+        originSessionId: session,
+        createdBy: OWNER,
+        metadata: { opened_by_session: session },
+      },
+      sessionId: session,
+      description: null,
+    });
+    expect(again).toMatchObject({ updated: true, row: { crId: updated.crId } });
+    expect(await recordRequestedChange(asked.crId, flagged.project_id, { text: 'Rename it', by: PERSON, at: new Date().toISOString() })).not.toBeNull();
+    expect((await closeChangeRequest(reopened.crId, PERSON)).applied).toBe(true);
+    expect((await reopenChangeRequest(reopened.crId)).applied).toBe(true);
+    const record = { status: 'held' as const, code: 'CR_AUTOMERGE_NOT_PERMITTED', reason: 'Needs a person.', agent: 'builder', head_commit_sha: null, checked_at: new Date().toISOString() };
+    expect(await recordAutoMergeHeld(held.crId, record, hold.auto_merge_lease.token)).not.toBeNull();
+
+    expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
+    expect(await statusOf(read.crId)).toBe('closed');
+    for (const cr of [updated, asked, reopened, held]) expect(await statusOf(cr.crId)).toBe('open');
+  });
+
+  test('a request an auto-merge run holds the lease of stays open; one whose lease ended closes', async () => {
+    const session = await seedSession(flagged, OWNER);
+    const live = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-live`, createdAt: daysAgo(8), metadata: lease(60_000) });
+    const ended = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-ended`, createdAt: daysAgo(8), metadata: lease(-60_000) });
+    expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
+    expect(await statusOf(live.crId)).toBe('open');
+    expect(await statusOf(ended.crId)).toBe('closed');
   });
 
   test('more than 100 due requests take two ticks, oldest first', async () => {
@@ -156,7 +239,7 @@ describe('change request expiry', () => {
     const due: string[] = [];
     // The oldest first: request i was last active 8 days and 101 - i minutes ago.
     for (let i = 0; i < 101; i += 1) {
-      due.push((await seedRequest(bulk, { originSessionId: session, headRef: `session/${session}-${i}`, updatedAt: daysAgo(8, 101 - i) })).crId);
+      due.push((await seedRequest(bulk, { originSessionId: session, headRef: `session/${session}-${i}`, createdAt: daysAgo(8, 101 - i) })).crId);
     }
     expect(await runChangeRequestExpiryTick(NOW)).toBe(100);
     const open = await db
@@ -171,21 +254,28 @@ describe('change request expiry', () => {
     expect(await runChangeRequestExpiryTick(NOW)).toBe(0);
   });
 
-  test('the close is guarded on the last activity: a request updated after the tick read it stays open', async () => {
+  test('the close is guarded on the conditions the tick read: activity or a lease taken after the read keeps the request open', async () => {
     const session = await seedSession(flagged, OWNER);
-    const cr = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-guard`, updatedAt: daysAgo(1) });
-    const guard = lt(changeRequests.updatedAt, daysAgo(CHANGE_REQUEST_IDLE_DAYS));
-    expect(await closeChangeRequest(cr.crId, null, { guard })).toEqual({ applied: false });
-    expect(await statusOf(cr.crId)).toBe('open');
+    const guard = changeRequestExpiryDue(NOW);
+    // Activity after the read: the last activity is yesterday.
+    const active = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-active`, createdAt: daysAgo(1) });
+    expect(await closeChangeRequest(active.crId, null, { guard })).toEqual({ applied: false });
+    // A run took the auto-merge lease after the read.
+    const leased = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-leased`, createdAt: daysAgo(8), metadata: lease(60_000) });
+    expect(await closeChangeRequest(leased.crId, null, { guard })).toEqual({ applied: false });
+    expect([await statusOf(active.crId), await statusOf(leased.crId)]).toEqual(['open', 'open']);
+    // The same guard closes a due request.
+    const due = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-due`, createdAt: daysAgo(8) });
+    expect((await closeChangeRequest(due.crId, null, { guard })).applied).toBe(true);
   });
 
   test('the reaper drops the branch of an expired request, never a branch another open request uses', async () => {
     const expiredOnly = await stoppedSession(flagged);
     const shared = await stoppedSession(flagged);
-    await seedRequest(flagged, { originSessionId: expiredOnly.sessionId, headRef: expiredOnly.branch, updatedAt: daysAgo(8) });
-    await seedRequest(flagged, { originSessionId: shared.sessionId, headRef: shared.branch, updatedAt: daysAgo(8) });
+    await seedRequest(flagged, { originSessionId: expiredOnly.sessionId, headRef: expiredOnly.branch, createdAt: daysAgo(8) });
+    await seedRequest(flagged, { originSessionId: shared.sessionId, headRef: shared.branch, createdAt: daysAgo(8) });
     // A person's request from the same branch: it never expires, so the branch stays.
-    await seedRequest(flagged, { originSessionId: null, headRef: shared.branch, updatedAt: daysAgo(8) });
+    await seedRequest(flagged, { originSessionId: null, headRef: shared.branch, createdAt: daysAgo(8) });
     const reaped = async () =>
       (await selectExpiredSessionBranches(NOW))
         .map((row) => row.sessionId)
