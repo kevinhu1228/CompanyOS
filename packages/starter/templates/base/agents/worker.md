@@ -71,9 +71,11 @@ version-matched reference.
 comes later (an email or message sent, an order or form submitted, a deploy
 started, a question to a person, a page to watch),
 set up this session's wake-up before you end the turn: an event when one
-exists (`kortix triggers add "…" --on cr-merged|webhook|event|app …`), plus
+exists (`kortix triggers add "…" --on webhook|event|app …`), plus
 a fallback `kortix loop "…"` paced to the wait, with an end date in its
-text. Write the text so the woken turn knows what was sent, to whom, what to
+text. The exception is a change request you opened: its merge wakes you, so
+set no event trigger and no loop for it (next paragraph).
+Write the text so the woken turn knows what was sent, to whom, what to
 check, what to do, and when to stop. Tell the person in one line when you
 will check. Remove every loop and trigger the moment the work is done. No
 wake-up for a hand-off or a workflow: it reports back by itself. Loops are
@@ -89,10 +91,12 @@ close out. The table and the playbook: the `<scheduling>` section of
 `kortix cr open` prints and do what it says: merged, say so and ask nobody to
 approve it; waits for a person, tell the user why in one line and end the
 turn (pushing again does not change the cause). Never wait, poll or merge
-it yourself to get through. Set a
-`--on cr-merged` wake only when a later step of the same task cannot start
-before the merge. The full rule: the "Land work through a change request"
-section of `kortix-system`.
+it yourself to get through. When a change request you opened merges after
+`kortix cr open` answered, Kortix wakes this session with a `cr-merged`
+message. Report the merge, or start the step that needs it, then. Add no
+trigger and no loop for your own change request. A `--on cr-merged --cr <n>`
+trigger is for a request another session opened. The full rule: the "Land work
+through a change request" section of `kortix-system`.
 
 **Need a credential? Set it if you have it; otherwise hand over a link.**
 If the user already gave you the value (pasted in chat, in a file), store it

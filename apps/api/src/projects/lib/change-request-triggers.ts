@@ -5,9 +5,11 @@
  * entries alike (projects/events/match.ts). The merge route calls this after
  * the merge is durable; it never fails the merge.
  *
- * The session that opened the merged request hears of the merge once, armed
+ * The session that opened a merged request hears of the merge once, armed
  * or not (KRTX-5211): a platform notice, unless one of the merge's handler
- * runs already queued it into that session.
+ * runs already queued it into that session. That holds for each request the
+ * merge carried too: its own origin session is told, not only the merged
+ * request's.
  */
 import { changeRequests, projectSessions } from '@kortix/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -48,11 +50,24 @@ async function originAudiences(projectId: string, crIds: readonly string[]): Pro
   return audiences;
 }
 
+/** The session that opened each request, for the requests that have a live origin. */
+async function originSessionsOf(projectId: string, crIds: readonly string[]): Promise<Map<string, string>> {
+  if (crIds.length === 0) return new Map();
+  const rows = await db
+    .select({ crId: changeRequests.crId, sessionId: changeRequests.originSessionId })
+    .from(changeRequests)
+    .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, [...crIds])));
+  return new Map(rows.flatMap((row) => (row.sessionId ? [[row.crId, row.sessionId] as const] : [])));
+}
+
 /**
- * Emit one event per merged request, run its handler runs now, and tell
- * `originSessionId` (the session that opened `merged[0]`) that its request
- * merged, unless one of those runs prompted it. Returns the runs queued.
- * Never throws.
+ * Emit one event per merged request, run its handler runs now, and tell the
+ * session that opened each request that it merged, unless one of those runs
+ * prompted it. `merged[0]` is the request that was merged and
+ * `originSessionId` its origin session (null: no notice for it, the create
+ * answer already said `merged`). The other entries are the requests the
+ * merge carried: their origin sessions are read from the rows, and the null
+ * never suppresses them. Returns the runs queued. Never throws.
  */
 export async function emitChangeRequestsMerged(
   project: ProjectRow,
@@ -69,11 +84,18 @@ export async function emitChangeRequestsMerged(
       logger.warn('[triggers] change request runs failed', { projectId: project.projectId, error: errorMessage(error) });
       return [];
     });
-    if (originSessionId) {
+    const carriedOrigins = await originSessionsOf(project.projectId, merged.slice(1).map((cr) => cr.cr_id));
+    const notices = merged.flatMap((cr, index) => {
+      const sessionId = index === 0 ? originSessionId : carriedOrigins.get(cr.cr_id);
+      return sessionId ? [{ cr, sessionId }] : [];
+    });
+    if (notices.length > 0) {
       await Promise.race([runs, sleep(NOTICE_WAITS_FOR_RUNS_MS)]);
-      await notifyOriginSession(project, merged[0]!, originSessionId).catch((error: unknown) =>
-        logger.warn('[cr-merge] origin session notice failed', { projectId: project.projectId, error: errorMessage(error) }),
-      );
+      for (const { cr, sessionId } of notices) {
+        await notifyOriginSession(project, cr, sessionId).catch((error: unknown) =>
+          logger.warn('[cr-merge] origin session notice failed', { projectId: project.projectId, error: errorMessage(error) }),
+        );
+      }
     }
     await runs;
     return queued.length;

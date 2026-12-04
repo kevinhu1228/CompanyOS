@@ -1,6 +1,7 @@
 /**
  * The merge notice of auto-merge: the origin session gets none when the
  * create answer already says `merged`, and one for a merge after a push.
+ * A merge also tells the origin session of each request it carried.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint.
@@ -45,6 +46,29 @@ async function afterPush(session: MintedSession, branch: string, newSha: string)
 const noticesFor = async (sessionId: string) =>
   (await db.select({ id: sessionLifecycleCommands.idempotencyKey }).from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.sessionId, sessionId))).length;
 
+/** The text of every notice `sessionId` holds, awaited until it holds `count` (or 5 s). */
+async function noticeTexts(sessionId: string, count: number): Promise<string[]> {
+  const read = async () =>
+    (await db.select({ payload: sessionLifecycleCommands.payload }).from(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.sessionId, sessionId))).map((row) =>
+      JSON.stringify(row.payload),
+    );
+  const deadline = Date.now() + 5_000;
+  while ((await read()).length < count && Date.now() < deadline) await Bun.sleep(100);
+  return read();
+}
+
+/** Session A opens request A; session B opens request B on top of A's head. Merging B carries A. */
+async function stack(tag: string, flagForB: boolean) {
+  await world.setFlag(false);
+  const a = await world.session('builder', world.MANAGER);
+  await world.pushBranch(a.branch, { [`notes/${tag}-a.md`]: 'a\n' });
+  const reqA = await open(a.secret, { head_ref: a.branch });
+  await world.setFlag(flagForB);
+  const b = await world.session('builder', world.MANAGER);
+  await world.pushBranch(b.branch, { [`notes/${tag}-b.md`]: 'b\n' }, a.branch);
+  return { a, b, reqA };
+}
+
 beforeAll(async () => {
   world = await createAutomergeWorld('cr-automerge-notice');
   await world.setFlag(true);
@@ -74,5 +98,33 @@ describe('the merge notice', () => {
     while ((await noticesFor(pushed.sessionId)) === 0 && Date.now() < deadline) await Bun.sleep(100);
     expect(await noticesFor(pushed.sessionId)).toBe(1);
     expect(await noticesFor(created.sessionId)).toBe(0);
+  });
+
+  test('a person merging request B tells the origin session of B and of the request A it carried', async () => {
+    const { a, b, reqA } = await stack('carry-merge', false);
+    const reqB = await open(b.secret, { head_ref: b.branch });
+    expect([reqA.status, reqB.status]).toEqual(['open', 'open']);
+
+    const merged = await world.post(`${crs()}/${reqB.number}/merge`, await world.personToken(world.MANAGER), {});
+    expect(merged.status, await merged.clone().text()).toBe(200);
+    expect(((await merged.json()) as { also_merged: { number: number }[] }).also_merged.map((cr) => cr.number)).toEqual([reqA.number]);
+
+    const [forA, forB] = [await noticeTexts(a.sessionId, 1), await noticeTexts(b.sessionId, 1)];
+    expect(forA).toHaveLength(1);
+    expect(forA[0]).toContain(`CR #${reqA.number} `);
+    expect(forB).toHaveLength(1);
+    expect(forB[0]).toContain(`CR #${reqB.number} `);
+  });
+
+  test('B answered merged by the create auto-merge sends no notice for B, and A still hears of the merge', async () => {
+    const { a, b, reqA } = await stack('carry-create', true);
+    const reqB = await open(b.secret, { head_ref: b.branch });
+    expect(reqB.status).toBe('merged');
+
+    const forA = await noticeTexts(a.sessionId, 1);
+    expect(forA).toHaveLength(1);
+    expect(forA[0]).toContain(`CR #${reqA.number} `);
+    await Bun.sleep(500);
+    expect(await noticesFor(b.sessionId)).toBe(0);
   });
 });
