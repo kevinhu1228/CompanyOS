@@ -154,6 +154,13 @@ describe('ensureLocalStack fake Platinum', () => {
     expect(harness.platinumSpawn()?.env.DATABASE_URL).toBe(harness.apiSpawn()?.env.DATABASE_URL);
   });
 
+  it('a reused API whose fake Platinum does not answer: fails, naming the fake and its port', async () => {
+    const harness = stackHarness();
+    await harness.run();
+    harness.up.platinum = false; // the fake from the first run died; the API survived
+    await expect(harness.run()).rejects.toThrow(/fake Platinum it calls does not answer on 127\.0\.0\.1:8092/);
+  });
+
   it('reuses a fake Platinum that still answers', async () => {
     const harness = stackHarness();
     harness.up.platinum = true;

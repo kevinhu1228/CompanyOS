@@ -255,9 +255,10 @@ flow(
         v1 = result.version.id;
       });
 
-      await ctx.step("GET /config/versions lists it first: parent the import, author, message and its one path", async () => {
+      await ctx.step("GET /config/versions lists it first: parent the import, author, message and its one path; `head` names it", async () => {
         const r = await w.versions(owner);
         r.status(200);
+        check(r.json<{ head: string }>().head === v1, "the list names the head", r.json<{ head: string }>().head);
         const [first] = r.json<{ versions: Entry[] }>().versions;
         check(
           first?.id === v1 && first.parent_id === w.imported && first.author.kind === "person" && first.author.id === ctx.P.OWNER.userId && first.message === "Edit a",
@@ -276,6 +277,14 @@ flow(
         ConfigWorld.diffIs(detail, { "prompts/a.md": "changed" });
         const patch = detail.diff[0]!.patch ?? "";
         check(patch.includes("-A1") && patch.includes("+A2"), "the unified diff", patch);
+      });
+
+      await ctx.step("OWNER saves prompts/a.md with the text the head holds → 200 noop: true with the head version; no version is made", async () => {
+        const r = await w.change(owner, { files: [{ path: "prompts/a.md", content: "A2\n" }], base: v1, message: "Same text" });
+        r.status(200);
+        const result = r.json<Result>();
+        check(result.status === "applied" && result.noop === true && result.version.id === v1, "a noop on the head", result);
+        await w.unchanged(v1);
       });
 
       await ctx.step("GET /files/content reads A2 at the head and A1 at the import", async () => {
@@ -518,11 +527,16 @@ flow(
         check((await w.content("prompts/b.md")) === "B1\n" && (await w.content("prompts/c.md")) === null, "the head reads B1 and no c.md", null);
       });
 
-      await ctx.step("restore a path neither side holds → 400 config_path_not_found; an unknown version → 404; a malformed version → 400; nothing saved", async () => {
+      await ctx.step("restore a path neither side holds → 400 config_path_not_found; an unknown version → 404; a malformed version → 400; `../escape.md` and `memory/notes.md` → 400 config_path_invalid naming the path; nothing saved", async () => {
         const head = await w.head();
         (await w.restore(owner, { version: w.imported, paths: ["prompts/none.md"] })).status(400).body().has("$.code", "config_path_not_found");
         (await w.restore(owner, { version: "vc_00000000000000000000000000" })).status(404).body().has("$.code", "config_version_not_found");
         (await w.restore(owner, { version: "main" })).status(400).body().has("$.code", "config_version_invalid");
+        for (const path of ["../escape.md", "memory/notes.md"]) {
+          const r = await w.restore(owner, { version: w.imported, paths: [path] });
+          r.status(400).body().has("$.status", "refused").has("$.code", "config_path_invalid");
+          check(JSON.stringify(r.json<{ paths: string[] }>().paths) === JSON.stringify([path]), `the refusal names ${path}`, r.text());
+        }
         await w.unchanged(head.id);
       });
 

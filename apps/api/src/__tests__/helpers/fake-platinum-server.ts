@@ -26,6 +26,8 @@ if (!Number.isInteger(port) || port <= 0) throw new Error('usage: fake-platinum-
 
 const fake = fakePlatinum();
 fake.opensByName = true;
+// A commit that changes no byte answers `noop` with the head (the contract plan task P2.3 asks Platinum for).
+fake.noopWhenUnchanged = true;
 
 /** A long-lived process: the call records the suites read are dropped once they grow. */
 function trimRecords(): void {

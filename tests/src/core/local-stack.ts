@@ -874,6 +874,14 @@ export async function ensureLocalStack(
       `local API at ${topology.apiUrl} does not use the deterministic test profile; stop that development stack and rerun pnpm test`,
     );
   }
+  const platinumPort = localFakePlatinumPort(topology);
+  // A reused API calls the fake Platinum its run started; without it every config volume call fails as a network error.
+  if (apiWasHealthy && !(await fakePlatinumHealthy(platinumPort))) {
+    throw new Error(
+      `local API at ${topology.apiUrl} is running, but the fake Platinum it calls does not answer on 127.0.0.1:${platinumPort} ` +
+        `(apps/api/src/__tests__/helpers/fake-platinum-server.ts, started by tests/src/core/local-stack.ts); stop that API and rerun pnpm test, which starts both`,
+    );
+  }
   if (apiWasHealthy && gatewayWasHealthy) {
     return { started: false, stop: async () => {} };
   }
@@ -887,7 +895,6 @@ export async function ensureLocalStack(
   const webPort = topology.marker?.ports.web ?? 3000;
   const gatewayPort = topology.marker?.ports.gateway ?? 8090;
   const owned: Bun.Subprocess[] = [];
-  const platinumPort = localFakePlatinumPort(topology);
   const apiEnvironment = localApiEnvironment({
     apiPort,
     webPort,
