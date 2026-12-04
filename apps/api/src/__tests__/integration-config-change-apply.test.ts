@@ -564,6 +564,48 @@ describe('a merge pending on the volume', () => {
   });
 });
 
+describe('guard paths (a restore\'s paths that already match)', () => {
+  test('another write moves a guard path between plan and commit: 409 config_conflict naming it, nothing saved', async () => {
+    const w = await workspace();
+    let other: string | null = null;
+    fake.beforeCommit = (volumeId) => {
+      if (other) return;
+      other = fake.land(volumeId, { 'agents/b.md': 'Agent B, moved by another write.\n' });
+    };
+    const mark = fake.writes.length;
+    const r = await applyConfigChange(w.owner, w.project, change({ 'agents/a.md': 'Agent A, restored.\n' }), { now: NOW, guardPaths: ['agents/b.md'] });
+    expect(r).toMatchObject({ status: 'refused', http_status: 409, code: 'config_conflict', files: ['agents/b.md'] });
+    // The one commit Platinum refused with head_moved; no retry was sent.
+    expect(commitOutcomes(mark)).toEqual(['head_moved']);
+    expect(headOf(w)).toBe(other!);
+    expect(fileAtHead(w, 'agents/a.md')).toBe('Agent A.\n');
+  });
+
+  test('another write moves a path that is no guard: the retry saves on the new head', async () => {
+    const w = await workspace();
+    let other: string | null = null;
+    fake.beforeCommit = (volumeId) => {
+      if (other) return;
+      other = fake.land(volumeId, { 'team/helper.yaml': HELPER.replace('helper', 'helper2') });
+    };
+    const r = await applyConfigChange(w.owner, w.project, change({ 'agents/a.md': 'Agent A, restored.\n' }), { now: NOW, guardPaths: ['agents/b.md'] });
+    expect(r).toMatchObject({ status: 'applied', noop: false });
+    expect(new TextDecoder().decode(fileAtHead(w, 'agents/a.md') as Uint8Array)).toBe('Agent A, restored.\n');
+  });
+});
+
+describe('noop in the outcome', () => {
+  test('a change that saves a version: noop false; the same change again, which Platinum answers noop: noop true with the head', async () => {
+    const w = await workspace();
+    fake.noopWhenUnchanged = true;
+    const first = await apply(w, w.owner, change({ 'agents/a.md': 'Agent A, twice.\n' }));
+    if (first.status !== 'applied') throw new Error(JSON.stringify(first));
+    expect(first.noop).toBe(false);
+    const again = await apply(w, w.owner, change({ 'agents/a.md': 'Agent A, twice.\n' }, { base: first.version.id }));
+    expect(again).toMatchObject({ status: 'applied', noop: true, version: { id: first.version.id } });
+  });
+});
+
 describe('after the save', () => {
   test('a change Platinum answers noop: applied with the head; no compile record, no path rows, no notify', async () => {
     const w = await workspace();

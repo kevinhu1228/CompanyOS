@@ -93,7 +93,12 @@
  * path index (the writer's author and message replace what a path-index fill
  * recorded first), then `notifyConfigVersionSaved`. A failure here is logged
  * and never undoes the save. A `noop` answer (the change equals the head) writes
- * nothing.
+ * nothing; the outcome says so (`noop: true`).
+ *
+ * `guardPaths` (volume only): paths the change relies on without naming them
+ * (a restore's paths that already match). A retry after `head_moved` compares
+ * them with the change's own paths, so a write that moved one answers 409
+ * `config_conflict`. Their states at `base` are read on the first retry only.
  *
  * Platinum reads (the volume client; Postgres reads are not counted):
  * - the first attempt: per distinct folder of the changed paths, one listing
@@ -205,6 +210,13 @@ export type ApplyConfigChangeOptions = {
   system?: boolean;
   /** The clock of the stored compile record (tests). */
   now?: Date;
+  /**
+   * Volume only: paths the change does not name but relies on (a restore's
+   * paths that already match the version it restores). A retry after
+   * `head_moved` compares them as it compares the change's own paths: one that
+   * moved since `base` answers 409 `config_conflict` naming it, nothing saved.
+   */
+  guardPaths?: string[];
 } & (
   | {
       /** `c.get('authType')`: with the actor, decides whether the caller is the person (`actsAsFullIdentity`). */
@@ -220,7 +232,10 @@ export type ApplyConfigChangeOptions = {
  * detail. `head_moved` comes only from the git store (its writer's answer,
  * unchanged); the volume store answers a moved head itself.
  */
-export type ConfigChangeOutcome = ConfigChangeApplied | ConfigChangeRefused | Extract<ConfigWriteResult, { status: 'head_moved' }>;
+export type ConfigChangeOutcome = ConfigChangeAppliedOutcome | ConfigChangeRefused | Extract<ConfigWriteResult, { status: 'head_moved' }>;
+
+/** `applied`; on the volume, `noop` says whether the change equaled the head it saved on (no new version). */
+export type ConfigChangeAppliedOutcome = ConfigChangeApplied & { noop?: boolean };
 
 type RefusalDetail = Omit<ConfigChangeRefused, 'status' | 'http_status' | 'code' | 'error'>;
 
@@ -496,7 +511,7 @@ async function applyToVolume(
     if (result.status === 'applied') {
       // `noop`: Platinum kept the head, which equals the change; nothing new to record.
       if (result.version.id !== on.id) await afterSave(cv, result, record, planned, manifestPath, opts);
-      return result;
+      return { ...result, noop: result.version.id === on.id };
     }
     if (save >= MAX_SAVES) {
       return refused(503, 'config_busy', `Other writes kept moving the config; nothing was saved after ${MAX_SAVES} tries. Try again.`, { retryable: true });
@@ -511,9 +526,13 @@ async function applyToVolume(
     const head = await reconcileConfigHead(cv);
     if (!head) throw new Error(`The config volume ${cv.volume.name} has no head after a head_moved answer`);
     const next = await volumeVersionView(cv, head);
-    const atHead = await statesAt(next, changedPaths(planned));
+    const watched = [...changedPaths(planned), ...guardsOf(planned, opts)];
+    // The guard paths' states at `base` are read once, on the first retry: a change with no race reads none.
+    const unread = guardsOf(planned, opts).filter((path) => !atBase.has(path));
+    if (unread.length) for (const [path, state] of await statesAt(base, unread)) atBase.set(path, state);
+    const atHead = await statesAt(next, watched);
     const changed: string[] = [];
-    for (const path of changedPaths(planned)) {
+    for (const path of watched) {
       let [was, now] = [atBase.get(path) ?? null, atHead.get(path) ?? null];
       // A listing that names no mode on either side cannot show a mode change: the stat of both sides does.
       if (was !== null && now !== null && was[1] === now[1] && (was[2] === null || now[2] === null)) {
@@ -533,6 +552,11 @@ async function applyToVolume(
 }
 
 const changedPaths = (planned: PlannedChange) => [...planned.files.map((f) => f.path), ...planned.removes];
+/** The guard paths of `opts` the change does not name itself. */
+const guardsOf = (planned: PlannedChange, opts: ApplyConfigChangeOptions) => {
+  const own = new Set(changedPaths(planned));
+  return [...new Set(opts.guardPaths ?? [])].filter((path) => !own.has(path));
+};
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const sameState = (a: FileState | null, b: FileState | null) => (a === null || b === null ? a === b : a[1] === b[1] && a[2] === b[2]);
 
