@@ -796,18 +796,22 @@ const FLAGS: readonly FeatureFlagDef[] = [
     // project's choice (PUT /v1/admin/api/projects/:id/features). Hidden for the
     // length of the Config Volume Plan (.agents/skills/learnings/work/config-volume/README.md).
     // The change request rules for agent sessions: a request an agent can fix
-    // itself is refused at create (plan task P1.4). Plan task P1.5 adds one open
-    // request per session and the close after 7 days to the same flag. It
-    // graduates when the rollout of auto-merge ends (P1.10); after that the
-    // rules apply to every workspace.
+    // itself is refused at create (plan task P1.4); a session keeps one open
+    // request, and a request a session opened closes after 7 days without
+    // activity (plan task P1.5). It graduates when the rollout of auto-merge
+    // ends (P1.10); after that the rules apply to every workspace.
     catalogHidden: true,
     enforcement: 'behavioral',
     enforcementNote:
       'BEHAVIORAL. ' + GENERIC_SURFACES_NOTE + ' On: a change request an agent session opens from its own branch is ' +
       'refused before any row is written when its head conflicts with the base branch (409 MERGE_CONFLICT, ' +
       '`conflicts`) or its kortix.yaml does not validate (422 MANIFEST_INVALID, `issues`) ' +
-      '(projects/change-request-lifecycle.ts). A check that cannot run lets the request through. A person\'s ' +
-      'create never changes. Off: no create runs these checks.',
+      '(projects/change-request-lifecycle.ts). A check that cannot run lets the request through. The same ' +
+      'session opening again while its request from that branch into that base is open updates that request ' +
+      '(200, `updated: true`) instead of writing a second one. The worker job change-request-expiry closes an open ' +
+      'request a session opened (`origin_session_id` set) after 7 days without activity (`updated_at`), with ' +
+      'the audit reason `expired` and a notice to the session (projects/change-request-expiry.ts). A person\'s ' +
+      'create never changes, and a request without an origin session never expires. Off: none of this runs.',
   },
   {
     key: 'agent_vault',

@@ -568,7 +568,7 @@ describe('config_volume and KORTIX_CONFIG_VOLUMES', () => {
 });
 
 describe('change_request_automerge', () => {
-  test('is a hidden, operator-only flag, default off, that no code reads yet', () => {
+  test('is a hidden, operator-only flag, default off (auto-merge reads it: change-request-automerge.ts)', () => {
     const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'change_request_automerge')!;
     expect(def.catalogHidden).toBe(true);
     expect(def.available()).toBe(true);
