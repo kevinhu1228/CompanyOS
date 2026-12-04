@@ -70,6 +70,8 @@
  * Ids go to debug logs only; the info line carries counts.
  */
 import {
+  botInboxItems,
+  botRuns,
   chatTurnStreams,
   connectorCalls,
   connectorHeldCalls,
@@ -247,6 +249,8 @@ async function purgeRows(row: DueSession, now: Date): Promise<void> {
   const inProject = (t: { projectId: PgColumn; sessionId: PgColumn }) =>
     and(eq(t.projectId, row.project_id), sql`${t.sessionId}::text = ${id}`);
   await db.transaction(async (tx) => {
+    await tx.delete(botInboxItems).where(eq(botInboxItems.sessionId, id));
+    await tx.update(botRuns).set({ title: '' }).where(eq(botRuns.sessionId, id));
     await tx.delete(sessionLogMessages).where(eq(sessionLogMessages.sessionId, id));
     await tx.delete(sessionLogThreads).where(eq(sessionLogThreads.sessionId, id));
     await tx.delete(sessionLogBlobs).where(eq(sessionLogBlobs.sessionId, id));

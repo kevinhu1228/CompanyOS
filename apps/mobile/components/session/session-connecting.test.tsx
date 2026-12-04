@@ -16,11 +16,12 @@ mock.module('@/components/ui/text', () => ({ Text: Pass }));
 mock.module('@/components/ui/button', () => ({ Button: Pass }));
 mock.module('@/components/ui/icon', () => ({ Icon: Empty }));
 mock.module('@/components/kortix/composer', () => ({ COMPOSER_CARD_CLASS: 'composer', Composer: Empty }));
-mock.module('@/components/kortix/kortix-loader', () => ({ KortixLoader: Empty }));
+const Loader = () => null;
+mock.module('@/components/kortix/kortix-loader', () => ({ KortixLoader: Loader }));
 mock.module('@/components/session/FloatingMenuButton', () => ({ FLOATING_MENU_CLEARANCE: 0 }));
 mock.module('@/components/session/composer-bottom-fade', () => ({ ComposerBottomFade: Empty, composerSafeAreaPadding: () => 0 }));
 mock.module('@/components/session/attachment-tile', () => ({ AttachmentTile: Empty }));
-mock.module('@/components/session/turn/user-message', () => ({ MessageBody: Pass, UserMessageBubble: Pass }));
+mock.module('@/components/session/turn/user-message', () => ({ MessageBody: ({ text }: { text: string }) => <>{text}</>, UserMessageBubble: Pass }));
 mock.module('@/components/session/SessionTurn', () => ({ SessionTurn: Empty }));
 mock.module('@/components/session/dot-matrix/session-dot-matrix', () => ({ SessionDotMatrix: Empty }));
 mock.module('@/components/session/tool/shared/navigation', () => ({ ToolFilePreviewHost: Empty, useToolFilePreviewStore: { getState: () => ({ openPreview() {} }) } }));
@@ -55,4 +56,17 @@ test('a genuine start failure keeps its detail and working restart action', asyn
   expect(restart).toBeDefined();
   await act(async () => restart?.props.onPress());
   expect(restarts).toBe(1);
+});
+
+test('a fresh prompt stays visible without a central boot loader', async () => {
+  const result = await render({ firstMessage: 'Synthetic first prompt', onCancel: cancel });
+  expect(JSON.stringify(result?.toJSON())).toContain('Synthetic first prompt');
+  expect(result?.root.findAllByType(Loader)).toHaveLength(0);
+});
+
+
+test('opening the drawer hides the inline status, not the optimistic prompt', async () => {
+  const result = await render({ firstMessage: 'Synthetic first prompt', onCancel: cancel, showStatus: false });
+  expect(JSON.stringify(result?.toJSON())).toContain('Synthetic first prompt');
+  expect(result?.root.findAll((node) => node.props.accessibilityLiveRegion === 'polite')).toHaveLength(0);
 });

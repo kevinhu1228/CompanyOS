@@ -4,6 +4,10 @@
  * `updated_at` alone. The sidebar reads `updated_at` as the last activity of a
  * session with no activity stamp, so a sweep that bumped it moved every
  * 90-day-old session into "Today".
+ *
+ * The session's recorded pushed tip goes with the branch (a resumed session's
+ * next push creates the branch again and is its first recorded push); the
+ * foreign mark stays (lib/session-foreign-push.ts).
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +26,7 @@ const IDLE_SINCE = new Date(NOW.getTime() - 100 * DAY);
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const SESSION = crypto.randomUUID();
+const FOREIGN_MARK = { at: IDLE_SINCE.toISOString() };
 
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 let root = '';
@@ -49,7 +54,7 @@ beforeAll(async () => {
     branchName: `session/${SESSION}`,
     createdBy: crypto.randomUUID(),
     status: 'stopped',
-    metadata: {},
+    metadata: { auto_merge_pushed_tip: { sha: 'a'.repeat(40), at: IDLE_SINCE.toISOString() }, auto_merge_foreign_push: FOREIGN_MARK },
     createdAt: IDLE_SINCE,
     updatedAt: IDLE_SINCE,
   });
@@ -62,7 +67,7 @@ afterAll(async () => {
 });
 
 describe('branch sweep of an idle session', () => {
-  test('deletes the branch, records the marker, and keeps updated_at', async () => {
+  test('deletes the branch, records the marker, drops the pushed tip, and keeps the foreign mark and updated_at', async () => {
     expect(await sweepExpiredSessionBranches(NOW)).toMatchObject({ deleted: 1, errors: 0 });
     expect(git('ls-remote', '--heads', remote)).not.toContain(`session/${SESSION}`);
 
@@ -70,7 +75,10 @@ describe('branch sweep of an idle session', () => {
       .select({ updatedAt: projectSessions.updatedAt, metadata: projectSessions.metadata })
       .from(projectSessions)
       .where(eq(projectSessions.sessionId, SESSION));
-    expect((row!.metadata as Record<string, unknown>).branch_gc).toMatchObject({ remote_deleted: true });
+    const metadata = row!.metadata as Record<string, unknown>;
+    expect(metadata.branch_gc).toMatchObject({ remote_deleted: true });
+    expect(metadata.auto_merge_pushed_tip).toBeUndefined();
+    expect(metadata.auto_merge_foreign_push).toEqual(FOREIGN_MARK);
     expect(row!.updatedAt.toISOString()).toBe(IDLE_SINCE.toISOString());
   });
 });

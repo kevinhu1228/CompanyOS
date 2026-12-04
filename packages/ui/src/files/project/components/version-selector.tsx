@@ -18,6 +18,7 @@ import {
 } from '@phosphor-icons/react';
 import { useTranslations } from '../../../i18n';
 import { useMemo, useState } from 'react';
+import { useConfigVolumeServed } from '../config-version';
 import { useProjectContext } from '../context';
 import { useBranches } from '../hooks/use-branches';
 import { useVersionStore } from '../store/version-store';
@@ -30,7 +31,16 @@ const commitDateFormatter = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
 });
 
+/**
+ * Which version (branch) the Files page reads. A workspace served from its
+ * config volume has none to pick: every branch name reads the volume head.
+ */
 export function VersionSelector() {
+  const served = useConfigVolumeServed();
+  return served ? null : <BranchPicker />;
+}
+
+function BranchPicker() {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const ctx = useProjectContext();
   const projectId = ctx?.projectId ?? '';

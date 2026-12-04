@@ -29,7 +29,7 @@ import { sessionOversightQueryKey } from '../../../access/iam/session-oversight-
 import { ShieldCheckIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { sessionAccessSummary, sessionAccessView } from './share-session-access';
+import { sessionAccessSummary, sessionAccessView } from '@kortix/shared/session-access';
 import { refreshAfterShare } from './share-session-cache';
 import { SessionPeoplePicker } from './session-people-picker';
 

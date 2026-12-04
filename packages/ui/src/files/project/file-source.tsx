@@ -9,6 +9,7 @@ import { PROJECT_ACTIONS } from '../../internal/lib/project-actions';
 import { useMemo } from 'react';
 import { downloadFile, uploadFile } from './api/runtime-files';
 import { FilePathBreadcrumbs } from './components/file-breadcrumbs';
+import { useConfigVolumeServed } from './config-version';
 import { useProjectContext } from './context';
 import { useFileContent } from './hooks';
 import { useBinaryBlob } from './hooks/use-binary-blob';
@@ -25,7 +26,11 @@ import { useBinaryBlob } from './hooks/use-binary-blob';
 export function useProjectFileSource(): FileSource {
   const ctx = useProjectContext();
   const queryClient = useQueryClient();
-  const canWrite = useProjectCan(ctx?.projectId ?? '', PROJECT_ACTIONS.PROJECT_FILE_WRITE).allowed === true;
+  const mayWrite = useProjectCan(ctx?.projectId ?? '', PROJECT_ACTIONS.PROJECT_FILE_WRITE).allowed === true;
+  // A workspace served from its config volume refuses every file write
+  // (409 served_from_config_volume): the preview offers no edit there.
+  const served = useConfigVolumeServed();
+  const canWrite = mayWrite && !served;
   return useMemo<FileSource>(
     () => ({
       id: 'project-ref',

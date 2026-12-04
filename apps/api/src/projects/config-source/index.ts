@@ -29,6 +29,9 @@
  * git `at`; no `at` and the flag off; no `at`, the flag on and no volume
  * head), and nothing when they go to the volume (no batch read there).
  *
+ * A reader that names a git ref (a branch, a short sha) gets `configReaderAt`:
+ * the same rule, decided once per reader, with a branch name read as no `at`.
+ *
  * The flag is decided on the first read with no `at` and kept for the store's
  * lifetime (a store is made for one request):
  * - a project that carries `metadata` (a `ProjectRow`): `resolveFeatureFlag`,
@@ -47,19 +50,40 @@
 import { featureFlagDef, resolveFeatureFlag } from '../../feature-flags/registry';
 import { projectFeatureFlagEnabled } from '../../feature-flags/for-project';
 import { logger } from '../../lib/logger';
-import { type ConfigStoreProject, gitConfigSource, gitConfigWriter } from './git';
-import { ConfigVersionInvalidError, type ConfigSource, type ConfigWriter } from './types';
-import { NO_VOLUME_HEAD, type NoVolumeHead, VOLUME_VERSION_ID, volumeConfigReader } from './volume';
+import type { GitBackedProject } from '../git/types';
+import { withProjectGitAuth } from '../lib/git';
+import type { ProjectRow } from '../lib/serializers';
+import { type ConfigStoreProject, gitConfigSource, gitConfigWriter, gitRefReader, lazyGitProject } from './git';
+import {
+  ConfigVersionInvalidError,
+  type ConfigFolderEntry,
+  type ConfigRefReader,
+  type ConfigSource,
+  type ConfigTreeEntry,
+  type ConfigWriter,
+} from './types';
+import { NO_VOLUME_HEAD, type NoVolumeHead, VOLUME_VERSION_ID, servableVolumeHead, volumeConfigReader } from './volume';
+import { readConfigHead } from '../config-volume/index';
 
 export type { ConfigStoreProject } from './git';
 export {
+  CONFIG_VOLUME_UNAVAILABLE_CODE,
+  ConfigVolumeUnavailableError,
+  configVolumeUnavailableBody,
+  rethrowConfigVolumeUnavailable,
+  volumeReadUnavailable,
+} from './volume';
+export {
   ConfigPathInvalidError,
   ConfigVersionInvalidError,
+  type ConfigFolderEntry,
   type ConfigGitRefresh,
   type ConfigManifestAtOptions,
+  type ConfigRefReader,
   type ConfigManifestFile,
   type ConfigManifestLegacy,
   type ConfigManifestReadOptions,
+  type ConfigReadOptions,
   type ConfigSource,
   type ConfigWrite,
   type ConfigWriteResult,
@@ -94,9 +118,17 @@ export function resetConfigSourceWarnings(): void {
   noHeadWarned.clear();
 }
 
-/** The reader of this project's config store: see the header for the rule. */
-export function configSourceFor(project: ConfigStoreProject): ConfigSource {
-  const git = gitConfigSource(project);
+/** Git reads with the project as given: the git store resolves the credential itself (`ensureMirrorAccess`). */
+const readAsGiven = async (row: ProjectRow): Promise<GitBackedProject> => row as unknown as GitBackedProject;
+
+/**
+ * The reader of this project's config store: see the header for the rule.
+ * `gitAuth` for a row without a git credential when git serves: `lazy`
+ * (default) resolves it (`withProjectGitAuth`) on the first read; `none` reads
+ * with the project as given, as a caller that passed it to the git readers.
+ */
+export function configSourceFor(project: ConfigStoreProject, opts: { gitAuth?: 'lazy' | 'none' } = {}): ConfigSource {
+  const git = gitConfigSource(project, opts.gitAuth === 'none' ? readAsGiven : withProjectGitAuth);
   const volume = volumeConfigReader({ projectId: project.projectId, manifestPath: project.manifestPath ?? null });
   let flag: Promise<boolean> | undefined;
   /** The flag, decided once per store. A failed lookup is not kept: the next call asks again. */
@@ -167,6 +199,94 @@ export function configSourceFor(project: ConfigStoreProject): ConfigSource {
       return routed(at, () => volume.readManifestAt(at, opts), () => git.readManifestAt(at, opts), absent);
     },
   };
+}
+
+/**
+ * The config volume head that serves `project` (the rule of a read with no
+ * `at` above), or null when git serves it. No git call: the flag, then, flag
+ * on, the `config_volumes` row (one query, `readConfigHead`). A head that is
+ * no volume version id serves nothing (`servableVolumeHead`).
+ */
+async function servedVolumeHead(project: ConfigStoreProject): Promise<string | null> {
+  if (!(await configVolumeFlag(project))) return null;
+  const head = servableVolumeHead(await readConfigHead(project.projectId));
+  if (head) return head;
+  warnNoVolumeHead(project.projectId);
+  return null;
+}
+
+/**
+ * Whether a read at `ref` names a git commit: 7 to 40 lowercase hex that is
+ * not the default branch. A default branch named like a commit id is a
+ * branch, so a read at it follows the store rule of a branch, as a read with
+ * no ref does. The file routes (`fileStoreFor`) use the same rule.
+ */
+export function namesGitCommit(ref: string, defaultBranch: string | null | undefined): boolean {
+  return ref !== defaultBranch && /^[0-9a-f]{7,40}$/.test(ref);
+}
+
+/** The reads of `source` at volume version `at`. */
+function volumeRefReader(source: ConfigSource, at: string): ConfigRefReader {
+  const asFiles = (entries: ConfigTreeEntry[]) => entries.map(({ path, size }) => ({ path, type: 'file' as const, size }));
+  return {
+    store: 'volume',
+    version: at,
+    readFile: (path) => source.readFile(path, { at }),
+    readFileBytes: (path) => source.readFileBytes(path, { at }),
+    listFiles: async (prefix) => asFiles(await source.readTree({ at, ...(prefix ? { prefix } : {}) })),
+    listFolder: async (path, opts) => {
+      const folder = (path ?? '').replace(/^\/+|\/+$/g, '');
+      const tree = await source.readTree({ at, ...(folder ? { prefix: folder } : {}) });
+      const children = new Map<string, ConfigFolderEntry>();
+      for (const entry of tree) {
+        const rest = folder ? entry.path.slice(folder.length + 1) : entry.path;
+        const slash = rest.indexOf('/');
+        const child = slash < 0 ? entry.path : `${folder ? `${folder}/` : ''}${rest.slice(0, slash)}`;
+        if (children.has(child)) continue;
+        children.set(child, slash < 0 ? { path: child, type: 'file', ...(entry.size !== null ? { size: entry.size } : {}) } : { path: child, type: 'directory' });
+      }
+      return [...children.values()].slice(0, opts?.limit ?? children.size);
+    },
+    prefetchFiles: async () => {},
+    readManifestFile: (opts) => source.readManifestAt(at, opts),
+    readServedManifest: (opts) => source.readManifest(opts),
+  };
+}
+
+/**
+ * The reader of one config version for a read at a git ref. The store is
+ * picked once, by the rule of {@link configSourceFor}:
+ * - a volume version id (`vc_…`): the config volume at it;
+ * - a git commit id (7 to 40 hex, {@link namesGitCommit}): git at it;
+ * - no `ref`, or a branch name (the default branch too, whatever its name):
+ *   the config volume head when the workspace is served from its config
+ *   volume, else git at `ref`. A branch of a workspace served from its
+ *   volume reads the volume head: its sessions and its default branch both
+ *   start from it.
+ * Git reads pass `ref` unchanged (undefined stays undefined), so a workspace
+ * that git serves runs the same git processes as the git functions.
+ *
+ * `gitAuth`, for a row without a git credential when git is picked:
+ * - `lazy` (default): the first git read resolves it, as `configSourceFor`;
+ * - `eager`: resolve it now (`withProjectGitAuth`), so its error (a
+ *   disconnected repository) throws here, where the caller resolved it before;
+ * - `none`: read with the project as given: the git store resolves the
+ *   credential itself (`ensureMirrorAccess`), as for a caller that passed the
+ *   project to the git readers.
+ */
+export async function configReaderAt(
+  project: ConfigStoreProject,
+  ref?: string | null,
+  opts: { gitAuth?: 'lazy' | 'eager' | 'none' } = {},
+): Promise<ConfigRefReader> {
+  const at = ref ?? undefined;
+  if (at !== undefined && VOLUME_VERSION_ID.test(at)) return volumeRefReader(configSourceFor(project), at);
+  if (at === undefined || !namesGitCommit(at, project.defaultBranch)) {
+    const head = await servedVolumeHead(project);
+    if (head) return volumeRefReader(configSourceFor(project), head);
+  }
+  if (opts.gitAuth === 'none') return gitRefReader(project, at, readAsGiven);
+  return gitRefReader(opts.gitAuth === 'eager' ? await lazyGitProject(project, withProjectGitAuth)() : project, at);
 }
 
 /** The writer of this project's config store. */

@@ -6,9 +6,10 @@
  * DEFAULT BRANCH. A release is built at a session's base ref, and the
  * re-point decision must be taken against the same bytes the release compiles
  * from — otherwise a session on a feature branch is re-pointed by main's
- * manifest. So this loader goes through `readManifestFromRepo` at the commit,
- * the same call `resolveSelectedAgentConfigForSession` makes, imports resolved
- * and all, and then through the same `extractAgents` the grant pipeline uses.
+ * manifest. So this loader reads the manifest file at the commit
+ * (`configReaderAt`: for a git commit, `readManifestFromRepo`, the same call
+ * `resolveSelectedAgentConfigForSession` makes), imports resolved and all,
+ * and then goes through the same `extractAgents` the grant pipeline uses.
  *
  * A config volume version id (`vc_…`) in place of the commit reads that
  * version of the volume: the same bytes the volume release compiles from.
@@ -17,12 +18,10 @@
  * the TTL is short is to bound memory, not freshness.
  */
 
-import { readManifestFromRepo } from '../projects/git';
-import { configSourceFor, VOLUME_VERSION_ID } from '../projects/surface';
+import { configReaderAt, type ConfigManifestFile } from '../projects/surface';
 import type { GitBackedProject } from '../projects/git/types';
 import { extractAgents } from '../projects/agents';
 import { parseManifestString } from '../projects/triggers';
-import { manifestCandidatePaths } from '@kortix/manifest-schema';
 import { ttlMemo } from '../shared/ttl-memo';
 import type { DeclaredAgentRoster } from './session-agent';
 
@@ -34,12 +33,10 @@ const UNGOVERNED: DeclaredAgentRoster = { enabled: [], defaultAgent: null, reada
 const UNREADABLE: DeclaredAgentRoster = { enabled: [], defaultAgent: null, readable: false, governed: false };
 
 async function readRoster(project: GitBackedProject, commit: string): Promise<DeclaredAgentRoster> {
-  let found: Awaited<ReturnType<typeof readManifestFromRepo>>;
+  let found: ConfigManifestFile | null;
   try {
-    // A config volume version (`vc_…`) reads the volume at it, no git (Config Volume Plan P3.6).
-    found = VOLUME_VERSION_ID.test(commit)
-      ? await configSourceFor(project).readManifestAt(commit, { strictRef: true })
-      : await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), commit, { strictRef: true });
+    // A config volume version (`vc_…`) reads the volume at it, no git (Config Volume Plan P3.6); a commit reads git at it.
+    found = await (await configReaderAt(project, commit, { gitAuth: 'none' })).readManifestFile({ strictRef: true });
   } catch {
     return UNREADABLE;
   }

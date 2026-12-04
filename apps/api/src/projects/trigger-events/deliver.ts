@@ -20,6 +20,7 @@ import type { GitTriggerSpec } from '../trigger-types';
 import { eventTriggersEnabled } from './flag';
 import { connectorInfo, eventIdempotencyKey, eventPayload } from './payload';
 import * as store from './store';
+import { eventSourceFor } from './registry';
 import { reconcileEventSubscriptionsFromCatalog } from './subscriptions';
 import type { EventDelivery, ProviderNotice } from './types';
 
@@ -54,6 +55,7 @@ async function deliverToProject(
     tally.skipped += rows.length;
     return;
   }
+  const source = eventSourceFor(provider);
   const runtimes = await db
     .select({ enabled: projectTriggerRuntime.enabled, triggerType: projectTriggerRuntime.triggerType, scheduleSpec: projectTriggerRuntime.scheduleSpec })
     .from(projectTriggerRuntime)
@@ -61,7 +63,8 @@ async function deliverToProject(
   const specs = runtimes
     .filter((runtime) => runtime.enabled && runtime.triggerType === 'event' && runtime.scheduleSpec)
     .map((runtime) => runtime.scheduleSpec as unknown as GitTriggerSpec)
-    .filter((spec) => Boolean(spec.event));
+    .filter((spec) => Boolean(spec.event))
+    .filter((spec) => source?.deliveryMatches?.(spec.event?.config ?? {}, delivery.data) ?? true);
   tally.skipped += live.length - specs.length + (rows.length - live.length);
   if (specs.length === 0) return;
 

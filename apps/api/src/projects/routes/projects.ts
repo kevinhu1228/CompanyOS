@@ -15,6 +15,7 @@ import { isAccountManager } from '../access';
 import { getBackend, hasBackend } from '../git-backends';
 import {
   buildNewWorkspaceProvisionContext,
+  dataBoundaryOnExistingAccount,
   runProvision,
   type ProvisionContext,
   type ProvisionResult,
@@ -29,7 +30,7 @@ import type { Context } from 'hono';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import { enforceProjectQuota, resolveProjectAccount } from '../lib/access';
 import { projectQuotaState } from '../lib/project-quota';
-import { ProjectSchema, projectsApp } from '../lib/app';
+import { DATA_BOUNDARY_FIELD, ProjectSchema, projectsApp } from '../lib/app';
 import {
   GitHubInstallationRequiredError,
   createGitHubInstallationInstallUrl,
@@ -69,6 +70,11 @@ async function provisionContextOf(c: Context): Promise<{ result: ProvisionResult
     if ('ctx' in built) c.set('accountId', built.ctx.scope.accountId);
     return built;
   };
+  // A provision into an existing account never sets the EU data boundary.
+  const existingAccount = (scope: ProvisionContext['scope']): { result: ProvisionResult } | { ctx: ProvisionContext } => {
+    const refused = dataBoundaryOnExistingAccount(body);
+    return refused ? { result: refused } : { ctx: { body, scope } };
+  };
   // `new_workspace: true`: the server picks or creates the account
   // (../new-workspace.ts). The caller sends no account_id.
   if (wantsNewWorkspace(body)) return newWorkspace();
@@ -94,14 +100,14 @@ async function provisionContextOf(c: Context): Promise<{ result: ProvisionResult
     if (person && !namesAccount && isNoWorkspaceError(err)) return newWorkspace();
     throw err;
   }
-  if (!person) return { ctx: { body, scope } };
+  if (!person) return existingAccount(scope);
   const idempotencyKey = normalizeString(body.idempotency_key ?? body.idempotencyKey) ?? null;
-  if (!(await accountTakenForNewProject(scope.accountId, idempotencyKey))) return { ctx: { body, scope } };
+  if (!(await accountTakenForNewProject(scope.accountId, idempotencyKey))) return existingAccount(scope);
   if (!namesAccount) return newWorkspace();
   // The named account must be one the person may create in: without that the
   // request keeps its old 403, and never turns into a workspace elsewhere.
   if (!(await authorize(await actorOf(c, scope.accountId), ACCOUNT_ACTIONS.PROJECT_CREATE)).allowed) {
-    return { ctx: { body, scope } };
+    return existingAccount(scope);
   }
   const { account_id: _a, accountId: _b, ...rest } = body;
   body = rest;
@@ -441,6 +447,7 @@ export function registerProjectsRoutes(): void {
               seed_starter: z.boolean().optional().openapi({ description: 'Set false when the client makes the first commit itself.' }),
               account_id: z.string().optional().openapi({ description: 'Account to create the project in. Defaults to the caller\'s account.' }),
               new_workspace: NEW_WORKSPACE_FIELD,
+              data_boundary: DATA_BOUNDARY_FIELD,
             }) } } },
         },
       responses: {
@@ -497,6 +504,7 @@ export function registerProjectsRoutes(): void {
               seed_starter: z.boolean().optional().openapi({ description: 'Set false when the client makes the first commit itself.' }),
               account_id: z.string().optional().openapi({ description: 'Account to create the project in. Defaults to the caller\'s account.' }),
               new_workspace: NEW_WORKSPACE_FIELD,
+              data_boundary: DATA_BOUNDARY_FIELD,
             }) } } },
         },
       responses: {

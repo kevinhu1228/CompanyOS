@@ -52,6 +52,7 @@ import { accountHasEntitlement, accountMayUseManagedModels } from '../../billing
 import { platformDefaultModelId } from '../../llm-gateway/models/served-managed-models';
 import { resolveEffectiveModel } from '../../llm-gateway/resolution/default-model';
 import { getAccountModelDefaults } from '../../repositories/model-preferences';
+import { hiddenResourcesForRequest } from '../lib/project-resources';
 import {
   assertProjectCapability,
   loadProjectForUser,
@@ -187,9 +188,16 @@ const handleSessionSnapshot: RouteHandler<ReturnType<typeof sessionSnapshotRoute
       listInboxPrompts(sessionId, PROMPT_LIST_LIMIT),
       (async () => {
         const accountId = loaded.row.accountId as string;
-        const [defaults, mayUseManaged] = await Promise.all([
+        const [defaults, mayUseManaged, hidden] = await Promise.all([
           getAccountModelDefaults(accountId, projectId),
           accountMayUseManagedModels(accountId),
+          hiddenResourcesForRequest({
+            userId: loaded.userId,
+            accountId,
+            projectId,
+            actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
+            row: loaded.row,
+          }),
         ]);
         const freeTier = !mayUseManaged;
         // The project-level resolution, exactly as `GET .../model-defaults`
@@ -205,7 +213,8 @@ const handleSessionSnapshot: RouteHandler<ReturnType<typeof sessionSnapshotRoute
         return {
           platformDefault: freeTier ? null : platformDefaultModelId(),
           accountDefault: defaults.account,
-          agentDefaults: defaults.agents,
+          // As on GET /model-defaults: a pin of an agent outside the caller's scope is left out.
+          agentDefaults: hidden ? Object.fromEntries(Object.entries(defaults.agents).filter(([name]) => !hidden.agent(name))) : defaults.agents,
           projectDefault: defaults.projects[projectId] ?? null,
           // Same answer as GET /model-defaults: an account without
           // managed models has no platform default.

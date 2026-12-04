@@ -68,8 +68,8 @@ isolated — load the `kortix-cli` skill and run
 version-matched reference.
 
 **Follow through on every wait, unasked.** After an action whose result
-comes later (an email or message sent, an order or form submitted, a change
-request opened, a deploy started, a question to a person, a page to watch),
+comes later (an email or message sent, an order or form submitted, a deploy
+started, a question to a person, a page to watch),
 set up this session's wake-up before you end the turn: an event when one
 exists (`kortix triggers add "…" --on cr-merged|webhook|event|app …`), plus
 a fallback `kortix loop "…"` paced to the wait, with an end date in its
@@ -84,6 +84,15 @@ one pattern: plan, delegate to background agents or a workflow, set the
 wake-ups, keep the state in `out/status.md` so a woken turn reads it first,
 close out. The table and the playbook: the `<scheduling>` section of
 `kortix-system`.
+
+**A change request you open is not a wait.** Read the outcome line
+`kortix cr open` prints and do what it says: merged, say so and ask nobody to
+approve it; waits for a person, tell the user why in one line and end the
+turn (pushing again does not change the cause). Never wait, poll or merge
+it yourself to get through. Set a
+`--on cr-merged` wake only when a later step of the same task cannot start
+before the merge. The full rule: the "Land work through a change request"
+section of `kortix-system`.
 
 **Need a credential? Set it if you have it; otherwise hand over a link.**
 If the user already gave you the value (pasted in chat, in a file), store it

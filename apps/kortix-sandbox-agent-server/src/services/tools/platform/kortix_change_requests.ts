@@ -1,6 +1,6 @@
 /**
- * kortix_change_requests: the project's change requests, a proposed change to
- * the project files that waits for someone to approve it. List them one
+ * kortix_change_requests: the project's change requests, a change to the
+ * project files that is open until it merges or closes. List them one
  * bounded page at a time (`limit`, `cursor` → `next_cursor`),
  * read one (its summary, how many files it changes, and whether it can merge),
  * merge one once the person agreed, or close one. An agent with the project
@@ -28,6 +28,10 @@ interface ChangeRequestRow {
   created_at?: string
   merged_at?: string | null
   closed_at?: string | null
+  /** `'auto'` when the request merged by itself. Absent otherwise and on an older API. */
+  merge_mode?: 'manual' | 'auto'
+  /** What auto-merge did with it: merged, held with `code`, `reason` and `retryable`, or checking (a check runs now). Absent when it did not run. */
+  auto_merge?: { status: 'merged' | 'held' | 'checking'; code: string | null; reason: string | null; retryable?: boolean; [key: string]: unknown }
 }
 
 /** `kortix cr show --json`: the request, and for an open one whether it can merge. */
@@ -66,6 +70,8 @@ function summary(cr: ChangeRequestRow, names: Map<string, string>) {
     into: branch(cr.base_ref),
     session_id: cr.origin_session_id ?? null,
     opened_at: cr.created_at ?? null,
+    ...(cr.merge_mode ? { merge_mode: cr.merge_mode } : {}),
+    ...(cr.auto_merge ? { auto_merge: cr.auto_merge } : {}),
   }
 }
 
@@ -211,6 +217,20 @@ async function get(id: string, context: PlatformToolContext) {
   )
 }
 
+/**
+ * The request as the API answers after a merge or a close, so `status` never sits
+ * next to an older `auto_merge`. When that read fails or still shows the old
+ * state, the earlier read keeps its fields except `merge_mode` and `auto_merge`,
+ * which described the open request.
+ */
+async function after(id: string, status: 'merged' | 'closed', cr: ChangeRequestRow, context: PlatformToolContext) {
+  const read = await cliJson<ShowAnswer>(['cr', 'show', id, '--json'], context)
+  const fresh = 'error' in read ? undefined : read.value.change_request
+  if (fresh?.status === status) return summary(fresh, new Map())
+  const { merge_mode: _mode, auto_merge: _auto, ...kept } = summary(cr, new Map())
+  return { ...kept, status }
+}
+
 async function merge(id: string, message: string, context: PlatformToolContext) {
   const read = await show(id, 'merge', context)
   if ('failed' in read) return read.failed
@@ -230,7 +250,7 @@ async function merge(id: string, message: string, context: PlatformToolContext) 
       subtitle: also.length > 0 ? `${also.join(', ')} merged with it: their changes were part of it.` : 'The change is in the project now.',
       links: [{ label: 'Review', href: reviewHref(context, cr) }],
     },
-    { ...summary(cr, new Map()), status: 'merged', also_merged: also },
+    { ...(await after(id, 'merged', cr, context)), also_merged: also },
   )
 }
 
@@ -247,18 +267,18 @@ async function close(id: string, context: PlatformToolContext) {
     TOOL,
     'close',
     { title: `Closed ${label(cr)} ${cr.title ?? ''}`.trim(), subtitle: 'Nothing was merged. It can be reopened in Review.', links: [{ label: 'Review', href: reviewHref(context, cr) }] },
-    { ...summary(cr, new Map()), status: 'closed', closed: true },
+    { ...(await after(id, 'closed', cr, context)), closed: true },
   )
 }
 
 export default {
   description:
-    "The project's change requests: a proposed change to the project files, waiting for someone to approve it. " +
+    "The project's change requests: a change to the project files, open until it merges or closes. " +
     'Actions: `list` (status: open (default) | merged | closed | all; limit: page size, default 50, at most 100; cursor: the next_cursor of the previous page. ' +
     'One page, newest first, each with its number, title, author and status; `truncated: true` and a `next_cursor` mean more exist); ' +
     '`get` (id: its summary, how many files it changes, and whether it can merge); `merge` (id, optional message); `close` (id: closes it without merging). ' +
     'id is the number ("3" or "#3") or the cr_id. ' +
-    'Merging and closing change the project for everyone: first say what will merge or close, ask once, and merge only after the person agreed in this conversation. ' +
+    'Merging and closing change the project for everyone: first say what will merge or close, ask once, and merge only after the person agreed in this conversation, unless the person already said yes to this change. ' +
     'To make a change, hand it to an agent that has the project files: it opens the change request.',
   parameters: {
     type: 'object',

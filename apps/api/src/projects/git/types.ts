@@ -151,6 +151,8 @@ export interface ListCommitsOptions {
 export interface GetCommitDiffOptions {
   /** When set, only emit the diff for this single path. */
   path?: string | null;
+  /** When set, the patch leaves out a changed file `isDenied` accepts, under its new or its old name. */
+  hide?: { isDenied: (path: string) => boolean };
 }
 
 export interface CommitDiff {

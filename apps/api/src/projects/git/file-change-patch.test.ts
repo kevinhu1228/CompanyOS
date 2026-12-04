@@ -96,8 +96,9 @@ describe('fileChangePatch', () => {
     }
   });
 
-  test('gitFileMode: any execute bit is 100755; no bits, or none set, is 100644', () => {
-    expect([gitFileMode(0o755), gitFileMode(0o744), gitFileMode(0o644), gitFileMode(0o600), gitFileMode(undefined)]).toEqual(['100755', '100755', '100644', '100644', '100644']);
+  test('gitFileMode: the owner execute bit is 100755; the group or other execute bit alone, no bits, or none set, is 100644', () => {
+    expect([gitFileMode(0o755), gitFileMode(0o744), gitFileMode(0o100), gitFileMode(0o644), gitFileMode(0o600), gitFileMode(undefined)]).toEqual(['100755', '100755', '100755', '100644', '100644', '100644']);
+    expect([gitFileMode(0o010), gitFileMode(0o001), gitFileMode(0o011), gitFileMode(0o654), gitFileMode(0o645)]).toEqual(['100644', '100644', '100644', '100644', '100644']);
   });
 
   test('patch: false answers the same status and counts, with no patch text', () => {

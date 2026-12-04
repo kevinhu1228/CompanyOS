@@ -138,6 +138,9 @@ mock.module('../session-lifecycle/turn-stop-authority', () => ({
   },
 }));
 
+// No agent or skill is granted to anyone here, so the caller's agent scope hides nothing.
+mock.module('../lib/project-resources', () => ({ hiddenResourcesForRequest: async () => null }));
+
 const { projectsApp } = await import('../lib/app');
 (await import('./session-open-bundle')).registerSessionOpenBundleRoutes();
 

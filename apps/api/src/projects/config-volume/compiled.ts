@@ -90,7 +90,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { DriveStorageError } from '../../drives/volumes';
 import { db } from '../../shared/db';
 import { errorSqlstate } from '../../shared/error-cause';
-import { ConfigPathInvalidError, type ConfigManifestFile } from '../config-source/types';
+import { ConfigPathInvalidError, servableVolumeHead, type ConfigManifestFile } from '../config-source/types';
 import { RepoFileNotFoundError } from '../git/files';
 import type { ProjectFileEntry } from '../git/types';
 import { readConfigFileBytes, readConfigTree, type ConfigVolume } from './index';
@@ -429,7 +429,8 @@ async function compileOnce(cv: ConfigVolume, projectId: string, versionId: strin
  *   `fallback`; see the header for the cases. One query for the pointers,
  *   one for the versions this replica has not loaded.
  *
- * Null when the workspace has no config volume or the volume has no head.
+ * Null when the workspace has no config volume, or its head is none it can
+ * serve (no head, or one that is no volume version id: `servableVolumeHead`).
  */
 export async function readCompiledConfig(projectId: string, opts: { manifestPath: string | null; at?: string }): Promise<CompiledConfigRead | null> {
   const { manifestPath } = opts;
@@ -445,7 +446,7 @@ export async function readCompiledConfig(projectId: string, opts: { manifestPath
     .from(configVolumes)
     .where(eq(configVolumes.projectId, projectId))
     .limit(1);
-  const head = pointers?.head;
+  const head = servableVolumeHead(pointers?.head);
   if (!head) return null;
   const lastValidId = pointers.lastValid && pointers.lastValid !== head ? pointers.lastValid : null;
   // The last valid version is loaded with the head: one query covers the fallback.

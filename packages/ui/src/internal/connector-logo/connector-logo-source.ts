@@ -21,12 +21,14 @@ import { faviconUrlForHostname } from '../../lib/favicon';
  * 4. Else the neutral fallback glyph.
  */
 
-export type NativeConnectorApp = ChannelPlatformId | 'computer' | 'vault';
+export type NativeConnectorApp = ChannelPlatformId | 'computer' | 'vault' | 'payments';
 
-const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer', 'vault'];
+const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer', 'vault', 'payments'];
 /** The Kortix Vault's catalogue id (`kortix:kortix_vault`) and installed slug (`kortix-vault`). */
 /** Kortix Vault: its slug, and Kortix Vault slug it had before 2026-12-02. */
 const VAULT_SLUG = /^(?:kortix:)?kortix[_-](?:vault|agent[_-]authenticator)$/;
+/** Kortix Agentic Payments: its catalogue id (`kortix:kortix_payments`) and installed slug (`kortix-payments`). */
+const PAYMENTS_SLUG = /^(?:kortix:)?kortix[_-]payments$/;
 
 function isNative(value: string | null | undefined): value is NativeConnectorApp {
   return !!value && (NATIVE_APPS as readonly string[]).includes(value);
@@ -62,6 +64,7 @@ export function nativeConnectorApp(source: ConnectorLogoSource): NativeConnector
   if (isNative(named)) return named;
   if (slug === 'computer' || slug === 'computers') return 'computer';
   if (VAULT_SLUG.test(slug)) return 'vault';
+  if (PAYMENTS_SLUG.test(slug)) return 'payments';
   const file = /\/connector-icons\/([a-z]+)\.svg$/.exec(source.icon ?? '')?.[1];
   return isNative(file) ? file : null;
 }

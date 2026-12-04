@@ -104,9 +104,9 @@ export async function listSpaceMembers(space: SpaceRow, project: ProjectRef, vie
     })
     .sort((a, b) => Number(b.is_viewer) - Number(a.is_viewer) || a.name.localeCompare(b.name));
   const viewerIsMember = space.isDefault || listed.some((row) => row.userId === viewer.userId);
-  // A manager outside a private channel adds other people (so a channel its
-  // last member left is never stuck), never themself: that would read it.
-  const canAdd = canSeeSpace(space, viewer.access) ? canAddSpaceMembers(space, viewer, viewerIsMember) : viewer.manager;
+  // A manager under session oversight outside a private channel adds other
+  // people (so a channel its last member left is never stuck), never themself.
+  const canAdd = canSeeSpace(space, viewer.access) ? canAddSpaceMembers(space, viewer, viewerIsMember) : viewer.overseesPrivate;
   return { members, implicit: space.isDefault, can_add: canAdd };
 }
 

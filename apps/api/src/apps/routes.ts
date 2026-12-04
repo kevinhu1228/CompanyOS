@@ -42,7 +42,7 @@ import {
 } from './limits';
 import { callerKortixSessionId } from '../middleware/caller-session';
 import { projectsApp } from '../projects/lib/app';
-import { clearAppCrashAlerts, dropRetiredAppTriggers, projectCapabilityAllowed, runtimeTriggersNamingApp } from '../projects/surface';
+import { clearAppCrashAlerts, dropRetiredAppTriggers, projectCapabilityAllowed, rethrowConfigVolumeUnavailable, runtimeTriggersNamingApp } from '../projects/surface';
 import { PROJECT_ACTIONS } from '../iam';
 import { logger } from '../lib/logger';
 import { readAgentsGrantingApp } from './agent-grants';
@@ -435,10 +435,14 @@ export function registerAppsRoutes(): void {
           defaultBranch: project.defaultBranch,
           manifestPath: project.manifestPath ?? 'kortix.yaml',
           gitAuthToken: null,
+          // The `config_volume` flag without a query (`configVolumeFlag`).
+          metadata: project.metadata,
         }, row.slug);
         return c.json({ agents });
       } catch (error) {
         rethrowDatabaseError(error);
+        // A config volume outage: the one 503 every config read answers (http-errors.ts).
+        rethrowConfigVolumeUnavailable(error);
         return c.json({ error: `kortix.yaml could not be read: ${(error as Error).message}` }, 503);
       }
     },

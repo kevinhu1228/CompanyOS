@@ -4,8 +4,8 @@
  * Loading looks like the thread it becomes (Jay, 2026-09-24): `ProjectScreen`
  * renders the thread header (floating menu button + the session title) beside
  * it, and this view draws the rest of the page — the user's first message
- * and its files where the thread shows them, one `KortixLoader` in the
- * centre, and the composer at the bottom, disabled until the thread replaces
+ * and its files where the thread shows them, an inline connection status beneath it,
+ * and the composer at the bottom, disabled until the thread replaces
  * this view. No step checklist, no timer, no Cancel bar.
  *
  * When the runtime fails to boot (a repo-materialization / git-clone failure
@@ -53,7 +53,6 @@ import { Text } from '@/components/ui/text';
 import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { COMPOSER_CARD_CLASS, Composer } from '@/components/kortix/composer';
-import { KortixLoader } from '@/components/kortix/kortix-loader';
 import { FLOATING_MENU_CLEARANCE } from '@/components/session/FloatingMenuButton';
 import { ComposerBottomFade, composerSafeAreaPadding } from '@/components/session/composer-bottom-fade';
 import { AttachmentTile } from '@/components/session/attachment-tile';
@@ -95,7 +94,7 @@ export function SessionConnecting({
   onCancel,
   onRestart,
   restarting,
-  showLoader = true,
+  showStatus = true,
   thread,
   sessionId,
   empty = false,
@@ -115,10 +114,9 @@ export function SessionConnecting({
   onRestart?: () => void;
   restarting?: boolean;
   /**
-   * Draw the centre loader. False while the project drawer covers this view:
-   * the drawer owns the one loader then (KRTX-244).
+   * Draw the inline status. Hidden while the project drawer covers the view.
    */
-  showLoader?: boolean;
+  showStatus?: boolean;
   /** The session's saved copy, shown as the thread while the computer wakes. */
   thread?: SessionLogThread;
   /** The runtime session the saved copy belongs to; tool rows read it. */
@@ -134,6 +132,7 @@ export function SessionConnecting({
   projectId?: string;
   projectSessionId?: string;
 }) {
+  const { t } = useTranslation();
   const { colorScheme } = useColorScheme();
   const participants = useSessionParticipants(projectId, projectSessionId).data;
   const messageAuthors = useSessionMessageAuthors(projectId, projectSessionId).data;
@@ -220,17 +219,15 @@ export function SessionConnecting({
             ) : null}
           </View>
         ) : null}
-        {/* No conversation above: the failure sits where the eye already is,
-            the centre, not down in the composer's slot (Jay, 2026-10-02). */}
-        <View style={{ flex: 1 }} className="justify-center">
-          {error ? (
+        {error ? (
+          <View style={{ flex: 1 }} className="justify-center">
             <ConnectErrorState error={error} onCancel={onCancel} onRestart={onRestart} restarting={restarting} sessionId={sessionId} />
-          ) : showLoader ? (
-            <View className="items-center">
-              <KortixLoader size="medium" />
-            </View>
-          ) : null}
-        </View>
+          </View>
+        ) : showStatus && !imageStep ? (
+          <View className="pt-4" accessibilityLiveRegion="polite">
+            <Text variant="muted">{t('common.loading')}</Text>
+          </View>
+        ) : null}
       </View>
 
       {/* The thread's composer, floating where `SessionPage` puts it

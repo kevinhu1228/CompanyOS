@@ -204,3 +204,5 @@ dc8478ad61138aa32e53265ee8b9873e1b99f4bf:infra/terraform/environments/prod-eu-ce
 cd0615ef8c8e28bdb40f25c7baa7a5afff8186a0:apps/api/src/connectors/kortix-agent/server.test.ts:generic-api-key:289
 cd0615ef8c8e28bdb40f25c7baa7a5afff8186a0:apps/api/src/connectors/kortix-agent/server.test.ts:generic-api-key:464
 cd0615ef8c8e28bdb40f25c7baa7a5afff8186a0:apps/api/src/connectors/kortix-agent/server.test.ts:generic-api-key:522
+# tests/src/flows/triggers.flow.ts: the synthetic Slack bot token xoxb-ke2e-synthetic of the Slack event trigger flow (#13624), no real credential
+3f776bae1f31947da8fb0f045b18056c0e1f1913:tests/src/flows/triggers.flow.ts:generic-api-key:3743

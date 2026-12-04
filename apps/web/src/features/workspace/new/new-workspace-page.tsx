@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { DesktopCloseButton } from '@/components/desktop/desktop-close-button';
 import { Button } from '@kortix/ui/button';
+import { Checkbox } from '@kortix/ui/checkbox';
 import { Input } from '@kortix/ui/input';
 import { Label } from '@kortix/ui/label';
 import { ProjectIconField } from '@kortix/ui/workspace/projects/modal/project-icon-field';
@@ -410,6 +411,26 @@ export function NewWorkspacePage() {
                   <p className="text-muted-foreground text-xs">
                     {tWorkspaces('restricted', { email: user?.email ?? '' })}
                   </p>
+                ) : null}
+
+                {/* The EU data boundary, chosen at the start: the create turns
+                    the switch on before the workspace has Files or a sandbox,
+                    so nothing has to be removed first. Unchecked by default:
+                    it turns off Composio and Pipedream connectors. Managed
+                    source only: a GitHub source keeps the config on GitHub.
+                    Changed later in Security (`DataBoundaryCard`). */}
+                {state.source === 'managed' ? (
+                  <label className="flex cursor-pointer items-start gap-2.5" data-testid="create-eu-data-boundary">
+                    <Checkbox
+                      checked={state.euDataBoundary === true}
+                      onCheckedChange={(checked) => setState((s) => ({ ...s, euDataBoundary: checked }))}
+                      className="mt-px"
+                    />
+                    <span className="min-w-0 leading-tight">
+                      <span className="text-foreground block text-sm">{tWorkspaces('euDataBoundary')}</span>
+                      <span className="text-muted-foreground mt-1 block text-xs">{tWorkspaces('euDataBoundaryHint')}</span>
+                    </span>
+                  </label>
                 ) : null}
 
                 {/* `effectiveAccountId`: the GitHub source account. Null hides

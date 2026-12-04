@@ -248,13 +248,29 @@ describe('the channel and its tabs', () => {
     expect(rows.map((r) => r.userId)).toEqual([ALICE]);
   });
 
-  test('a manager outside P lists and removes its members and renames it, adds others but never themself, and reads no content or joins', async () => {
-    const members = await req('GET', `/spaces/${P}/members`, keys.manager);
+  test('a project manager outside P (no session oversight) gets 404 on every route of it, the manager tools included', async () => {
+    for (const [method, path, body] of [
+      ['GET', `/spaces/${P}/members`],
+      ['POST', `/spaces/${P}/members`, { user_ids: [BOB] }],
+      ['DELETE', `/spaces/${P}/members/${ALICE}`],
+      ['PATCH', `/spaces/${P}`, { name: P_SLUG }],
+      ['GET', `/spaces/${P}/links`],
+      ['POST', `/spaces/${P}/join`],
+    ] as Array<[string, string, unknown?]>) {
+      const res = await req(method, path, keys.manager, body);
+      expect({ method, path, status: res.status, code: res.body.code }).toEqual({ method, path, status: 404, code: 'space_not_found' });
+    }
+    expect((await req('GET', '/spaces/private', keys.manager)).body.channels).toEqual([]);
+  });
+
+  test('the owner under session oversight, outside P, lists its members and renames it, adds others but never themself, and reads no content or joins', async () => {
+    const members = await req('GET', `/spaces/${P}/members`, keys.owner);
     expect(members.status).toBe(200);
     expect(members.body.members.map((m: any) => m.user_id)).toEqual([ALICE]);
-    // Owner decision 2026-10-26 (D1 manager list): a manager adds people, so a channel its last member left is not stuck.
+    // Owner decision 2026-10-26 (D1 manager list): a channel its last member left is not stuck. Since 2026-12-04 the
+    // manager tools on a private channel the caller is not in need session oversight (Security).
     expect(members.body.can_add).toBe(true);
-    const self = await req('POST', `/spaces/${P}/members`, keys.manager, { user_ids: [MANAGER] });
+    const self = await req('POST', `/spaces/${P}/members`, keys.owner, { user_ids: [OWNER] });
     expect(self.status).toBe(403);
     expect(self.body.code).toBe('manager_self_add');
     for (const [method, path, body] of [
@@ -262,15 +278,16 @@ describe('the channel and its tabs', () => {
       ['GET', `/spaces/${P}/apps`],
       ['POST', `/spaces/${P}/join`],
     ] as Array<[string, string, unknown?]>) {
-      expect((await req(method, path, keys.manager, body)).status).toBe(404);
+      expect((await req(method, path, keys.owner, body)).status).toBe(404);
     }
-    const renamed = await req('PATCH', `/spaces/${P}`, keys.manager, { name: P_SLUG });
+    const renamed = await req('PATCH', `/spaces/${P}`, keys.owner, { name: P_SLUG });
     expect(renamed.status).toBe(200);
     expect(renamed.body).toMatchObject({ space_id: P, visibility: 'private', is_member: false, description: null, agents: [] });
     // nothing but name and archived.
-    for (const body of [{ description: 'manager wrote this' }, { agents: [] }]) {
-      expect((await req('PATCH', `/spaces/${P}`, keys.manager, body)).status).toBe(403);
+    for (const body of [{ description: 'owner wrote this' }, { agents: [] }]) {
+      expect((await req('PATCH', `/spaces/${P}`, keys.owner, body)).status).toBe(403);
     }
+    expect((await req('GET', '/spaces/private', keys.owner)).body.channels.map((c: any) => c.space_id)).toContain(P);
   });
 
   test('a session token cannot create, convert or join a channel, nor change one its person is not in; P stays as it was', async () => {
@@ -435,7 +452,7 @@ describe('threads of P', () => {
     expect(await titles(keys.alice)).toContain(`${WORD} change`);
   });
 
-  test('the project and account audit logs show a manager outside P no tool summary of a P thread, and q finds none', async () => {
+  test('the project audit log shows a manager outside P no tool summary of a P thread, and q finds none; the owner under oversight reads it', async () => {
     await applyAdminOverride(ACCOUNT, { tier: 'enterprise' }, { action: 'test.enterprise_plan.set' });
     await recordAuditEvent({
       accountId: ACCOUNT,
@@ -460,7 +477,9 @@ describe('threads of P', () => {
     const accountBody = (await accountRes.json()) as any;
     expect(accountRes.status).toBe(200);
     expect(ofP(accountBody.events).length).toBe(1);
-    expect(ofP(accountBody.events)[0].input_summary).toBeNull();
+    // Session oversight opens the thread, and so its audit content.
+    // (The audit writer stores `command` itself as [REDACTED]; the summary is no longer blanked.)
+    expect(ofP(accountBody.events)[0].input_summary).toEqual({ command: '[REDACTED]' });
   });
 
   test('the account owner with oversight on opens a P thread, and the read is audited', async () => {
@@ -496,7 +515,7 @@ describe('notifications, triggers, removal', () => {
 
   test('converting a public channel makes its creator, thread starters and link adders members, audited', async () => {
     await db.insert(projectSpaceLinks).values({ spaceId: PUBLIC_C, projectId: PROJECT, url: 'https://example.test/l', createdBy: ALICE });
-    const viewer = { userId: MANAGER, manager: true, access: await spaceAccessFor(PROJECT, MANAGER, null) };
+    const viewer = { userId: MANAGER, manager: true, overseesPrivate: false, access: await spaceAccessFor(PROJECT, MANAGER, null) };
     const result = await updateChannel(PROJECT, viewer, PUBLIC_C, { visibility: 'private' });
     expect('space' in result && result.space.visibility).toBe('private');
     const members = await db.select().from(projectSpaceMembers).where(eq(projectSpaceMembers.spaceId, PUBLIC_C));
@@ -518,8 +537,8 @@ describe('notifications, triggers, removal', () => {
     expect(direct).toContain('project_spaces_private_channel_check');
   });
 
-  test('a manager removes alice (P\'s creator) from P, and she loses every thread of it, her own included, at once', async () => {
-    expect((await req('DELETE', `/spaces/${P}/members/${ALICE}`, keys.manager)).status).toBe(200);
+  test('the owner under session oversight removes alice (P\'s creator) from P, and she loses every thread of it, her own included, at once', async () => {
+    expect((await req('DELETE', `/spaces/${P}/members/${ALICE}`, keys.owner)).status).toBe(200);
     // Still in the archived private channel: one membership must not open another.
     const r = await req('GET', `/sessions/${THREAD}`, keys.alice);
     expect(r.status).toBe(404);

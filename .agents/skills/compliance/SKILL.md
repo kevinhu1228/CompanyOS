@@ -107,22 +107,28 @@ Every plan may sign the DPA. Signing is optional.
 
 An owner or admin opens Workspace settings › Security
 (`/workspaces/<id>/admin/security`; the old `/admin/legal` redirects there).
-The DPA is the last row. "Sign the DPA" opens
-the public direct link of the DPA template in the `kortix` Documenso team, in a
-new tab. The signer enters the company's details, their name and email, and
-signs there. Kortix signed the template's PDF once, so nobody countersigns.
-Documenso emails the signed copy to the signer, and the template's Kortix CC
-recipient gets a copy. The white-label agreement works the same way
+The DPA is the last row. "Sign the DPA" opens the public direct link of the
+DPA template on Kortix's own Documenso, in a new tab. The signer enters the
+company's details, their name and email, and signs there. Kortix signed the
+template's PDF once, so nobody countersigns. The finished page offers
+"Download" for the signed copy. Documenso also emails the copy to the signer
+and to the template's CC recipient, legal@kortix.com, when the instance's
+email delivery works. The white-label agreement works the same way
 (`WHITE-LABEL-LICENSE.md`).
 
 - Code: the row `apps/web/src/features/accounts/settings/dpa-card.tsx`, in
   the Security pane (`account-hub-content.tsx`). The link is `DPA_SIGN_URL` in
-  that file. While it is `null`, the row offers "Email legal"
+  that file. With `null`, the row offers "Email legal"
   (mailto:legal@kortix.com). Self-host does not show the row. The command
   palette finds it as "Workspace · DPA".
-- No API route, table, webhook or secret. Kortix keeps no signing state in the
-  product: the signed copies are the completed documents of the DPA template
-  in the Documenso team.
+- Documenso: the Kortix App `documenso` in the Kortix Company workspace,
+  `https://prod-documenso-a2cb4d59aae6d935.apps.kortix.com`. Access is public
+  because signing links need it; sign-up is off. It sleeps after 300 s idle
+  and wakes in about 2 s, so a signer who reads for a long time still
+  completes: tested 2026-12-03 by stopping the machine before "Sign".
+- No API route, table, webhook or secret in this repo. Kortix keeps no signing
+  state in the product: the signed copies are the completed documents of the
+  DPA template in Documenso.
 - Documenso is not a subprocessor. It is Kortix's own contract tool and
   receives no workspace data. The first design (#13518: in-app form, API,
   webhook, `kortix.dpa_agreements`) was replaced by the link on 2026-12-03,
@@ -130,20 +136,25 @@ recipient gets a copy. The white-label agreement works the same way
 
 ### Publish the DPA, or a new version of it
 
-1. The PDF must be complete before anyone signs it. Fill the Kortix parts of
-   Schedule C (the deployment record: subprocessor register, countries,
-   retention, security specification, transfer mechanism, SCC choices) with
-   Kortix's standard answers. Schedule C says no website register counts, so
-   `/legal/subprocessors` does not replace the register. An authorized Kortix
-   signer signs the Kortix block on the acceptance page.
-2. Documenso team `kortix` › Templates: a new template from that PDF. One
-   recipient, role Signer, for the direct link. Give it Text fields for the
-   customer parts (legal name and address, privacy contact, signer title),
-   plus Name, Email, Signature and Date fields. Add a Kortix recipient with
-   role CC.
-3. Template › Direct link: turn it on and copy the link.
-4. Set `DPA_SIGN_URL` to the link, merge and deploy the web app. Turn off the
-   direct link of the old template.
+The DPA PDF, its Schedule C answers and the scripts that publish it are in
+the company repo, `kortix-ai/company` `sales/legal/final-2026-09-14/documenso/`.
+Its `README.md` has the steps: build the PDF, Kortix's signer signs it,
+`create_template.py` makes the template and its direct link, then set
+`DPA_SIGN_URL`, merge, deploy, and turn off the old template's direct link.
+
+Publish a new version when a Schedule C entry stops being true. Schedule C
+says no website register counts, so `/legal/subprocessors` does not replace
+the register in the signed PDF.
+
+- A new row in `packages/shared/src/subprocessors.ts`: the C-1 register must
+  list it. Publish for the row's effective date. Customers who signed earlier
+  get the 30-day notice email (above).
+- Kortix staff will access customer data from a country outside the EEA,
+  Switzerland, the United Kingdom, the United States, Serbia, Bosnia and
+  Herzegovina, and India. Schedule C promises customers 30 days' written
+  notice before that access starts. Temporary travel does not count.
+- Any other Schedule C fact changes: retention, hosting regions, security
+  controls, transfer terms.
 
 ## Change the Terms of Service
 

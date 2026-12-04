@@ -1,7 +1,7 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
 import { invalidateTokenCache } from '../../http/auth';
-import { fetchWorkspaceFileRaw, listWorkspaceDirectory, listWorkspaceFiles, workspaceArchiveRequest, readWorkspaceFile } from './files';
+import { fetchWorkspaceFileRaw, listWorkspaceDirectory, listWorkspaceFiles, workspaceArchiveRequest, readWorkspaceFile, type WorkspaceDirectoryListing } from './files';
 
 let calls: { url: string; method: string; body: unknown }[] = [];
 let nextResponse: { status: number; body: unknown } = { status: 200, body: {} };
@@ -164,4 +164,17 @@ test('writeProjectFile commits the viewed revision and returns the pushed commit
   expect(last().method).toBe('PUT');
   expect(last().url).toContain('/workspaces/P1/files/content');
   expect(last().body).toEqual(body);
+});
+
+test('a folder listing names the store that answered it as the API serves it: the config volume or git; an older API names none', async () => {
+  const sources: Array<WorkspaceDirectoryListing['source']> = [];
+  for (const body of [
+    { entries: [], truncated: false, next_cursor: null, source: 'config_volume' },
+    { entries: [], truncated: false, next_cursor: null, source: 'git' },
+    { entries: [], truncated: false },
+  ]) {
+    nextResponse = { status: 200, body };
+    sources.push((await listWorkspaceDirectory('P1')).source);
+  }
+  expect(sources).toEqual(['config_volume', 'git', undefined]);
 });

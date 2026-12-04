@@ -1,9 +1,11 @@
 /**
  * EU data boundary (spec §4 "EU data boundary", EUDB-*): one switch per
- * account keeps its data in the EU. While it is on, every Kortix feature that
- * would send the account's data outside the EU answers 403 `data_boundary`.
- * Models and providers stay usable: where their data goes is the customer's
- * setup, and the status says so (the `models` part, state `depends`).
+ * account keeps its data in the EU. While it is on, sandboxes and Files stay
+ * in the EU, and Composio and Pipedream connectors answer 403
+ * `data_boundary`. Models, chat channels, web search, dictation and push
+ * notifications keep working through the United States; the status names
+ * each of them with state `depends`. A new workspace can start with the
+ * switch on (`data_boundary: 'eu'` on its create).
  *
  * Source of truth: apps/api/src/accounts/data-boundary.ts (the rule) and
  * apps/api/src/accounts/core/data-boundary.ts (the routes).
@@ -26,7 +28,7 @@ function same(description: string, actual: unknown, expected: unknown): void {
 interface Status {
   boundary: 'eu' | null;
   complete: boolean;
-  parts: Array<{ id: string; state: string }>;
+  parts: Array<{ id: string; state: string; detail?: string }>;
   blockers: Array<{ id: string; message: string }>;
   can_change: boolean;
 }
@@ -90,12 +92,12 @@ flow(
       (await owner.get(ROUTE, { params })).status(200).body().has('$.boundary', null);
     });
 
-    await ctx.step('the owner turns it on: boundary eu, the refused parts read blocked, models read depends', async () => {
+    await ctx.step('the owner turns it on: boundary eu, connectors read blocked, the parts that run in the US read depends', async () => {
       const on = await owner.patch(ROUTE, { boundary: 'eu' }, { params });
       on.status(200).body().has('$.boundary', 'eu');
       const state = Object.fromEntries(on.json<Status>().parts.map((p) => [p.id, p.state]));
-      for (const id of ['dictation', 'connectors', 'channels', 'web_search', 'push_notifications']) same(`${id} is blocked`, state[id], 'blocked');
-      same('models depends on the setup', state.models, 'depends');
+      same('connectors are refused', state.connectors, 'blocked');
+      for (const id of ['models', 'dictation', 'channels', 'web_search', 'push_notifications']) same(`${id} still works (depends)`, state[id], 'depends');
       same('sandboxes are in the EU', state.sandboxes, 'in_eu');
       (await owner.get(ROUTE, { params })).status(200).body().has('$.boundary', 'eu');
     });
@@ -156,12 +158,12 @@ flow(
       (await owner.patch(ROUTE, { boundary: 'eu' }, { params: { accountId: team.id } })).status(200).body().has('$.boundary', 'eu');
     });
 
-    await ctx.step('the status warns about models (state depends) and lists dictation as turned off', async () => {
-      const status = (await owner.get(ROUTE, { params: { accountId: team.id } })).status(200).json<Status & { parts: Array<{ id: string; state: string; detail: string }> }>();
+    await ctx.step('the status warns about models and dictation (state depends): both still work', async () => {
+      const status = (await owner.get(ROUTE, { params: { accountId: team.id } })).status(200).json<Status>();
       const part = (id: string) => status.parts.find((p) => p.id === id);
       same('models part state', part('models')?.state, 'depends');
       same('models part names the setup', /depends on the provider and how you set it up/.test(part('models')?.detail ?? ''), true);
-      same('dictation part state', part('dictation')?.state, 'blocked');
+      same('dictation part state', part('dictation')?.state, 'depends');
     });
 
     await ctx.step('a Claude subscription token is stored: models and providers stay usable', async () => {
@@ -174,22 +176,21 @@ flow(
       (await owner.del(provider, { params: { ...params, providerId } })).status([200, 204]);
     });
 
-    await ctx.step('dictation is refused: GET available false, POST 403 data_boundary, feature dictation', async () => {
-      (await owner.get(dictation, { params })).status(200).body().has('$.available', false);
-      (await owner.post(dictation, clip(), { params }))
-        .status(403)
-        .body()
-        .has('$.code', 'data_boundary')
-        .has('$.boundary', 'eu')
-        .has('$.feature', 'dictation');
+    let availableOn: unknown;
+    let postCodeOn: unknown;
+    await ctx.step('dictation is not refused by the boundary: POST does not answer data_boundary', async () => {
+      availableOn = (await owner.get(dictation, { params })).status(200).json<{ available: boolean }>().available;
+      const post = await owner.post(dictation, clip(), { params });
+      postCodeOn = post.json<{ code?: string }>().code;
+      same('dictation refusal code', postCodeOn === 'data_boundary', false);
     });
 
-    await ctx.step('off again, the models part reads open and dictation no longer answers data_boundary', async () => {
+    await ctx.step('off again, the models part reads open and dictation answers exactly as it did while on', async () => {
       (await owner.patch(ROUTE, { boundary: null }, { params: { accountId: team.id } })).status(200);
       const status = (await owner.get(ROUTE, { params: { accountId: team.id } })).status(200).json<Status>();
       same('models part state', status.parts.find((p) => p.id === 'models')?.state, 'open');
-      const post = await owner.post(dictation, clip(), { params });
-      same('dictation refusal code', post.json<{ code?: string }>().code === 'data_boundary', false);
+      same('dictation available is the same', (await owner.get(dictation, { params })).status(200).json<{ available: boolean }>().available, availableOn);
+      same('dictation POST code is the same', (await owner.post(dictation, clip(), { params })).json<{ code?: string }>().code, postCodeOn);
     });
   },
 );
@@ -359,5 +360,88 @@ flow(
         await db.query('delete from kortix.project_sessions where session_id = $1', [sessionId]);
       });
     }
+  },
+);
+
+flow(
+  'EUDB-5',
+  {
+    domain: 'accounts',
+    routes: ['POST /v1/workspaces', 'GET /v1/workspaces', 'POST /v1/projects/provision', 'GET /v1/accounts/:accountId/data-boundary'],
+  },
+  async (ctx) => {
+    const owner = ctx.client.as(ctx.P.OWNER);
+
+    await ctx.step("data_boundary other than 'eu' or null → 400 invalid_data_boundary on both create routes, and no workspace is created", async () => {
+      // A workspace count is not isolated: OWNER's count moved 9 → 10 under
+      // concurrent flows (release suite 2026-12-04), and every list also claims
+      // pending invites first. The contract is that neither name exists.
+      const fresh = ctx.client.as(await ctx.fixtures.user({ label: 'EUDB-5', noAccount: true }));
+      const rejected = [ctx.fixtures.name('eudb-bad'), ctx.fixtures.name('eudb-bad')];
+      (await fresh.post('/v1/workspaces', { name: rejected[0], data_boundary: 'us' }))
+        .status(400)
+        .body()
+        .has('$.code', 'invalid_data_boundary');
+      (await fresh.post('/v1/projects/provision', { name: rejected[1], new_workspace: true, data_boundary: 'us' }))
+        .status(400)
+        .body()
+        .has('$.code', 'invalid_data_boundary');
+      const names = (await fresh.get('/v1/workspaces')).status(200).json<Array<{ name: string }>>().map((w) => w.name);
+      same('rejected workspaces listed', names.filter((name) => rejected.includes(name)), []);
+    });
+
+    await ctx.step("a provision into an existing account (an empty team account) with data_boundary 'eu' → 400 invalid_data_boundary: the switch is never set there, never ignored", async () => {
+      const team = await ctx.fixtures.team();
+      (await owner.post('/v1/projects/provision', { name: ctx.fixtures.name('eudb-existing'), account_id: team.id, data_boundary: 'eu' }))
+        .status(400)
+        .body()
+        .has('$.code', 'invalid_data_boundary');
+      (await owner.get(ROUTE, { params: { accountId: team.id } })).status(200).body().has('$.boundary', null);
+    });
+  },
+);
+
+flow(
+  'EUDB-6',
+  {
+    domain: 'accounts',
+    requires: ['managedGit'],
+    serial: true,
+    routes: ['POST /v1/workspaces', 'GET /v1/accounts/:accountId/data-boundary'],
+  },
+  async (ctx) => {
+    const owner = ctx.client.as(ctx.P.OWNER);
+
+    await ctx.step("POST /v1/workspaces with data_boundary 'eu' → 201, and the new workspace's switch is already on with no blockers", async () => {
+      const created = (await owner.post('/v1/workspaces', { name: ctx.fixtures.name('eudb-new'), idempotency_key: ctx.fixtures.name('eudb-new-key'), data_boundary: 'eu' }))
+        .status(201)
+        .json<{ workspace_id: string; account_id: string }>();
+      ctx.track('project', created.workspace_id);
+      const status = (await owner.get(ROUTE, { params: { accountId: created.account_id } })).status(200).json<Status>();
+      same('boundary', status.boundary, 'eu');
+      same('blockers', status.blockers, []);
+      same('sandboxes part', status.parts.find((p) => p.id === 'sandboxes')?.state, 'in_eu');
+      // Read from the table: the audit route is an Enterprise entitlement, and this workspace is new.
+      const event = await waitFor(
+        () =>
+          withDb(ctx, async (db) =>
+            (await db.query<{ actor_user_id: string; before: unknown; after: unknown }>(
+              `select actor_user_id, before, after from kortix.audit_events where account_id = $1 and action = 'account.data_boundary.enable'`,
+              [created.account_id],
+            )).rows[0],
+          ),
+        { until: (row) => row !== undefined, timeoutMs: 20_000, intervalMs: 500, description: 'the account.data_boundary.enable audit row of the create' },
+      );
+      same('the audit actor', event!.actor_user_id, ctx.P.OWNER.userId);
+      same('the audit before and after', [event!.before, event!.after], [{ data_boundary: null }, { data_boundary: 'eu' }]);
+    });
+
+    await ctx.step('POST /v1/workspaces without data_boundary → the switch is off', async () => {
+      const created = (await owner.post('/v1/workspaces', { name: ctx.fixtures.name('eudb-off') }))
+        .status(201)
+        .json<{ workspace_id: string; account_id: string }>();
+      ctx.track('project', created.workspace_id);
+      (await owner.get(ROUTE, { params: { accountId: created.account_id } })).status(200).body().has('$.boundary', null);
+    });
   },
 );

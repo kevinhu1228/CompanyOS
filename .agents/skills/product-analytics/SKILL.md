@@ -161,6 +161,7 @@ Every client event carries `platform`: `web`, `desktop`, `ios` or `android`.
 | `setup_prompt_copied` | web | a Loopmaxxing copy button (or its C key) put the setup prompt on the clipboard | `template` (the one the prompt names, else `none`), `method` (`button`/`key`), `location` |
 | panel events (`panel_opened`, …) | web (`@kortix/ui`) | session panel and conversation UI | `source`, `kind`, `count` |
 | `user_signed_up` | API | a new person's first `GET /v1/accounts` with no workspace (`accounts/core/signup-event.ts`) | `method` (email, google, github, apple), `invited` (an invitation to the email was open at sign-up), `source` (since 2026-11-30); sets the person property `signup_kind` (`invited`, `self_serve`) once |
+| `account_created` | API | an account, owner membership and owner role were persisted (`accounts/core/create-account.ts`); fixed event uuid per account, not signup or invited join | `account_id` |
 | `user_logged_in` | API | a CLI device login or a headless sign-in (not a token refresh) | `method` |
 | `project_created` | API | a project is provisioned or linked | `origin` (blank, template, github_import; `marketplace` until 2026-11-20), `provider`, `source` (provisioned projects, since 2026-11-30) |
 | `session_created` | API | a person creates a session (not triggers, channels, agents) | `session_id`, `source`, `with_prompt` |

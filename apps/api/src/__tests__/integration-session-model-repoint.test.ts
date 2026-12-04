@@ -110,6 +110,31 @@ describe('repointRetiredSessionModel', () => {
     expect((audit?.metadata as Record<string, unknown> | null)?.reason).toBe('project_default');
   });
 
+  test('a key another writer committed after the caller read the metadata stays', async () => {
+    const sessionId = await seedSessionWithModel('kortix/deepseek-v4-flash-0731');
+    const mark = { at: new Date().toISOString() };
+    await db
+      .update(projectSessions)
+      .set({ metadata: { model: 'kortix/deepseek-v4-flash-0731', auto_merge_foreign_push: mark } })
+      .where(eq(projectSessions.sessionId, sessionId));
+
+    await repointRetiredSessionModel('kortix/deepseek-v4-flash-0731', {
+      projectId: project.project_id,
+      accountId: project.account_id,
+      sessionId,
+      userId: crypto.randomUUID(),
+      agentName: 'default',
+      freeModelsOnly: false,
+      // As the caller read it, before the mark.
+      metadata: { model: 'kortix/deepseek-v4-flash-0731' },
+    });
+
+    const [row] = await db.select().from(projectSessions).where(eq(projectSessions.sessionId, sessionId)).limit(1);
+    const metadata = (row?.metadata ?? {}) as Record<string, unknown>;
+    expect(metadata.model).toBe('kortix/glm-5.3-flash');
+    expect(metadata.auto_merge_foreign_push).toEqual(mark);
+  });
+
   test('a retired id with NO declared successor falls back to the project default', async () => {
     const sessionId = await seedSessionWithModel('kortix/grok-4.6');
 

@@ -27,7 +27,7 @@
  * mirroring repoint.ts's `SESSION_AGENT_REPOINTED`.
  */
 import { projectSessions } from '@kortix/db';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { recordAuditEvent } from '../../shared/audit';
 import { db } from '../../shared/db';
 import { logger } from '../../lib/logger';
@@ -45,7 +45,7 @@ export interface RepointModelSubject {
   userId: string;
   agentName: string;
   freeModelsOnly: boolean;
-  /** The session's CURRENT metadata, for a merge-safe write. */
+  /** The session's metadata as the caller read it. The write merges in SQL and does not read it. */
   metadata: Record<string, unknown> | null;
 }
 
@@ -93,12 +93,13 @@ export async function repointRetiredSessionModel(
     updated = await db
       .update(projectSessions)
       .set({
-        metadata: {
-          ...(subject.metadata ?? {}),
+        // Merged in SQL: a key another writer committed since `subject` was
+        // read (a mark on the session, a title) stays.
+        metadata: sql`coalesce(${projectSessions.metadata}, '{}'::jsonb) || ${JSON.stringify({
           model: nextRef,
           model_source: 'repointed',
           model_repointed_from: wire,
-        },
+        })}::jsonb`,
         updatedAt: new Date(),
       })
       .where(eq(projectSessions.sessionId, subject.sessionId))

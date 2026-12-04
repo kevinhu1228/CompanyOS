@@ -19,6 +19,11 @@ import './subagent-notice';
 export {
   ConfigPathInvalidError,
   ConfigVersionInvalidError,
+  // A config volume read a retry can outlast: every route answers it 503 (http-errors.ts).
+  ConfigVolumeUnavailableError,
+  configVolumeUnavailableBody,
+  rethrowConfigVolumeUnavailable,
+  configReaderAt,
   configSourceFor,
   configWriterFor,
   type ConfigGitRefresh,
@@ -26,6 +31,7 @@ export {
   type ConfigManifestFile,
   type ConfigManifestLegacy,
   type ConfigManifestReadOptions,
+  type ConfigRefReader,
   type ConfigSource,
   type ConfigStoreProject,
   type ConfigWrite,
@@ -45,6 +51,12 @@ export {
   RETRYABLE_GIT_AUTH_REASONS,
   type GitProxyAuth,
 } from './lib/git';
+
+// Auto-merge after a session's push, the tip a session's own accepted push
+// records, and the mark a push by anyone else to a session's branch leaves
+// (consumed by ../git-proxy).
+export { autoMergeAfterPush } from './change-request-automerge';
+export { markForeignSessionBranchPush, recordSessionBranchMove } from './lib/session-foreign-push';
 
 // A My Kortix session's grant, with the list a person allowed a colleague (consumed by platform/services/session-sandbox).
 export { myKortixSessionGrant } from './lib/colleague-access';
@@ -229,6 +241,17 @@ export const loadEventPoller = async (): Promise<void> => {
   await import('./trigger-events/mcp-poll');
 };
 
+// A person's Slack channel message as a `slack.message` connector event (consumed by
+// channels/slack/dispatch.ts). Lazy for the same cycle as above.
+export const deliverSlackMessage = async (...args: Parameters<typeof import('./trigger-events/channel-source').slackMessageDeliveries>): Promise<void> => {
+  const [{ CHANNEL_SOURCE_ID, slackMessageDeliveries }, { deliverEvents }] = await Promise.all([
+    import('./trigger-events/channel-source'),
+    import('./trigger-events/deliver'),
+  ]);
+  const deliveries = slackMessageDeliveries(...args);
+  if (deliveries.length) await deliverEvents(CHANNEL_SOURCE_ID, deliveries);
+};
+
 // Emit a workspace event, best effort, with the handler runs it matches (consumed by channels/core/channel-event.ts).
 export const produceWorkspaceEvent: typeof import('./events/producers').produce =
   async (...args) => (await import('./events/producers')).produce(...args);
@@ -366,3 +389,6 @@ export function loadConfigImport(): Promise<typeof import('./config-volume/impor
 export function loadProjectFolderImport(): Promise<typeof import('./config-volume/project-folder-import')> {
   return import('./config-volume/project-folder-import');
 }
+
+// Other people's private work in the workspace-wide logs (consumed by ../accounts/audit).
+export { redactPrivateAuditRows } from './lib/private-work';

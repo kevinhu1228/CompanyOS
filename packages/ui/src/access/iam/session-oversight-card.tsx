@@ -2,8 +2,8 @@
 
 // Account session oversight toggle on the Settings tab. Off by default.
 // When ON, account owners and admins can open EVERY session in the account,
-// members' private ones included; they find them on the project's Sessions
-// page. Every flip and every session opened this way is in the audit log.
+// members' private ones included, and every person's own Drive folder; they
+// find them on the project's Sessions page and under Files. Every flip and every session opened this way is in the audit log.
 //
 // Only an account OWNER may change it (`can_change`): an admin must not be
 // able to grant themselves read access to everyone's work. Everyone else sees

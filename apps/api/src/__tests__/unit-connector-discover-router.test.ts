@@ -41,7 +41,7 @@ describe('Discover catalogue routes', () => {
       { headers: ADMIN },
     );
     expect(res.status).toBe(200);
-    expect(seen).toEqual([{ q: 'pay', category: 'finance', cursor: '48', limit: 24, exclude: new Set(['native:phone']) }]);
+    expect(seen).toEqual([{ q: 'pay', category: 'finance', cursor: '48', limit: 24, exclude: new Set(['native:phone', 'kortix:kortix_payments']) }]);
   });
 
   test('every project browses the one catalogue; there is no flag gate', async () => {
@@ -64,8 +64,8 @@ describe('Discover catalogue routes', () => {
     expect((await request(app, `/projects/${PROJECT}/discover/connectors?oneClick=nope`, { headers: ADMIN })).status).toBe(400);
     expect((await request(app, `/projects/${PROJECT}/discover/connectors/detail?id=kortix:gmail`, { headers: ADMIN })).status).toBe(200);
     expect(seen).toEqual([
-      { q: 'mail', exclude: new Set(['native:email', 'kortix:kortix_vault', 'native:phone']) },
-      { oneClick: true, exclude: new Set(['native:email', 'kortix:kortix_vault', 'native:phone']) },
+      { q: 'mail', exclude: new Set(['native:email', 'kortix:kortix_vault', 'native:phone', 'kortix:kortix_payments']) },
+      { oneClick: true, exclude: new Set(['native:email', 'kortix:kortix_vault', 'native:phone', 'kortix:kortix_payments']) },
       { id: 'kortix:gmail' },
     ]);
     // Admin still required.
@@ -164,7 +164,7 @@ describe('Discover catalogue routes', () => {
     available = true;
     await request(app, `/projects/${PROJECT}/discover/connectors`, { headers: ADMIN });
     expect((await request(app, `/projects/${PROJECT}/discover/connectors/detail?id=native:discord`, { headers: ADMIN })).status).toBe(200);
-    expect(seen).toEqual([new Set(['native:phone', 'native:discord']), new Set(['native:phone'])]);
+    expect(seen).toEqual([new Set(['native:phone', 'kortix:kortix_payments', 'native:discord']), new Set(['native:phone', 'kortix:kortix_payments'])]);
   });
 
   test('sections forward their limits behind admin', async () => {
@@ -182,7 +182,7 @@ describe('Discover catalogue routes', () => {
     const res = await request(app, path, { headers: ADMIN });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ popular: [], sections: [], categories: [] });
-    expect(seen).toEqual([{ perCategory: 6, maxCategories: 12, exclude: new Set(['native:phone']) }]);
+    expect(seen).toEqual([{ perCategory: 6, maxCategories: 12, exclude: new Set(['native:phone', 'kortix:kortix_payments']) }]);
 
     expect((await request(app, path)).status).toBe(403);
     expect(seen).toHaveLength(1);
@@ -244,7 +244,7 @@ describe('the catalogue: type filter, tools and install', () => {
     const app = v2App(seen);
     expect((await request(app, `/projects/${PROJECT}/discover/connectors?kind=mcp,composio`, { headers: ADMIN })).status).toBe(200);
     expect((await request(app, `/projects/${PROJECT}/discover/connectors?kind=soap`, { headers: ADMIN })).status).toBe(400);
-    expect(seen).toEqual([{ kinds: ['mcp', 'composio'], exclude: new Set(['native:phone']) }]);
+    expect(seen).toEqual([{ kinds: ['mcp', 'composio'], exclude: new Set(['native:phone', 'kortix:kortix_payments']) }]);
   });
 
   test('tools read the recommended way, or the way asked for', async () => {

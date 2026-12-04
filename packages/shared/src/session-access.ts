@@ -1,6 +1,10 @@
-import type { ProjectSession } from '@kortix/sdk';
+/**
+ * Who may change one session's access, shared by web's Session access dialog
+ * and mobile's Share view so both clients gate it the same way.
+ */
 
-import type { SharingMode } from '../../../access/sharing-intent';
+/** The session sharing modes (`@kortix/sdk` `ConnectorSharing['mode']`). */
+export type SharingMode = 'project' | 'private' | 'members';
 
 /**
  * How the viewer stands to ONE session's access policy.
@@ -28,10 +32,15 @@ export interface SessionAccessView {
   ownerLabel: string;
 }
 
-type SessionOwnership = Pick<
-  ProjectSession,
-  'is_owner' | 'can_manage_sharing' | 'owner_name' | 'owner_email' | 'visibility' | 'sharing'
->;
+/** The `ProjectSession` fields the rule reads (`@kortix/sdk`). */
+export interface SessionOwnership {
+  is_owner?: boolean;
+  can_manage_sharing?: boolean;
+  owner_name?: string | null;
+  owner_email?: string | null;
+  visibility?: string | null;
+  sharing?: { mode: string; memberIds?: string[]; groupIds?: string[] } | null;
+}
 
 /** The owner's name for display. "You" when the viewer owns it. */
 export function sessionOwnerName(session: SessionOwnership): string {

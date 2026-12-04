@@ -7,15 +7,18 @@ comes later, and before a long job. Trigger fields: `kortix/kortix-yaml.md`.
 
 **The rule.** After any action whose result arrives later, set up your own
 wake-up before you end the turn, without being asked: an email or message
-sent and a reply expected, an order, form or application submitted, a CR
-opened, a deploy or a job started, a question put to a person, a page, a
+sent and a reply expected, an order, form or application submitted, a deploy
+or a job started, a question put to a person, a page, a
 vendor or a status to watch. A turn that ends on "I'll let you know" with no
 wake-up is a promise nobody keeps: the session sleeps until someone types.
 
 1. **Pick the signal.** An event that wakes this session, when one exists.
    Every wait is a handler on an event (`kortix-events`):
-   - a CR: `kortix triggers add "<text>" --on cr-merged --cr <number>` (an
-     Event trigger on `change_request.merged`, subject `cr:<number>`);
+   - a CR you opened is not a wait: read its outcome line (`SKILL.md`,
+     `<change-requests>`). Only when a later step of the same task cannot
+     start before the merge: `kortix triggers add "<text>" --on cr-merged
+     --cr <number>` (an Event trigger on `change_request.merged`, subject
+     `cr:<number>`);
    - a new email or message, when that app is connected and the workspace has
      the flag `event_triggers` on: `kortix triggers events --connector
      <slug>` lists the event types, then `kortix triggers add "<text>" --on

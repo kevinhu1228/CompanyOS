@@ -46,7 +46,7 @@ process.env.DAYTONA_TARGET = 'test-target';
 process.env.KORTIX_URL = 'https://api.example.test';
 
 // ─── In-memory git mock ─────────────────────────────────────────────────────
-// Every git read/write goes through this map so a test's "commitFile" is
+// Every git read/write goes through this map so a test's file write is
 // observable by the very next "listRepoFiles" / "readRepoFile" call. That
 // mirrors the post-write `invalidateProjectMirror` behavior in production.
 
@@ -309,10 +309,6 @@ mock.module('../projects/github', () => ({
   }),
   createGitHubAppJwt: () => 'jwt-test',
   getGitHubPatAuthContext: () => ({ token: 'pat-token', source: 'pat', owner: 'kortix-org' }),
-  commitFile: async (opts: { path: string; content: string; message: string }) => {
-    repoFiles.set(opts.path, opts.content);
-    commitCalls.push({ path: opts.path, message: opts.message });
-  },
   createInstallationToken: async () => ({ token: 'installation-token' }),
   createRepo: async () => {
     throw new Error('not used');

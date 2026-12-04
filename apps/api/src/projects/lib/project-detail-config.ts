@@ -6,11 +6,12 @@
  */
 import type { Context } from 'hono';
 import { PROJECT_ACTIONS } from '../../iam';
-import { listRepoFiles, loadProjectConfig } from '../git';
+import { loadProjectConfig } from '../git';
+import { configReaderAt, type ConfigRefReader } from '../config-source';
+import type { ProjectFileEntry } from '../git/types';
 import { savedProjectConfig } from '../config-summary/service';
 import { disconnectedProjectConfig } from '../git/config';
 import { isRepositoryDisconnectedError } from '../../shared/repository-health';
-import { withProjectGitAuth } from './git';
 import { type loadProjectForUser, projectCapabilityAllowed } from './access';
 import { applyDetailCapabilityFilter } from './detail-capability-filter';
 import { MANIFEST_SYNTAX_ISSUE_PATH } from '@kortix/manifest-schema';
@@ -35,11 +36,11 @@ export async function loadProjectDetailConfig(
   // The saved summary of the default branch: no git on this path
   // (`config-summary/service.ts`). A moved tip rebuilds it behind the response.
   const saved = await savedProjectConfig(loaded.row);
-  let files: Awaited<ReturnType<typeof listRepoFiles>> = [];
+  let files: ProjectFileEntry[] = [];
   let rawConfig: Awaited<ReturnType<typeof loadProjectConfig>>;
-  const listLive = async (gitProject: Awaited<ReturnType<typeof withProjectGitAuth>>) => {
+  const listLive = async (reader: ConfigRefReader) => {
     try {
-      return await listRepoFiles(gitProject, ref);
+      return await reader.listFiles();
     } catch (error) {
       console.warn('[projects] repo detail listing unavailable', {
         projectId,
@@ -49,34 +50,33 @@ export async function loadProjectDetailConfig(
       return [];
     }
   };
-  if (saved) {
-    headers['X-Kortix-Config-Source'] = `snapshot; commit=${saved.sourceCommit}`;
-    rawConfig = saved.config;
-    // Past the stored path cap the list comes from git, as before.
-    if (saved.filesComplete) files = saved.files;
-    else {
-      const gitProject = await withProjectGitAuth(loaded.row).catch((error) => {
-        if (isRepositoryDisconnectedError(error)) return null;
-        throw error;
-      });
-      if (gitProject) files = await listLive(gitProject);
-      else headers['X-Kortix-Repo-Status'] = 'disconnected';
-    }
-  } else {
-    headers['X-Kortix-Config-Source'] = 'live';
-    // A disconnected repository still renders the project shell: no files,
-    // and a config whose `manifest_version.unknown_reason` names the cause.
-    // `git_connection` below carries the reason and the fix.
-    const gitProject = await withProjectGitAuth(loaded.row).catch((error) => {
+  // The store of a live read: the config volume head of a workspace served
+  // from it (no git connection needed), else git at `ref`. A disconnected
+  // repository still renders the project shell: no files, and a config whose
+  // `manifest_version.unknown_reason` names the cause. `git_connection` below
+  // carries the reason and the fix.
+  const liveReader = async (): Promise<ConfigRefReader | null> => {
+    const reader = await configReaderAt(loaded.row, ref, { gitAuth: 'eager' }).catch((error) => {
       if (isRepositoryDisconnectedError(error)) return null;
       throw error;
     });
-    if (!gitProject) {
-      headers['X-Kortix-Repo-Status'] = 'disconnected';
-    } else {
-      files = await listLive(gitProject);
+    if (!reader) headers['X-Kortix-Repo-Status'] = 'disconnected';
+    return reader;
+  };
+  if (saved) {
+    headers['X-Kortix-Config-Source'] = `snapshot; commit=${saved.sourceCommit}`;
+    rawConfig = saved.config;
+    // Past the stored path cap the list is read live, as before.
+    if (saved.filesComplete) files = saved.files;
+    else {
+      const reader = await liveReader();
+      if (reader) files = await listLive(reader);
     }
-    rawConfig = gitProject ? await loadProjectConfig(gitProject, files) : disconnectedProjectConfig();
+  } else {
+    headers['X-Kortix-Config-Source'] = 'live';
+    const reader = await liveReader();
+    if (reader) files = await listLive(reader);
+    rawConfig = reader ? await loadProjectConfig(loaded.row, files, ref, reader) : disconnectedProjectConfig();
   }
   // Per-resource scoping: hide agents/skills this member isn't granted (owner/
   // admins/SAs see everything). No-op when the project has no resource grants.

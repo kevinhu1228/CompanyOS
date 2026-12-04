@@ -25,7 +25,7 @@ import { Platform, View } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { KortixLoader } from '@/components/kortix/kortix-loader';
+import { KortixBrandLoader } from '@/components/kortix/kortix-loader';
 import { SettingsGroup, SettingsRow } from '@/components/kortix/settings-list';
 import { useToast } from '@/components/kortix/toast-provider';
 import { Button } from '@/components/ui/button';
@@ -102,7 +102,7 @@ export default function WelcomeScreen() {
       <>
         <Stack.Screen options={{ headerShown: false }} />
         <View className="flex-1 items-center justify-center bg-background">
-          {splashHidden ? <KortixLoader size="large" /> : null}
+          {splashHidden ? <KortixBrandLoader /> : null}
         </View>
       </>
     );

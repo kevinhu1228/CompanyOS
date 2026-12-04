@@ -5,9 +5,10 @@
  * of the project; membership (`lib/project-space-members.ts`) is its roster. A
  * private channel exists only for its members (`lib/space-access.ts`): to
  * anyone else every route answers 404 `space_not_found`, never 403, so its id
- * is never confirmed. A project manager outside it may only rename, archive,
- * list and remove its members; they read none of its content. A DM is
- * visible to its owner only.
+ * is never confirmed. A project manager outside it is a non-member too, unless
+ * the account's owner turned on session oversight (Security): then they may
+ * rename, archive, list, add and remove its members, and read none of its
+ * content here. A DM is visible to its owner only.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import {
@@ -79,6 +80,7 @@ import {
 } from '../lib/project-spaces';
 import { canSeeSpace, PRIVATE_CHANNELS_UNAVAILABLE, privateChannelsAvailable, spaceAccessFor } from '../../shared/space-access';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { hasAccountSessionOversight } from '../../iam/session-oversight';
 import { sessionPerson } from '../lib/chat-threads';
 import { workspaceIdParam } from '../../shared/route-params';
 
@@ -90,8 +92,9 @@ const spaceParams = projectParams.extend({ spaceId: z.string() });
  * channel of the project the caller may see: the gate of every
  * `/spaces/:spaceId/*` tab route. A DM, an archived channel, an unknown id and
  * a private channel the caller is not in answer 404. `managerMay`: a project
- * manager also passes for a private channel they are not in (the member list
- * and removal); such a route reads no channel content.
+ * manager under session oversight (`overseesPrivate`) also passes for a private
+ * channel they are not in (the member list and removal); such a route reads no
+ * channel content.
  */
 async function loadChannel(c: Context<AppEnv>, opts: { managerMay?: boolean } = {}) {
   const loaded = await loadSpacesProject(c);
@@ -100,7 +103,7 @@ async function loadChannel(c: Context<AppEnv>, opts: { managerMay?: boolean } = 
   const space = isUuid(spaceId) ? await findLiveChannel(loaded.row.projectId, spaceId) : null;
   if (!space) return c.json(SPACE_NOT_FOUND, 404);
   const viewer = await spaceViewer(c, loaded);
-  if (!canSeeSpace(space, viewer.access) && !(opts.managerMay && viewer.manager)) return c.json(SPACE_NOT_FOUND, 404);
+  if (!canSeeSpace(space, viewer.access) && !(opts.managerMay && viewer.overseesPrivate)) return c.json(SPACE_NOT_FOUND, 404);
   return { loaded, space, viewer };
 }
 
@@ -153,7 +156,8 @@ async function sessionSpaceEditor(c: Context<AppEnv>, loaded: LoadedProject, spa
   }
   // The token is the person's, bounded by its grant: its verdict is the person's standing.
   const manager = await projectCapabilityAllowed(c, person, row.accountId, row.projectId, PROJECT_ACTIONS.PROJECT_MEMBERS_MANAGE);
-  return { viewer: { userId: person, manager, access: bare.access }, sessionId: bound, person };
+  // A session never holds session oversight.
+  return { viewer: { userId: person, manager, overseesPrivate: false, access: bare.access }, sessionId: bound, person };
 }
 
 /** The audit row of a change an agent session made to a space for its person. Never throws. */
@@ -186,7 +190,8 @@ async function spaceViewer(c: Context<AppEnv>, loaded: LoadedProject): Promise<L
       : Promise.resolve(false),
     spaceAccessFor(row.projectId, userId, bound),
   ]);
-  return { userId, manager, access };
+  const overseesPrivate = manager && (await hasAccountSessionOversight(userId, row.accountId));
+  return { userId, manager, overseesPrivate, access };
 }
 
 /** Registers every `/spaces` and `/onboarding/channels` route, in dispatch order. */
@@ -240,6 +245,7 @@ function registerSpaceRoutes(): void {
       description:
         'Project managers only (403 `forbidden` otherwise). Name, member count and creator of each private channel ' +
         'the caller is not in, archived ones included. Never its threads, files, memory or links. ' +
+        'Empty unless the account\'s owner turned on session oversight (Security): without it a manager sees no private channel they are not in. ' +
         'A manager renames or archives it with `PATCH /spaces/:spaceId` and lists, adds and removes its people with ' +
         '`/spaces/:spaceId/members`.',
       ...auth,
@@ -251,6 +257,7 @@ function registerSpaceRoutes(): void {
       if (loaded instanceof Response) return loaded;
       const viewer = await spaceViewer(c, loaded);
       if (!viewer.manager) return c.json({ error: 'Only a workspace manager can list private channels.', code: 'forbidden' }, 403);
+      if (!viewer.overseesPrivate) return c.json({ channels: [] }, 200);
       return c.json({ channels: await listHiddenPrivateChannels(loaded.row, viewer.access) }, 200);
     },
   );
@@ -379,7 +386,7 @@ function registerSpaceRoutes(): void {
         void refreshRunningThreadNotes(loaded.row.projectId, spaceId);
       }
       const serialized = serializeSpace(result.space, viewer, await isSpaceMember(result.space, viewer.userId));
-      // A manager outside a private channel gets its name and state, not its description.
+      // A manager under oversight outside a private channel gets its name and state, not its description.
       if (!canSeeSpace(result.space, viewer.access)) return c.json({ ...serialized, description: null }, 200);
       return c.json(serialized, 200);
     },
@@ -636,7 +643,7 @@ function registerSpaceMemberRoutes(): void {
       description:
         'A member of the channel, its creator or a project manager may add; anyone else gets 403 `forbidden`. ' +
         'A session token (an agent in a thread of the channel) adds for its person, with that person\'s standing. ' +
-        'A manager outside a private channel adds other people, never themself (403 `manager_self_add`). ' +
+        'A manager outside a private channel (only under session oversight; 404 without it) adds other people, never themself (403 `manager_self_add`). ' +
         'Every id must be a member of the project, else 400 `not_project_member` names them and nobody is added. ' +
         'Someone already in the channel is skipped. `#general` is 400 `default_channel`.',
       ...auth,

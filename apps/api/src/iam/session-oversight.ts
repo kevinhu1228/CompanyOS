@@ -1,7 +1,7 @@
 /**
  * Account session oversight: the account-level policy that lets account OWNERS
- * and ADMINS open every session in the account, members' private ones
- * included. Stored as `accounts.admins_see_all_sessions`, off by default, and
+ * and ADMINS open every session and channel in the account, members' private
+ * ones included, and every person's own Drive folder (`driveSubjectFor`). Stored as `accounts.admins_see_all_sessions`, off by default, and
  * changed only by an owner (`PATCH /accounts/:id/iam/session-oversight`).
  *
  * This module answers "does THIS USER hold oversight in THIS ACCOUNT". It does

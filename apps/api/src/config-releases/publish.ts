@@ -83,7 +83,7 @@ const defaultDeps: PublishDeps = {
   build: (project, commit) => buildConfigRelease(project, commit, 'project'),
   roster: loadAgentRosterAtCommit,
   resolveTip: resolvePublishTip,
-  store: getConfigArchiveStore,
+  store: () => getConfigArchiveStore(),
   ledger: dbConfigReleaseLedger,
   now: () => new Date(),
   schedule: (projectId, ref, commit, staleReleaseId) => schedulePublish(projectId, ref, commit, staleReleaseId),

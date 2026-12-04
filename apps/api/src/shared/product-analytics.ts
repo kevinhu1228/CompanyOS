@@ -42,6 +42,8 @@ export type ProductEvent =
    * (invited | self_serve) once.
    */
   | 'user_signed_up'
+  /** An account and its owner were persisted. Once per account, not per signup or invited join. */
+  | 'account_created'
   /** A CLI or device login completed. `method`. */
   | 'user_logged_in'
   /** A project was created. `origin`: blank | template | github_import (`marketplace` until 2026-11-20). */

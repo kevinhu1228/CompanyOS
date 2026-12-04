@@ -748,9 +748,9 @@ describeWithDb('event subscriptions — real PostgreSQL, fake provider', () => {
       await connect();
       await reconcileEventSubscriptions(PROJECT_ID, ACCOUNT_ID, [withSource('nope')]);
       expect(await status('a')).toBe('error');
-      expect((await store.get(PROJECT_ID, 'a'))?.lastError).toBe('Unknown event source "nope". Sources: composio, mcp.');
+      expect((await store.get(PROJECT_ID, 'a'))?.lastError).toBe('Unknown event source "nope". Sources: composio, mcp, channel.');
       expect(await validateEventTrigger(PROJECT_ID, { connector: 'inbox', source: 'nope', type: 'X', config: {} })).toBe(
-        'Unknown event source "nope". Sources: composio, mcp.',
+        'Unknown event source "nope". Sources: composio, mcp, channel.',
       );
     });
   });

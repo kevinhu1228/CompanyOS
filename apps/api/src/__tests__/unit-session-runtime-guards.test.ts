@@ -434,7 +434,6 @@ mock.module('../projects/github', () => ({
     owner: 'kortix-org',
   }),
   deleteFile: async () => undefined,
-  commitFile: async () => undefined,
   createInstallationToken: async () => ({ token: 'installation-token' }),
   verifyGitHubInstallationAdmin: async () => undefined,
   listLinkableGitHubAppInstallations: async () => [],

@@ -254,27 +254,60 @@ async function bindThread(channel: string, threadTs: string, force = false): Pro
   });
 }
 
+interface SendFile {
+  path: string;
+  title?: string;
+}
+
+// `--file <path>` repeats; a `--file-title <title>` titles the `--file` before it.
+function readFileFlags(argv: string[]): SendFile[] {
+  const files: SendFile[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    if (flag !== '--file' && flag !== '--file-title') continue;
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith('--')) throw new CliError(`${flag} needs a value`);
+    i++;
+    if (flag === '--file') {
+      files.push({ path: value });
+      continue;
+    }
+    const last = files.at(-1);
+    if (!last || last.title !== undefined) {
+      throw new CliError('--file-title titles the --file before it: one --file-title after each --file');
+    }
+    last.title = value;
+  }
+  return files;
+}
+
 async function send(opts: {
   channel: string;
   text?: string;
   threadTs?: string;
-  file?: string;
+  files: SendFile[];
   blocks?: unknown[];
 }) {
-  if (opts.file) {
-    if (!existsSync(opts.file)) throw new CliError(`File not found: ${opts.file}`);
-    const fileData = readFileSync(opts.file);
-    const fileName = opts.file.split('/').pop() || 'file';
+  if (opts.files.length > 0) {
+    const files = opts.files.map(({ path, title }) => {
+      if (!existsSync(path)) throw new CliError(`File not found: ${path}`);
+      return {
+        filename: path.split('/').pop() || 'file',
+        content_base64: readFileSync(path).toString('base64'),
+        ...(title ? { title } : {}),
+      };
+    });
     // Upload via the server-side proxy — the bot token stays on the server (the
     // 3-step external-upload + form-encoding can't ride the JSON Connector gateway).
+    // Every file and --text post as one message.
     const projectId = kortixProjectId();
     if (!projectId) throw new CliError('KORTIX_PROJECT_ID not set — cannot upload.');
     const res = await kortixPost<{ ok?: boolean; files?: unknown }>(
       `/projects/${projectId}/channels/slack/file/upload`,
       {
         channel: opts.channel,
-        filename: fileName,
-        content_base64: fileData.toString('base64'),
+        // One untitled file keeps the single-file body an older API also reads.
+        ...(files.length === 1 && !files[0]?.title ? files[0] : { files }),
         ...(opts.text ? { comment: opts.text } : {}),
         ...(opts.threadTs ? { thread_ts: opts.threadTs } : {}),
       },
@@ -544,11 +577,12 @@ async function main(): Promise<void> {
     case 'send': {
       const text = readTextFlag(flags) ?? args[0];
       const blocks = readBlocksFlag(flags);
+      const files = readFileFlags(process.argv.slice(2));
       // No --channel + no --file → this is the turn answer. Finalizes the
       // live streamed message rather than posting a separate one. --blocks
       // is allowed here: Slack accepts a closing `blocks` chunk on stopStream
       // so the answer can be full Block Kit (header/section/actions/etc.).
-      if (!flags.channel && !flags.file) {
+      if (!flags.channel && files.length === 0) {
         if (!text && (!blocks || blocks.length === 0)) {
           throw new CliError('message text required, e.g. slack send "Done — here is the summary"');
         }
@@ -568,7 +602,7 @@ async function main(): Promise<void> {
         );
       }
       validateRequired(flags, 'channel');
-      if (!text && !flags.file && !blocks) {
+      if (!text && files.length === 0 && !blocks) {
         throw new CliError('--text, --text-file, --blocks, --blocks-file, and/or --file required');
       }
       const { channel } = requiredFlags(flags, 'channel');
@@ -578,7 +612,7 @@ async function main(): Promise<void> {
           text,
           blocks,
           threadTs: flags.thread,
-          file: flags.file,
+          files,
         }),
       );
       break;
@@ -677,8 +711,11 @@ Turn commands (use these when answering a Slack message):
   send         "<answer>"                # deliver your reply — finalizes the live update
 
 Commands:
-  send         (--channel, [--text|--text-file], [--blocks|--blocks-file], [--thread], [--file])
+  send         (--channel, [--text|--text-file], [--blocks|--blocks-file], [--thread], [--file [--file-title]]...)
                # binds the thread to this session: @mention replies (any DM reply) come back here (see thread_binding)
+               # --file repeats (up to 10, 80 MB in total): all files post as ONE message, --text is its comment.
+               # --file-title <title> after a --file titles that file (default: its filename), e.g.
+               #   slack send --channel C --thread T --text "Done" --file a.png --file-title "After: a" --file b.png
   edit         (--channel, --ts, --text|--text-file|--blocks|--blocks-file)
   delete       (--channel, --ts)
   react        (--channel, --ts, --emoji)

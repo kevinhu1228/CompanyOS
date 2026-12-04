@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { and, eq } from 'drizzle-orm';
-import { accountMembers, accountSecretResources, claudeSubscriptionLogins, projectMembers, projectSecrets } from '@kortix/db';
+import { accountMembers, accountSecretResources, accounts, claudeSubscriptionLogins, projectMembers, projectSecrets } from '@kortix/db';
 import { db } from '../shared/db';
 import { encryptAccountSecret } from '../secrets/account-resource';
+import { invalidateSessionOversight } from '../iam/session-oversight';
 import { encryptProjectSecret } from '../projects/secrets/envelope';
 import { insertIntoView } from './helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from './helpers/integration-fixtures';
@@ -124,22 +125,34 @@ test('an account owner cannot use a foreign tenant project id for subscription d
 });
 
 
-test('workspace managers may refresh private login usage without permission to use the login', async () => {
+test("a workspace owner neither lists nor refreshes a member's own login without session oversight; with it, they do", async () => {
   actorId = OWNER;
-  try {
+  const routes = [
+    `${path()}/${ids.private}/usage?project_id=${project.project_id}`,
+    `/v1/accounts/${project.account_id}/subscription-connections/${ids.private}/usage?project_id=${project.project_id}&storage=account_resource`,
+  ];
+  const listedPrivate = async () => {
     const listed = await app.request(`${path()}?project_id=${project.project_id}`);
     expect(listed.status).toBe(200);
-    const privateLogin = (await listed.json()).secrets.find((row: { secret_id: string }) => row.secret_id === ids.private);
-    expect(privateLogin.can_use).toBe(false);
-    for (const route of [
-      `${path()}/${ids.private}/usage?project_id=${project.project_id}`,
-      `/v1/accounts/${project.account_id}/subscription-connections/${ids.private}/usage?project_id=${project.project_id}&storage=account_resource`,
-    ]) {
+    return (await listed.json()).secrets.find((row: { secret_id: string }) => row.secret_id === ids.private);
+  };
+  const setOversight = async (on: boolean) => {
+    await db.update(accounts).set({ adminsSeeAllSessions: on }).where(eq(accounts.accountId, project.account_id));
+    invalidateSessionOversight();
+  };
+  try {
+    expect(await listedPrivate()).toBeUndefined();
+    for (const route of routes) expect((await app.request(route, { method: 'POST' })).status).toBe(403);
+    await setOversight(true);
+    // Usage is management metadata, not permission to spend the login's credentials.
+    expect((await listedPrivate()).can_use).toBe(false);
+    for (const route of routes) {
       const response = await app.request(route, { method: 'POST' });
       expect(response.status).toBe(200);
       expect((await response.json()).usage.windows[0].used_percent).toBe(42);
     }
   } finally {
+    await setOversight(false);
     actorId = MEMBER;
   }
 });

@@ -37,6 +37,37 @@ export interface ChangeRequest {
   /** A closed request's replacement: the next request opened for the same
    *  branch, when the caller may read it. Absent on older servers. */
   superseded_by?: { cr_id: string; number: number } | null;
+  /** `'auto'` when the request merged by itself (the project flag
+   *  `change_request_automerge` and the agent's `project.config.automerge`).
+   *  Absent on a request a person merged, one another request's merge
+   *  carried, an open one, and older servers. */
+  merge_mode?: 'manual' | 'auto';
+  /** The outcome of auto-merge for a request an agent session opened from its
+   *  own branch: merged, or held open with the check that needs a person
+   *  (`code`, `reason`). Absent when auto-merge did not run (flag off, opened
+   *  outside a session) and on older servers. */
+  auto_merge?: {
+    /** `merged`: it merged by itself. `held`: it stays open; `code` and
+     *  `reason` say why. `checking`: a run is checking it now; `code` and
+     *  `reason` are null and `retryable` is absent. */
+    status: 'merged' | 'held' | 'checking';
+    /** A stable code, e.g. `CR_AUTOMERGE_NOT_PERMITTED` or
+     *  `CR_AUTOMERGE_FOREIGN_PUSH` (the branch moved outside the session's own
+     *  pushes through Kortix: a person decides). Null when merged. */
+    code: string | null;
+    reason: string | null;
+    agent: string | null;
+    /** The head commit a held request was checked at. Null when merged, and
+     *  when the hold came before any head was checked. */
+    head_commit_sha: string | null;
+    /** `held`: when that check ended. `merged`: stamped right before the
+     *  merge ran. `checking`: no check has ended yet, so it is the time of
+     *  this read, and it changes on every read. */
+    checked_at: string;
+    /** True on a transient hold: the next push to the branch checks it again.
+     *  False when it needs a person. Absent on older records. */
+    retryable?: boolean;
+  };
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;

@@ -14,7 +14,7 @@
  */
 import type { ReviewItem } from '@kortix/sdk';
 
-import { KORTIX_WEB_URL } from '@/lib/kortix-web';
+import { KORTIX_WEB_URL, sessionWebUrl } from '@/lib/kortix-web';
 
 import { formatReviewAge } from './review-meta';
 
@@ -87,7 +87,7 @@ export function reviewDetailRows(item: ReviewItem, extras: ReviewDetailExtras = 
 export function changeRequestWebUrl(projectId: string, item: ReviewItem): string {
   const crId = item.kind === 'change' ? item.detail.crId : undefined;
   if (item.sessionId && crId) {
-    return `${KORTIX_WEB_URL}/workspaces/${projectId}/sessions/${item.sessionId}?cr=${crId}`;
+    return `${sessionWebUrl(projectId, item.sessionId)}?cr=${crId}`;
   }
   return `${KORTIX_WEB_URL}/workspaces/${projectId}/review`;
 }

@@ -40,9 +40,12 @@ const telnyx = {
 phoneMediaWsHandlers.message(telnyx as never, JSON.stringify({ event: 'start', start: { call_control_id: callControlId } }));
 out({ ready: true });
 
-for await (const chunk of Bun.stdin.stream()) {
-  for (const line of new TextDecoder().decode(chunk).split('\n').filter(Boolean)) {
-    const { media } = JSON.parse(line) as { media: string };
-    phoneMediaWsHandlers.message(telnyx as never, JSON.stringify({ event: 'media', media: { track: 'inbound', payload: media } }));
+async function readMedia(): Promise<void> {
+  for await (const chunk of Bun.stdin.stream()) {
+    for (const line of new TextDecoder().decode(chunk).split('\n').filter(Boolean)) {
+      const { media } = JSON.parse(line) as { media: string };
+      phoneMediaWsHandlers.message(telnyx as never, JSON.stringify({ event: 'media', media: { track: 'inbound', payload: media } }));
+    }
   }
 }
+void readMedia();

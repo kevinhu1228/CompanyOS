@@ -684,11 +684,12 @@ export async function listVolumeFiles(
   return r.entries ?? [];
 }
 
-/** A file's bytes; `at` reads it as it was at that commit. */
-export async function readVolumeFile(volume: DriveVolume, path: string, range?: string, at?: string): Promise<Response> {
+/** A file's bytes; `at` reads it as it was at that commit. `signal` stops the read before its own timeout. */
+export async function readVolumeFile(volume: DriveVolume, path: string, range?: string, at?: string, signal?: AbortSignal): Promise<Response> {
   const q = new URLSearchParams({ path, ...(at ? { at } : {}) });
+  const timeout = AbortSignal.timeout(FILE_TIMEOUT_MS);
   return call(volume, `${v(volume)}/files/content?${q}`, {
-    signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: range ? { Range: range } : {},
   }, true);
 }

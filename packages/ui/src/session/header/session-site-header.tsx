@@ -24,7 +24,6 @@ import { useSessionIds } from '../../providers/session-ids';
 import { errorToast, successToast } from '../../primitives/toast';
 import { copyToClipboard } from '../../internal/lib/utils/clipboard';
 import { CompactModal } from './compact-modal';
-import { ExportTranscriptModal } from './export-transcript-modal';
 import { SessionChangesIndicator } from './session-changes-indicator';
 import { SessionParticipantStack } from '../participants/session-participants';
 import { PreviousRepositoryNotice } from '../status/previous-repository-session';
@@ -87,7 +86,6 @@ import {
   ListBulletsIcon,
   CaretDownIcon,
   CodeSimpleIcon as Code2,
-  FileArrowDownIcon as FileDown,
   FolderSimpleIcon,
   AppWindowIcon,
   MonitorIcon,
@@ -174,7 +172,6 @@ export function SessionSiteHeader({
   const desktopShell = useDesktopShell();
   const sidebarHidden = desktopShell !== null && sidebarState === 'collapsed';
 
-  const [exportOpen, setExportOpen] = useState(false);
   const [compactOpen, setCompactOpen] = useState(false);
   // E1: a runtime without on-demand compaction (pi) offers no Compact item.
   const canCompact = useRuntimeSupports('session.compact');
@@ -526,13 +523,6 @@ export function SessionSiteHeader({
           {tHistory('showOutOfContext')}
         </DropdownMenuCheckboxItem>
       )}
-      <DropdownMenuItem
-        className="cursor-pointer"
-        onClick={() => setExportOpen(true)}
-      >
-        <FileDown />
-        {tI18nHardcoded.raw('i18nComplete.text5d974f9e80c3')}
-      </DropdownMenuItem>
 
       {canCompact && (
         <DropdownMenuItem
@@ -877,12 +867,6 @@ export function SessionSiteHeader({
         {isProjectSession && <PreviousRepositoryNotice />}
       </div>
 
-      <ExportTranscriptModal
-        sessionId={sessionId}
-        kortixSessionScope={isProjectSession ? `${projectId}/${projectSessionId}` : undefined}
-        open={exportOpen}
-        onOpenChange={setExportOpen}
-      />
       <CompactModal sessionId={sessionId} open={compactOpen} onOpenChange={setCompactOpen} />
 
       {isProjectSession && (

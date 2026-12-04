@@ -19,15 +19,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { FakePlatinum } from './fake-config-volume';
 
-const { eq, sql } = await import('drizzle-orm');
-const { accountMembers, projects } = await import('@kortix/db');
-const { db } = await import('../../shared/db');
-const { workspaceWithVolume } = await import('./fake-config-volume');
-const { seedProject } = await import('./integration-fixtures');
-const { insertIntoView } = await import('./compat-views');
-const { createAccountToken } = await import('../../repositories/account-tokens');
-const { resetConfigSourceWarnings } = await import('../../projects/config-source');
-const { app } = await import('../../index');
+import { eq, sql } from 'drizzle-orm';
+import { accountMembers, projects } from '@kortix/db';
+import { db } from '../../shared/db';
+import { workspaceWithVolume } from './fake-config-volume';
+import { seedProject } from './integration-fixtures';
+import { insertIntoView } from './compat-views';
+import { createAccountToken } from '../../repositories/account-tokens';
+import { resetConfigSourceWarnings } from '../../projects/config-source';
+import { app } from '../../index';
 
 const V1 = `vc_${'1'.padStart(26, '0')}`;
 export const SERVED = 'served_from_config_volume';

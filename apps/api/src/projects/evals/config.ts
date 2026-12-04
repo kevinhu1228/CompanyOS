@@ -8,7 +8,8 @@
 import { EVAL_LIMITS, EvalJobConfigSchema, isEvalBuiltinAgent, type EvalJobConfig, type EvalTaskSource } from '@kortix/api-contract';
 import { normalizeEvalConfig, readEvalSuites, type EvalConfigIssue, type EvalSuiteDeclaration } from '@kortix/manifest-schema';
 import { parseYamlText } from '@kortix/manifest-schema';
-import { isRepoFileNotFoundError, readRepoFile, type GitBackedProject } from '../git';
+import { isRepoFileNotFoundError, type GitBackedProject } from '../git';
+import { configReaderAt } from '../config-source';
 import type { HarborTask } from './harbor-task';
 import { hubDatasetTasks, isHubName, parseHubPackage, resolveHubDataset, resolveHubTask, type HubPackage } from './hub';
 import { discoverTasks, filterTasks, gitTree, hubTree, loadTask, packageRef, projectTree, registryTaskRefs, resolveGitRef, builtinDatasetSource, isBuiltinDataset, type DiscoveredTask, type EvalTaskRef } from './task-source';
@@ -24,9 +25,10 @@ export class EvalConfigError extends Error {
 
 const line = (issue: EvalConfigIssue, prefix = ''): string => `${prefix}${issue.path ? `${issue.path}: ` : ''}${issue.message}`;
 
+/** `path` at `commit`: git at a git commit, the config volume at a volume version id (`configReaderAt`). */
 async function readOptionalFile(project: GitBackedProject, path: string, commit: string): Promise<string | null> {
   try {
-    return await readRepoFile(project, path, commit);
+    return await (await configReaderAt(project, commit, { gitAuth: 'none' })).readFile(path);
   } catch (err) {
     if (isRepoFileNotFoundError(err)) return null;
     throw err;

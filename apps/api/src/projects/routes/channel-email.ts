@@ -50,7 +50,6 @@ import { readJsonObject } from '../../shared/http-body';
 import { normalizeJsonObject } from '../../shared/json';
 import { loadProjectAgents } from '../agents';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
-import { accountDataBoundary, dataBoundaryRefusal } from '../../accounts/data-boundary';
 import { AnyObject, projectsApp } from '../lib/app';
 import type { AppEnv } from '../../types';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -569,8 +568,6 @@ async function addEmailInbox(
   if (!emailChannelOn(loaded.row.metadata)) {
     return { response: c.json(featureDisabledBody('email_channel'), 403) };
   }
-  // Resend runs in the United States (accounts/data-boundary.ts).
-  if (await accountDataBoundary(loaded.row.accountId)) return { response: c.json(dataBoundaryRefusal('channels'), 403) };
 
   const ownKey = body.api_key?.trim() || null;
   // Managed inboxes cost Kortix; only the operator switch offers them.
@@ -804,7 +801,6 @@ async function emailDomainsGate(
   if (!emailChannelOn(loaded.row.metadata)) {
     return { response: c.json(featureDisabledBody('email_channel'), 403) } as const;
   }
-  if (await accountDataBoundary(loaded.row.accountId)) return { response: c.json(dataBoundaryRefusal('channels'), 403) } as const;
   const body = await readJsonObject(c);
   const apiKey = typeof body.api_key === 'string' && body.api_key.trim() ? body.api_key.trim() : null;
   if (options.ownKeyRequired && !apiKey) {

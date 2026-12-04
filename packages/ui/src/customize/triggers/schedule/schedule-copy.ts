@@ -212,9 +212,18 @@ export function describeTriggerEvent(trigger: ProjectTrigger): string {
   return CUSTOM_TIMING_LABEL;
 }
 
+/** `s` without leading and trailing underscores: a scan, not `/^_+|_+$/`, which is quadratic on "a____…b". */
+function trimUnderscores(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === '_') start += 1;
+  while (end > start && s[end - 1] === '_') end -= 1;
+  return s.slice(start, end);
+}
+
 /** A type segment as the API writes it (`typeSegment` in `apps/api/src/projects/events/producers.ts`). */
 function typeSegment(value: string): string {
-  return value.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  return trimUnderscores(value.toLowerCase().replace(/[^a-z0-9_-]+/g, '_')).slice(0, 60);
 }
 
 /** The log type a connector event is recorded under: `connector.<app>.<event>`. */

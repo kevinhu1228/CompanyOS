@@ -20,7 +20,9 @@ kinds:
    each agent that calls the tool (`agents.<name>.secrets`).
 4. Limit who may call it, if needed (`agents.<name>.tools`).
 5. `kortix validate` exits 0. `kortix tools ls` lists it as `project`.
-6. Commit, push, `kortix cr open`. New sessions load it after the merge.
+6. Commit, push, `kortix cr open`, then act on the outcome line it prints
+   (`SKILL.md`, "Land work through a change request"). New sessions load it
+   after the merge.
 
 ## Change a Kortix tool
 

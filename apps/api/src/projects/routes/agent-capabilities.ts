@@ -12,10 +12,10 @@ import { readProjectSkillDescriptions } from '../git';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { buildAgentCapabilities } from '../lib/agent-capabilities';
 import { projectsApp } from '../lib/app';
+import { type HiddenResources, hiddenResourcesForRequest, skillSlugFromPath } from '../lib/project-resources';
 import { featureFlagsEnvValue } from '../lib/feature-flag-env';
-import { withProjectGitAuth } from '../lib/git';
+import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 import { enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
-import { readManifest } from '../triggers';
 
 const ToolSchema = z.object({
   id: z.string(),
@@ -48,33 +48,55 @@ const CapabilitiesSchema = z.object({
 
 const ProjectCapabilitiesSchema = CapabilitiesSchema.omit({ agent: true });
 
+/** `manifest` without the skills the caller is scoped out of: a skill is keyed by its folder's slug, as the grant store keys it. */
+function withoutHiddenSkills(manifest: Record<string, unknown>, hidden: HiddenResources): Record<string, unknown> {
+  const skills = manifest.skills;
+  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return manifest;
+  const visible = Object.entries(skills).filter(([name, folder]) => !hidden.skill(skillSlugFromPath(`${String(folder)}/SKILL.md`) ?? name));
+  return { ...manifest, skills: Object.fromEntries(visible) };
+}
+
 /** The project's catalog: every tool, skill and extension any of its agents can be given. */
 async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], projectId: string, agentName: string | null) {
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return { error: { body: { error: 'Not found' }, status: 404 as const } };
   await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_AGENT_READ);
 
-  const gitProject = await withProjectGitAuth(loaded.row);
-  // `rethrowReadErrors`: a failed git read throws, so only a repository with
+  // The config volume head of a workspace served from it, else git (`configReaderAt`).
+  const reader = await configReaderAt(loaded.row, loaded.row.defaultBranch, { gitAuth: 'eager' });
+  // `rethrowReadErrors`: a failed read throws, so only a repository with
   // no kortix.yaml reads as null. That repository (a linked repo before setup)
   // still has the built-in catalog: Customize › Skills lists it instead of an error.
-  const manifest = await readManifest(gitProject, { rethrowReadErrors: true }).catch(() => undefined);
+  // A config volume that is down answers 503 (http-errors.ts), not "no readable kortix.yaml".
+  const manifest = await reader.readServedManifest({ rethrowReadErrors: true }).catch((err: unknown) => {
+    rethrowConfigVolumeUnavailable(err);
+    return undefined;
+  });
   if (manifest === undefined) {
     return { error: { body: { error: 'The project has no readable kortix.yaml.', code: 'manifest_read' }, status: 400 as const } };
   }
   if (manifest === null && agentName !== null) {
     return { error: { body: { error: `No agent "${agentName}" declared: the project has no kortix.yaml.`, code: 'agent_not_found' }, status: 404 as const } };
   }
-  const raw: Record<string, unknown> = manifest?.raw ?? {};
+  // An agent or a skill outside the caller's scope answers as an undeclared one,
+  // and the catalog leaves it out (the file routes' rule).
+  const hidden = await hiddenResourcesForRequest({
+    userId: loaded.userId,
+    accountId: loaded.row.accountId,
+    projectId,
+    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
+    row: loaded.row,
+  });
+  const raw: Record<string, unknown> = hidden ? withoutHiddenSkills(manifest?.raw ?? {}, hidden) : (manifest?.raw ?? {});
   if (manifest && agentName !== null) {
     const builtin = enabledBuiltinAgentKey(agentName, projectBuiltinAgents(manifest.raw));
-    const notDeclared = builtin ? null : agentNotDeclaredError(manifest, agentName);
+    const notDeclared = builtin ? null : agentNotDeclaredError(manifest, agentName, hidden?.agent ?? (() => false));
     if (notDeclared) return { error: { body: notDeclared, status: 404 as const } };
   }
 
   const registered = raw.skills;
   // One batched fetch for every SKILL.md, not one per skill (`readProjectSkillDescriptions`, KRTX-4739).
-  const projectSkillDescriptions = await readProjectSkillDescriptions(gitProject, registered, loaded.row.defaultBranch);
+  const projectSkillDescriptions = await readProjectSkillDescriptions(loaded.row, registered, loaded.row.defaultBranch, reader);
   return {
     catalog: buildAgentCapabilities({
       agentName: agentName ?? '',

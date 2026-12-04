@@ -33,19 +33,22 @@ import { findConfigVolume, readConfigFile, readConfigFileBytes, readConfigTree, 
 import { dropLastValid, findConfigVolumeRow } from '../config-volume/rows';
 import { parsedManifestFromFile } from '../manifest-io';
 import type { ParsedManifest } from '../trigger-types';
-import { ConfigVersionInvalidError, type ConfigTreeEntry, type ConfigManifestAtOptions, type ConfigManifestFile, type ConfigManifestReadOptions } from './types';
+import {
+  ConfigVersionInvalidError,
+  VOLUME_VERSION_ID,
+  servableVolumeHead,
+  type ConfigTreeEntry,
+  type ConfigManifestAtOptions,
+  type ConfigManifestFile,
+  type ConfigManifestReadOptions,
+  type ConfigReadOptions,
+} from './types';
+
+export { VOLUME_VERSION_ID, servableVolumeHead } from './types';
 
 /** The answer of a volume read for a workspace with no config volume head: the selector reads git. */
 export const NO_VOLUME_HEAD: unique symbol = Symbol('no config volume head');
 export type NoVolumeHead = typeof NO_VOLUME_HEAD;
-
-/**
- * Platinum's commit id: `vc_` and a 26-character Crockford ULID (`COMMIT_ID_RE`
- * in Platinum's `apps/api/src/vol/paths.ts`, made by `newCommitId`). Platinum
- * reads any other `at` as `head` or as a tag name, so this store refuses it
- * before any read.
- */
-export const VOLUME_VERSION_ID = /^vc_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** The longest a manifest read waits for its compiles, in all. */
 export const CONFIG_READ_DEADLINE_MS = 30_000;
@@ -53,14 +56,81 @@ export const CONFIG_READ_DEADLINE_MS = 30_000;
 /** Compiles one manifest read may start: the head, then the last valid version, and one spare. */
 const MAX_COMPILES = 3;
 
+/** The code of the answer to a config volume outage: `503` with `Retry-After` ({@link ConfigVolumeUnavailableError}). */
+export const CONFIG_VOLUME_UNAVAILABLE_CODE = 'config_volume_unavailable';
+
+/**
+ * A config volume read failed for a reason a retry can outlast: Platinum down
+ * or busy (`503`, `429`; `drives/volumes.ts` reads a network failure, and a
+ * `403` or `422` that is not a quota or size refusal, as `503`), a file index
+ * still building after the read's waits (`409 index_pending`), the volume
+ * gone (`404 volume_not_found`, `gone`), or the read deadline passed
+ * ({@link ConfigReadDeadlineError}). This store throws it for every such read,
+ * a manifest read without `rethrowReadErrors` included: an outage is never
+ * "no manifest". Every route answers it with {@link configVolumeUnavailableBody}:
+ * `503` and `Retry-After: 10` (http-errors.ts, the file routes), never a `500`.
+ * A Drive route's read fails with the provider's own error, never this one.
+ */
+export class ConfigVolumeUnavailableError extends Error {
+  /** The volume is gone (`404 volume_not_found`), not down. */
+  readonly gone: boolean;
+  constructor(readonly projectId: string, message: string, opts: { cause?: unknown; gone?: boolean } = {}) {
+    super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
+    this.name = 'ConfigVolumeUnavailableError';
+    this.gone = opts.gone === true;
+  }
+}
+
 /**
  * A read waited {@link CONFIG_READ_DEADLINE_MS}: a manifest read for its
  * compiles (`compiled`), or a file or tree read (`read`). The work itself runs on.
  */
-export class ConfigReadDeadlineError extends Error {
-  constructor(readonly projectId: string, readonly versionId: string | null, ms: number, what: 'compiled' | 'read' = 'compiled') {
-    super(`The config of project ${projectId} was not ${what} within ${ms} ms${versionId ? ` (version ${versionId})` : ''}`);
+export class ConfigReadDeadlineError extends ConfigVolumeUnavailableError {
+  constructor(projectId: string, readonly versionId: string | null, ms: number, what: 'compiled' | 'read' = 'compiled') {
+    super(projectId, `The config of project ${projectId} was not ${what} within ${ms} ms${versionId ? ` (version ${versionId})` : ''}`);
     this.name = 'ConfigReadDeadlineError';
+  }
+}
+
+/** The body of the `503` every route answers for {@link ConfigVolumeUnavailableError}. */
+export function configVolumeUnavailableBody(error: ConfigVolumeUnavailableError): { error: string; code: typeof CONFIG_VOLUME_UNAVAILABLE_CODE } {
+  return {
+    error: error.gone ? "This workspace's config volume is not available." : 'The config volume is temporarily unavailable. Try again.',
+    code: CONFIG_VOLUME_UNAVAILABLE_CODE,
+  };
+}
+
+/**
+ * `error` as a {@link ConfigVolumeUnavailableError} when it is a volume read
+ * failure a retry can outlast, else null. A refusal the request caused (`400`
+ * for a name Platinum's path rule refuses, any other `409`, a `413`) is not
+ * one: a retry gets the same answer.
+ */
+export function volumeReadUnavailable(projectId: string, error: unknown): ConfigVolumeUnavailableError | null {
+  if (error instanceof ConfigVolumeUnavailableError) return error;
+  if (!(error instanceof DriveStorageError)) return null;
+  const gone = error.status === 404 && error.code === 'volume_not_found';
+  const down = error.status === 503 || error.status === 429 || (error.status === 409 && error.code === 'index_pending');
+  if (!gone && !down) return null;
+  const why = gone ? 'is gone' : `is unavailable (${error.status}${error.code ? ` ${error.code}` : ''})`;
+  return new ConfigVolumeUnavailableError(projectId, `The config volume of project ${projectId} ${why}`, { cause: error, gone });
+}
+
+/**
+ * Throws `error` when it is a config volume outage ({@link ConfigVolumeUnavailableError}).
+ * A caller that answers its own fallback for a failed read calls it first, so
+ * an outage reaches its `503` instead of the fallback.
+ */
+export function rethrowConfigVolumeUnavailable(error: unknown): void {
+  if (error instanceof ConfigVolumeUnavailableError) throw error;
+}
+
+/** `work`, with a failure a retry can outlast thrown as {@link ConfigVolumeUnavailableError}. */
+async function classified<T>(projectId: string, work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (error) {
+    throw volumeReadUnavailable(projectId, error) ?? error;
   }
 }
 
@@ -183,12 +253,15 @@ function parsedManifest(read: Extract<CompiledConfigRead, { status: 'compiled' }
 
 export interface VolumeConfigReader {
   head(): Promise<string | NoVolumeHead>;
-  readFile(path: string, opts?: { at?: string }): Promise<string | NoVolumeHead>;
-  readFileBytes(path: string, opts?: { at?: string }): Promise<Uint8Array | NoVolumeHead>;
-  readTree(opts?: { at?: string; prefix?: string }): Promise<ConfigTreeEntry[] | NoVolumeHead>;
+  readFile(path: string, opts?: ConfigReadOptions): Promise<string | NoVolumeHead>;
+  readFileBytes(path: string, opts?: ConfigReadOptions): Promise<Uint8Array | NoVolumeHead>;
+  readTree(opts?: ConfigReadOptions & { prefix?: string }): Promise<ConfigTreeEntry[] | NoVolumeHead>;
   readManifest(opts?: ConfigManifestReadOptions): Promise<ParsedManifest | null | NoVolumeHead>;
   readManifestAt(at: string, opts?: ConfigManifestAtOptions): Promise<ConfigManifestFile | null | NoVolumeHead>;
 }
+
+/** The `signal` of `opts`, as the volume client takes it. */
+const signalOf = (opts: ConfigReadOptions | undefined): { signal?: AbortSignal } => (opts?.signal ? { signal: opts.signal } : {});
 
 /** Platinum's answer for a listing of a path that is a file. */
 const isNotAFolder = (err: unknown) => err instanceof DriveStorageError && err.status === 409 && err.code === 'not_a_directory';
@@ -198,16 +271,17 @@ const isNotAFolder = (err: unknown) => err instanceof DriveStorageError && err.s
  * (from `readConfigTree`), and a `prefix` that names a file lists that one
  * file, where Platinum answers `409 not_a_directory`.
  */
-async function treeAsGit(cv: ConfigVolume, at: string, prefix: string | undefined): Promise<ConfigTreeEntry[]> {
+async function treeAsGit(cv: ConfigVolume, at: string, prefix: string | undefined, signal: AbortSignal | undefined): Promise<ConfigTreeEntry[]> {
+  const stop = signal ? { signal } : {};
   try {
-    return await readConfigTree(cv, { at, ...(prefix !== undefined ? { prefix } : {}) });
+    return await readConfigTree(cv, { at, ...(prefix !== undefined ? { prefix } : {}), ...stop });
   } catch (err) {
     if (!isNotAFolder(err)) throw err;
   }
   const segments = prefix!.split('/').filter((segment) => segment !== '' && segment !== '.');
   const file = segments.join('/');
   const folder = segments.slice(0, -1).join('/');
-  const listed = await readConfigTree(cv, { at, recursive: false, ...(folder ? { prefix: folder } : {}) });
+  const listed = await readConfigTree(cv, { at, recursive: false, ...(folder ? { prefix: folder } : {}), ...stop });
   return listed.filter((entry) => entry.path === file);
 }
 
@@ -218,10 +292,10 @@ async function treeAsGit(cv: ConfigVolume, at: string, prefix: string | undefine
 export function volumeConfigReader(project: { projectId: string; manifestPath: string | null }): VolumeConfigReader {
   const { projectId, manifestPath } = project;
 
-  /** The volume at its Postgres head, or null when it has none. One query. */
+  /** The volume at its Postgres head, or null when it has none it can serve ({@link servableVolumeHead}). One query. */
   async function volumeAtHead(): Promise<ConfigVolume | null> {
     const cv = await findConfigVolume(projectId);
-    return cv?.head ? cv : null;
+    return cv && servableVolumeHead(cv.head) ? cv : null;
   }
 
   /**
@@ -259,7 +333,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
 
   return {
     async head() {
-      return (await findConfigVolumeRow(projectId))?.headVersionId ?? NO_VOLUME_HEAD;
+      return servableVolumeHead((await findConfigVolumeRow(projectId))?.headVersionId) ?? NO_VOLUME_HEAD;
     },
 
     async readFile(path, opts) {
@@ -267,7 +341,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       if (!cv) return NO_VOLUME_HEAD;
       if (opts?.at !== undefined) assertVolumeVersion(opts.at);
       const at = opts?.at ?? cv.head!;
-      return withinReadDeadline(projectId, at, readConfigFile(cv, path, { at }));
+      return classified(projectId, withinReadDeadline(projectId, at, readConfigFile(cv, path, { at, ...signalOf(opts) })));
     },
 
     async readFileBytes(path, opts) {
@@ -275,7 +349,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       if (!cv) return NO_VOLUME_HEAD;
       if (opts?.at !== undefined) assertVolumeVersion(opts.at);
       const at = opts?.at ?? cv.head!;
-      return withinReadDeadline(projectId, at, readConfigFileBytes(cv, path, { at }));
+      return classified(projectId, withinReadDeadline(projectId, at, readConfigFileBytes(cv, path, { at, ...signalOf(opts) })));
     },
 
     async readTree(opts) {
@@ -283,7 +357,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       if (!cv) return NO_VOLUME_HEAD;
       if (opts?.at !== undefined) assertVolumeVersion(opts.at);
       const at = opts?.at ?? cv.head!;
-      return withinReadDeadline(projectId, at, treeAsGit(cv, at, opts?.prefix));
+      return classified(projectId, withinReadDeadline(projectId, at, treeAsGit(cv, at, opts?.prefix, opts?.signal)));
     },
 
     async readManifest(opts) {
@@ -291,6 +365,9 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       try {
         read = await compiledRead(undefined);
       } catch (err) {
+        // An outage is never "no manifest", whatever `rethrowReadErrors` says.
+        const unavailable = volumeReadUnavailable(projectId, err);
+        if (unavailable) throw unavailable;
         // As the git read: a read that failed is never "no manifest" for an authorization read (see `readManifest`, manifest-io.ts).
         if (opts?.rethrowReadErrors) throw err;
         return null;
@@ -301,7 +378,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
     },
 
     async readManifestAt(at, opts) {
-      if (!(await findConfigVolumeRow(projectId))?.headVersionId) return NO_VOLUME_HEAD;
+      if (!servableVolumeHead((await findConfigVolumeRow(projectId))?.headVersionId)) return NO_VOLUME_HEAD;
       assertVolumeVersion(at);
       let read: Awaited<ReturnType<typeof compiledRead>>;
       try {
@@ -309,7 +386,7 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       } catch (err) {
         // A version this volume does not know (another workspace's id too): absent, unless strictRef.
         if (err instanceof ConfigVersionInvalidError && !opts?.strictRef) return null;
-        throw err;
+        throw volumeReadUnavailable(projectId, err) ?? err;
       }
       if (read === null) return NO_VOLUME_HEAD;
       const resolveImports = opts?.resolveImports !== false;

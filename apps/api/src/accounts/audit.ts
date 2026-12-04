@@ -13,12 +13,12 @@
 //   - DELETE /:accountId/audit/webhooks/:id
 
 import { callerKortixSessionId } from '../middleware/caller-session';
-import { redactHiddenChannelAuditRows } from '../shared/space-access';
+import { redactPrivateAuditRows } from '../projects/surface';
 import { createRoute, z } from '@hono/zod-openapi';
 import { auditEventsAll, auditWebhookDeliveries, auditWebhooks } from '@kortix/db';
 import { and, desc, eq, isNull, or } from 'drizzle-orm';
-import { ACCOUNT_ACTIONS, assertAuthorized } from '../iam';
-import { actorOf } from '../iam/actor';
+import { ACCOUNT_ACTIONS, PROJECT_ACTIONS, assertAuthorized, authorize } from '../iam';
+import { actorOf, isAgentPrincipalActor } from '../iam/actor';
 import { assertAllowedSourceAddress } from '../shared/source-address-guard';
 import { ErrorSchema, auth, errors, json, makeOpenApiApp } from '../openapi';
 import {
@@ -47,11 +47,40 @@ import { readExportPage } from '../shared/audit-archive/export-page';
 import { HOT_DAYS, RETENTION_DAYS } from '../shared/audit-archive/format';
 import { auditArchiveStore } from '../shared/audit-archive/store';
 import { reconcileAuditEvents } from '../shared/audit-reconciliation';
+import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { buildFilters } from './audit-filters';
 import { auditIam, requireEntitlement } from './iam/http-helpers';
 import { readJsonObject } from '../shared/http-body';
 import { accountIdParam } from '../shared/route-params';
+
+/** The audit reader, as the session list sees them (`redactPrivateAuditRows`). */
+async function auditReader(c: Context<AppEnv>, accountId: string) {
+  return {
+    userId: String(c.get('userId')),
+    bound: callerKortixSessionId(c),
+    agentPrincipal: isAgentPrincipalActor(await actorOf(c, accountId)),
+  };
+}
+
+/**
+ * Does the audit reader hold manager standing (`project.members.manage`) in a
+ * project of the account? Decides whether a project's trigger runs are open to
+ * them (`redactPrivateAuditRows`). One check per project per request.
+ */
+function managesProjectOf(c: Context<AppEnv>, accountId: string): (projectId: string) => Promise<boolean> {
+  const verdicts = new Map<string, Promise<boolean>>();
+  return (projectId) => {
+    let verdict = verdicts.get(projectId);
+    if (!verdict) {
+      verdict = actorOf(c, accountId)
+        .then((actor) => authorize(actor, PROJECT_ACTIONS.PROJECT_MEMBERS_MANAGE, { type: 'project', id: projectId }))
+        .then((result) => result.allowed, () => false);
+      verdicts.set(projectId, verdict);
+    }
+    return verdict;
+  };
+}
 
 export const auditRouter = makeOpenApiApp<AppEnv>();
 
@@ -233,11 +262,11 @@ auditRouter.openapi(
     const fetchedPage = hasMore ? rows.slice(0, limit) : rows;
     const last = fetchedPage[fetchedPage.length - 1];
     const nextCursor = hasMore && last ? `${last.occurredAt.toISOString()}|${last.eventId}` : null;
-    // A private channel's threads the reader is not in: metadata only.
-    const page = await redactHiddenChannelAuditRows(
+    // Sessions closed to the reader (private, or in a private channel they are not in): metadata only.
+    const page = await redactPrivateAuditRows(
       fetchedPage,
-      { userId: String(c.get('userId')), bound: callerKortixSessionId(c) },
-      { searching: Boolean(q) },
+      await auditReader(c, accountId),
+      { searching: Boolean(q), managesProject: managesProjectOf(c, accountId) },
     );
     const names = await auditCredentialNames(page);
 
@@ -527,10 +556,10 @@ auditRouter.openapi(
         },
       },
     );
-    const rows = await redactHiddenChannelAuditRows(
+    const rows = await redactPrivateAuditRows(
       page.rows,
-      { userId: String(c.get('userId')), bound: callerKortixSessionId(c) },
-      { searching: Boolean(q) },
+      await auditReader(c, accountId),
+      { searching: Boolean(q), managesProject: managesProjectOf(c, accountId) },
     );
     const hasMore = page.nextCursor !== null;
     const nextCursor = page.nextCursor;

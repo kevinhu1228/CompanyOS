@@ -35,3 +35,20 @@ export async function waitFor<T>(
     await sleep(opts.intervalMs);
   }
 }
+
+/**
+ * Each API process caches a refused oversight check for up to 15 s, and a
+ * policy flip clears only the process that served it. Poll until 12 reads in
+ * a row answer `status`, so every process behind the load balancer agrees.
+ */
+export async function waitForStatus(read: () => Promise<{ statusCode: number }>, status: number): Promise<void> {
+  const deadline = Date.now() + 45_000;
+  let streak = 0;
+  let last = 0;
+  while (streak < 12) {
+    if (Date.now() > deadline) throw new Error(`did not answer ${status} 12 times in a row within 45 s (last ${last})`);
+    last = (await read()).statusCode;
+    streak = last === status ? streak + 1 : 0;
+    if (streak < 12) await new Promise((resolve) => setTimeout(resolve, last === status ? 250 : 1_000));
+  }
+}

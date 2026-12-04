@@ -1,28 +1,32 @@
 /**
  * EU data boundary: one switch per account (`accounts.data_boundary = 'eu'`).
  *
- * While it is on, every feature that would send the account's data to a
- * service outside the EU is refused with 403 `data_boundary` (the body of
- * {@link dataBoundaryRefusal}). Nothing is downgraded silently: the caller
- * learns which feature was refused and why.
+ * While it is on, the workspace's own data stays in the EU, and the one
+ * third party that holds the customer's accounts for it is refused with 403
+ * `data_boundary` (the body of {@link dataBoundaryRefusal}). Nothing is
+ * downgraded silently: the caller learns which feature was refused and why.
+ *
+ * Kept in the EU while on:
+ * - Sandboxes and Files: only the Platinum home region (EU). Other regions and
+ *   other sandbox providers are refused (platform/services/session-sandbox.ts).
  *
  * Refused while on:
- * - Dictation: it runs on a Kortix-managed speech service in the United
- *   States (projects/dictation/transcribe.ts), and the customer cannot
- *   choose where it runs.
- * - Sandboxes outside the Platinum home region (EU), and any sandbox provider
- *   other than Platinum (platform/services/session-sandbox.ts).
- * - Composio and Pipedream connectors, chat channels (Slack, Teams, Telegram,
- *   Discord, the email inbox), web search and page fetch, push notifications.
+ * - Composio and Pipedream connectors: they hold the customer's account
+ *   tokens and run in the United States (decision 2026-12-04). Native
+ *   connectors that call their service directly still work.
  *
- * AI models are not refused (decision 2026-12-03): every model and provider
- * works, and where its data goes depends on the provider and its setup. The
- * status reads `depends` for them with {@link DATA_BOUNDARY_MODELS_NOTICE},
- * which the web provider dialog and the CLI show at setup. The gateway keeps
- * one rule: a Bedrock key in an `eu-*` region never falls back to a
- * `global.` profile (packages/llm-gateway dispatch.ts bedrockProfilePrefixes),
- * and a new session prefers an EU Bedrock model when the workspace has one
- * (llm-gateway/resolution/default-model.ts).
+ * Still works while on, through services in the United States (decisions
+ * 2026-12-03 for models, 2026-12-04 for the rest): the customer chooses to
+ * use each one, and the status names it with state `depends` so nobody is
+ * surprised:
+ * - AI models: where their data goes depends on the provider and its setup
+ *   ({@link DATA_BOUNDARY_MODELS_NOTICE}, shown at provider setup on the web
+ *   and in the CLI). A Bedrock key in an `eu-*` region never falls back to a
+ *   `global.` profile (packages/llm-gateway dispatch.ts
+ *   bedrockProfilePrefixes), and a new session prefers an EU Bedrock model
+ *   when the workspace has one (llm-gateway/resolution/default-model.ts).
+ * - Chat channels (Slack, Teams, Telegram, Discord, the email inbox), web
+ *   search and page fetch, dictation and push notifications.
  *
  * Two parts cannot be enforced per account; the status names them as open
  * until they move (`dataBoundaryStatus`):
@@ -34,11 +38,14 @@
  * Turning the switch on is refused while the account still uses a non-EU
  * part that a refusal at use time would not stop: Files in a non-EU region,
  * session sandboxes or /workspace volumes outside the EU (they hold workspace
- * data, and the session's next box starts there), connected chat channels
- * (their inbound messages arrive by webhook), and Composio or Pipedream
+ * data, and the session's next box starts there), and Composio or Pipedream
  * connections (their events arrive on their own).
+ *
+ * A new workspace can start with the switch on: `data_boundary: 'eu'` on its
+ * create (projects/provision-core.ts) turns it on before the workspace has any
+ * Files or sandbox, so nothing can block it.
  */
-import { chatInstalls, connectorConnections, connectors, drives, projectSessions, sessionSandboxes } from '@kortix/db';
+import { connectorConnections, connectors, drives, projectSessions, sessionSandboxes } from '@kortix/db';
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 
 import { config } from '../config';
@@ -69,16 +76,17 @@ export interface DataBoundaryPart {
   id: 'hosting' | 'workspace_config' | 'sandboxes' | 'models' | 'dictation' | 'connectors' | 'channels' | 'web_search' | 'push_notifications';
   name: string;
   /**
-   * in_eu: runs in the EU. blocked: refused while on. open: still outside the
-   * EU, not yet enforceable. depends: allowed while on; where the data goes
-   * depends on how the customer sets it up (AI models).
+   * in_eu: runs in the EU. blocked: refused while on. open: outside the EU
+   * (every part while off; hosting and config until they move). depends:
+   * allowed while on, outside the EU when the customer uses it (AI models,
+   * channels, web search, dictation, push notifications).
    */
   state: DataBoundaryPartState;
   detail: string;
 }
 
 export interface DataBoundaryBlocker {
-  id: 'files_region' | 'channel' | 'connector' | 'sandbox';
+  id: 'files_region' | 'connector' | 'sandbox';
   message: string;
   /** How many items the blocker covers: the sessions of the `sandbox` blocker. */
   count?: number;
@@ -208,14 +216,6 @@ async function accountProjects(accountId: string): Promise<Array<{ projectId: st
     .where(eq(projectsView.accountId, accountId));
 }
 
-const CHANNEL_NAMES: Record<string, string> = {
-  slack: 'Slack',
-  teams: 'Microsoft Teams',
-  telegram: 'Telegram',
-  discord: 'Discord',
-  email: 'Email inbox',
-};
-
 /**
  * What must go before the switch can turn on: parts that stay outside the EU
  * without passing a refusal at use time.
@@ -276,53 +276,6 @@ export async function dataBoundaryBlockers(accountId: string): Promise<DataBound
     });
   }
 
-  const projects = await accountProjects(accountId);
-  if (!projects.length) return blockers;
-  // Loaded here, not at the top: the channel modules pull a large import graph
-  // into every importer of this file (and into partial mocks in unit tests).
-  const [{ loadSlackInstall }, { loadTeamsInstall }, { loadTelegramInstall }, { loadDiscordInstall }, { listEmailInboxAccounts }] =
-    await Promise.all([
-      import('../channels/slack/installs'),
-      import('../channels/teams/installs'),
-      import('../channels/telegram/installs'),
-      import('../channels/discord/installs'),
-      import('../channels/email/installs'),
-    ]);
-  // Every platform writes its chat_installs row before anything else, and the
-  // database write guard refuses that row while the switch is on. Reading
-  // the rows too is what makes the turn-on exact: an install still writing
-  // its secrets already has its row (enableAccountDataBoundary).
-  const installRows = await db
-    .select({ projectId: chatInstalls.projectId, platform: chatInstalls.platform })
-    .from(chatInstalls)
-    .where(inArray(chatInstalls.projectId, projects.map((project) => project.projectId)));
-  for (const project of projects) {
-    const [slack, teams, telegram, discord, inboxes] = await Promise.all([
-      loadSlackInstall(project.projectId),
-      loadTeamsInstall(project.projectId),
-      loadTelegramInstall(project.projectId),
-      loadDiscordInstall(project.projectId),
-      listEmailInboxAccounts(project.projectId),
-    ]);
-    const connected = [
-      slack ? 'Slack' : null,
-      teams ? 'Microsoft Teams' : null,
-      telegram ? 'Telegram' : null,
-      discord ? 'Discord' : null,
-      inboxes.length ? 'Email inbox' : null,
-    ].filter((name): name is string => name !== null);
-    for (const row of installRows) {
-      if (row.projectId !== project.projectId) continue;
-      const name = CHANNEL_NAMES[row.platform] ?? row.platform;
-      if (!connected.includes(name)) connected.push(name);
-    }
-    for (const channel of connected) {
-      blockers.push({
-        id: 'channel',
-        message: `"${project.name}" has the ${channel} channel connected, which sends messages outside the EU. Disconnect it first.`,
-      });
-    }
-  }
   return blockers;
 }
 
@@ -331,8 +284,9 @@ export async function dataBoundaryStatus(accountId: string): Promise<DataBoundar
   const projects = await accountProjects(accountId);
   const configOnGithub = projects.some((p) => isGithubRepo(p.repoUrl));
   const off = boundary === null;
-  // Off: a blockable part is described as what the switch would do.
-  const blockedState: DataBoundaryPartState = off ? 'open' : 'blocked';
+  // Allowed while on, through services in the United States: the customer
+  // chooses to use each one (see the header). Off: plain `open`.
+  const usState: DataBoundaryPartState = off ? 'open' : 'depends';
   const parts: DataBoundaryPart[] = [
     {
       id: 'hosting',
@@ -367,32 +321,32 @@ export async function dataBoundaryStatus(accountId: string): Promise<DataBoundar
     {
       id: 'dictation',
       name: 'Dictation',
-      state: blockedState,
-      detail: off ? 'Runs on a speech service in the United States.' : 'Off: its speech service runs in the United States.',
+      state: usState,
+      detail: off ? 'Runs on a speech service in the United States.' : 'Still works. Runs on a speech service in the United States.',
     },
     {
       id: 'connectors',
       name: 'Composio and Pipedream connectors',
-      state: blockedState,
-      detail: off ? 'Run in the United States.' : 'Refused. Native Google connectors still work: they call Google directly.',
+      state: off ? 'open' : 'blocked',
+      detail: off ? 'Run in the United States.' : 'Refused. Native connectors still work: they call their service directly.',
     },
     {
       id: 'channels',
       name: 'Chat channels (Slack, Teams, Telegram, Discord, email)',
-      state: blockedState,
-      detail: off ? 'Run in the United States.' : 'Refused.',
+      state: usState,
+      detail: off ? 'Run in the United States.' : 'Still work. Their messages pass through services in the United States.',
     },
     {
       id: 'web_search',
       name: 'Web search and page fetch',
-      state: blockedState,
-      detail: off ? 'Run in the United States.' : 'Refused.',
+      state: usState,
+      detail: off ? 'Run in the United States.' : 'Still work. Run in the United States.',
     },
     {
       id: 'push_notifications',
       name: 'Push notifications',
-      state: blockedState,
-      detail: off ? 'Sent through services in the United States.' : 'Not sent. Email and in-app notifications still arrive.',
+      state: usState,
+      detail: off ? 'Sent through services in the United States.' : 'Still sent, through services in the United States.',
     },
   ];
   return {

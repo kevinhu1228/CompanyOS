@@ -66,6 +66,12 @@ export interface ProjectCommit {
   committed_at: string;
   subject: string;
   body: string;
+  /**
+   * Who saved a config volume version: a person, an agent, or Kortix itself
+   * (`system`: an import, the volume's creation). `author_name` is their
+   * label. Absent on a git commit and from older servers.
+   */
+  author_kind?: 'person' | 'agent' | 'system';
 }
 
 /** The workspace name of {@link ProjectCommit}: the same type. */
@@ -77,6 +83,15 @@ export interface ProjectCommitsResponse {
   path: string | null;
   commits: ProjectCommit[];
   hasMore: boolean;
+  /**
+   * The store that answered: `config_volume` when the workspace is served
+   * from its config volume (the `config_volume` flag is on and the volume
+   * holds a version) or the request named a version, else `git`. Read it to
+   * tell whether the workspace's files are versions or a branch: the flag
+   * alone does not say, because git answers until the volume holds its first
+   * version. Absent from older servers.
+   */
+  source?: 'config_volume' | 'git';
 }
 
 /** The workspace name of {@link ProjectCommitsResponse}: the same type. */
@@ -125,6 +140,15 @@ export interface ProjectFileHistoryResponse {
   ref: string;
   commits: ProjectCommit[];
   hasMore: boolean;
+  /**
+   * The store that answered: `config_volume` when the workspace is served
+   * from its config volume (the `config_volume` flag is on and the volume
+   * holds a version) or the request named a version, else `git`. Read it to
+   * tell whether the workspace's files are versions or a branch: the flag
+   * alone does not say, because git answers until the volume holds its first
+   * version. Absent from older servers.
+   */
+  source?: 'config_volume' | 'git';
 }
 
 /** The workspace name of {@link ProjectFileHistoryResponse}: the same type. */

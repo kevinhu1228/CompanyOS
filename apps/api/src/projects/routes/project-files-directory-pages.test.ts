@@ -26,7 +26,10 @@ let mirrorDown = false;
 /** Paths the visibility denier hides. */
 let hidden: (path: string) => boolean = () => false;
 
+// Spread the real module: modules this test loads read its other exports (afterDbCommit).
+const realDb = await import('../../shared/db');
 mock.module('../../shared/db', () => ({
+  ...realDb,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   hasDatabase: () => true,
   db: new Proxy({}, {
@@ -65,6 +68,7 @@ const realResources = await import('../lib/project-resources');
 mock.module('../lib/project-resources', () => ({
   ...realResources,
   resourceDenierForRequest: async () => ({ isDenied: (path: string) => hidden(path), containsDenied: () => false }),
+  resourceDenierAtRef: async () => ({ isDenied: (path: string) => hidden(path), containsDenied: () => false }),
 }));
 
 const { projectsApp } = await import('../lib/app');
@@ -179,7 +183,7 @@ describe('GET /:projectId/files?depth=1 — pages', () => {
     const res = await projectsApp.request(`/${PROJECT_ID}/files?depth=1&path=a&limit=500`);
     expect(res.status).toBe(200);
     expect(res.headers.get('X-Kortix-Repo-Status')).toBe('unavailable');
-    expect(await res.json()).toEqual({ entries: [], truncated: false, next_cursor: null });
+    expect(await res.json()).toEqual({ entries: [], truncated: false, next_cursor: null, source: 'git' });
   });
 });
 

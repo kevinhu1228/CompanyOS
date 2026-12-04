@@ -66,6 +66,17 @@ const stamp = mock(async (_id: string, _completed: boolean) =>
 const connectApp = mock(
   async (_input: unknown, _deps?: unknown, _onCreated?: () => void) => {},
 );
+const invite = mock(async (_id: string, input: { email: string; role?: string }) => {
+  if (input.email.startsWith("taken")) throw new Error("Already a member");
+  return {} as never;
+});
+/** The `member.invite` verdict the permission probe answers. */
+let canInvite = false;
+/** Whether the probe has not answered yet. */
+let inviteLoading = false;
+const connectMcpApp = mock(
+  async (_input: unknown, _deps?: unknown, _onCreated?: () => void) => {},
+);
 
 function project(metadata: Record<string, unknown>): KortixProject {
   return {
@@ -80,6 +91,7 @@ mock.module("@kortix/sdk", () => ({
   ...sdk,
   setWorkspaceOnboardingProfile: saveProfile,
   setWorkspaceOnboardingComplete: stamp,
+  inviteWorkspaceMember: invite,
   getWorkspaceModelPicker: async () => {
     await modelsGate;
     return { models };
@@ -119,10 +131,16 @@ mock.module("../../session/models/subscription-offer", () => ({
   ...offer,
   ConnectPlanRows: () => null,
 }));
+const permission = await import("../../internal/lib/use-permission");
+mock.module("../../internal/lib/use-permission", () => ({
+  ...permission,
+  useCan: () => ({ allowed: canInvite, reason: "test", isLoading: inviteLoading, isError: false }),
+}));
 const connect = await import("../projects/onboarding/connect-app");
 mock.module("../projects/onboarding/connect-app", () => ({
   ...connect,
   connectApp,
+  connectMcpApp,
 }));
 
 // The entrance animation is motion's; happy-dom cancels it with an AbortError.
@@ -143,9 +161,13 @@ document.body.append(host);
 const root = createRoot(host);
 const onFinished = mock(() => {});
 let renderedClient: QueryClient;
+// Every client a render made: an earlier one's in-flight query can resolve after
+// teardown removes `window`, and its notification then throws (CI, 2026-12-04).
+const clients: QueryClient[] = [];
 
 async function render(saved: OnboardingProfile = {}, projectId = PROJECT) {
   renderedClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  clients.push(renderedClient);
   await act(async () =>
     root.render(
       <QueryClientProvider
@@ -211,6 +233,11 @@ async function type(input: HTMLInputElement, value: string) {
 
 afterEach(async () => {
   await act(async () => root.render(null));
+  for (const client of clients.splice(0)) {
+    await client.cancelQueries();
+    client.clear();
+  }
+  await settle();
   models = [];
   modelsGate = null;
   connectors = [];
@@ -220,13 +247,19 @@ afterEach(async () => {
   slackInstallation = null;
   teamsInstallation = null;
   window.localStorage.clear();
+  canInvite = false;
+  inviteLoading = false;
+  invite.mockClear();
   saveProfile.mockClear();
   stamp.mockClear();
   connectApp.mockClear();
+  connectMcpApp.mockClear();
   onFinished.mockClear();
 });
 afterAll(async () => {
   await act(async () => root.unmount());
+  await settle();
+  await browser.happyDOM.abort();
   for (const [key, descriptor] of originals) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
     else Reflect.deleteProperty(globalThis, key);
@@ -462,6 +495,7 @@ for (const match of ["other-kind", "other-profile", "needs-auth", "connected"] a
   test(`MCP setup uses its installed profile and kind: ${match}`, async () => {
     extraCatalog = [{
       id: "synthetic-mcp", slug: "github-mcp", name: "GitHub MCP", kind: "mcp",
+      mcpUrl: "https://mcp.example.test/mcp", oneClick: true,
       description: null, url: null, icon: null, domain: "example.test",
       categories: [], feeds: [], popularity: null, installed: ["github-mcp-a1"],
     }];
@@ -481,13 +515,36 @@ for (const match of ["other-kind", "other-profile", "needs-auth", "connected"] a
     // Let the installed-profile read land before reading the row's state.
     for (let attempt = 0; attempt < 20 && match === "connected" && !mcp?.querySelector('[role="status"]'); attempt++) await settle();
     expect(row("GitHub MCP")?.querySelector('[role="status"]')?.textContent ?? null).toBe(match === "connected" ? "Connected" : null);
-    expect(row("GitHub MCP")?.querySelector('a[target="_blank"]') !== null).toBe(match !== "connected");
+    // Never a link out to Settings: the row signs in here, or reads Connected.
+    expect(row("GitHub MCP")?.querySelector("a")).toBeNull();
+    expect(row("GitHub MCP")?.querySelector("button") !== null).toBe(match !== "connected");
     expect(connectApp).not.toHaveBeenCalled();
   });
 }
 
+test("Connect on a Kortix MCP app signs in here instead of opening Settings", async () => {
+  extraCatalog = [{
+    id: "synthetic-atlassian", slug: "atlassian", name: "Atlassian", kind: "mcp",
+    mcpUrl: "https://mcp.example.test/v1/mcp", oneClick: true,
+    description: null, url: null, icon: null, domain: "example.test",
+    categories: [], feeds: ["kortix"], popularity: null, installed: [],
+  }];
+  await render({ use_case: "engineering" });
+  await click("Skip for now");
+  await waitForRow("Atlassian");
+  await click("Connect Atlassian");
+  expect(connectMcpApp).toHaveBeenCalledTimes(1);
+  const input = connectMcpApp.mock.calls[0]?.[0] as { app: { name: string; url: string }; existingSlug?: string; returnUrl: string };
+  expect(input.app).toEqual({ name: "Atlassian", url: "https://mcp.example.test/v1/mcp" });
+  expect(input.existingSlug).toBeUndefined();
+  // The provider returns the popup to the bare result frame, never a Settings page.
+  expect(input.returnUrl.endsWith("/connect/done")).toBe(true);
+  expect(connectApp).not.toHaveBeenCalled();
+  expect(heading()).toBe("Connect your tools");
+});
+
 test("MCP setup refreshes installation identity after a new profile arrives", async () => {
-  extraCatalog = [{ id: "fresh-mcp", slug: "fresh-mcp", name: "Fresh MCP", kind: "mcp", description: null, url: null, icon: null, domain: "example.test", categories: [], feeds: [], popularity: null, installed: [] }];
+  extraCatalog = [{ id: "fresh-mcp", slug: "fresh-mcp", name: "Fresh MCP", kind: "mcp", mcpUrl: "https://fresh.example.test/mcp", oneClick: true, description: null, url: null, icon: null, domain: "example.test", categories: [], feeds: [], popularity: null, installed: [] }];
   await render({ use_case: "engineering" });
   await click("Skip for now");
   await waitForRow("Fresh MCP");
@@ -527,3 +584,63 @@ for (const match of ["same-name-other-app", "renamed-installed", "installed-need
     else expect(input.connectorSlug).not.toBe("slack-x1");
   });
 }
+
+test("a person who may invite members gets an invite step last; each email is one invite, a refused one stays typed", async () => {
+  canInvite = true;
+  await render({ use_case: "founder" });
+  expect(progress()).toBe("Step 2 of 4");
+  await click("Skip for now");
+  expect(heading()).toBe("Connect your tools");
+  // The apps step is no longer the last: its forward action moves on.
+  expect(button("Open workspace")).toBeUndefined();
+  await click("Continue");
+  expect(heading()).toBe("Invite your team");
+
+  const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Teammate emails"]')!;
+  await type(field, "Ada@example.test, taken@example.test");
+  await click("Invite");
+
+  expect(invite.mock.calls.map(([id, input]) => [id, input])).toEqual([
+    [PROJECT, { email: "ada@example.test", role: "member" }],
+    [PROJECT, { email: "taken@example.test", role: "member" }],
+  ]);
+  expect(row("ada@example.test")?.textContent).toContain("Invited");
+  expect(row("taken@example.test")).toBeUndefined();
+  expect(field.value).toBe("taken@example.test");
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toBe("taken@example.test: Already a member");
+
+  await click("Open workspace");
+  expect(stamp).toHaveBeenCalledWith(PROJECT, true);
+});
+
+test("an entry that is not an email sends nothing and says which", async () => {
+  canInvite = true;
+  await render({ use_case: "founder" });
+  await click("Skip for now");
+  await click("Continue");
+  const field = document.body.querySelector<HTMLInputElement>('input[aria-label="Teammate emails"]')!;
+  await type(field, "ada@example.test nope");
+  await click("Invite");
+  expect(invite).not.toHaveBeenCalled();
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toBe("Not an email: nope");
+});
+
+test("solo on /signup, or no right to invite, adds no invite step", async () => {
+  canInvite = true;
+  window.localStorage.setItem("kortix:signup-channel", "solo");
+  await render({ use_case: "founder" });
+  expect(progress()).toBe("Step 2 of 3");
+  await act(async () => root.render(null));
+  window.localStorage.clear();
+  canInvite = false;
+  await render({ use_case: "founder" });
+  expect(progress()).toBe("Step 2 of 3");
+});
+
+test("while the invite permission is unanswered, Apps holds Continue instead of finishing", async () => {
+  inviteLoading = true;
+  await render({ use_case: "founder" });
+  await click("Skip for now");
+  expect(button("Open workspace")).toBeUndefined();
+  expect(button("Continue")?.disabled).toBe(true);
+});

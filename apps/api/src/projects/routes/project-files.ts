@@ -7,6 +7,7 @@ import { DriveStorageError } from '../../drives/volumes';
 import { logger } from '../../lib/logger';
 import { canonicalTreePath, normalizeTreePath } from '../git/mirror';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { requestDeadlineSignal } from '../../middleware/request-deadline';
 import { commitFileToBranch, GitFileRevisionConflictError } from '../git/commit-writer';
 import { assertAgentSessionWorkspaceAllowsRepository } from '../lib/access';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -29,7 +30,7 @@ import {
 // From the leaf, not the barrel: suites that stub '../git' by listing its
 // exports would otherwise lose these names and fail at import.
 import { remoteBranchExists, BRANCH_LIST_MAX_LIMIT, filterBranchesForResponse, isSessionBranchName } from '../git/branches';
-import { CommitDiffTooLargeError } from '../git/commits';
+import { CommitDiffTooLargeError, commitParents } from '../git/commits';
 import {
   DIRECTORY_LISTING_LIMIT,
   DIRECTORY_PAGE_LIMIT,
@@ -41,24 +42,29 @@ import {
 } from '../git/files';
 import { createRoute, z } from '@hono/zod-openapi';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
-import { resourceDenierForRequest, type ResourceDenier } from '../lib/project-resources';
+import { resourceDenierAtRef, resourceDenierForRequest } from '../lib/project-resources';
 import { CommitSchema, projectsApp } from '../lib/app';
 import { isGitRefNotFoundError } from '../git/mirror';
 import { withProjectGitAuth } from '../lib/git';
+import { recordServerBranchMove } from '../lib/session-foreign-push';
 import { sessionReadRef } from '../lib/session-read-ref';
 import { projectReadView } from '../lib/project-read-view';
 import { withSessionLabels } from '../lib/session-branch-labels';
 import { normalizeString } from '../lib/serializers';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
-import { ConfigPathInvalidError, ConfigVersionInvalidError } from '../config-source';
-import { ConfigReadDeadlineError, VOLUME_VERSION_ID } from '../config-source/volume';
+import { ConfigPathInvalidError, ConfigVersionInvalidError, configVolumeUnavailableBody, volumeReadUnavailable } from '../config-source';
+import { VOLUME_VERSION_ID } from '../config-source/volume';
 import { RepoFileNotFoundError, rankFileNameMatches } from '../git/files';
 import { CONFIG_VOLUME_SERVED_CODE } from '../manifest-io';
 import {
   VersionWalkTooDeepError,
+  VolumeArchiveBusyError,
+  VolumeArchiveTooManyFilesError,
   VolumeDiffTooLargeError,
+  archiveVolumeFolder,
   fileStoreFor,
+  fileStoreSource,
   grepVolumeFiles,
   listVolumeDirectory,
   listVolumeFiles,
@@ -68,6 +74,7 @@ import {
   volumeCommitDiff,
   volumePathHistory,
   volumeVersionDiff,
+  volumeVersionParent,
   type FileStore,
   type VolumeFiles,
 } from '../lib/config-volume-files';
@@ -99,6 +106,12 @@ function pageLimit(raw: string): number | null {
   return limit >= 1 && limit <= DIRECTORY_PAGE_MAX_LIMIT ? limit : null;
 }
 
+/** The store that answered a listing or a history: the config volume or git (`fileStoreSource`). */
+const FileSourceSchema = z.enum(['config_volume', 'git']).openapi({
+  description:
+    'The store that answered: `config_volume` when the workspace is served from its config volume (the `config_volume` flag on and the volume holds a version) or `ref` names a version, else `git`.',
+});
+
 const DirectoryListingSchema = z
   .object({
     entries: z.array(
@@ -112,53 +125,34 @@ const DirectoryListingSchema = z
     next_cursor: z.string().nullable().openapi({
       description: 'Send as `cursor` to read the next page. Null on the last page, and on a response to a request without `limit` or `cursor`.',
     }),
+    source: FileSourceSchema,
   })
   .openapi('ProjectDirectoryListing');
 
 /**
- * The code of a config volume read that a retry can outlast: Platinum down
- * or busy, the volume gone, or the read too slow (see
- * {@link isVolumeUnavailable}). Retryable, as the git routes answer a mirror
- * that is down (`git_mirror_unavailable`).
+ * The code of a config volume archive asked for while this API process builds
+ * or sends one of the same workspace, one of the same caller, or its bound in
+ * all (`VolumeArchiveBusyError`): `429` with `Retry-After`. Retryable.
  */
-export const CONFIG_VOLUME_UNAVAILABLE_CODE = 'config_volume_unavailable';
-
-/**
- * A config volume read failed for a reason a retry can outlast: Platinum down
- * or busy (`503`, `429`; `drives/volumes.ts` turns a `403` or `422` that is
- * not a quota or size refusal into `503`), a file index still building after
- * the read's waits (`409 index_pending`), the volume gone
- * (`404 volume_not_found`), or the read deadline passed. A refusal the
- * request caused (`400` for a name Platinum's path rule refuses, any other
- * `409`, a `413`) is not one: a retry gets the same answer.
- */
-function isVolumeUnavailable(error: unknown): boolean {
-  if (error instanceof ConfigReadDeadlineError) return true;
-  if (!(error instanceof DriveStorageError)) return false;
-  if (error.status === 503 || error.status === 429) return true;
-  return (error.status === 409 && error.code === 'index_pending') || (error.status === 404 && error.code === 'volume_not_found');
-}
+export const CONFIG_ARCHIVE_BUSY_CODE = 'config_archive_busy';
 
 /**
  * The answer to a config volume read that a retry can outlast
- * ({@link isVolumeUnavailable}): 503 {@link CONFIG_VOLUME_UNAVAILABLE_CODE}
- * with `Retry-After`, logged as a warning (never a 500, never Sentry). Null
- * for any other error. A missing path or version is mapped before this, by
- * the read that met it.
+ * (`volumeReadUnavailable`: the provider down or busy, the volume gone, the
+ * read deadline passed): 503 `config_volume_unavailable` with `Retry-After`,
+ * logged as a warning (never a 500, never Sentry). Every other route answers
+ * the same through the global handler (http-errors.ts). Null for any other
+ * error. A missing path or version is mapped before this, by the read that
+ * met it. These routes also call the volume client directly (search, history,
+ * diffs), so the provider's own error is classified here too.
  */
 function volumeUnavailable(c: Context<AppEnv>, projectId: string, error: unknown): Response | null {
-  if (!isVolumeUnavailable(error)) return null;
-  const storage = error instanceof DriveStorageError ? error : null;
-  const gone = storage?.status === 404;
+  const unavailable = volumeReadUnavailable(projectId, error);
+  if (!unavailable) return null;
+  const storage = unavailable.cause instanceof DriveStorageError ? unavailable.cause : null;
   logger.warn('[projects] config volume read failed', { projectId, status: storage?.status ?? null, code: storage ? (storage.code ?? null) : 'read_deadline' });
   c.header('Retry-After', '10');
-  return c.json(
-    {
-      error: gone ? "This workspace's config volume is not available." : 'The config volume is temporarily unavailable. Try again.',
-      code: CONFIG_VOLUME_UNAVAILABLE_CODE,
-    },
-    503,
-  );
+  return c.json(configVolumeUnavailableBody(unavailable), 503);
 }
 
 /** The volume view of a store; a volume version id on a workspace with no config volume throws as an unknown version. */
@@ -167,19 +161,14 @@ function volumeFilesOf(store: Exclude<FileStore, { kind: 'git' }>, ref: string):
   return store.files;
 }
 
-/** The caller's agent and skill scope, as the file routes apply it: null when nothing is denied. */
-function requestDenier(
-  c: Context<AppEnv>,
-  loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
-  projectId: string,
-): Promise<ResourceDenier | null> {
-  return resourceDenierForRequest({
-    userId: loaded.userId,
-    accountId: loaded.row.accountId,
-    projectId,
-    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-    row: loaded.row,
-  });
+/** The version a read at `ref` serves: the config volume version a volume store reads, else `ref`. */
+function servedVersion(store: FileStore, ref: string): string {
+  return store.kind === 'volume' ? store.files.at : ref;
+}
+
+/** The request context of the caller's agent and skill scope. */
+function denierContext(c: Context<AppEnv>, loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>, projectId: string) {
+  return { userId: loaded.userId, accountId: loaded.row.accountId, projectId, actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined, row: loaded.row };
 }
 
 /**
@@ -230,13 +219,8 @@ async function listVolumeFolder(
     logger.warn('[projects] repo file listing unavailable', { projectId, error: error instanceof Error ? error.message : String(error) });
     c.header('X-Kortix-Repo-Status', 'unavailable');
   };
-  const denier = await resourceDenierForRequest({
-    userId: loaded.userId,
-    accountId: loaded.row.accountId,
-    projectId,
-    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-    row: loaded.row,
-  });
+  // At the head's paths and at the listed version's.
+  const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), store.kind === 'volume' ? store.files.at : (query.ref ?? ''));
   if (query.depth === '1') {
     const paged = query.limit !== undefined || query.cursor !== undefined;
     const limit = query.limit === undefined ? DIRECTORY_PAGE_LIMIT : pageLimit(query.limit);
@@ -250,11 +234,11 @@ async function listVolumeFolder(
         ...(denier ? { visible: (path: string) => !denier.isDenied(path) } : {}),
       });
       const nextCursor = paged && listing.nextKey ? encodeDirectoryCursor(listing.commit, query.path, listing.nextKey) : null;
-      return c.json({ entries: listing.entries, truncated: listing.truncated, next_cursor: nextCursor }, 200);
+      return c.json({ entries: listing.entries, truncated: listing.truncated, next_cursor: nextCursor, source: fileStoreSource(store) }, 200);
     } catch (error) {
       unavailable(error);
       if (after) return c.json({ error: 'The repository listing is unavailable. Try again.' }, 503);
-      return c.json({ entries: [], truncated: false, next_cursor: null }, 200);
+      return c.json({ entries: [], truncated: false, next_cursor: null, source: fileStoreSource(store) }, 200);
     }
   }
   let files: Awaited<ReturnType<typeof listVolumeFiles>> = [];
@@ -329,6 +313,15 @@ export function registerProjectFilesRoutes(): void {
           message: `Edit ${path}`,
           expectedFileRevision: { path, sha: body.expected_revision },
         });
+        // A commit to a session's own branch: recorded as that session's own
+        // move when it wrote it, else a mark on that session (flag on only).
+        await recordServerBranchMove({
+          project: loaded.row,
+          branch: body.ref,
+          moverSessionId: callerSessionId,
+          oldSha: result.parentSha,
+          newSha: result.commitSha,
+        });
         return c.json({ commit_sha: result.commitSha }, 200);
       } catch (error) {
         if (error instanceof GitFileRevisionConflictError) return c.json({ error: error.message }, 409);
@@ -400,14 +393,10 @@ export function registerProjectFilesRoutes(): void {
       c.header('X-Kortix-Repo-Status', 'unavailable');
     };
     // Visibility isolation: drop files of agents/skills this member is scoped out
-    // of. No-op (one memo check) when the project scopes nothing.
-    const denier = await resourceDenierForRequest({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId,
-      actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-      row: loaded.row,
-    });
+    // of, at the head's paths and at the listed version's: `ref`, and the commit a
+    // folder page's cursor names, which the page reads. No-op (one memo check)
+    // when the project scopes nothing.
+    const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [query.ref || loaded.row.defaultBranch, cursorAt]);
 
     // `depth=1`: one folder level, complete up to its own entry cap. The Files
     // tree reads this; the recursive list below cuts at 1,000 files (KRTX-1723).
@@ -420,6 +409,7 @@ export function registerProjectFilesRoutes(): void {
       const after = query.cursor === undefined ? undefined : decodeDirectoryCursor(query.cursor, query.path);
       if (after === null) return c.json({ error: 'Invalid cursor' }, 400);
       try {
+        // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
         const listing = await listRepoDirectory(gitProject, ref, query.path, {
           freshOnMiss: true,
           limit: paged ? limit : undefined,
@@ -429,17 +419,18 @@ export function registerProjectFilesRoutes(): void {
         });
         const nextCursor =
           paged && listing.nextKey && listing.commit ? encodeDirectoryCursor(listing.commit, query.path, listing.nextKey) : null;
-        return c.json({ entries: listing.entries, truncated: listing.truncated, next_cursor: nextCursor }, 200);
+        return c.json({ entries: listing.entries, truncated: listing.truncated, next_cursor: nextCursor, source: fileStoreSource(store) }, 200);
       } catch (error) {
         unavailable(error);
         // An empty later page would read as the end of the folder.
         if (after) return c.json({ error: 'The repository listing is unavailable. Try again.' }, 503);
-        return c.json({ entries: [], truncated: false, next_cursor: null }, 200);
+        return c.json({ entries: [], truncated: false, next_cursor: null, source: fileStoreSource(store) }, 200);
       }
     }
 
     let files: Awaited<ReturnType<typeof listRepoFiles>> = [];
     try {
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace lists its volume above.
       files = await listRepoFiles(gitProject, ref, query.path, { freshOnMiss: true });
     } catch (error) {
       unavailable(error);
@@ -452,7 +443,13 @@ export function registerProjectFilesRoutes(): void {
   );
 
   // GET /v1/projects/:projectId/files/archive?path=...&ref=...
-  // Streams a zip archive of the repo (or a subtree) at the given ref.
+  // Streams a zip archive of the repo (or a subtree) at the given ref. A
+  // workspace served from its config volume gets a zip of the volume's files
+  // at its version (`archiveVolumeFolder`), never git. That zip is built in
+  // memory, a bounded number at once until each is sent: past the bound, `429`
+  // with `Retry-After`. Its build stops at the request deadline. A path git's
+  // tree rule refuses answers `400` from either store; a folder over the files
+  // or bytes one zip holds answers `413` before any file is read.
 
   projectsApp.openapi(
     createRoute({
@@ -467,7 +464,7 @@ export function registerProjectFilesRoutes(): void {
         },
       responses: {
           200: { description: 'Binary archive', content: { 'application/octet-stream': { schema: z.any() } } },
-          ...errors(400, 404),
+          ...errors(400, 403, 404, 413, 429, 503),
       },
     }),
     async (c) => {
@@ -478,18 +475,21 @@ export function registerProjectFilesRoutes(): void {
 
     const path = normalizeString(c.req.query('path'));
     const ref = c.req.query('ref') || loaded.row.defaultBranch;
+    // A path git's tree rule refuses (a leading `/`, `..`): 400 from either store, before any read.
+    try {
+      normalizeTreePath(path ?? null);
+    } catch (error) {
+      return c.json({ error: error instanceof Error ? error.message : 'Invalid path' }, 400);
+    }
 
     // Visibility isolation: a zip can't be stripped mid-stream, so refuse any
     // archive whose subtree would include an agent/skill this member is scoped out
     // of (e.g. the whole repo, or `agents/`). They can still archive a narrower
-    // path that contains none. No-op when nothing is scoped.
-    const denier = await resourceDenierForRequest({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId,
-      actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-      row: loaded.row,
-    });
+    // path that contains none. No-op when nothing is scoped. The paths are the
+    // head's and those of the version zipped: a file moved since is denied there too.
+    // On a config volume the version zipped is the one the store serves.
+    const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
+    const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), servedVersion(store, ref));
     if (denier?.containsDenied(path ?? '')) {
       return c.json(
         { error: 'This folder includes agents or skills you are not allowed to access. Archive a more specific path instead.' },
@@ -497,18 +497,36 @@ export function registerProjectFilesRoutes(): void {
       );
     }
 
+    const fileName = (canonicalTreePath(path ?? '').split('/').pop() || 'workspace') + '.zip';
+    const zipHeaders = {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': `attachment; filename="${fileName.replace(/"/g, '')}"`,
+      'Cache-Control': 'no-store',
+    };
+    if (store.kind !== 'git') {
+      // The build stops when the request's deadline answers: it frees its slot, and no read starts after.
+      const signal = requestDeadlineSignal(c);
+      try {
+        const body = await archiveVolumeFolder(volumeFilesOf(store, ref), projectId, loaded.userId, path, signal ? { signal } : {});
+        return new Response(body, { status: 200, headers: zipHeaders });
+      } catch (error) {
+        // The deadline answered already: this handler has no client, and must not touch the response.
+        if (signal?.aborted) throw error;
+        rethrowDatabaseError(error);
+        // Header inline: a `c.header()` before an error answer can be lost.
+        if (error instanceof VolumeArchiveBusyError) return c.json({ error: error.message, code: CONFIG_ARCHIVE_BUSY_CODE }, 429, { 'Retry-After': '5' });
+        const unavailable = volumeUnavailable(c, projectId, error);
+        if (unavailable) return unavailable as never;
+        if (isRepoContentTooLargeError(error) || error instanceof VolumeArchiveTooManyFilesError) return c.json({ error: error.message }, 413);
+        const failed = volumeReadFailure(error);
+        return c.json({ error: failed.error }, failed.status);
+      }
+    }
     try {
       const gitProject = await withProjectGitAuth(loaded.row);
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace zips its volume above.
       const stream = await archiveRepoSubtree(gitProject, await sessionReadRef(gitProject, ref), path);
-      const fileName = (canonicalTreePath(path ?? '').split('/').pop() || 'workspace') + '.zip';
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/zip',
-          'Content-Disposition': `attachment; filename="${fileName.replace(/"/g, '')}"`,
-          'Cache-Control': 'no-store',
-        },
-      });
+      return new Response(stream, { status: 200, headers: zipHeaders });
     } catch (error) {
       rethrowDatabaseError(error);
       if (isRepoContentTooLargeError(error)) return c.json({ error: error.message }, 413);
@@ -553,13 +571,8 @@ export function registerProjectFilesRoutes(): void {
     if (store.kind !== 'git') {
       try {
         const files = volumeFilesOf(store, ref);
-        const denier = await resourceDenierForRequest({
-          userId: loaded.userId,
-          accountId: loaded.row.accountId,
-          projectId,
-          actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-          row: loaded.row,
-        });
+        // At the head's paths and at the searched version's.
+        const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), files.at);
         if (contentSearch) {
           const matches = await grepVolumeFiles(files, projectId, query, limit);
           return c.json({ query, ref, content_search: true, results: denier ? matches.filter((m) => !denier.isDenied(m.path)) : matches }, 200);
@@ -577,19 +590,22 @@ export function registerProjectFilesRoutes(): void {
       const gitProject = await withProjectGitAuth(loaded.row);
       const readRef = await sessionReadRef(gitProject, ref);
       // Visibility isolation: never surface (path or content) a scoped-out
-      // agent/skill in search results. One memo check when nothing is scoped.
-      const denier = await resourceDenierForRequest({
+      // agent/skill in search results, at the head's paths and at the searched
+      // version's. One memo check when nothing is scoped.
+      const denier = await resourceDenierAtRef({
         userId: loaded.userId,
         accountId: loaded.row.accountId,
         projectId,
         actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
         row: loaded.row,
-      });
+      }, ref);
       if (contentSearch) {
+        // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
         const matches = await grepRepoFiles(gitProject, query, readRef, limit);
         const results = denier ? matches.filter((m) => !denier.isDenied(m.path)) : matches;
         return c.json({ query, ref, content_search: true, results }, 200);
       }
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace searches its volume above.
       const files = await searchRepoFileNames(gitProject, query, readRef, limit);
       const visible = denier ? files.filter((f) => !denier.isDenied(f.path)) : files;
       return c.json({
@@ -645,17 +661,13 @@ export function registerProjectFilesRoutes(): void {
     // Visibility isolation: a scoped-out member can't read the raw file of an
     // agent/skill they aren't granted — return the same 404 as a missing file so
     // the path isn't even confirmed to exist.
-    const denier = await resourceDenierForRequest({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId,
-      actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-      row: loaded.row,
-    });
-    if (denier?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
-
+    // The paths are the head's and those of the version read (`ref`): a file moved since is denied there too.
+    // On a config volume the version read is the one the store serves.
     const ref = c.req.query('ref') || loaded.row.defaultBranch;
     const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
+    const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), servedVersion(store, ref));
+    if (denier?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
+
     if (store.kind !== 'git') {
       try {
         const files = volumeFilesOf(store, ref);
@@ -663,6 +675,7 @@ export function registerProjectFilesRoutes(): void {
         const revision = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
         return c.json({ path, ref, content: bytes.toString('utf8'), revision }, 200);
       } catch (error) {
+        rethrowDatabaseError(error);
         const unavailable = volumeUnavailable(c, projectId, error);
         if (unavailable) return unavailable as never;
         const failed = volumeReadFailure(error);
@@ -671,6 +684,7 @@ export function registerProjectFilesRoutes(): void {
     }
     try {
       const gitProject = await withProjectGitAuth(loaded.row);
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace reads its volume above.
       const bytes = await readRepoFileBytes(gitProject, treePath, await sessionReadRef(gitProject, ref), { freshOnMiss: true });
       const revision = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
       return c.json({ path, ref, content: bytes.toString('utf8'), revision }, 200);
@@ -728,23 +742,20 @@ export function registerProjectFilesRoutes(): void {
     // Visibility isolation: a scoped-out member can't read the raw bytes of an
     // agent/skill they aren't granted — the same 404 as a missing file, so the
     // path isn't even confirmed to exist. Mirrors files/content (above).
-    const denier = await resourceDenierForRequest({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId,
-      actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-      row: loaded.row,
-    });
-    if (denier?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
-
+    // The paths are the head's and those of the version read (`ref`): a file moved since is denied there too.
+    // On a config volume the version read is the one the store serves.
     const ref = c.req.query('ref') || loaded.row.defaultBranch;
     const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
+    const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), servedVersion(store, ref));
+    if (denier?.isDenied(treePath)) return c.json({ error: 'File not found' }, 404);
+
     if (store.kind !== 'git') {
       try {
         const files = volumeFilesOf(store, ref);
         const bytes = await files.source.readFileBytes(treePath, { at: files.at });
         return new Response(new Uint8Array(bytes), { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
       } catch (error) {
+        rethrowDatabaseError(error);
         const unavailable = volumeUnavailable(c, projectId, error);
         if (unavailable) return unavailable as never;
         const failed = volumeReadFailure(error);
@@ -753,6 +764,7 @@ export function registerProjectFilesRoutes(): void {
     }
     try {
       const gitProject = await withProjectGitAuth(loaded.row);
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace reads its volume above.
       const bytes = await readRepoFileBytes(gitProject, treePath, await sessionReadRef(gitProject, ref), { freshOnMiss: true });
       return new Response(new Uint8Array(bytes), {
         status: 200,
@@ -805,23 +817,19 @@ export function registerProjectFilesRoutes(): void {
     // so the path isn't confirmed to exist. Mirrors files/content (above).
     // See F-5 (weekly pentest run #4). `git log -- <folder>` lists every commit
     // under the folder, so a folder that holds a hidden file is refused too.
-    const denier = await resourceDenierForRequest({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId,
-      actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-      row: loaded.row,
-    });
+    // The paths are the head's and those of the version read (`ref`): a file moved since is denied there too.
+    // On a config volume the version read is the one the store serves.
+    const ref = c.req.query('ref') || loaded.row.defaultBranch;
+    const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
+    const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), servedVersion(store, ref));
     if (denier?.containsDenied(treePath)) return c.json({ error: 'File not found' }, 404);
 
-    const ref = c.req.query('ref') || loaded.row.defaultBranch;
     const limit = Number(c.req.query('limit') || '50');
     const skip = Number(c.req.query('skip') || '0');
-    const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
     if (store.kind !== 'git') {
       try {
         const result = await volumePathHistory(volumeFilesOf(store, ref), projectId, treePath, { limit, skip });
-        return c.json({ path, ref, ...result }, 200);
+        return c.json({ path, ref, ...result, source: fileStoreSource(store) }, 200);
       } catch (error) {
         rethrowDatabaseError(error);
         if (error instanceof ConfigVersionInvalidError) return c.json({ error: 'ref not found' }, 404);
@@ -832,8 +840,9 @@ export function registerProjectFilesRoutes(): void {
     }
     try {
       const gitProject = await withProjectGitAuth(loaded.row);
+      // git-only: the store is git (the flag is off, or `ref` names a git commit); a served workspace reads the path index above.
       const result = await getFileHistory(gitProject, treePath, { ref: await sessionReadRef(gitProject, ref), limit, skip });
-      return c.json({ path, ref, ...result }, 200);
+      return c.json({ path, ref, ...result, source: fileStoreSource(store) }, 200);
     } catch (error) {
       rethrowDatabaseError(error);
       const message = error instanceof Error ? error.message : 'Failed to load history';
@@ -934,7 +943,7 @@ export function registerProjectFilesRoutes(): void {
           query: z.object({}).passthrough(),
         },
       responses: {
-          200: json(z.object({ commits: z.array(CommitSchema), hasMore: z.boolean(), ref: z.string(), path: z.string().nullable() }), 'Commits'),
+          200: json(z.object({ commits: z.array(CommitSchema), hasMore: z.boolean(), ref: z.string(), path: z.string().nullable(), source: FileSourceSchema }), 'Commits'),
           ...errors(400, 404),
       },
     }),
@@ -950,17 +959,17 @@ export function registerProjectFilesRoutes(): void {
     const limit = Number(c.req.query('limit') || '50');
     const skip = Number(c.req.query('skip') || '0');
     const store = await fileStoreFor(loaded.row, c.req.query('ref') || undefined);
+    const treePath = normalizeTreePath(path ?? null);
+    // A path's history answers as files/history: a path that is, or holds, an agent or skill file outside the caller's scope is a missing file.
+    // Without a path the answer is the commit list, which names no file.
+    if (treePath && (await resourceDenierAtRef(denierContext(c, loaded, projectId), servedVersion(store, ref)))?.containsDenied(treePath)) return c.json({ error: 'File not found' }, 404);
     if (store.kind !== 'git') {
-      const treePath = normalizeTreePath(path ?? null);
-      // A path's history answers as files/history: a path that is, or holds, an agent or skill file outside the caller's scope is a missing file.
-      // Without a path the answer is the version list, which names no file.
-      if (treePath && (await requestDenier(c, loaded, projectId))?.containsDenied(treePath)) return c.json({ error: 'File not found' }, 404);
       try {
         const files = volumeFilesOf(store, ref);
         const result = treePath
           ? await volumePathHistory(files, projectId, treePath, { limit, skip })
           : await listVolumeVersions(files, projectId, { limit, skip });
-        return c.json({ ref, path: path ?? null, ...result }, 200);
+        return c.json({ ref, path: path ?? null, ...result, source: fileStoreSource(store) }, 200);
       } catch (error) {
         rethrowDatabaseError(error);
         if (error instanceof ConfigVersionInvalidError) return c.json({ error: 'ref not found' }, 404);
@@ -972,7 +981,7 @@ export function registerProjectFilesRoutes(): void {
     try {
       const gitProject = await withProjectGitAuth(loaded.row);
       const result = await listCommits(gitProject, { ref: await sessionReadRef(gitProject, ref), path, limit, skip });
-      return c.json({ ref, path: path ?? null, ...result }, 200);
+      return c.json({ ref, path: path ?? null, ...result, source: fileStoreSource(store) }, 200);
     } catch (error) {
       rethrowDatabaseError(error);
       const message = error instanceof Error ? error.message : 'Failed to load commits';
@@ -1008,10 +1017,11 @@ export function registerProjectFilesRoutes(): void {
     // `sha` resolves any git ref, a session branch name included.
     if (!(await (await projectReadView(c, loaded)).refsVisible(sha))) return c.json({ error: 'Commit not found' }, 404);
     if (VOLUME_VERSION_ID.test(sha)) {
-      // An agent or skill file outside the caller's scope is left out before any read.
-      const denier = await requestDenier(c, loaded, projectId);
       try {
         const files = volumeFilesOf(await fileStoreFor(loaded.row, sha) as Exclude<FileStore, { kind: 'git' }>, sha);
+        // An agent or skill file outside the caller's scope is left out before any read,
+        // at the head's paths and at those of the version and the one before it.
+        const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [sha, await volumeVersionParent(files.cv, sha)]);
         return c.json(await volumeCommitDetail(files.cv, projectId, sha, { visible: denier ? (p) => !denier.isDenied(p) : undefined }), 200);
       } catch (error) {
         rethrowDatabaseError(error);
@@ -1024,7 +1034,11 @@ export function registerProjectFilesRoutes(): void {
     try {
       const commit = await getCommit(await withProjectGitAuth(loaded.row), sha);
       if (!commit) return c.json({ error: 'Commit not found' }, 404);
-      return c.json(commit, 200);
+      // An agent or skill file outside the caller's scope is left out, under its new or its old name,
+      // at the head's paths and at those of the commit and its first parent.
+      const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [sha, commit.parents[0]]);
+      if (!denier) return c.json(commit, 200);
+      return c.json({ ...commit, files: commit.files.filter((f) => !denier.isDenied(f.path) && !(f.old_path && denier.isDenied(f.old_path))) }, 200);
     } catch (error) {
       rethrowDatabaseError(error);
       const message = error instanceof Error ? error.message : 'Failed to load commit';
@@ -1062,11 +1076,12 @@ export function registerProjectFilesRoutes(): void {
     if (!(await (await projectReadView(c, loaded)).refsVisible(sha))) return c.json({ error: 'Not found' }, 404);
     if (VOLUME_VERSION_ID.test(sha)) {
       const treePath = normalizeTreePath(path ?? null);
-      // An agent or skill file outside the caller's scope is left out before any read; a `path` that is, or holds, one answers as files/history.
-      const denier = await requestDenier(c, loaded, projectId);
-      if (treePath && denier?.containsDenied(treePath)) return c.json({ error: 'File not found' }, 404);
       try {
         const files = volumeFilesOf(await fileStoreFor(loaded.row, sha) as Exclude<FileStore, { kind: 'git' }>, sha);
+        // An agent or skill file outside the caller's scope is left out before any read, at the head's paths and at those
+        // of the version and the one before it; a `path` that is, or holds, one answers as files/history.
+        const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [sha, await volumeVersionParent(files.cv, sha)]);
+        if (treePath && denier?.containsDenied(treePath)) return c.json({ error: 'File not found' }, 404);
         const diff = await volumeCommitDiff(files.cv, projectId, sha, treePath, { visible: denier ? (p) => !denier.isDenied(p) : undefined });
         return c.json({ path: path ?? null, ...diff }, 200);
       } catch (error) {
@@ -1079,7 +1094,12 @@ export function registerProjectFilesRoutes(): void {
       }
     }
     try {
-      const diff = await getCommitDiff(await withProjectGitAuth(loaded.row), sha, { path });
+      const gitProject = await withProjectGitAuth(loaded.row);
+      // As on the volume: a `path` that is, or holds, an agent or skill file outside the caller's scope answers as files/history,
+      // and the patch leaves those files out. The paths are the head's and those of the commit and its first parent.
+      const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [sha, (await commitParents(gitProject, sha))[0]]);
+      if (path && denier?.containsDenied(path)) return c.json({ error: 'File not found' }, 404);
+      const diff = await getCommitDiff(gitProject, sha, { path, ...(denier ? { hide: denier } : {}) });
       return c.json({ path: path ?? null, ...diff }, 200);
     } catch (error) {
       rethrowDatabaseError(error);
@@ -1146,11 +1166,12 @@ export function registerProjectFilesRoutes(): void {
       if (intoStore.kind === 'git' || fromStore.kind === 'git') {
         return c.json({ error: 'Compare two config volume versions, or two git refs: not one of each' }, 400);
       }
-      // An agent or skill file outside the caller's scope is left out before any read, and from every count.
-      const denier = await requestDenier(c, loaded, projectId);
       try {
         const into = volumeFilesOf(intoStore, intoRef);
         const from = volumeFilesOf(fromStore, fromRef);
+        // An agent or skill file outside the caller's scope is left out before any read, and from every count,
+        // at the head's paths and at those of both versions.
+        const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [into.at, from.at]);
         // A config volume's history is one line: the two versions are compared directly, with no merge base.
         const diff = from.at === into.at
           ? { files_changed: 0, additions: 0, deletions: 0 }
@@ -1182,15 +1203,19 @@ export function registerProjectFilesRoutes(): void {
         sessionReadRef(gitProject, fromRef),
       ]);
       const diff = await getBranchDiff(gitProject, intoRead, fromRead);
+      // As on the volume: an agent or skill file outside the caller's scope is left out of every count,
+      // at the head's paths and at those of both versions and their merge base.
+      const denier = await resourceDenierAtRef(denierContext(c, loaded, projectId), async () => [fromRead, intoRead, diff.merge_base]);
+      const visible = denier ? diff.files.filter((f) => !denier.isDenied(f.path) && !(f.old_path && denier.isDenied(f.old_path))) : null;
       return c.json({
         from: fromRef,
         into: intoRef,
         from_sha: diff.head_sha,
         into_sha: diff.base_sha,
         merge_base: diff.merge_base,
-        files_changed: diff.files_changed,
-        additions: diff.additions,
-        deletions: diff.deletions,
+        files_changed: visible ? visible.length : diff.files_changed,
+        additions: visible ? visible.reduce((sum, f) => sum + f.additions, 0) : diff.additions,
+        deletions: visible ? visible.reduce((sum, f) => sum + f.deletions, 0) : diff.deletions,
         is_up_to_date: diff.head_sha === diff.base_sha,
         is_same_ref: false,
       }, 200);

@@ -48,7 +48,10 @@ mock.module('../shared/usage-events', () => ({
 // importers (mock.module replaces the whole module, exports and all).
 
 const realPolicy = await import('../projects/sandbox-deadline-policy');
+// Spread the real module: modules this test loads read its other exports (contractIdleDeadline).
+const realDeadline = await import('../projects/sandbox-deadline');
 mock.module('../projects/sandbox-deadline', () => ({
+  ...realDeadline,
   ...realPolicy,
   extendSandboxDeadline: async (target: unknown, grantMs?: number) => {
     extendCalls.push({ target, grantMs });

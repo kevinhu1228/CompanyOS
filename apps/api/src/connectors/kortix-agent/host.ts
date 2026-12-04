@@ -1,6 +1,7 @@
 /**
- * Kortix's own agent-identity MCP servers: today Kortix Vault, the password
- * manager and authenticator an agent uses as its own. Served by this API in-process, like the
+ * Kortix's own agent-identity MCP servers: Kortix Vault, the password manager
+ * and authenticator an agent uses as its own, and Kortix Agentic Payments,
+ * the payment cards people give an agent (./payments.ts). Served by this API in-process, like the
  * Google servers (../google/host.ts): `../egress.ts` hands every request for
  * {@link KORTIX_AGENT_MCP_ORIGIN} to `dispatchKortixAgentMcp`, and the name
  * does not resolve in DNS, so a request that bypassed the egress fails closed.
@@ -12,19 +13,7 @@
 
 export const KORTIX_AGENT_MCP_ORIGIN = 'https://agent.mcp.kortix.com';
 
-/**
- * Who calls, as the gateway knows it: the calling session, and the person the
- * call acts for. The gateway sets both on every request to these servers,
- * after any header a connector declares, so a caller can never name another
- * session or person. A server scopes what it keeps by them (each agent's own
- * key ring). Empty when the call has no session or no person.
- */
-export const KORTIX_CALLER_SESSION_HEADER = 'x-kortix-caller-session';
-export const KORTIX_CALLER_USER_HEADER = 'x-kortix-caller-user';
-/** The agent an agent's token (an agent key, no session) acts as; empty otherwise. */
-export const KORTIX_CALLER_AGENT_HEADER = 'x-kortix-caller-agent';
-
-export const KORTIX_AGENT_SERVICES = ['vault'] as const;
+export const KORTIX_AGENT_SERVICES = ['vault', 'payments'] as const;
 export type KortixAgentService = (typeof KORTIX_AGENT_SERVICES)[number];
 
 const SERVICE_SET: ReadonlySet<string> = new Set(KORTIX_AGENT_SERVICES);
@@ -35,6 +24,13 @@ const SERVICE_ALIASES: Readonly<Record<string, KortixAgentService>> = { authenti
 /** The connector slug each service installs as. */
 export const KORTIX_AGENT_SLUGS: Record<KortixAgentService, string> = {
   vault: 'kortix_vault',
+  payments: 'kortix_payments',
+};
+
+/** Each service's name, as people read it. */
+export const KORTIX_AGENT_TITLES: Record<KortixAgentService, string> = {
+  vault: 'Kortix Vault',
+  payments: 'Kortix Agentic Payments',
 };
 
 export function kortixAgentMcpUrl(service: KortixAgentService): string {
@@ -58,21 +54,34 @@ export function kortixAgentServiceForUrl(url: string | URL): KortixAgentService 
 /**
  * Slugs only a Kortix agent server may take: kortix.yaml parsing and connector
  * writes refuse them for any other URL ({@link reservedKortixAgentSlugRefusal}),
- * so a gate may trust the slug alone. The second pair is the Vault's slug from
+ * so a gate may trust the slug alone. The Vault's also include its slug from
  * before 2026-12-02 (Agent Authenticator).
  */
-const RESERVED_SLUGS: ReadonlySet<string> = new Set(['kortix-vault', 'kortix_vault', 'kortix-agent-authenticator', 'kortix_agent_authenticator']);
+const RESERVED_SLUGS: Readonly<Record<string, KortixAgentService>> = {
+  'kortix-vault': 'vault',
+  kortix_vault: 'vault',
+  'kortix-agent-authenticator': 'vault',
+  kortix_agent_authenticator: 'vault',
+  'kortix-payments': 'payments',
+  kortix_payments: 'payments',
+};
+
+const reservedService = (slug: string): KortixAgentService | null =>
+  Object.prototype.hasOwnProperty.call(RESERVED_SLUGS, slug) ? RESERVED_SLUGS[slug]! : null;
 
 /** Why `slug` may not name this connector, or null when it may. */
 export function reservedKortixAgentSlugRefusal(slug: string, provider: string, url: string | null | undefined): string | null {
-  if (!RESERVED_SLUGS.has(slug)) return null;
-  if (provider === 'mcp' && url && kortixAgentServiceForUrl(url)) return null;
-  return `"${slug}" is reserved for Kortix Vault; install it with \`kortix connectors catalog install kortix:kortix_vault\``;
+  const service = reservedService(slug);
+  if (!service) return null;
+  if (provider === 'mcp' && url && kortixAgentServiceForUrl(url) === service) return null;
+  return `"${slug}" is reserved for ${KORTIX_AGENT_TITLES[service]}; install it with \`kortix connectors catalog install kortix:${KORTIX_AGENT_SLUGS[service]}\``;
 }
 
 /**
- * Every agent may call these connectors without a `connectors:` grant: each
- * caller reaches only its own vault (./caller.ts), so a grant would protect
- * nothing. Tool rules (Allow / Ask / Block per agent) still apply.
+ * Every agent may call these connectors without a `connectors:` grant: which
+ * vault or wallet it reaches is decided by the accounts' sharing (each agent's
+ * own vault is shared with it alone; a wallet with the agents a person picks),
+ * so a grant would protect nothing. Tool rules (Allow / Ask / Block per agent)
+ * still apply.
  */
-export const isPerCallerConnectorSlug = (slug: string): boolean => RESERVED_SLUGS.has(slug);
+export const isPerCallerConnectorSlug = (slug: string): boolean => reservedService(slug) !== null;

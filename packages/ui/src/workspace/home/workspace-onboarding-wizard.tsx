@@ -6,6 +6,7 @@ import {
   getSlackInstallation,
   getSlackMode,
   getWorkspaceModelPicker,
+  inviteWorkspaceMember,
   listConnectors,
   setWorkspaceOnboardingComplete,
   setWorkspaceOnboardingProfile,
@@ -27,25 +28,30 @@ import {
   MegaphoneIcon,
   PenNibIcon,
   RocketLaunchIcon,
+  UserIcon,
   UsersThreeIcon,
 } from "@phosphor-icons/react";
+import { chalkColors } from "@kortix/shared";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
+import { parseInviteEmails } from "../../access/access/invite-people-dialog";
 import { POPULAR_SECTION } from "../../customize/connectors/catalog/connector-categories";
 import { useCatalog } from "../../customize/connectors/catalog/use-catalog";
 import { catalogEntryFromDiscover, type CatalogEntry } from "../../customize/connectors/catalog/catalog-entry";
-import { appHref, appRefFromEntry } from "../../customize/connectors/connector-routes";
 import { useTranslations } from "../../i18n";
 import { StepNav } from "../../internal/auth/auth-primitives";
 import { ConnectorLogo } from "../../internal/connector-logo/connector-logo";
 import { MicrosoftTeams } from "../../internal/icons/microsoft-teams";
 import { Slack } from "../../internal/icons/slack";
 import { SolidCheckIcon } from "../../internal/icons/solid-check-icon";
+import { useCan } from "../../internal/lib/use-permission";
 import { cn } from "../../internal/lib/utils";
 import { Alert, AlertActions, AlertDescription } from "../../primitives/alert";
 import { Button } from "../../primitives/button";
 import { Dialog, DialogPopup, DialogPortal } from "../../primitives/dialog";
+import { Input } from "../../primitives/input";
+import { faviconUrlForHostname } from "../../lib/favicon";
 import { KortixLogo } from "../../primitives/kortix-logo";
 import Loading from "../../primitives/loading";
 import { Skeleton } from "../../primitives/skeleton";
@@ -57,7 +63,12 @@ import { useModelConnectionGate } from "../../session/models/use-model-connectio
 import { flattenCatalog } from "../../session/models/use-workspace-model-gate";
 import {
   connectApp,
+  connectMcpApp,
   connectionSlugFor,
+  connectReturnUrl,
+  McpSignInFailedError,
+  McpSignInUnavailableError,
+  onboardingConnectRoute,
 } from "../projects/onboarding/connect-app";
 import {
   firstOnboardingStep,
@@ -67,9 +78,9 @@ import {
   profileToSave,
   readOnboardingProfile,
   readOnboardingChat,
+  readSignupSolo,
   useCases,
   visibleOnboardingSteps,
-  type OnboardingApp,
   type OnboardingChat,
   type OnboardingStep,
 } from "./workspace-onboarding-steps";
@@ -109,6 +120,13 @@ function WorkspaceOnboardingWizardState({
   // The team chat `/signup` heard about. The browser holds it, so the server
   // render reads none and the client fills it in.
   const chat = useSyncExternalStore(noSubscription, readOnboardingChat, noChat);
+  // Inviting is offered to a person who may invite members, unless `/signup`
+  // heard they work alone.
+  const solo = useSyncExternalStore(noSubscription, readSignupSolo, notSolo);
+  // While the probe answers, the step counts: Apps never offers "Open
+  // workspace" to a person the invite step is about to appear for.
+  const invitePermission = useCan({ accountId: project.account_id }, "member.invite");
+  const canInvite = invitePermission.allowed === true || invitePermission.isLoading;
 
   const models = useWorkspaceModels(projectId);
   const apps = useWorkspaceApps(projectId);
@@ -118,6 +136,7 @@ function WorkspaceOnboardingWizardState({
     current: step,
     modelReady: models.ready > 0,
     chat,
+    invite: canInvite && !solo,
   });
   const index = steps.indexOf(step);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -209,13 +228,19 @@ function WorkspaceOnboardingWizardState({
               apps={apps}
               onNext={next}
             />
-          ) : (
+          ) : step === "apps" ? (
             <AppsStep
               projectId={projectId}
               useCase={savedProfile.use_case}
               apps={apps}
               finish={finish}
+              onNext={index < steps.length - 1 ? next : undefined}
+              // The invite step waits on the permission probe: Continue holds
+              // until it answers, so a denial never lands on that step.
+              nextPending={invitePermission.isLoading}
             />
+          ) : (
+            <InviteStep projectId={projectId} finish={finish} />
           )}
         </div>
             </div>
@@ -229,6 +254,7 @@ function WorkspaceOnboardingWizardState({
 /** The stored chat never changes while the wizard is open. */
 const noSubscription = () => () => {};
 const noChat = (): OnboardingChat | null => null;
+const notSolo = () => false;
 
 type FinishView = {
   run: () => Promise<void>;
@@ -689,13 +715,17 @@ const APP_COUNT = 6;
  * reads "Connected" only from the server's installed profile of that app,
  * matched by kind, never from a profile that only shares its name.
  */
-function AppsStep({ projectId, useCase, apps, finish }: {
+function AppsStep({ projectId, useCase, apps, finish, onNext, nextPending = false }: {
   projectId: string;
   /** The first step's answer. Without one the step lists the popular apps. */
   useCase: OnboardingUseCase | undefined;
   apps: AppsView;
-  /** The step's one forward action opens the workspace through this. */
+  /** The step's one forward action opens the workspace through this, when it is the last step. */
   finish: FinishView;
+  /** The next step, when this one is not the last. */
+  onNext?: () => void;
+  /** Whether the next step is still being decided. */
+  nextPending?: boolean;
 }) {
   const t = useTranslations("workspaceOnboarding");
   const catalog = useCatalog(projectId, "", { enabled: true });
@@ -713,7 +743,7 @@ function AppsStep({ projectId, useCase, apps, finish }: {
   const loading = catalog.isLoading || forUseCase.some((query) => query.isPending);
   const offered = (entries: CatalogEntry[]) =>
     entries
-      .filter((entry) => entry.connector.kind !== "kortix" && !CHAT_APPS.has(entry.slug.toLowerCase()))
+      .filter((entry) => !CHAT_APPS.has(entry.slug.toLowerCase()) && onboardingConnectRoute(entry.connector) !== null)
       .map((entry) => ({ id: entry.key, entry }));
   const shown = pickOnboardingApps(
     offered(forUseCase.flatMap((query) => (query.data?.item ? [catalogEntryFromDiscover(query.data.item)] : []))),
@@ -729,9 +759,15 @@ function AppsStep({ projectId, useCase, apps, finish }: {
   });
   const [connecting, setConnecting] = useState<string | null>(null);
   const [failures, setFailures] = useState<Record<string, string>>({});
+  // Rows whose sign-in finished here: Connected at once, before the server's
+  // connector list catches up with the tool sync.
+  const [signedIn, setSignedIn] = useState<Record<string, true>>({});
   // The connector slug a first attempt chose, so a retry reuses the connector
   // it created instead of adding a second one.
   const chosenSlugs = useRef<Record<string, string>>({});
+  // The MCP connector a first attempt added, so a retry signs that one in
+  // before the server's installed list has caught up.
+  const createdSlugs = useRef<Record<string, string>>({});
 
   // The server's installed profiles of an app (refreshed by connector
   // changes), matched by kind: never a profile that only shares its name.
@@ -741,33 +777,61 @@ function AppsStep({ projectId, useCase, apps, finish }: {
       connector.provider === entry.connector.kind && installed.includes(connector.slug));
   };
 
-  const connect = (app: OnboardingApp, existing: AdminConnector | undefined) => {
-    if (connecting) return;
+  const connect = (entry: CatalogEntry, existing: AdminConnector | undefined) => {
+    const route = onboardingConnectRoute(entry.connector);
+    if (connecting || !route) return;
+    const key = entry.key;
     const slug =
       existing?.slug ??
       connectionSlugFor(
-        app,
-        chosenSlugs.current[app.slug],
+        route,
+        chosenSlugs.current[key],
         apps.connectors.map((connector) => connector.slug),
       );
-    chosenSlugs.current[app.slug] = slug;
-    setConnecting(app.slug);
-    setFailures(({ [app.slug]: _dropped, ...rest }) => rest);
-    connectApp(
-      {
-        projectId,
-        app: { slug: app.slug, name: app.name, provider: "composio" },
-        connectorSlug: slug,
-        created: Boolean(existing),
-      },
-      undefined,
-      apps.refresh,
-    )
+    chosenSlugs.current[key] = slug;
+    setConnecting(key);
+    setFailures(({ [key]: _dropped, ...rest }) => rest);
+    // Both routes open the sign-in popup inside this click, before any request.
+    const flow =
+      route.kind === "composio"
+        ? connectApp(
+            {
+              projectId,
+              app: { slug: route.slug, name: route.name, provider: "composio" },
+              connectorSlug: slug,
+              created: Boolean(existing),
+            },
+            undefined,
+            apps.refresh,
+          )
+        : connectMcpApp(
+            {
+              projectId,
+              app: { name: route.name, url: route.url },
+              existingSlug: existing?.slug ?? createdSlugs.current[key],
+              connectorSlug: slug,
+              takenSlugs: apps.connectors.map((connector) => connector.slug),
+              returnUrl: connectReturnUrl(window.location.origin),
+            },
+            undefined,
+            (created) => {
+              createdSlugs.current[key] = created;
+              apps.refresh();
+            },
+          );
+    flow
+      .then(() => setSignedIn((current) => ({ ...current, [key]: true })))
       .catch((cause: unknown) => {
         const message = errorText(cause);
         // Closing the popup is the person changing their mind, not a failure.
-        if (!/popup closed/i.test(message))
-          setFailures((current) => ({ ...current, [app.slug]: message }));
+        if (/popup closed/i.test(message)) return;
+        const shown =
+          cause instanceof McpSignInUnavailableError
+            ? t("apps.signInUnavailable", { name: entry.name })
+            : cause instanceof McpSignInFailedError
+              ? t("apps.signInFailed", { name: entry.name })
+              : message;
+        setFailures((current) => ({ ...current, [key]: shown }));
       })
       .finally(() => {
         setConnecting(null);
@@ -804,10 +868,10 @@ function AppsStep({ projectId, useCase, apps, finish }: {
       ) : (
         <ul className="flex flex-col gap-2">
           {shown.map((entry, index) => {
-            const app = entry.connector.composio ?? entry;
-            const managed = entry.connector.kind === "composio";
             const installed = installedConnectors(entry, index);
-            const done = installed.some((connector) => connectorState(connector) === "connected");
+            const done =
+              signedIn[entry.key] === true ||
+              installed.some((connector) => connectorState(connector) === "connected");
             return (
               <AppRow
                 key={entry.key}
@@ -815,33 +879,20 @@ function AppsStep({ projectId, useCase, apps, finish }: {
                 meta={entry.description ?? ""}
                 logo={<ConnectorLogo source={{ icon: entry.icon }} size="md" />}
                 done={done}
-                error={failures[app.slug]}
+                error={failures[entry.key]}
                 action={
-                  managed ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={connecting !== null}
-                      aria-busy={connecting === app.slug || undefined}
-                      aria-label={t("apps.connectName", { name: entry.name })}
-                      onClick={() => connect(app, installed[0])}
-                    >
-                      {connecting === app.slug ? <Loading className="size-4 shrink-0" /> : null}
-                      {t("apps.connect")}
-                    </Button>
-                  ) : (
-                    <Button asChild variant="outline" size="sm">
-                      <UiLink
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={t("apps.connectName", { name: entry.name })}
-                        href={appHref(projectId, appRefFromEntry(entry))}
-                      >
-                        {t("apps.connect")}
-                      </UiLink>
-                    </Button>
-                  )
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={connecting !== null}
+                    aria-busy={connecting === entry.key || undefined}
+                    aria-label={t("apps.connectName", { name: entry.name })}
+                    onClick={() => connect(entry, installed[0])}
+                  >
+                    {connecting === entry.key ? <Loading className="size-4 shrink-0" /> : null}
+                    {t("apps.connect")}
+                  </Button>
                 }
               />
             );
@@ -854,6 +905,33 @@ function AppsStep({ projectId, useCase, apps, finish }: {
       >
         {t("apps.browse")}
       </UiLink>
+      {onNext ? (
+        <StepActions>
+          <Button
+            type="button"
+            size="lg"
+            className="hit-area-y-1 w-full gap-1.5"
+            disabled={nextPending}
+            aria-busy={nextPending || undefined}
+            onClick={onNext}
+          >
+            {nextPending ? <Loading className="size-4 shrink-0" /> : null}
+            {t("continue")}
+            {nextPending ? null : <ArrowRightIcon className="size-4 shrink-0" />}
+          </Button>
+        </StepActions>
+      ) : (
+        <FinishActions finish={finish} />
+      )}
+    </>
+  );
+}
+
+/** The last step's one forward action: open the workspace, with the reason when that fails. */
+function FinishActions({ finish }: { finish: FinishView }) {
+  const t = useTranslations("workspaceOnboarding");
+  return (
+    <>
       {finish.error ? (
         <Alert variant="destructive" className="mt-4">
           <AlertDescription>{finish.error}</AlertDescription>
@@ -877,11 +955,152 @@ function AppsStep({ projectId, useCase, apps, finish }: {
   );
 }
 
+/**
+ * Invite teammates by email: one field, several emails. Each email is one
+ * `POST /workspaces/:id/members` as a member; a row lists every invite the
+ * server took. An email that failed stays in the field with the reason, so a
+ * fix is one more click. Opening the workspace never waits on an invite.
+ */
+function InviteStep({ projectId, finish }: { projectId: string; finish: FinishView }) {
+  const t = useTranslations("workspaceOnboarding");
+  const [draft, setDraft] = useState("");
+  const [sent, setSent] = useState<string[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  const send = async () => {
+    if (sending) return;
+    const { emails, rest } = parseInviteEmails(draft, sent);
+    if (rest) {
+      setError(t("invite.invalid", { value: rest }));
+      return;
+    }
+    if (emails.length === 0) {
+      setError(draft.trim() ? t("invite.already") : t("invite.empty"));
+      return;
+    }
+    setSending(true);
+    setError(null);
+    const results = await Promise.allSettled(
+      emails.map((email) => inviteWorkspaceMember(projectId, { email, role: "member" })),
+    );
+    const ok = emails.filter((_, index) => results[index]?.status === "fulfilled");
+    const failed = emails.flatMap((email, index) => {
+      const result = results[index];
+      return result?.status === "rejected" ? [{ email, reason: errorText(result.reason) }] : [];
+    });
+    setSent((current) => [...current, ...ok]);
+    setDraft(failed.map((failure) => failure.email).join(", "));
+    setError(
+      failed.length > 0
+        ? failed.map((failure) => t("invite.failed", { email: failure.email, reason: failure.reason })).join(" ")
+        : null,
+    );
+    setSending(false);
+  };
+
+  return (
+    <>
+      <form
+        className="flex gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <Input
+          type="text"
+          inputMode="email"
+          autoComplete="off"
+          aria-label={t("invite.label")}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? "workspace-onboarding-invite-error" : undefined}
+          placeholder={t("invite.placeholder")}
+          value={draft}
+          disabled={sending}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            if (error) setError(null);
+          }}
+          className="flex-1"
+        />
+        <Button
+          type="submit"
+          variant="outline"
+          disabled={sending || !draft.trim()}
+          aria-busy={sending || undefined}
+          // The field's height, not the button ladder's: the two read as one control.
+          className="h-auto shrink-0 gap-1.5 self-stretch py-0"
+        >
+          {sending ? <Loading className="size-4 shrink-0" /> : null}
+          {t("invite.send")}
+        </Button>
+      </form>
+      {error ? (
+        <p id="workspace-onboarding-invite-error" role="alert" className="text-kortix-red mt-2 text-xs">
+          {error}
+        </p>
+      ) : null}
+      {sent.length > 0 ? (
+        <ul className="mt-4 flex flex-col gap-2">
+          {sent.map((email) => (
+            <AppRow
+              key={email}
+              logo={<InviteeMark email={email} />}
+              name={email}
+              meta={t("invite.meta")}
+              done
+              doneLabel={t("invite.sent")}
+              action={null}
+            />
+          ))}
+        </ul>
+      ) : null}
+      <FinishActions finish={finish} />
+    </>
+  );
+}
+
+/**
+ * The favicon of the teammate's email domain, their company's mark. The
+ * favicon service answers a domain it does not know with a 16px placeholder;
+ * that, or a failed load, shows a solid person on the email's own chalk
+ * color instead.
+ */
+function InviteeMark({ email }: { email: string }) {
+  const [missing, setMissing] = useState(false);
+  const domain = email.slice(email.lastIndexOf("@") + 1);
+  const chalk = chalkColors(email);
+  return (
+    <span
+      aria-hidden
+      className="bg-muted flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md"
+      style={missing ? { backgroundColor: chalk.background, color: chalk.foreground } : undefined}
+    >
+      {missing ? (
+        <UserIcon weight="fill" className="size-4" />
+      ) : (
+        <img
+          src={faviconUrlForHostname(domain)}
+          alt=""
+          referrerPolicy="no-referrer"
+          className="size-full object-cover"
+          onLoad={(event) => {
+            if (event.currentTarget.naturalWidth <= 16) setMissing(true);
+          }}
+          onError={() => setMissing(true)}
+        />
+      )}
+    </span>
+  );
+}
+
 function AppRow({
   logo,
   name,
   meta,
   done,
+  doneLabel,
   error,
   action,
 }: {
@@ -889,6 +1108,8 @@ function AppRow({
   name: string;
   meta: string;
   done: boolean;
+  /** What a done row says. Default "Connected". */
+  doneLabel?: string;
   error?: string;
   action: React.ReactNode;
 }) {
@@ -914,7 +1135,7 @@ function AppRow({
       {done ? (
         <span role="status" className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs">
           <StatusMark done />
-          {t("connected")}
+          {doneLabel ?? t("connected")}
         </span>
       ) : (
         action

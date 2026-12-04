@@ -12,7 +12,7 @@ import { HTTPException } from 'hono/http-exception';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { isManifestSyntaxError } from '@kortix/manifest-schema';
 import { boundedIssues } from './openapi';
-import { ManifestWriteRefusedError } from './projects/surface';
+import { ConfigVolumeUnavailableError, ManifestWriteRefusedError, configVolumeUnavailableBody } from './projects/surface';
 import { BillingError } from './errors';
 import { DataBoundaryError, dataBoundaryFeatureOfDatabaseError, dataBoundaryRefusal } from './accounts/data-boundary';
 import { logger as appLogger } from './lib/logger';
@@ -202,6 +202,31 @@ function handleTransientGitMirrorFailure(
       },
       503,
     );
+  }
+  return null;
+}
+
+function handleConfigVolumeUnavailable(err: Error, c: Context, method: string, path: string): Response | null {
+  // A config volume read failed for a reason a retry can outlast: the
+  // provider down or busy, the volume gone, the read deadline passed. The
+  // config store classified it where the read happened
+  // (`ConfigVolumeUnavailableError`, projects/config-source/volume.ts), so
+  // this branch never sees a Drive route's provider error. The answer is the
+  // file routes' answer: 503 `config_volume_unavailable` + Retry-After, a warn
+  // line, no Sentry event.
+  let cause: unknown = err;
+  for (let depth = 0; cause && depth < 5; depth++) {
+    if (cause instanceof ConfigVolumeUnavailableError) {
+      appLogger.warn(`${method} ${path} -> 503 [config_volume_unavailable] ${cause.message.slice(0, 200)}`, {
+        method,
+        path,
+        errorType: 'config_volume_unavailable',
+        gone: cause.gone,
+      });
+      c.header('Retry-After', '10');
+      return c.json(configVolumeUnavailableBody(cause), 503);
+    }
+    cause = (cause as { cause?: unknown }).cause;
   }
   return null;
 }
@@ -795,6 +820,8 @@ function handleUnhandledError(err: Error, c: Context): Response {
   if (disconnected) return disconnected;
   const gitUnavailable = handleTransientGitMirrorFailure(err, c, method, path);
   if (gitUnavailable) return gitUnavailable;
+  const volumeUnavailable = handleConfigVolumeUnavailable(err, c, method, path);
+  if (volumeUnavailable) return volumeUnavailable;
   const pushRejected = handlePushPolicyRejection(err, c, method);
   if (pushRejected) return pushRejected;
   const stateTransition = handleDaytonaStateTransitionConflict(err, c, method, path);

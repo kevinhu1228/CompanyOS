@@ -11,6 +11,7 @@ export {
   assertAuthorized,
   listAccessible,
   filterAccessibleObjects,
+  actorSeesEveryObject,
   workspaceRoleFor,
   type Obj,
   type Verdict,

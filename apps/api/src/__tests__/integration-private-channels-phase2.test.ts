@@ -36,6 +36,7 @@ import { config } from '../config';
 import { db } from '../shared/db';
 import { FakeVolume } from './helpers/memory-fake-volume';
 import { insertIntoView } from './helpers/compat-views';
+import { invalidateSessionOversight } from '../iam/session-oversight';
 
 const moves: string[] = [];
 /** Every path the fake storage was asked to write. */
@@ -542,7 +543,7 @@ describe('artifacts follow the one Drive rule', () => {
 describe('a private folder is named by its channel id', () => {
   test('a rename moves nothing, and a new private channel that takes the old name gets its own folder', async () => {
     moves.length = 0;
-    const viewer = { userId: ALICE, manager: false, access: await spaceAccessFor(PROJECT, ALICE, null) };
+    const viewer = { userId: ALICE, manager: false, overseesPrivate: false, access: await spaceAccessFor(PROJECT, ALICE, null) };
     const renamed = await updateChannel(PROJECT, viewer, P, { name: `q4-${P.slice(0, 6)}` });
     expect('space' in renamed && renamed.space.slug).toBe(`q4-${P.slice(0, 6)}`);
     const res = await req('PATCH', `/spaces/${P}`, keys.alice!, { name: SLUG });
@@ -555,7 +556,7 @@ describe('a private folder is named by its channel id', () => {
 });
 
 describe('conversion moves the folder', () => {
-  const viewer = async () => ({ userId: ALICE, manager: false, access: await spaceAccessFor(PROJECT, ALICE, null) });
+  const viewer = async () => ({ userId: ALICE, manager: false, overseesPrivate: false, access: await spaceAccessFor(PROJECT, ALICE, null) });
 
   test('a storage failure refuses the conversion: the channel stays public', async () => {
     moveFails = true;
@@ -604,7 +605,7 @@ describe('a removed member', () => {
 });
 
 describe('a Drive restore never crosses a private channel', () => {
-  test('N4 attack: a project admin outside P restores Files → 403; an admin in every private channel restoring to before a private channel’s last change → 409; after it → 204', async () => {
+  test('N4 attack: a project admin outside P restores Files → 403; an admin in every private channel restoring to before a private channel’s last change → 409; after it → 403 restore_crosses_people_folders until oversight is on, then 204', async () => {
     await db.update(drives).set({ platinumVolumeId: 'vol' }).where(eq(drives.driveId, driveId));
     commits.length = 0;
     commits.push(
@@ -628,8 +629,19 @@ describe('a Drive restore never crosses a private channel', () => {
     expect(old.body.code).toBe('restore_crosses_private_channel');
     const near = await restore(keys.owner, 'v-near');
     expect(near.status).toBe(409);
+    // The restore also rewrites every person's own folder: private from the owner until oversight is on.
+    const people = await restore(keys.owner, 'v-new');
+    expect(people.status).toBe(403);
+    expect(people.body.code).toBe('restore_crosses_people_folders');
     expect(restored).toEqual([]);
-    expect((await restore(keys.owner, 'v-new')).status).toBe(204);
+    await db.update(accounts).set({ adminsSeeAllSessions: true }).where(eq(accounts.accountId, ACCOUNT));
+    invalidateSessionOversight();
+    try {
+      expect((await restore(keys.owner, 'v-new')).status).toBe(204);
+    } finally {
+      await db.update(accounts).set({ adminsSeeAllSessions: false }).where(eq(accounts.accountId, ACCOUNT));
+      invalidateSessionOversight();
+    }
     expect(restored).toEqual(['v-new']);
   });
 });

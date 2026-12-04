@@ -30,15 +30,17 @@ beforeAll(() => {
 afterAll(() => fake.uninstall());
 
 const M = { manifestPath: 'kortix.yaml' };
-const VALID = 'default_agent: worker\nagents:\n  worker:\n    mode: primary\n';
+/** Version `n` in Platinum's form (`vc_` and 26 characters): a head of any other form serves nothing (`servableVolumeHead`). */
+const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
+const VALID ='default_agent: worker\nagents:\n  worker:\n    mode: primary\n';
 const rows = async (projectId: string) => db.select().from(configCompiled).where(eq(configCompiled.projectId, projectId));
 
 /** Compile, then read from Postgres with an empty memo: the two values, as JSON text. */
 async function roundTrip(label: string, files: Record<string, string | Uint8Array>, manifestPath = 'kortix.yaml') {
-  const { projectId, cv } = await workspaceWithVolume(fake, label, { vc_1: files });
-  const compiled = await compileConfigVersion(cv, 'vc_1', { manifestPath });
+  const { projectId, cv } = await workspaceWithVolume(fake, label, { [V(1)]: files });
+  const compiled = await compileConfigVersion(cv, V(1), { manifestPath });
   resetCompiledMemo();
-  const read = await readCompiledConfig(projectId, { manifestPath, at: 'vc_1' });
+  const read = await readCompiledConfig(projectId, { manifestPath, at: V(1) });
   return { compiled, read, projectId, same: JSON.stringify(compiled.manifest) === JSON.stringify((read as { manifest?: unknown }).manifest) };
 }
 
@@ -76,12 +78,12 @@ describe('the compile record', () => {
 
   test('a changed manifest_path answers uncompiled until a compile reads the new path; the old path still derives', async () => {
     const other = 'default_agent: other\nagents:\n  other:\n    mode: primary\n';
-    const { projectId, cv } = await workspaceWithVolume(fake, 'cs-manifest-path', { vc_1: { 'kortix.yaml': VALID, 'apps/x/kortix.yaml': other } });
-    await compileConfigVersion(cv, 'vc_1', M);
+    const { projectId, cv } = await workspaceWithVolume(fake, 'cs-manifest-path', { [V(1)]: { 'kortix.yaml': VALID, 'apps/x/kortix.yaml': other } });
+    await compileConfigVersion(cv, V(1), M);
     const moved = { manifestPath: 'apps/x/kortix.yaml' };
-    expect(await readCompiledConfig(projectId, moved)).toEqual({ status: 'uncompiled', versionId: 'vc_1' });
+    expect(await readCompiledConfig(projectId, moved)).toEqual({ status: 'uncompiled', versionId: V(1) });
     const before = fake.calls.length;
-    await compileConfigVersion(cv, 'vc_1', moved);
+    await compileConfigVersion(cv, V(1), moved);
     expect(fake.calls.slice(before)).toEqual(['list /apps/x', 'content /apps/x/kortix.yaml']);
     resetCompiledMemo();
     expect(await readCompiledConfig(projectId, moved)).toMatchObject({ status: 'compiled', manifest: { path: 'apps/x/kortix.yaml', content: other } });
@@ -90,29 +92,29 @@ describe('the compile record', () => {
   });
 
   test('a record of a format this code does not know answers uncompiled; the next compile reads the version again', async () => {
-    const { projectId, cv } = await workspaceWithVolume(fake, 'cs-format', { vc_1: { 'kortix.yaml': VALID } });
-    await compileConfigVersion(cv, 'vc_1', M);
+    const { projectId, cv } = await workspaceWithVolume(fake, 'cs-format', { [V(1)]: { 'kortix.yaml': VALID } });
+    await compileConfigVersion(cv, V(1), M);
     // As if newer code had stored a format 2 in the same shape.
     await db.execute(
       sql`update kortix.config_compiled set source = json_build_object('format', 2, 'lists', source->'lists', 'files', json_build_object('kortix.yaml', json_build_array('default_agent: newer', 'x'))) where project_id = ${projectId}`,
     );
     resetCompiledMemo();
-    expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'uncompiled', versionId: 'vc_1' });
+    expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'uncompiled', versionId: V(1) });
     const before = fake.calls.length;
-    expect((await compileConfigVersion(cv, 'vc_1', M)).manifest?.content).toBe(VALID);
+    expect((await compileConfigVersion(cv, V(1), M)).manifest?.content).toBe(VALID);
     expect(fake.calls.slice(before)).toEqual(['list /', 'content /kortix.yaml']);
   });
 
   test("a folder's own listing holds its own files only; an imported folder is listed once, with everything under it", async () => {
     const { projectId, cv } = await workspaceWithVolume(fake, 'cs-listings', {
-      vc_1: {
+      [V(1)]: {
         'kortix.yaml': 'imports: [team]\ndefault_agent: a\n',
         'team/a.yaml': 'agents:\n  a:\n    mode: primary\n',
         'team/sub/b.yaml': 'agents:\n  b:\n    mode: subagent\n',
         'agents/x.md': 'x\n',
       },
     });
-    expect(await compileConfigVersion(cv, 'vc_1', M)).toMatchObject({ valid: true });
+    expect(await compileConfigVersion(cv, V(1), M)).toMatchObject({ valid: true });
     const [row] = await rows(projectId);
     const lists = (row!.source as { lists: Record<string, Array<[string, number]>> }).lists;
     expect(Object.fromEntries(Object.entries(lists).map(([key, entries]) => [key, entries.map(([path]) => path)]))).toEqual({
@@ -123,15 +125,15 @@ describe('the compile record', () => {
 
   test('a record that lacks one file the derive asks for answers uncompiled; the next compile reads only that file', async () => {
     const { projectId, cv } = await workspaceWithVolume(fake, 'cs-record-miss', {
-      vc_1: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': 'agents:\n  a:\n    mode: primary\n' },
+      [V(1)]: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': 'agents:\n  a:\n    mode: primary\n' },
     });
-    const first = await compileConfigVersion(cv, 'vc_1', M);
+    const first = await compileConfigVersion(cv, V(1), M);
     // As if older code had not read team/a.yaml.
     await db.execute(sql`update kortix.config_compiled set source = json_build_object('format', 1, 'lists', source->'lists', 'files', json_build_object('kortix.yaml', source->'files'->'kortix.yaml')) where project_id = ${projectId}`);
     resetCompiledMemo();
-    expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'uncompiled', versionId: 'vc_1' });
+    expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'uncompiled', versionId: V(1) });
     const before = fake.calls.length;
-    const again = await compileConfigVersion(cv, 'vc_1', M);
+    const again = await compileConfigVersion(cv, V(1), M);
     expect(fake.calls.slice(before)).toEqual(['content /team/a.yaml']);
     expect(JSON.stringify(again)).toBe(JSON.stringify(first));
   });
@@ -151,10 +153,10 @@ describe('the compile record', () => {
     ];
     for (const [label, match, status, code] of cases) {
       const { projectId, cv } = await workspaceWithVolume(fake, label, {
-        vc_1: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': 'agents:\n  a:\n    mode: primary\n' },
+        [V(1)]: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': 'agents:\n  a:\n    mode: primary\n' },
       });
       fake.inject(match, status, code, 99);
-      const result = await compileConfigVersion(cv, 'vc_1', M).then(
+      const result = await compileConfigVersion(cv, V(1), M).then(
         (row) => `stored valid=${row.valid}`,
         () => 'threw',
       );
@@ -178,25 +180,25 @@ describe('the compile record', () => {
       ['cs-name-nul', { 'kortix.yaml': 'imports: ["team/a\\0b.yaml"]\ndefault_agent: a\n', 'team/a.yaml': agent }, noMatch],
     ];
     for (const [label, files, message] of cases) {
-      const { projectId, cv } = await workspaceWithVolume(fake, label, { vc_1: files });
-      const row = await compileConfigVersion(cv, 'vc_1', M);
+      const { projectId, cv } = await workspaceWithVolume(fake, label, { [V(1)]: files });
+      const row = await compileConfigVersion(cv, V(1), M);
       expect([label, row.valid, row.issues.length, row.issues[0]?.code, row.issues[0]?.message.includes(message)]).toEqual([label, false, 1, 'manifest_import', true]);
       expect([label, (await rows(projectId)).length]).toEqual([label, 1]);
       resetCompiledMemo();
       const before = fake.calls.length;
-      expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'invalid', versionId: 'vc_1', issues: row.issues, manifest: row.manifest });
+      expect(await readCompiledConfig(projectId, M)).toEqual({ status: 'invalid', versionId: V(1), issues: row.issues, manifest: row.manifest });
       resetCompiledMemo();
-      expect(JSON.stringify(await compileConfigVersion(cv, 'vc_1', M))).toBe(JSON.stringify(row));
+      expect(JSON.stringify(await compileConfigVersion(cv, V(1), M))).toBe(JSON.stringify(row));
       expect([label, fake.calls.length - before]).toEqual([label, 0]);
     }
     // A name both git and the volume hold (a space, `#`, `&`, a letter outside ASCII) reads as on git.
-    const control = await workspaceWithVolume(fake, 'cs-name-control', { vc_1: { 'kortix.yaml': 'imports: ["my team/überblick #1 & co.yaml"]\ndefault_agent: a\n', 'my team/überblick #1 & co.yaml': agent } });
-    const read = await compileConfigVersion(control.cv, 'vc_1', M);
+    const control = await workspaceWithVolume(fake, 'cs-name-control', { [V(1)]: { 'kortix.yaml': 'imports: ["my team/überblick #1 & co.yaml"]\ndefault_agent: a\n', 'my team/überblick #1 & co.yaml': agent } });
+    const read = await compileConfigVersion(control.cv, V(1), M);
     expect([read.valid, read.manifest?.imports?.files.map((f) => f.path)]).toEqual([true, ['kortix.yaml', 'my team/überblick #1 & co.yaml']]);
     // A `..` inside a name (not a `..` segment) is read as git reads it: named, and in an imported folder.
     for (const [label, imports] of [['cs-name-dots-listed', 'team/v1..2.yaml'], ['cs-name-dots-in-folder', 'team']] as const) {
-      const dots = await workspaceWithVolume(fake, label, { vc_1: { 'kortix.yaml': `imports: [${imports}]\ndefault_agent: a\n`, 'team/v1..2.yaml': agent } });
-      const got = await compileConfigVersion(dots.cv, 'vc_1', M);
+      const dots = await workspaceWithVolume(fake, label, { [V(1)]: { 'kortix.yaml': `imports: [${imports}]\ndefault_agent: a\n`, 'team/v1..2.yaml': agent } });
+      const got = await compileConfigVersion(dots.cv, V(1), M);
       expect([label, got.valid, got.manifest?.imports?.files.map((f) => f.path)]).toEqual([label, true, ['kortix.yaml', 'team/v1..2.yaml']]);
     }
   });
@@ -204,13 +206,13 @@ describe('the compile record', () => {
   test('a file over 5 MB is not read: the version is not valid and names it', async () => {
     const big = 'x'.repeat(CONFIG_FILE_MAX_BYTES + 1);
     const { projectId, cv } = await workspaceWithVolume(fake, 'cs-too-large', {
-      vc_1: { 'kortix.yaml': `# ${big}\n` },
-      vc_2: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': `# ${big}\nagents: {}\n` },
+      [V(1)]: { 'kortix.yaml': `# ${big}\n` },
+      [V(2)]: { 'kortix.yaml': 'imports: [team]\ndefault_agent: worker\n', 'team/a.yaml': `# ${big}\nagents: {}\n` },
     });
     const before = fake.calls.length;
-    const root = await compileConfigVersion(cv, 'vc_1', M);
+    const root = await compileConfigVersion(cv, V(1), M);
     expect(root).toMatchObject({ valid: false, manifest: null, issues: [{ code: 'file_too_large', file: 'kortix.yaml' }] });
-    const imported = await compileConfigVersion(cv, 'vc_2', M);
+    const imported = await compileConfigVersion(cv, V(2), M);
     expect(imported).toMatchObject({ valid: false, issues: [{ code: 'file_too_large', file: 'team/a.yaml' }] });
     expect(fake.calls.slice(before).filter((c) => c === 'content /kortix.yaml' || c === 'content /team/a.yaml')).toEqual(['content /kortix.yaml']);
     expect((await rows(projectId)).length).toBe(2);

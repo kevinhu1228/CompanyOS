@@ -104,8 +104,17 @@ export async function sessionEventContext(
 }
 
 /** A segment of an event type: lower case, `[a-z0-9_-]`, never empty. */
+/** `s` without leading and trailing underscores: a scan, not `/^_+|_+$/`, which is quadratic on "a____…b". */
+function trimUnderscores(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === '_') start += 1;
+  while (end > start && s[end - 1] === '_') end -= 1;
+  return s.slice(start, end);
+}
+
 export function typeSegment(value: string | null | undefined, fallback = 'unknown'): string {
-  const segment = (value ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  const segment = trimUnderscores((value ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '_')).slice(0, 60);
   return segment || fallback;
 }
 

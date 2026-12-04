@@ -71,6 +71,8 @@ export interface GitCommit {
   author: string;
   /** Commit author email */
   authorEmail: string;
+  /** Who saved a config volume version: a person, an agent, or Kortix itself. Absent on a git commit. */
+  authorKind?: 'person' | 'agent' | 'system';
   /** Commit date as ISO string */
   date: string;
   /** Commit date as unix timestamp (ms) */
