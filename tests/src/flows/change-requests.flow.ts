@@ -528,7 +528,11 @@ const CR_GUARD_ROUTES = [
 ];
 
 /** A governed project served over the Git proxy, and the git helpers both flows use. */
-async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[] }) {
+async function crGuardWorld(
+  ctx: FlowContext,
+  label: string,
+  opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[]; builderVisibility?: "private" | "project" },
+) {
   const { mkdtemp } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -537,7 +541,7 @@ async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?
   const world = await AgentPrincipalsWorld.open(ctx, { accountId: team.id, projectId: project.id });
   await world.localRepoPath();
   await world.writeManifest(crManifest(opts.connectors, opts.builderExtra));
-  const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER });
+  const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER, visibility: opts.builderVisibility });
   const curator = await world.mintAgentSession({ agent: "curator", launcher: ctx.P.OWNER });
   const server = await serveFixtureRepoLocally(ctx, world.db, project.id, label);
   const work = await mkdtemp(join(tmpdir(), `ke2e-${label.toLowerCase()}-`));
@@ -613,7 +617,9 @@ flow(
   async (ctx) => {
     if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
     const { readFile, writeFile } = await import("node:fs/promises");
-    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"] });
+    // A member reads, and so acts on, only the requests of sessions it may
+    // open: `builder`'s session is visible to the workspace.
+    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"], builderVisibility: "project" });
     const owner = ctx.client.as(ctx.P.OWNER);
     const dropConnector = async (slug: string) => {
       const current = await readFile(w.path("kortix.yaml"), "utf8");
