@@ -7,7 +7,7 @@
  * all against real handlers. A bogus `head_ref` fails branch-tip resolution
  * (resolveBranchTip throws → 400). Unknown :crId → 404.
  */
-import { ChangeRequestListSchema } from "@kortix/api-contract";
+import { ChangeRequestListSchema, ChangeRequestSchema } from "@kortix/api-contract";
 import { assert } from "../core/expect";
 import { flow } from "../core/flow";
 import type { FlowContext } from "../core/types";
@@ -983,6 +983,180 @@ flow(
       await setFeatureAsOperator(ctx, w.project.id, "change_request_automerge", null).catch(() => undefined);
       await rm(curatorWork, { recursive: true, force: true });
       await w.close();
+    }
+  },
+);
+
+/**
+ * CR-20 — a merged change request reverts (Config Volume P1.6). The revert
+ * adds one commit to the base branch that takes back exactly what the merge
+ * brought in, on top of the branch as it is now: a later commit stays. The
+ * request keeps `status: "merged"` and gains its `revert` record. A revert
+ * needs the merge permission, happens once, and a revert that conflicts with
+ * later commits writes nothing.
+ */
+flow(
+  "CR-20",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    routes: [
+      "POST /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/merge",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/revert",
+      "GET /v1/workspaces/:projectId/change-requests/:crId",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the commits are pushed straight to the bare repository
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { Client: PgClient } = await import("pg");
+    const team = await ctx.fixtures.team();
+    const project = await team.project({ managedGit: true });
+    // A person who reads the workspace but holds no project.gitops.merge.
+    const member = await team.addMember("member");
+    await team.grantProjectRole(project.id, member.userId!, "member");
+    const params = { projectId: project.id };
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const db = new PgClient({ connectionString: ctx.env.databaseUrl! });
+    await db.connect();
+    const work = mkdtempSync(join(tmpdir(), "ke2e-cr20-"));
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: work, stdio: "pipe" }).toString().trim();
+    const commit = (files: Record<string, string>, message: string) => {
+      for (const [file, content] of Object.entries(files)) writeFileSync(join(work, file), content);
+      git("add", "-A");
+      git("-c", "user.name=KE2E", "-c", "user.email=ke2e@kortix.invalid", "commit", "-qm", message);
+      return git("rev-parse", "HEAD");
+    };
+    let base = "main";
+    /** Main's tip on the workspace repository. */
+    const mainTip = () => {
+      git("fetch", "-q", "origin", base);
+      return git("rev-parse", `origin/${base}`);
+    };
+    /** A file on main's tip, byte for byte; null when main has no such file. */
+    const onMain = (file: string): string | null => {
+      git("fetch", "-q", "origin", base);
+      try {
+        return execFileSync("git", ["show", `origin/${base}:${file}`], { cwd: work, stdio: "pipe" }).toString();
+      } catch {
+        return null;
+      }
+    };
+    /** Start a local branch from main's tip. */
+    const fromMain = (branch: string) => {
+      git("fetch", "-q", "origin", base);
+      git("checkout", "-q", "-B", branch, `origin/${base}`);
+    };
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const open = async (head: string) => {
+      const r = await owner.post(crPath, { title: `ke2e ${head}`, head_ref: head }, { params });
+      r.status([200, 201]);
+      const created = r.json<{ change_request?: { cr_id: string; number: number }; cr_id?: string; number?: number }>();
+      return created.change_request ?? { cr_id: created.cr_id!, number: created.number! };
+    };
+    const merge = async (crId: string) => {
+      const r = await owner.post(`${crPath}/:crId/merge`, {}, { params: { ...params, crId } });
+      r.status(200).body().has("$.change_request.status", "merged");
+      return r.json<{ merge: { merge_commit_sha: string } }>().merge.merge_commit_sha;
+    };
+    const revert = (client: typeof owner, crId: string) => client.post(`${crPath}/:crId/revert`, {}, { params: { ...params, crId } });
+    const read = (crId: string) => owner.get(`${crPath}/:crId`, { params: { ...params, crId } });
+    const revertRecordOf = async (crId: string) =>
+      (await read(crId)).json<{ change_request: { revert?: unknown } }>().change_request.revert;
+    try {
+      let seedReadme = "";
+      await ctx.step("clone the workspace repository and read README.md on main", async () => {
+        const { rows } = await db.query("SELECT repo_url, default_branch FROM kortix.projects WHERE project_id = $1", [project.id]);
+        base = String(rows[0]?.default_branch || "main");
+        git("clone", "-q", "--branch", base, String(rows[0]?.repo_url), ".");
+        seedReadme = onMain("README.md") ?? "";
+        if (!seedReadme) throw new Error("main has no README.md to change");
+        if (onMain("notes.md") !== null) throw new Error("main already has notes.md");
+      });
+
+      const editedReadme = () => `${seedReadme}\nA line the revert takes back.\n`;
+      let docs = { cr_id: "", number: 0 };
+      let mergeSha = "";
+      await ctx.step("push a branch that edits README.md and adds notes.md, open a change request and merge it → 200; main has both changes", async () => {
+        fromMain("ke2e-cr20-docs");
+        commit({ "README.md": editedReadme(), "notes.md": "notes\n" }, "docs: notes");
+        git("push", "-q", "origin", "ke2e-cr20-docs");
+        docs = await open("ke2e-cr20-docs");
+        mergeSha = await merge(docs.cr_id);
+        if (onMain("README.md") !== editedReadme()) throw new Error("main lacks the README.md edit after the merge");
+        if (onMain("notes.md") !== "notes\n") throw new Error("main lacks notes.md after the merge");
+      });
+
+      let laterSha = "";
+      await ctx.step("a later, unrelated commit lands on main (later.txt)", async () => {
+        fromMain(base);
+        laterSha = commit({ "later.txt": "later\n" }, "later: unrelated");
+        git("push", "-q", "origin", base);
+        if (mainTip() !== laterSha) throw new Error("main is not at the later commit");
+      });
+
+      await ctx.step("a member without project.gitops.merge reverts the request → 403 (project.gitops.merge); main and the request unchanged", async () => {
+        (await revert(ctx.client.as(member), docs.cr_id)).status(403).body().has("$.action", "project.gitops.merge");
+        if (mainTip() !== laterSha) throw new Error("a refused revert moved main");
+        if ((await revertRecordOf(docs.cr_id)) !== undefined) throw new Error("a refused revert wrote a revert record");
+      });
+
+      let revertSha = "";
+      await ctx.step("the owner reverts → 200: one new commit on main on top of the later commit; README.md reads as before the merge, notes.md is gone, later.txt stays", async () => {
+        const r = await revert(owner, docs.cr_id);
+        r.status(200)
+          .body()
+          .has("$.change_request.status", "merged")
+          .has("$.revert.merge_commit_sha", mergeSha)
+          .has("$.revert.base_sha_before", laterSha)
+          .has("$.also_reverted", []);
+        revertSha = r.json<{ revert: { commit_sha: string } }>().revert.commit_sha;
+        r.body().has("$.revert.base_sha_after", revertSha).has("$.change_request.revert.commit_sha", revertSha);
+        if (mainTip() !== revertSha) throw new Error(`main is at ${mainTip()}, the revert answered ${revertSha}`);
+        if (git("rev-parse", `${revertSha}^@`) !== laterSha) throw new Error("the revert commit's only parent is not the later commit");
+        if (onMain("README.md") !== seedReadme) throw new Error("README.md on main is not what it was before the merge");
+        if (onMain("notes.md") !== null) throw new Error("notes.md is still on main");
+        if (onMain("later.txt") !== "later\n") throw new Error("the revert dropped the later commit's later.txt");
+      });
+
+      await ctx.step("reading the request → status merged with revert {commit_sha, reverted_by: the owner, reverted_at}", async () => {
+        (await read(docs.cr_id))
+          .status(200)
+          .body()
+          .schema(ChangeRequestSchema, "$.change_request")
+          .has("$.change_request.status", "merged")
+          .has("$.change_request.merge_commit_sha", mergeSha)
+          .has("$.change_request.revert.commit_sha", revertSha)
+          .has("$.change_request.revert.reverted_by", ctx.P.OWNER.userId)
+          .matches("$.change_request.revert.reverted_at", /^\d{4}-\d{2}-\d{2}T/);
+      });
+
+      await ctx.step("a second revert → 409 CR_ALREADY_REVERTED; main unchanged", async () => {
+        (await revert(owner, docs.cr_id)).status(409).body().has("$.code", "CR_ALREADY_REVERTED");
+        if (mainTip() !== revertSha) throw new Error("a second revert moved main");
+      });
+
+      await ctx.step("a merged request adds conflict.txt and a later commit on main edits it: its revert → 409 CR_REVERT_CONFLICT naming conflict.txt; main and the request unchanged", async () => {
+        fromMain("ke2e-cr20-conflict");
+        commit({ "conflict.txt": "first\n" }, "add conflict.txt");
+        git("push", "-q", "origin", "ke2e-cr20-conflict");
+        const added = await open("ke2e-cr20-conflict");
+        await merge(added.cr_id);
+        fromMain(base);
+        const edited = commit({ "conflict.txt": "first\nsecond\n" }, "edit conflict.txt");
+        git("push", "-q", "origin", base);
+        (await revert(owner, added.cr_id)).status(409).body().has("$.code", "CR_REVERT_CONFLICT").has("$.conflicts", ["conflict.txt"]);
+        if (mainTip() !== edited) throw new Error("a conflicting revert moved main");
+        if (onMain("conflict.txt") !== "first\nsecond\n") throw new Error("a conflicting revert changed conflict.txt");
+        if ((await revertRecordOf(added.cr_id)) !== undefined) throw new Error("a conflicting revert wrote a revert record");
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+      await db.end();
     }
   },
 );
