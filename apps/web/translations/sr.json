@@ -931,7 +931,7 @@
       "enableDescriptionPush": "Приказује обавештења у овом прегледачу, чак и кад су све картице Kortix затворене.",
       "enableDescriptionDesktop": "Приказује обавештења десктоп апликације док је њен прозор отворен.",
       "enableDescriptionBrowser": "Приказује обавештења у овом прегледачу док је картица Kortix отворена.",
-      "notificationTypesDescription": "Важи на сваком телефону и прегледачу.",
+      "notificationTypesDescription": "Ова подешавања важе на сваком телефону и у сваком прегледачу. Телефон има и свој прекидач за „Потез завршен“, „Потез није успео“, „Питање“ и „Захтев за дозволу“. Добија их само док су оба укључена. Пријемно сандуче приказује свако обавештење, без обзира на ова подешавања. Имејл је искључен за већину врста док га не укључите.",
       "push": "Push",
       "email": "Имејл",
       "channelSwitch": "{kind}: {channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "Ova sesija je izgubila vezu sa Kortixom. Pokreni novu sesiju da nastaviš."
   },
   "billing": {
+    "ledger": {
+      "offTitle": "Наплата је искључена",
+      "emptyTitle": "Још нема трансакција",
+      "emptyDescription": "Овде се приказују примљени и потрошени кредити.",
+      "filterEmptyTitle": "Нема одговарајућих трансакција",
+      "filterEmptyDescription": "Изаберите други тип."
+    },
     "plan": {
       "members": "Članovi",
       "unlimitedMembers": "Neograničen broj članova",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "Сви workspace-ови",
       "usageDescriptionWorkspace": "Kortix трошкови за овај workspace. Кредити су једно стање за све workspace-ове.",
       "usageDescriptionAll": "Kortix трошкови и књига кредита за све workspace-ове.",
-      "planDescriptionAll": "План, кредити и потрошња за све workspace-ове."
+      "planDescriptionAll": "План, кредити и потрошња за све workspace-ове.",
+      "breakdown": "Raspodela",
+      "chartView": "Prikaz grafikona",
+      "unattributed": "Nedodeljeno"
     }
   },
   "ssoRequired": {
@@ -10975,6 +10985,7 @@
       "text04b204d5535c": "Препознато: кључ {value0}",
       "text04b8dcba096f": "Nebula",
       "text04d35c3117b5": "Апликације које пријављују кориснике преко Kortix-а.",
+      "text6a0f3c2e91b4": "Нема регистрованих апликација.",
       "text04dba7c76354": "Још нема услова — свака испорука покреће извршавање.",
       "text04dfac3671b4": "Прекинута веза",
       "text04e2a9728af7": "Радни простори",
@@ -11659,7 +11670,7 @@
       "text1996ba994792": "PingOne SAML Configuration са опцијом Import from URL",
       "text1999ea7700a7": "Изабрани чланови тима",
       "text19a4be984642": "Зауставља аутоматско покретање свих окидача у овом радном простору. И даље можете ручно да покренете окидач. Корисно када је предвиђено да други окружење обавља посао.",
-      "text19a79f3e7ac6": "Прилагођени подскуп — тачне могућности су у одељку Напредно.",
+      "text19a79f3e7ac6": "Делимично додељено. Тачне могућности су у одељку Напредно.",
       "text19af3c59fefa": "„Информиши ме о Northwind-у пре једанаест“",
       "text19c9c39fa297": "Долазак, промена, одлазак",
       "text19e30fb401fa": "било који директоријум, било која машина",
@@ -14740,7 +14751,7 @@
       "text747e9e0e8e92": "Припрема се сесија",
       "text7482f09d1b13": "Увек упућује на најновију верзију овог модела",
       "text7484ed6d3897": "Детаљни преглед платформе — целокупно Kortix окружење, од радних простора и сесија до конектора, канала и захтева за измену.",
-      "text749f923c962d": "Шта {value0} може да уради — проверене могућности су одобрене, све остало је деактивирано за свакога коме је додељено.",
+      "text749f923c962d": "Шта {value0} може да ради. Све што није означено искључено је за свакога ко има ову улогу.",
       "text74a1a0f65906": "Наслеђена путања",
       "text74a3978d1004": "Величине",
       "text74a883a037bc": "Подешавања",
@@ -14994,7 +15005,7 @@
       "text7c1885c365d9": "Дневни саобраћај кроз gateway током изабраног периода",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "„{value0}“ је успешно отпремљен",
-      "text7c30649a46d8": "Изаберите могућности које ова улога додељује. Све што остане непотврђено биће деактивирано за принципале којима је додељена ова улога.",
+      "text7c30649a46d8": "Означите шта ова улога може да види и мења. Све остало је искључено за свакога ко има ову улогу.",
       "text7c425d3c0f37": "Репозиторијум садржи и конекторе. Једном повежите Slack, документе, тикете, CRM, billing и код, а затим одредите који агент сме да приступи ком.",
       "text7c4a3e7e2251": "Ништа није забележено о томе шта би овај позив урадио, па се овде не може прегледати — само одбити.",
       "text7c4e5224f9d4": "Копирај адресу",
@@ -27871,6 +27882,7 @@
       "invitePeople": "Позови људе"
     },
     "roles": {
+      "count": "{count, plural, one {# uloga} few {# uloge} other {# uloga}}",
       "owner": {
         "label": "Власник",
         "blurb": "Потпуна контрола: наплата, људи и брисање радног простора."
@@ -28752,6 +28764,7 @@
     "factSubject": "Предмет",
     "factSource": "Извор",
     "factActor": "Актер",
+    "customRange": "Прилагођени опсег",
     "factTime": "Време",
     "factSession": "Сесија",
     "factId": "ИД догађаја",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Bitbucket workspace",
     "namespaceBitbucketHint": "Slug workspace-а из bitbucket.org/<workspace>.",
     "namespaceGitlab": "ID GitLab групе",
-    "namespaceGitlabHint": "Опционо. Остави празно да би се репозиторијум направио под твојим GitLab корисником."
+    "namespaceGitlabHint": "Опционо. Остави празно да би се репозиторијум направио под твојим GitLab корисником.",
+    "changeTitle": "Promeni repozitorijum",
+    "changeDescription": "Pokreni ovaj radni prostor iz sopstvenog repozitorijuma.",
+    "migrateRowTitle": "Migriraj na sopstveni Git host",
+    "migrateRowDescription": "Kopira svaku granu i commit u prazan GitHub, GitLab ili Bitbucket repozitorijum, a zatim radi iz njega.",
+    "connectRowTitle": "Poveži postojeći repozitorijum",
+    "connectRowDescription": "Usmeri ovaj radni prostor na GitHub repozitorijum koji već imaš. Potrebna mu je datoteka manifesta u korenu.",
+    "connectAction": "Poveži"
   }
 }

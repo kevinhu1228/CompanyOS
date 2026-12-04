@@ -10,6 +10,7 @@ let destination = legacySectionRedirect('', 'credits', 'synthetic') ?? '';
 
 mock.module('@kortix/ui/internal/account-hub/account-hub-location', () => ({
   useHubSearchParams: () => hubParamsFromUrl(new URLSearchParams(destination.split('?')[1])),
+  HubLink: () => null,
 }));
 mock.module('@/features/billing/cost-explorer/cost-explorer', () => ({
   CostExplorer: () => createElement('p', null, 'Session cost results'),
@@ -17,30 +18,27 @@ mock.module('@/features/billing/cost-explorer/cost-explorer', () => ({
 mock.module('@/features/billing/credit-transactions', () => ({
   default: () => createElement('p', null, 'Credit ledger results'),
 }));
-mock.module('@/features/billing/account-overview', () => ({
-  AccountOverviewTab: () => createElement('p', null, 'Available balance'),
-}));
 const { TransactionsTab } = await import('./transactions-tab');
 
-test('the transactions destination opens the credit ledger with the balance', () => {
-  const html = renderToStaticMarkup(
+function render() {
+  return renderToStaticMarkup(
     <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
       <TransactionsTab />
     </NextIntlClientProvider>,
   );
-  expect(html).toContain('Credit ledger results');
-  expect(html).toContain('Available balance');
-  expect(html).not.toContain('Session cost results');
-  expect(html).toContain('Session costs');
+}
+
+test('the usage page shows session costs, then the credit ledger, on one page', () => {
+  destination = legacySectionRedirect('', 'transactions', 'synthetic') ?? '';
+  const html = render();
+  const costs = html.indexOf('Session cost results');
+  const ledger = html.indexOf('Credit ledger results');
+  expect(costs).toBeGreaterThan(-1);
+  expect(ledger).toBeGreaterThan(costs);
+  expect(html).toContain('Credit ledger');
 });
 
-test('ordinary transactions links still open session costs', () => {
-  destination = legacySectionRedirect('', 'transactions', 'synthetic') ?? '';
-  const html = renderToStaticMarkup(
-    <NextIntlClientProvider locale="en" messages={en} timeZone="UTC">
-      <TransactionsTab />
-    </NextIntlClientProvider>,
-  );
-  expect(html).toContain('Session cost results');
-  expect(html).not.toContain('Credit ledger results');
+test('the credit ledger destination still renders the ledger', () => {
+  destination = legacySectionRedirect('', 'credits', 'synthetic') ?? '';
+  expect(render()).toContain('Credit ledger results');
 });

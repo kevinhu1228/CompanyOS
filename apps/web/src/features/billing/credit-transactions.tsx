@@ -11,11 +11,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@kortix/ui/select';
+import { SETTINGS_ROW_GROUP_CLASS, SettingsEmpty } from '@kortix/ui/settings-row';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { CreditActivityFeed } from '@/features/billing/credit-activity-feed';
 import { useTransactions } from '@kortix/ui/internal/billing/use-transactions';
 import { isBillingEnabled } from '@/lib/config';
-import { CoinsIcon as Coins, ArrowClockwiseIcon as RefreshCw } from '@phosphor-icons/react';
+import { ArrowClockwiseIcon as RefreshCw } from '@phosphor-icons/react';
 import { useState } from 'react';
 
 interface Props {
@@ -25,6 +26,7 @@ interface Props {
 export default function CreditTransactions({ accountId }: Props) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const tTopup = useTranslations('billing.topup');
+  const tLedger = useTranslations('billing.ledger');
   const [offset, setOffset] = useState(0);
   const [typeFilter, setTypeFilter] = useState<string | undefined>(undefined);
   const limit = 50;
@@ -41,10 +43,7 @@ export default function CreditTransactions({ accountId }: Props) {
 
   if (!billingActive) {
     return (
-      <div className="border-border text-muted-foreground flex flex-col items-center gap-2 rounded-md border border-dashed px-4 py-10 text-center text-sm">
-        <Coins className="text-muted-foreground size-5" />
-        <p>{tHardcodedUi.raw('i18nComplete.texte95b29e0f9c7')}</p>
-      </div>
+      <SettingsEmpty>{tHardcodedUi.raw('i18nComplete.texte95b29e0f9c7')}</SettingsEmpty>
     );
   }
 
@@ -60,9 +59,16 @@ export default function CreditTransactions({ accountId }: Props) {
 
   if (isLoading && offset === 0) {
     return (
-      <div className="space-y-2">
+      <div className={SETTINGS_ROW_GROUP_CLASS}>
         {[...Array(5)].map((_, i) => (
-          <Skeleton key={i} className="h-12 w-full rounded-md" />
+          <div key={i} className="flex items-center gap-3 px-4 py-3">
+            <Skeleton className="size-9 rounded-sm" />
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Skeleton className="h-3.5 w-40" />
+              <Skeleton className="h-3 w-24" />
+            </div>
+            <Skeleton className="h-3.5 w-16" />
+          </div>
         ))}
       </div>
     );
@@ -89,7 +95,7 @@ export default function CreditTransactions({ accountId }: Props) {
             setOffset(0);
           }}
         >
-          <SelectTrigger className="h-9 w-[160px]">
+          <SelectTrigger className="w-40">
             <SelectValue
               placeholder={tHardcodedUi.raw(
                 'componentsBillingCreditTransactions.line159JsxAttrPlaceholderAllTypes',
@@ -137,21 +143,19 @@ export default function CreditTransactions({ accountId }: Props) {
           </SelectContent>
         </Select>
         <Button
-          variant="ghost"
-          size="icon"
+          variant="outline"
+          size="icon-md"
           aria-label={tHardcodedUi.raw('i18nComplete.text0e9161011702')}
           onClick={() => refetch()}
         >
-          <RefreshCw className="size-4" />
+          <RefreshCw />
         </Button>
       </div>
 
       {transactions.length === 0 ? (
-        <p className="text-muted-foreground px-3 py-8 text-center text-sm">
-          {typeFilter
-            ? tHardcodedUi('i18nComplete.texta2f7df9323a1', { value0: typeFilter })
-            : tHardcodedUi.raw('i18nComplete.text7f85693ab42b')}
-        </p>
+        <SettingsEmpty>
+          {typeFilter ? tLedger('filterEmptyTitle') : tLedger('emptyTitle')}
+        </SettingsEmpty>
       ) : (
         <>
           <CreditActivityFeed

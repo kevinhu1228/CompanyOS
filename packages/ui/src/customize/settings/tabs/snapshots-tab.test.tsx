@@ -296,7 +296,7 @@ describe('SnapshotsTabView', () => {
 
   test('renders the empty build-log fallback when there are no builds', () => {
     const out = renderToStaticMarkup(<SnapshotsTabView />);
-    expect(out).toContain('No builds recorded yet.');
+    expect(out).toContain(enMessages.settings.snapshots.view.empty);
   });
 
   test('renders a retired warm-image build as an ordinary build-log row', () => {

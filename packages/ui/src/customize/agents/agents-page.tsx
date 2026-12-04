@@ -224,12 +224,12 @@ export function AgentsPage({ projectId }: { projectId: string }) {
             <AgentSection
               id="primary-agents-heading"
               title={tPrimary('primaryTitle')}
-              hint={primaryAgents.length > PRIMARY_AGENT_LIMIT ? tPrimary('primaryTooMany', { count: primaryAgents.length }) : tPrimary('primaryHint')}
+              warning={primaryAgents.length > PRIMARY_AGENT_LIMIT ? tPrimary('primaryTooMany', { count: primaryAgents.length }) : undefined}
               count={primaryAgents.length}
             >
               {primaryAgents.map((agent) => card(agent, agent.name === defaultAgent ? tPage('default') : undefined))}
             </AgentSection>
-            <AgentSection id="other-agents-heading" title={tPrimary('otherTitle')} hint={tPrimary('otherHint')} count={otherAgents.length}>
+            <AgentSection id="other-agents-heading" title={tPrimary('otherTitle')} count={otherAgents.length}>
               {otherAgents.map((agent) => card(agent, agent.name === defaultAgent ? tPage('default') : undefined))}
             </AgentSection>
           </section>
@@ -238,14 +238,13 @@ export function AgentsPage({ projectId }: { projectId: string }) {
     );
   })();
 
-  // The Customize libraries' page shell (Skills, Connectors): the title and
-  // one line under it, search and actions on the right, then the card grid in
+  // The Customize libraries' page shell (Skills, Connectors): the title alone,
+  // search and actions on the right, then the card grid in
   // a centered `max-w-5xl` column (2026-11-03: the earlier Agents page is back).
   return (
     <>
       <CapabilityPageShell
         title={tI18nComplete.raw('text279b44d2ab4b')}
-        description={tI18nComplete.raw('text636453e23d69')}
         action={
           <>
             {config ? <DefaultAgentSelector projectId={projectId} config={config} canWrite={canWrite} /> : null}
@@ -283,16 +282,15 @@ export function AgentsPage({ projectId }: { projectId: string }) {
 const PRIMARY_AGENT_LIMIT = 7;
 
 /** One list: a heading with its count and one line, then the cards. Renders nothing when it is empty. */
-function AgentSection({ id, title, hint, count, children }: { id: string; title: string; hint: string; count: number; children: ReactNode }) {
+/** A section of the grid: its name, then its cards. `warning` only when a rule is broken (too many in the sidebar). */
+function AgentSection({ id, title, warning, count, children }: { id: string; title: string; warning?: string; count: number; children: ReactNode }) {
   if (count === 0) return null;
   return (
     <section aria-labelledby={id} className="space-y-2">
-      <div>
-        <h2 id={id} className="text-foreground text-sm font-medium">
-          {title} <span className="text-muted-foreground font-normal tabular-nums">{count}</span>
-        </h2>
-        <p className="text-muted-foreground mt-1 text-xs">{hint}</p>
-      </div>
+      <h2 id={id} className="text-foreground text-sm font-medium">
+        {title}
+      </h2>
+      {warning ? <p className="text-muted-foreground text-xs">{warning}</p> : null}
       <div className={GRID_CLASSNAME}>{children}</div>
     </section>
   );

@@ -45,7 +45,7 @@ import {
   UsersIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 
 import {
   countOverridingMembers,
@@ -79,7 +79,6 @@ import {
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, successToast } from '@kortix/ui/toast';
 import { UserAvatar } from '@kortix/ui/user-avatar';
-import { EmptyState } from '@kortix/ui/empty-state';
 import { ErrorState } from '@kortix/ui/error-state';
 import {
   AccessDetailShell,
@@ -474,6 +473,19 @@ function RenameGroupModal({
 
 // ─── Members section ──────────────────────────────────────────────────────
 
+/**
+ * A section with nothing in it yet: one quiet line in the list card a filled
+ * section draws, under the same header and its action. The page keeps its
+ * shape, so adding the first row changes a line, not the layout.
+ */
+function EmptyListRow({ children }: { children: ReactNode }) {
+  return (
+    <li className="text-muted-foreground flex min-h-14 items-center px-4 py-3 text-sm text-pretty">
+      {children}
+    </li>
+  );
+}
+
 function GroupMembersCard({
   accountId,
   groupId,
@@ -627,20 +639,6 @@ function GroupMembersCard({
             <Skeleton key={i} className="h-[58px] w-full rounded-md" />
           ))}
         </div>
-      ) : members.length === 0 ? (
-        <EmptyState
-          icon={UsersIcon}
-          size="sm"
-          title={tI18nComplete.raw('text63f14c6ce846')}
-          description={
-            idpManaged
-              ? tI18nComplete.raw('textcca3635a7d2f')
-              : canMutate
-                ? tI18nComplete.raw('text0079b9035c1e')
-                : undefined
-          }
-          action={addMembersButton}
-        />
       ) : (
         <AccessList
           header={{
@@ -649,6 +647,13 @@ function GroupMembersCard({
             actions: addMembersButton,
           }}
         >
+          {members.length === 0 ? (
+            <EmptyListRow>
+              {idpManaged
+                ? tI18nComplete.raw('textcca3635a7d2f')
+                : tI18nComplete.raw('text63f14c6ce846')}
+            </EmptyListRow>
+          ) : null}
           {sortGroupMembersByOverride(members, accountMetaByUserId).map((m) => {
             const label = emailByUserId.get(m.user_id) ?? m.user_id;
             const meta = accountMetaByUserId.get(m.user_id);
@@ -876,14 +881,6 @@ function GroupProjectAccessCard({
             </Button>
           }
         />
-      ) : grants.length === 0 ? (
-        <EmptyState
-          icon={FolderOpenIcon}
-          size="sm"
-          title={tI18nComplete.raw('textd9cf36890c05')}
-          description={tI18nComplete('text0a68b98b5a7d', { value0: groupName })}
-          action={attachButton}
-        />
       ) : (
         <AccessList
           header={{
@@ -892,6 +889,9 @@ function GroupProjectAccessCard({
             actions: attachButton,
           }}
         >
+          {grants.length === 0 ? (
+            <EmptyListRow>{tI18nComplete.raw('textd9cf36890c05')}</EmptyListRow>
+          ) : null}
           {grants.map((g) => {
             const expiry = formatExpiry(g.expires_at, tI18nComplete);
             return (

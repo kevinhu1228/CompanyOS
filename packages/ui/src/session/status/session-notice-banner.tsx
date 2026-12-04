@@ -4,6 +4,7 @@ import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription 
 import { type StatusTone } from '../../primitives/status';
 import { WarningCircleIcon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
+import { cn } from '../../lib/utils';
 
 export interface SessionNoticeProps {
   tone?: StatusTone;
@@ -41,7 +42,13 @@ export function SessionNotice({ tone = 'warning', title, message, action }: Sess
  */
 export function SessionNoticeBanner(props: SessionNoticeProps) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center px-3 pt-3">
+    // Under the session header bar (h-11; on a phone plus the notch inset), never over it.
+    <div
+      className={cn(
+        'pointer-events-none absolute inset-x-0 top-11 z-30 flex justify-center px-3 pt-2',
+        'max-md:top-[calc(var(--spacing)*11+env(safe-area-inset-top))]', // audit:allow device safe-area inset, not a spacing step
+      )}
+    >
       {/* Solid ground under the banner's tinted fill, so the thread behind it
           never shows through. */}
       <div className="bg-background pointer-events-auto w-full max-w-xl rounded-md shadow-xs">

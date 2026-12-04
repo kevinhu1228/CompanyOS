@@ -219,8 +219,9 @@ function Sidebar({
           // background arrived instantly while the panel's CONTENT trailed
           // 300ms behind it, and the whole open read as laggy.
           //
-          // Timing on the branches that DO animate is asymmetric: undocking
-          // 240ms, peek-in 260ms, peek-out 200ms, all on the iOS sheet curve.
+          // Timing on the branches that DO animate is asymmetric: the exit
+          // slide (undocking and peek-out) 200ms (`duration-moderate`),
+          // peek-in 300ms (`duration-slow`), all on the iOS sheet curve.
           // ─────────────────────────────────────────────────────────────────
           slides
             ? cn(

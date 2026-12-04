@@ -51,9 +51,9 @@ interface AreaDef {
  *  adds without an entry here renders with a humanized key and no hint, so a
  *  new permission is never invisible. */
 const AREA_COPY: Record<string, { label: string; hint?: string; note?: string }> = {
-  project: { label: 'Workspace', hint: 'The project itself — open it, rename it, delete it.' },
+  project: { label: 'Workspace', hint: 'Open, rename and delete the workspace.' },
   sessions: { label: 'Sessions', hint: 'Read transcripts, start and stop runs.' },
-  files: { label: 'Files', hint: 'The project workspace tree.' },
+  files: { label: 'Files', hint: 'The workspace file tree.' },
   customize: {
     label: 'Customize',
     hint: 'Agents, skills, connectors, commands, secrets, models, settings.',
@@ -62,17 +62,17 @@ const AREA_COPY: Record<string, { label: string; hint?: string; note?: string }>
   git: {
     label: 'Git & Reviews',
     hint: 'Branches, change requests, and the review inbox.',
-    note: 'Push access also grants Files, Customize and Triggers edit — a push rewrites those.',
+    note: 'Push also grants Files, Customize and Triggers edit, because a push rewrites them.',
   },
   apps: { label: 'Apps', hint: 'Kortix Apps and what their public hostname serves.' },
-  artifacts: { label: 'Artifacts', hint: 'Shared docs and pages. Edit includes public links; withhold project.artifact.public to forbid them.' },
+  artifacts: { label: 'Artifacts', hint: 'Shared docs and pages. Edit includes public links.' },
   spend: { label: 'Spend & gateway', hint: 'Model spend, request logs, budgets and BYOK keys.' },
   members: { label: 'Members', hint: 'Who has access.' },
   account: { label: 'Account', hint: 'Account name, settings, and deleting the account.' },
   groups: { label: 'Groups', hint: 'Groups and who belongs to them.' },
   roles: { label: 'Roles', hint: 'Custom roles and the assignments that hand them out.' },
   tokens: { label: 'API keys', hint: 'Service-account API keys and personal access keys.' },
-  projects: { label: 'Workspaces', hint: 'Creating a brand-new project in this account.' },
+  projects: { label: 'Workspaces', hint: 'Create workspaces in this account.' },
   billing: { label: 'Billing', hint: 'Plan, invoices and payment method.' },
   audit: { label: 'Audit', hint: 'The account audit log.' },
   credentials: { label: 'Credentials', hint: 'Minting long-lived project tokens.' },

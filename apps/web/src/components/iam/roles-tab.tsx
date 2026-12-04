@@ -2,7 +2,7 @@
 
 import { useTranslations } from '@/i18n/use-translations';
 // Roles tab on the account page. ONE list: every role the account has,
-// built-in and custom, in the shared `AccessList`/`AccessRow` dialect — plus
+// built-in and custom, as one keyline card (`RoleCard`/`RoleLine`) — plus
 // the capability-matrix create/edit dialog (custom roles deactivate
 // capabilities by omitting permissions).
 //
@@ -33,51 +33,13 @@ import {
   EyeIcon as Eye,
   PencilSimpleIcon,
   PlusIcon as Plus,
-  ShieldIcon as Shield,
   TrashIcon as Trash2,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { errorToast, successToast } from '@kortix/ui/toast';
 
-import { Badge } from '@kortix/ui/badge';
-import { Button } from '@kortix/ui/button';
-import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
-import { EntityAvatar } from '@kortix/ui/entity-avatar';
-import Hint from '@kortix/ui/hint';
-import { InlineMeta } from '@kortix/ui/inline-meta';
-import { Input } from '@kortix/ui/input';
-import { Label } from '@kortix/ui/label';
-import Loading from '@kortix/ui/loading';
-import {
-  Modal,
-  ModalBody,
-  ModalContent,
-  ModalDescription,
-  ModalFooter,
-  ModalHeader,
-  ModalTitle,
-} from '@kortix/ui/modal';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@kortix/ui/select';
-import { Skeleton } from '@kortix/ui/skeleton';
-import { Textarea } from '@kortix/ui/textarea';
-import { EmptyState } from '@kortix/ui/empty-state';
-import { ErrorState } from '@kortix/ui/error-state';
-import {
-  AccessList,
-  type KebabItem,
-  RBAC_UPSELL_MESSAGE,
-  builtinRoleDescriptor,
-} from '@kortix/ui/access/access/index';
-import { AccessRow } from '@kortix/ui/access';
-import { WORKSPACE_ROLE_LADDER } from '@kortix/ui/access/access/workspace-role-dialog';
 import {
   type IamRole,
   type ResourceType,
@@ -91,6 +53,33 @@ import {
   updateRolePermissions,
 } from '@/lib/iam-client';
 import type { AccountRole, ProjectRole } from '@kortix/sdk';
+import {
+  type KebabItem,
+  RBAC_UPSELL_MESSAGE,
+  RowKebab,
+  builtinRoleDescriptor,
+} from '@kortix/ui/access/access/index';
+import { WORKSPACE_ROLE_LADDER } from '@kortix/ui/access/access/workspace-role-dialog';
+import { Button } from '@kortix/ui/button';
+import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
+import { ErrorState } from '@kortix/ui/error-state';
+import Hint from '@kortix/ui/hint';
+import { FadedScrollArea } from '@kortix/ui/faded-scroll-area';
+import { Input } from '@kortix/ui/input';
+import { Label } from '@kortix/ui/label';
+import Loading from '@kortix/ui/loading';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
+import { SETTINGS_ROW_GROUP_CLASS, SettingsEmpty } from '@kortix/ui/settings-row';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from '@kortix/ui/sheet';
+import { Skeleton } from '@kortix/ui/skeleton';
+import { Textarea } from '@kortix/ui/textarea';
 import { EnterpriseUpsell } from './enterprise-upsell';
 import { RoleCapabilityMatrix } from './role-capability-matrix';
 
@@ -137,22 +126,108 @@ export function BuiltInRolesList() {
   const tSettings = useTranslations('workspaces.settings');
   const tRoles = useTranslations('workspaces.roles');
   return (
-    <div className="space-y-3">
-      <AccessList header={{ title: tSettings('builtInRoles'), count: WORKSPACE_ROLE_LADDER.length }}>
-        {WORKSPACE_ROLE_LADDER.map((role) => (
-          <AccessRow
-            key={role}
-            leading={<EntityAvatar icon={Shield} label={tRoles(`${role}.label`)} size="sm" />}
-            title={tRoles(`${role}.label`)}
-            badges={
-              <Badge variant="outline" size="sm" className={ROLE_TAG}>
-                {tI18nComplete.raw('text1f43948106d1')}
-              </Badge>
-            }
-            meta={<span className="text-muted-foreground text-xs">{tRoles(`${role}.blurb`)}</span>}
-          />
-        ))}
-      </AccessList>
+    <RoleCard
+      header={
+        <span>
+          {tSettings('builtInRoles')}{' '}
+          <span className="text-muted-foreground tabular-nums">{WORKSPACE_ROLE_LADDER.length}</span>
+        </span>
+      }
+    >
+      {WORKSPACE_ROLE_LADDER.map((role) => (
+        <RoleLine
+          key={role}
+          title={tRoles(`${role}.label`)}
+          tag={tI18nComplete.raw('text1f43948106d1')}
+          meta={tRoles(`${role}.blurb`)}
+        />
+      ))}
+    </RoleCard>
+  );
+}
+
+/**
+ * The roles card: one keyline card (`SETTINGS_ROW_GROUP_CLASS` hangs it `-mx-4`
+ * so the count, every role name and the page title share one text edge), a
+ * header row with the count and the primary action, then one hairline-split
+ * row per role.
+ */
+function RoleCard({
+  header,
+  action,
+  children,
+}: {
+  header: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <div className={SETTINGS_ROW_GROUP_CLASS}>
+      <div className="flex h-14 items-center justify-between gap-3 px-4">
+        <p className="text-foreground text-sm font-medium">{header}</p>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * One role: its name with a quiet tag (Built-in, Custom), and on the right,
+ * in fixed columns, the facts (capability count, usage), the scope pill and
+ * the menu.
+ * `onOpen` makes the whole row open the role; the name is the button and its
+ * hit area covers the row, so the menu stays a separate control.
+ */
+function RoleLine({
+  title,
+  tag,
+  meta,
+  scope,
+  onOpen,
+  menu,
+  pending,
+}: {
+  title: string;
+  tag?: ReactNode;
+  meta?: ReactNode;
+  scope?: string;
+  onOpen?: () => void;
+  menu?: ReactNode;
+  pending?: boolean;
+}) {
+  return (
+    <div className="relative flex h-14 items-center gap-3 px-4">
+      <div className="flex min-w-0 flex-1 items-baseline gap-2">
+        {onOpen ? (
+          <button
+            type="button"
+            onClick={onOpen}
+            className="text-foreground focus-visible:after:ring-ring/50 truncate text-left text-sm outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-2"
+          >
+            {title}
+          </button>
+        ) : (
+          <span className="text-foreground truncate text-sm">{title}</span>
+        )}
+        {tag ? <span className="text-muted-foreground shrink-0 text-sm">{tag}</span> : null}
+      </div>
+      {/* Fixed columns, so the counts and the scope pills line up down the
+          card whatever the role's name or usage says. */}
+      {meta ? (
+        <span className="text-muted-foreground hidden w-44 shrink-0 truncate text-right text-sm tabular-nums sm:block">
+          {meta}
+        </span>
+      ) : null}
+      {scope ? (
+        <span className="flex w-24 shrink-0 justify-end">
+          <span className="border-border text-foreground rounded-full border px-2.5 py-0.5 text-xs">
+            {scope}
+          </span>
+        </span>
+      ) : null}
+      {pending ? <Loading className="size-4 shrink-0" /> : null}
+      {menu ? <div className="relative z-10 shrink-0">{menu}</div> : null}
     </div>
   );
 }
@@ -161,6 +236,7 @@ export function BuiltInRolesList() {
 
 function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tRoles = useTranslations('workspaces.roles');
   const [dialog, setDialog] = useState<
     | { mode: 'create'; prefill: RolePrefill | null }
     | { mode: 'edit' | 'view'; role: IamRole }
@@ -185,8 +261,13 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
   // `RolesTab` renders this only with the `rbac` entitlement, so the
   // button never needs a disabled, upsold twin.
   const newRoleButton = canManage && (
-    <Button size="sm" variant="secondary" onClick={() => openCreate(null)} className="gap-1.5">
-      <Plus className="size-4" />
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={() => openCreate(null)}
+      className="text-muted-foreground hover:text-foreground gap-1.5"
+    >
+      <Plus />
       {tI18nComplete.raw('text500f2f9d3956')}
     </Button>
   );
@@ -199,15 +280,14 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
 
   return (
     <div className="space-y-4">
-      <AccessList
-        header={{
-          title: tI18nComplete.raw('textc25337055464'),
-          count: settled ? roles.length : undefined,
-          actions: newRoleButton || undefined,
-        }}
+      <RoleCard
+        header={
+          settled ? tRoles('count', { count: roles.length }) : tI18nComplete.raw('textc25337055464')
+        }
+        action={newRoleButton || undefined}
       >
         {rolesQuery.isError ? (
-          <li>
+          <div className="px-4 py-6">
             <ErrorState
               size="sm"
               title={tI18nComplete.raw('text9813c7409f4b')}
@@ -218,23 +298,17 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
                 </Button>
               }
             />
-          </li>
+          </div>
         ) : rolesQuery.isLoading ? (
           Array.from({ length: 3 }).map((_, i) => (
-            <li key={i}>
-              <Skeleton className="h-[58px] w-full rounded-md" />
-            </li>
+            <div key={i} className="flex h-14 items-center gap-3 px-4">
+              <Skeleton className="h-4 w-40" />
+            </div>
           ))
         ) : roles.length === 0 ? (
-          <li>
-            <EmptyState
-              icon={Shield}
-              size="sm"
-              title={tI18nComplete.raw('text7ff860eb111a')}
-              description={tI18nComplete.raw('text8ae419f2b5b1')}
-              action={newRoleButton}
-            />
-          </li>
+          <div className="px-4 py-6">
+            <SettingsEmpty action={newRoleButton}>{tI18nComplete.raw('text7ff860eb111a')}</SettingsEmpty>
+          </div>
         ) : (
           roles.map((role) => (
             <RoleRow
@@ -250,7 +324,7 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
             />
           ))
         )}
-      </AccessList>
+      </RoleCard>
 
       {dialog && (
         <RoleDialog
@@ -274,9 +348,6 @@ function RolesSection({ accountId, canManage, rbacEnabled }: RolesTabProps) {
     </div>
   );
 }
-
-/** Sentence-case sans text on the outline badge (the base badge is mono uppercase). */
-const ROLE_TAG = 'text-muted-foreground font-sans font-normal tracking-normal';
 
 function RoleRow({
   accountId,
@@ -345,7 +416,13 @@ function RoleRow({
   // a kebab item. Everything that writes sits behind `canManage`, and behind
   // `rbacEnabled` on top of that when the backend would 402 (delete is never
   // entitlement-gated — cleanup is always allowed).
-  const kebab: KebabItem[] = [];
+  const kebab: KebabItem[] = [
+    {
+      label: tI18nComplete.raw('text08138c207246'),
+      icon: <Eye className="size-3.5" />,
+      onSelect: onView,
+    },
+  ];
   if (canManage && isCustom) {
     kebab.push({
       label: tI18nComplete.raw('text464c4ffd019e'),
@@ -405,45 +482,30 @@ function RoleRow({
         : tI18nComplete('text56c316b0bde4', { value0: usageQuery.data?.policy_count ?? 0 });
 
   return (
-    <AccessRow
-      leading={<EntityAvatar icon={Shield} label={title} size="sm" />}
+    <RoleLine
       title={title}
-      // One calm tag, no lock: a built-in role says so in words (its Hint
-      // explains why it cannot be edited); a custom role says Custom.
-      badges={
+      tag={
         role.is_system ? (
           <Hint label={tI18nComplete.raw('textc333cb48148a')} side="top">
-            <span className="inline-flex">
-              <Badge variant="outline" size="sm" className={ROLE_TAG}>
-                {tI18nComplete.raw('text1f43948106d1')}
-              </Badge>
-            </span>
+            <span>{tI18nComplete.raw('text1f43948106d1')}</span>
           </Hint>
         ) : (
-          <Badge variant="outline" size="sm" className={ROLE_TAG}>
-            {tI18nComplete.raw('text494ca78f7374')}
-          </Badge>
+          tI18nComplete.raw('text494ca78f7374')
         )
       }
-      actions={
-        <Button variant="ghost" size="xs" className="text-muted-foreground gap-1.5" onClick={onView}>
-          <Eye className="size-3.5" />
-          {tI18nComplete.raw('text08138c207246')}
-        </Button>
-      }
       meta={
-        <div className="space-y-0.5">
-          <InlineMeta>
-            <span>{capabilityLabel}</span>
-            {usageLabel ? <span>{usageLabel}</span> : null}
-          </InlineMeta>
-          {description ? (
-            <p className="text-muted-foreground truncate text-xs">{description}</p>
-          ) : null}
-        </div>
+        <span title={description ?? undefined}>
+          {capabilityLabel}
+          {usageLabel ? ` · ${usageLabel}` : null}
+        </span>
       }
-      kebab={kebab}
-      kebabLabel={tI18nComplete('text33da220b1a34', { value0: title })}
+      scope={
+        role.resource_type === 'account'
+          ? tI18nComplete.raw('text7e1b0d5641f2')
+          : tI18nComplete.raw('text985959785319')
+      }
+      onOpen={onView}
+      menu={<RowKebab items={kebab} label={tI18nComplete('text33da220b1a34', { value0: title })} />}
       pending={duplicating}
     />
   );
@@ -606,26 +668,37 @@ function RoleDialog(props: RoleDialogProps) {
     isPending || !nameValid || (!isEdit && !keyValid) || matrixLoading || matrixError;
 
   return (
-    <Modal open={open} onOpenChange={(o) => !isPending && onOpenChange(o)}>
-      <ModalContent className="max-h-[90vh] lg:max-h-[85vh] lg:max-w-2xl">
-        <ModalHeader>
-          <ModalTitle>
+    <Sheet open={open} onOpenChange={(o) => !isPending && onOpenChange(o)}>
+      {/* A side sheet, not a modal: the capability matrix is long, and the
+          sheet gives it the full window height while the roles list stays
+          in view beside it. */}
+      <SheetContent side="right" className="w-full gap-0 sm:max-w-2xl md:w-full">
+        <SheetHeader className="pr-10">
+          <SheetTitle>
             {isView
               ? tI18nComplete.raw('text3dc32dfa31f9')
               : isEdit
                 ? tI18nComplete.raw('texte2afdd4eef04')
                 : tI18nComplete.raw('text500f2f9d3956')}
-          </ModalTitle>
-          <ModalDescription>
+          </SheetTitle>
+          <SheetDescription>
             {isView
               ? tI18nComplete('text749f923c962d', {
                   value0: role?.name ?? tI18nComplete.raw('texte73679634b64'),
                 })
               : tI18nComplete.raw('text7c30649a46d8')}
-          </ModalDescription>
-        </ModalHeader>
+          </SheetDescription>
+        </SheetHeader>
 
-        <ModalBody className="max-h-[65vh] space-y-4 overflow-y-auto">
+        {/* One vertical scroller, no bar: the edges fade while there is more
+            to read. `-mx-2 px-2` gives focus rings room inside the clip, and
+            `overflow-x-hidden` keeps the sheet from ever scrolling sideways. */}
+        <FadedScrollArea
+          fadeMode="mask"
+          fadeSize="8"
+          rootClassName="-mx-2 min-h-0 flex-1"
+          className="flex flex-col gap-4 overflow-x-hidden px-2 py-5 *:w-full"
+        >
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label htmlFor="role-name">{tI18nComplete.raw('textdcd1d5223f73')}</Label>
@@ -651,7 +724,7 @@ function RoleDialog(props: RoleDialogProps) {
                 disabled={isPending || isEdit || isView}
                 className="font-mono"
               />
-              {!isEdit && keyValue.length > 0 && !keyValid && (
+              {!isEdit && !isView && keyValue.length > 0 && !keyValid && (
                 <p className="text-destructive text-xs">{tI18nComplete.raw('textc949fc224fb5')}</p>
               )}
             </div>
@@ -663,29 +736,32 @@ function RoleDialog(props: RoleDialogProps) {
               id="role-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={tI18nComplete.raw('text979f4dd1cea4')}
               disabled={isPending || isView}
             />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="role-resource-type">{tI18nComplete.raw('text6687458beee5')}</Label>
-            <Select
-              value={resourceType}
-              onValueChange={(v) => {
-                setResourceType(v as ResourceType);
-                if (!isEdit) setSelected(new Set());
-              }}
-              disabled={isPending || isEdit || isView}
-            >
-              <SelectTrigger id="role-resource-type" className="w-48">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="project">{tI18nComplete.raw('text985959785319')}</SelectItem>
-                <SelectItem value="account">{tI18nComplete.raw('text7e1b0d5641f2')}</SelectItem>
-              </SelectContent>
-            </Select>
+          {/* Half width, in the Name column: every field on the sheet starts
+              on one of the same two column edges. */}
+          <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="role-resource-type">{tI18nComplete.raw('text6687458beee5')}</Label>
+              <Select
+                value={resourceType}
+                onValueChange={(v) => {
+                  setResourceType(v as ResourceType);
+                  if (!isEdit) setSelected(new Set());
+                }}
+                disabled={isPending || isEdit || isView}
+              >
+                <SelectTrigger id="role-resource-type" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="project">{tI18nComplete.raw('text985959785319')}</SelectItem>
+                  <SelectItem value="account">{tI18nComplete.raw('text7e1b0d5641f2')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
 
           {matrixError ? (
@@ -725,28 +801,30 @@ function RoleDialog(props: RoleDialogProps) {
               disabled={isView || isPending}
             />
           )}
-        </ModalBody>
+        </FadedScrollArea>
 
-        <ModalFooter className={isView ? undefined : 'sm:justify-between'}>
-          <Button
-            type="button"
-            variant="outline-ghost"
-            onClick={() => onOpenChange(false)}
-            disabled={isPending}
-          >
-            {isView ? tI18nComplete.raw('text7d9eb7acb13e') : tI18nComplete.raw('text19766ed6ccb2')}
-          </Button>
-          {!isView && (
+        {/* View mode has no footer: the header's close button is the only
+            way out, so there is no second Close. */}
+        {!isView ? (
+          <SheetFooter className="sm:justify-between">
+            <Button
+              type="button"
+              variant="outline-ghost"
+              onClick={() => onOpenChange(false)}
+              disabled={isPending}
+            >
+              {tI18nComplete.raw('text19766ed6ccb2')}
+            </Button>
             <Button onClick={() => mutation.mutate()} disabled={submitDisabled} className="gap-1.5">
               {isPending && <Loading className="size-4 shrink-0" />}
               {isEdit
                 ? tI18nComplete.raw('textdd0ae7a5cbcf')
                 : tI18nComplete.raw('text221163d6e73f')}
             </Button>
-          )}
-        </ModalFooter>
-      </ModalContent>
-    </Modal>
+          </SheetFooter>
+        ) : null}
+      </SheetContent>
+    </Sheet>
   );
 }
 

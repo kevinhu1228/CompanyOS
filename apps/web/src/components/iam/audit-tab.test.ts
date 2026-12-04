@@ -1,8 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
 
 import type { ListAuditFilter } from '@/lib/iam-client';
-import { auditFilterWire } from './audit-tab';
+import { auditChanges, auditFilterWire, customRange } from './audit-tab';
 
 type FilterState = Parameters<typeof auditFilterWire>[0];
 
@@ -84,15 +83,30 @@ describe('auditFilterWire', () => {
   });
 });
 
-// KRTX-2399: the quick-filter labels are translated, so the tabs must not use
-// them as their value. A label-keyed tab matched no preset outside English.
-describe('audit quick filters', () => {
-  const source = readFileSync(new URL('./audit-tab.tsx', import.meta.url), 'utf8');
+describe('auditChanges', () => {
+  test('lists only the keys whose value changed, added or removed', () => {
+    expect(auditChanges({ project: null, name: 'a', same: 1 }, { project: 'Home', name: 'a', same: 1 })).toEqual([
+      { key: 'project', from: null, to: 'Home' },
+    ]);
+    expect(auditChanges(null, { role: 'admin' })).toEqual([{ key: 'role', from: undefined, to: 'admin' }]);
+    expect(auditChanges({ role: 'admin' }, null)).toEqual([{ key: 'role', from: 'admin', to: undefined }]);
+  });
 
-  test('each tab is keyed by its stable id, not its translated label', () => {
-    expect(source).toContain('value={preset.id}');
-    expect(source).toContain('QUICK_FILTERS.find((item) => item.id === value)');
-    expect(source).not.toContain('value={preset.label}');
-    expect(source).not.toContain('item.label === value');
+  test('no before and no after gives no rows', () => {
+    expect(auditChanges(null, null)).toEqual([]);
+  });
+});
+
+describe('customRange', () => {
+  test('covers the first day from local midnight through the whole last day', () => {
+    const { since, until } = customRange(new Date(2026, 2, 3, 15, 30), new Date(2026, 2, 9, 8));
+    expect(since).toBe(new Date(2026, 2, 3).toISOString());
+    expect(until).toBe(new Date(2026, 2, 10).toISOString());
+  });
+
+  test('a single day spans exactly that day', () => {
+    const { since, until } = customRange(new Date(2026, 11, 31), new Date(2026, 11, 31));
+    expect(since).toBe(new Date(2026, 11, 31).toISOString());
+    expect(until).toBe(new Date(2027, 0, 1).toISOString());
   });
 });

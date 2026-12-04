@@ -931,7 +931,7 @@
       "enableDescriptionPush": "在此浏览器中显示通知，即使所有 Kortix 标签页都已关闭。",
       "enableDescriptionDesktop": "在桌面应用窗口打开期间显示通知。",
       "enableDescriptionBrowser": "在 Kortix 标签页打开期间于此浏览器中显示通知。",
-      "notificationTypesDescription": "适用于所有手机和浏览器。",
+      "notificationTypesDescription": "这些设置适用于每部手机和每个浏览器。手机对「本轮已完成」「本轮失败」「问题」「权限请求」还有自己的开关，只有两者都开启时才会收到。无论这些设置如何，收件箱都会列出每条通知。大多数类型的邮件在你开启之前都处于关闭状态。",
       "push": "推送",
       "email": "电子邮件",
       "channelSwitch": "{kind}：{channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "此会话与 Kortix 的连接已断开。请开始新会话以继续。"
   },
   "billing": {
+    "ledger": {
+      "offTitle": "账单已关闭",
+      "emptyTitle": "还没有交易",
+      "emptyDescription": "你获得或使用的额度会显示在这里。",
+      "filterEmptyTitle": "没有匹配的交易",
+      "filterEmptyDescription": "请选择其他类型。"
+    },
     "plan": {
       "members": "成员",
       "unlimitedMembers": "成员数量不限",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "所有工作区",
       "usageDescriptionWorkspace": "此工作区的 Kortix 费用。积分是所有工作区共用的一个余额。",
       "usageDescriptionAll": "所有工作区的 Kortix 费用和积分明细。",
-      "planDescriptionAll": "所有工作区的套餐、积分和支出。"
+      "planDescriptionAll": "所有工作区的套餐、积分和支出。",
+      "breakdown": "明细",
+      "chartView": "图表视图",
+      "unattributed": "未归属"
     }
   },
   "ssoRequired": {
@@ -10975,6 +10985,7 @@
       "text04b204d5535c": "已识别：{value0} 密钥",
       "text04b8dcba096f": "星云",
       "text04d35c3117b5": "使用 Kortix 登录用户的应用。",
+      "text6a0f3c2e91b4": "尚未注册应用。",
       "text04dba7c76354": "暂无条件——每次投递都会启动一次运行。",
       "text04dfac3671b4": "已断开连接",
       "text04e2a9728af7": "工作区",
@@ -11659,7 +11670,7 @@
       "text1996ba994792": "带有“Import from URL”选项的 PingOne SAML Configuration",
       "text1999ea7700a7": "选定的队友",
       "text19a4be984642": "停止此工作区自动运行任何触发器。您仍可手动启动触发器。适用于由其他环境负责执行任务的情况。",
-      "text19a79f3e7ac6": "自定义子集 — 具体权限请查看“高级”。",
+      "text19a79f3e7ac6": "部分授予。具体权限请查看“高级”。",
       "text19af3c59fefa": "“十一点前向我介绍 Northwind”",
       "text19c9c39fa297": "入职、转岗、离职",
       "text19e30fb401fa": "任意目录，任意机器",
@@ -14740,7 +14751,7 @@
       "text747e9e0e8e92": "正在准备会话",
       "text7482f09d1b13": "始终指向此模型的最新版本",
       "text7484ed6d3897": "深入的平台导览 — 全面介绍 Kortix，从工作区和会话到连接器、频道和变更请求。",
-      "text749f923c962d": "{value0} 可以做什么 - 授予检查的功能，对于分配给它的任何人来说，其他所有功能都将被停用。",
+      "text749f923c962d": "{value0} 可以做的事。未勾选的内容对拥有此角色的所有人关闭。",
       "text74a1a0f65906": "继承的路由",
       "text74a3978d1004": "尺寸",
       "text74a883a037bc": "设置",
@@ -14994,7 +15005,7 @@
       "text7c1885c365d9": "此时间范围内的每日网关流量",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "“{value0}”上传成功",
-      "text7c30649a46d8": "选择此角色授予的功能。未勾选的功能将对分配了此角色的主体停用。",
+      "text7c30649a46d8": "勾选此角色可以查看和编辑的内容。其他内容对拥有此角色的所有人关闭。",
       "text7c425d3c0f37": "仓库还保存着连接器。一次接入 Slack、文档、工单、CRM、计费系统和代码，然后限定哪些智能体可以访问哪些资源。",
       "text7c4a3e7e2251": "没有记录此次调用将执行的操作，因此无法在此处进行审核——只能拒绝。",
       "text7c4e5224f9d4": "复制地址",
@@ -27871,6 +27882,7 @@
       "invitePeople": "邀请成员"
     },
     "roles": {
+      "count": "{count, plural, other {# 个角色}}",
       "owner": {
         "label": "所有者",
         "blurb": "完全控制:账单、成员和删除工作区。"
@@ -28752,6 +28764,7 @@
     "factSubject": "主题",
     "factSource": "来源",
     "factActor": "执行者",
+    "customRange": "自定义范围",
     "factTime": "时间",
     "factSession": "会话",
     "factId": "事件 ID",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Bitbucket 工作区",
     "namespaceBitbucketHint": "bitbucket.org/<workspace> 中的工作区标识。",
     "namespaceGitlab": "GitLab 群组 ID",
-    "namespaceGitlabHint": "可选。留空则在你自己的 GitLab 用户下创建仓库。"
+    "namespaceGitlabHint": "可选。留空则在你自己的 GitLab 用户下创建仓库。",
+    "changeTitle": "更换仓库",
+    "changeDescription": "从你自己的仓库运行此工作区。",
+    "migrateRowTitle": "迁移到你自己的 Git 托管",
+    "migrateRowDescription": "将每个分支和提交复制到一个空的 GitHub、GitLab 或 Bitbucket 仓库，然后从那里运行。",
+    "connectRowTitle": "连接现有仓库",
+    "connectRowDescription": "将此工作区指向你已有的 GitHub 仓库。仓库根目录需要一个清单文件。",
+    "connectAction": "连接"
   }
 }

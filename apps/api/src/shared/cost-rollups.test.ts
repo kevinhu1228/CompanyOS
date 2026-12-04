@@ -522,6 +522,8 @@ describe('getCostSummary grouped scans', () => {
     expect(groupBy).toContain('"resolved_model"');
     expect(groupBy).toContain("date_trunc('day'");
     expect(groupBy).toContain('"project_id"');
+    // The by-member chart: spend per (day, actor_user_id).
+    expect(groupBy).toContain('"actor_user_id"');
     // The grand total is the empty set, and every window bound is a plain
     // column comparison the account_time index serves.
     expect(groupBy).toContain('()');
@@ -547,7 +549,24 @@ describe('getCostSummary grouped scans', () => {
     expect(groupBy).toContain('grouping sets');
     expect(groupBy).toContain("date_trunc('day'");
     expect(groupBy).toContain('"project_id"');
+    expect(groupBy).toContain('"actor_user_id"');
     expect(groupBy).toContain('()');
+  });
+
+  test('a member filter narrows the LLM and compute scans to their actor and leaves storage out', async () => {
+    const memberId = '00000000-0000-4000-a000-0000000000aa';
+    await getCostSummary({ accountId, window, memberId });
+
+    const llm = queryRecords.filter((query) => query.table === gatewayRequestLogs);
+    const compute = queryRecords.filter((query) => query.table === sandboxComputeSessions);
+    const storage = queryRecords.filter((query) => query.table === storageCharges);
+    expect(llm.length).toBeGreaterThan(0);
+    for (const scan of [...llm, ...compute]) {
+      const where = renderWhere(scan);
+      expect(where.sql).toContain('"actor_user_id" = $');
+      expect(where.params).toContain(memberId);
+    }
+    for (const scan of storage) expect(renderWhere(scan).sql).toContain('false');
   });
 
   test('the setId marker is a grouping() case, not a data-shape guess', async () => {
@@ -559,6 +578,8 @@ describe('getCostSummary grouped scans', () => {
     const setId = renderField(scan, 'setId');
     expect(setId).toContain('grouping(');
     expect(setId).toContain("'model'");
+    expect(setId).toContain("'model_day'");
+    expect(setId).toContain("'member_day'");
     expect(setId).toContain("'day'");
     expect(setId).toContain("'project'");
     expect(setId).toContain("'totals'");

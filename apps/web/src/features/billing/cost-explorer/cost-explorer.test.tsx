@@ -15,26 +15,26 @@ import {
 } from 'next/dist/shared/lib/hooks-client-context.shared-runtime';
 
 import { resolvePreset, type CostRange } from '@kortix/ui/date-range-picker';
-import { TooltipProvider } from '@kortix/ui/tooltip';
-import { buildCostByProjectQuery, buildCostSummaryQuery } from '@kortix/ui/internal/billing/use-cost-explorer';
+import {
+  buildCostByProjectQuery,
+  buildCostSummaryQuery,
+} from '@kortix/ui/internal/billing/use-cost-explorer';
 import {
   buildSessionCostDetailQuery,
   buildSessionCostsListQuery,
 } from '@kortix/ui/internal/billing/use-session-costs';
 import { BillingAccountProvider } from '@kortix/ui/internal/stores/billing-account-context';
+import { TooltipProvider } from '@kortix/ui/tooltip';
 
 import { testUiTranslator } from '@/i18n/test-translator';
 import {
-  buildBreadcrumbCrumbs,
   CostExplorer,
   explorerClockKey,
-  firstClickableCrumbIndex,
   nextClockAnchor,
   parseExplorerState,
   serializeExplorerState,
   useExplorerClockAnchor,
   type ClockAnchor,
-  type ExplorerCrumb,
   type ExplorerState,
 } from './cost-explorer';
 
@@ -501,138 +501,6 @@ describe('serializeExplorerState', () => {
   });
 });
 
-// ── Pure function: buildBreadcrumbCrumbs ────────────────────────────────────
-// `Usage › <project> › <session prefix>` — each non-current crumb's `target`
-// is the state that clicking it should push. Structural assertions on
-// `target`, not just crumb count/labels, so a broken "clear the deeper
-// level" guard fails a test rather than passing on label text alone (see the
-// task report for the mutation checks these are built to catch).
-
-const range = resolvePreset('30d', NOW);
-
-describe('buildBreadcrumbCrumbs', () => {
-  test('at the projects level, renders a single current Usage crumb', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: null, sessionId: null },
-      null,
-      testUiTranslator,
-    );
-    expect(crumbs).toHaveLength(1);
-    expect(crumbs[0]).toMatchObject({ key: 'usage', label: 'Usage', current: true });
-  });
-
-  test('at the sessions level, Usage is a clickable crumb that clears the project', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'p1', sessionId: null },
-      'Alpha',
-      testUiTranslator,
-    );
-    expect(crumbs).toHaveLength(2);
-
-    const usage = crumbs[0]!;
-    expect(usage.current).toBe(false);
-    expect(usage.target).toEqual({ range, projectId: null, sessionId: null });
-
-    const project = crumbs[1]!;
-    expect(project).toMatchObject({ key: 'project', label: 'Alpha', current: true });
-  });
-
-  test('at the session level, the project crumb clears the session but keeps the project', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'p1', sessionId: 'session-abcdefgh-long-tail' },
-      'Alpha',
-      testUiTranslator,
-    );
-    expect(crumbs).toHaveLength(3);
-
-    const usage = crumbs[0]!;
-    expect(usage.target).toEqual({ range, projectId: null, sessionId: null });
-
-    const project = crumbs[1]!;
-    expect(project.current).toBe(false);
-    expect(project.target).toEqual({ range, projectId: 'p1', sessionId: null });
-
-    const session = crumbs[2]!;
-    expect(session.current).toBe(true);
-    expect(session.label).toBe('session-a');
-  });
-
-  // The active date range is shared state across all three levels — clearing
-  // a deeper level must never reset it back to the default.
-  test('every crumb target preserves the active (non-default) range', () => {
-    const customRange = { preset: 'custom', from: 'F', to: 'T' } as const;
-    const crumbs = buildBreadcrumbCrumbs(
-      { range: customRange, projectId: 'p1', sessionId: 's1' },
-      'Alpha',
-      testUiTranslator,
-    );
-    for (const crumb of crumbs) {
-      expect(crumb.target.range).toEqual(customRange);
-    }
-  });
-
-  test('falls back to a truncated project id when no label has loaded yet', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'project-without-a-loaded-name', sessionId: null },
-      null,
-      testUiTranslator,
-    );
-    expect(crumbs[1]!.label).toBe('project-w');
-  });
-});
-
-// ── Pure function: firstClickableCrumbIndex ────────────────────────────────
-//
-// Which crumb gets the leading back chevron. The crumb MODEL is unchanged by
-// this — the reported problem ("when you click on any user, you get confused
-// about where to click to go back to see all the projects") is affordance, not
-// routing — so this is the one new decision the rendering makes, and it is
-// pulled out as a pure function rather than inlined as `index === 0`.
-
-describe('firstClickableCrumbIndex', () => {
-  test('at the projects level there is nowhere up, so no crumb carries the chevron', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: null, sessionId: null },
-      null,
-      testUiTranslator,
-    );
-    expect(firstClickableCrumbIndex(crumbs)).toBe(-1);
-  });
-
-  test('at the sessions level the Usage crumb carries it', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'p1', sessionId: null },
-      'Alpha',
-      testUiTranslator,
-    );
-    expect(firstClickableCrumbIndex(crumbs)).toBe(0);
-    expect(crumbs[0]!.key).toBe('usage');
-  });
-
-  // Two crumbs are clickable at the session level. Only the shallowest gets
-  // the chevron — one "go up" target, not a row of them.
-  test('at the session level only the shallowest clickable crumb carries it', () => {
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'p1', sessionId: 's1' },
-      'Alpha',
-      testUiTranslator,
-    );
-    expect(crumbs.filter((crumb) => !crumb.current)).toHaveLength(2);
-    expect(firstClickableCrumbIndex(crumbs)).toBe(0);
-  });
-
-  // Keyed on `current`, not on the index. If the crumb model ever grows a
-  // level, or the current level is not the last crumb, the chevron must still
-  // land on a crumb a click can actually reach.
-  test('skips a leading current crumb rather than assuming index 0 is clickable', () => {
-    const crumbs = [
-      { key: 'usage', label: 'Usage', current: true, target: {} },
-      { key: 'project', label: 'Alpha', current: false, target: {} },
-    ] as unknown as ExplorerCrumb[];
-    expect(firstClickableCrumbIndex(crumbs)).toBe(1);
-  });
-});
-
 // ── How to re-verify this file: mutate, and demand a NAMED failure ─────────
 //
 // Nearly every test below was written against a specific mutation, and several
@@ -957,12 +825,13 @@ const CUSTOM_SEARCH = 'range=custom&from=2026-07-01T00:00:00.000Z&to=2026-07-08T
 const CUSTOM_WINDOW = '2026-07-01T00:00:00.000Z|2026-07-08T00:00:00.000Z';
 
 const LEVELS = [
-  { name: 'projects', drill: '', keys: ['projects', 'summary', 'by-project'] },
-  { name: 'sessions', drill: 'project=p1', keys: ['projects', 'summary', 'list', 'list'] },
+  // `projects` and `acct` are the filter bar's Workspace and Member lists.
+  { name: 'projects', drill: '', keys: ['summary', 'by-project', 'projects', 'acct'] },
+  { name: 'sessions', drill: 'project=p1', keys: ['summary', 'list', 'projects', 'acct'] },
   {
     name: 'session ledger',
     drill: 'project=p1&session=s1',
-    keys: ['projects', 'summary', 'detail'],
+    keys: ['summary', 'detail', 'projects', 'acct'],
   },
 ] as const;
 
@@ -996,19 +865,11 @@ for (const level of LEVELS) {
   });
 }
 
-// ── The breadcrumb's affordance ────────────────────────────────────────────
+// ── The filter bar replaces the breadcrumb ─────────────────────────────────
 //
-// Jay, using the shipped feature: "when you click on any user, you get
-// confused about where to click to go back to see all the projects."
-//
-// The crumb model already routed correctly — `buildBreadcrumbCrumbs` above is
-// tested for it — so nothing here touches the model or the URL state. What was
-// missing was that a parent crumb did not LOOK clickable: plain text with a
-// pointer cursor, which only exists for someone already hovering it.
-//
-// renderToStaticMarkup cannot fire a click, so these assert the rendered
-// affordance — the shapes a reader can perceive before clicking — and leave the
-// routing to the pure-function tests.
+// Every level reads its scope from the filters after the period tabs:
+// Workspace, Member, and inside one session a Session chip whose click goes
+// back to the sessions. No level renders a breadcrumb.
 
 /** Static-render the explorer at `search` and return its markup. */
 function renderExplorerHtml(search: string): string {
@@ -1036,98 +897,21 @@ function renderExplorerHtml(search: string): string {
   }
 }
 
-/** The breadcrumb `<nav>` only, so crumb assertions cannot pass by matching
- *  the level's own table or control row further down the page. */
-function breadcrumbHtml(html: string): string {
-  const match = html.match(/<nav aria-label="breadcrumb"[\s\S]*?<\/nav>/);
-  expect(match, 'expected a breadcrumb nav in the rendered output').not.toBeNull();
-  return match![0];
-}
-
-/** Each clickable crumb's own markup. Crumbs do not nest, so the non-greedy
- *  match is exact. */
-function crumbButtons(html: string): string[] {
-  return breadcrumbHtml(html).match(/<button[\s\S]*?<\/button>/g) ?? [];
-}
-
-/** Back chevrons across the crumbs — counted inside the buttons so the
- *  separators' own `<svg>`s are not mistaken for one. */
-function chevronCount(html: string): number {
-  return crumbButtons(html).reduce(
-    (count, button) => count + (button.match(/<svg/g) ?? []).length,
-    0,
-  );
-}
-
-describe('CostExplorer breadcrumb affordance', () => {
-  test('a parent crumb is a real button, so it is keyboard reachable', () => {
-    const crumbs = breadcrumbHtml(renderExplorerHtml('project=p1'));
-    expect(crumbs).toContain('<button');
-    expect(crumbs).toContain('type="button"');
+describe('CostExplorer filter bar', () => {
+  test('no level renders a breadcrumb', () => {
+    for (const search of ['', 'project=p1', 'project=p1&session=s1']) {
+      expect(renderExplorerHtml(search)).not.toContain('aria-label="breadcrumb"');
+    }
   });
 
-  test('a parent crumb underlines and changes colour on hover, and shows a focus ring', () => {
-    const crumbs = breadcrumbHtml(renderExplorerHtml('project=p1'));
-    const button = crumbs.match(/<button[^>]*>/)![0];
-    expect(button).toContain('hover:underline');
-    expect(button).toContain('hover:text-foreground');
-    // Keyboard users get nothing from a hover treatment. `hover:` in Tailwind
-    // v4 is already scoped to `@media (hover: hover)`, so a touch device gets
-    // nothing from it either — the focus ring is what covers both.
-    expect(button).toContain('focus-visible:ring-2');
-    expect(button).toContain('focus-visible:ring-ring/50');
+  test('inside one session, a Session chip clears it; outside, there is none', () => {
+    const inSession = renderExplorerHtml('project=p1&session=session-abcdef12');
+    expect(inSession).toContain('aria-label="Clear: Session session-"');
+    expect(renderExplorerHtml('project=p1')).not.toContain('Clear: Session');
   });
 
-  // At least 40px of vertical hit area, without changing the row's density:
-  // `py-2.5` on the crumb (10px + a 20px text line box + 10px = 40px) and
-  // `-my-2.5` on the list, which gives the padding back to the layout.
-  test('crumb hit areas are enlarged and the enlargement is cancelled at the list', () => {
-    const crumbs = breadcrumbHtml(renderExplorerHtml('project=p1'));
-    expect(crumbs.match(/<button[^>]*>/)![0]).toContain('py-2.5');
-    expect(crumbs).toMatch(/<ol[^>]*class="[^"]*-my-2\.5/);
-  });
-
-  // The one "go up" target. One chevron, on the shallowest clickable crumb —
-  // not one per crumb, and not a separate Back button beside the breadcrumb,
-  // which would be a second control doing the crumb's job.
-  //
-  // Counted INSIDE the crumb buttons, not across the nav: `BreadcrumbSeparator`
-  // renders its own `<svg>` between every pair of crumbs, so a nav-wide count
-  // measures separators and would move with the drill-down depth.
-  test('exactly one back chevron renders at the sessions level', () => {
-    expect(chevronCount(renderExplorerHtml('project=p1'))).toBe(1);
-  });
-
-  test('still exactly one back chevron at the session level, where two crumbs are clickable', () => {
-    const html = renderExplorerHtml('project=p1&session=s1');
-    // Two clickable crumbs …
-    expect(crumbButtons(html)).toHaveLength(2);
-    // … and one chevron across both of them.
-    expect(chevronCount(html)).toBe(1);
-  });
-
-  test('no back chevron at the projects level — there is nowhere up', () => {
-    const html = renderExplorerHtml('');
-    expect(crumbButtons(html)).toHaveLength(0);
-    expect(chevronCount(html)).toBe(0);
-  });
-
-  // The current level must stay non-interactive. A crumb that pushes the state
-  // it is already in is a control that does nothing.
-  test('the current crumb stays a BreadcrumbPage, never a button', () => {
-    const crumbs = breadcrumbHtml(renderExplorerHtml('project=p1'));
-    expect(crumbs).toContain('aria-current="page"');
-    const pageMatch = crumbs.match(/<span[^>]*aria-current="page"[^>]*>[\s\S]*?<\/span>/);
-    expect(pageMatch).not.toBeNull();
-    expect(pageMatch![0]).not.toContain('<button');
-  });
-
-  // No second mechanism for the same job. The breadcrumb is the way up; a
-  // "Back" button beside it would be a duplicate with its own state to keep
-  // right.
   test('no separate Back button is added anywhere on the page', () => {
-    const html = renderExplorerHtml('project=p1&session=s1');
-    expect(html).not.toMatch(/>\s*Back\s*</);
+    expect(renderExplorerHtml('project=p1&session=s1')).not.toMatch(/>\s*Back\s*</);
   });
 });
 
@@ -1279,11 +1063,15 @@ describe('a workspace default (defaultProjectId)', () => {
   });
 
   test('project=all is every workspace', () => {
-    expect(parseExplorerState(new URLSearchParams('project=all'), NOW, 'ws_open').projectId).toBeNull();
+    expect(
+      parseExplorerState(new URLSearchParams('project=all'), NOW, 'ws_open').projectId,
+    ).toBeNull();
   });
 
   test('another workspace named on the URL wins over the default', () => {
-    expect(parseExplorerState(new URLSearchParams('project=ws_other'), NOW, 'ws_open').projectId).toBe('ws_other');
+    expect(
+      parseExplorerState(new URLSearchParams('project=ws_other'), NOW, 'ws_open').projectId,
+    ).toBe('ws_other');
   });
 
   test('outside a workspace nothing changes: no param is every workspace', () => {
@@ -1310,20 +1098,14 @@ describe('a workspace default (defaultProjectId)', () => {
 
   test('the default level keeps the URL clean; every workspace writes project=all', () => {
     const range = resolvePreset('30d', NOW);
-    expect(serializeExplorerState({ range, projectId: 'ws_open', sessionId: null }, 'ws_open').toString()).toBe('');
-    expect(serializeExplorerState({ range, projectId: null, sessionId: null }, 'ws_open').toString()).toBe('project=all');
-  });
-
-  test('the top crumb reads All workspaces and goes to every workspace', () => {
-    const range = resolvePreset('30d', NOW);
-    const crumbs = buildBreadcrumbCrumbs(
-      { range, projectId: 'ws_open', sessionId: null },
-      'Workspace A',
-      testUiTranslator,
-      'All workspaces',
-    );
-    expect(crumbs.map((crumb) => crumb.label)).toEqual(['All workspaces', 'Workspace A']);
-    expect(crumbs[0]!.target.projectId).toBeNull();
-    expect(crumbs[1]!.current).toBe(true);
+    expect(
+      serializeExplorerState(
+        { range, projectId: 'ws_open', sessionId: null },
+        'ws_open',
+      ).toString(),
+    ).toBe('');
+    expect(
+      serializeExplorerState({ range, projectId: null, sessionId: null }, 'ws_open').toString(),
+    ).toBe('project=all');
   });
 });

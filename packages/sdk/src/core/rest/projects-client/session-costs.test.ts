@@ -310,6 +310,16 @@ test('getCostSummary forwards account, project, session scope and window', async
   expect(result).toEqual(costSummary);
 });
 
+test('getCostSummary and listCostByWorkspace forward one member as member_id', async () => {
+  nextResponse = costSummary;
+  await getCostSummary({ projectId: 'proj-1', memberId: 'user-1' });
+  expect(last().url).toBe('http://test.local/usage/cost-summary?project_id=proj-1&member_id=user-1');
+
+  nextResponse = { rows: [], total: 0, limit: 25, offset: 0, next_offset: null };
+  await listCostByWorkspace({ memberId: 'user-1' });
+  expect(last().url).toBe('http://test.local/usage/cost-by-project?member_id=user-1');
+});
+
 test('getCostSummary omits the query string when no options are supplied', async () => {
   nextResponse = costSummary;
 

@@ -24,7 +24,8 @@ import {
   useWorkspaceTriggers,
   workspaceEventsKey,
 } from '@kortix/sdk/react';
-import { ArrowCounterClockwiseIcon, ArrowSquareOutIcon, CopyIcon } from '@phosphor-icons/react';
+import { ArrowCounterClockwiseIcon, ArrowSquareOutIcon } from '@phosphor-icons/react';
+import { Copy } from '../../../icons/copy';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 
@@ -198,7 +199,7 @@ function EventBody({ projectId, detail }: { projectId: string; detail: Workspace
               className="hover:text-foreground focus-visible:ring-ring inline-flex cursor-pointer items-center gap-1.5 rounded-sm text-left font-mono outline-none focus-visible:ring-2"
             >
               {event.id}
-              <CopyIcon className="size-3 shrink-0" />
+              <Copy className="size-3 shrink-0" />
             </button>
           </Hint>
         </Fact>

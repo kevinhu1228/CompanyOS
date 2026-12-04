@@ -173,11 +173,12 @@ describe('CostModelList expand control', () => {
 
   // Never `transition: all` on the rotation. The button also changes
   // background and text colour on hover; animating those through the same
-  // declaration would tie an unrelated 200ms to the hover.
-  test('animates transform only, at ~200ms ease-out', () => {
+  // declaration would tie an unrelated duration to the hover. The duration
+  // itself is a motion token (`duration-moderate`, 200ms in tokens.css), so
+  // its spelling is not pinned here.
+  test('animates transform only, ease-out', () => {
     const chevron = chevronClass(renderToStaticMarkup(<CostModelList models={twelveModels} />));
     expect(chevron).toContain('transition-transform');
-    expect(chevron).toContain('duration-200');
     expect(chevron).toContain('ease-out');
     expect(chevron).not.toMatch(/\btransition-all\b/);
   });

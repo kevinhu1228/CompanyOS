@@ -195,13 +195,11 @@
   --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
-  /* Two borders. `border-border` (the default on every element) is the
+  /* One border. `border-border` (the default on every element) is the
      global hairline: the --border token mixed 17.5% toward the canvas
-     (82.5%: 10% more contrast than the old 75%, 2026-11-26).
-     `border-strong` (below) is the emphasis border: --border itself, 1px.
-     A theme sets --border only; both follow it. */
+     (82.5%: 10% more contrast than the old 75%, 2026-11-26). There is no
+     emphasis border. A theme sets --border only. */
   --color-border: color-mix(in oklab, var(--border) 82.5%, var(--background));
-  --color-border-strong: var(--border);
   /* Interaction overlays — translucent ink, not solid surfaces, so a hover or
      selection tint blends over whatever substrate is behind it (canvas,
      surface-1, an image). Used by Card's proximity highlight + selected fill. */
@@ -685,16 +683,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-/* ─── Strong border — the emphasis border: 1px (the global line is 0.8px),
-   in the full --border color (the global hairline is 25% lighter). Use
-   alone, without `border`: className="border-strong". A host can set
-   --border-strong-width. */
-@utility border-strong {
-  border-style: var(--tw-border-style);
-  border-width: var(--border-strong-width, 1px);
-  border-color: var(--border);
 }
 
 /* ─── Smooth shadow ring — five soft layers plus a 1px ring in the border token.

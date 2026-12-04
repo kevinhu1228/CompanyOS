@@ -1,7 +1,8 @@
 'use client';
 
 import type { CaptureDevice } from '@kortix/sdk';
-import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
+import { CheckIcon } from '@phosphor-icons/react';
+import { Copy } from '@kortix/ui/icons';
 import type { ReactNode } from 'react';
 
 import { Badge } from '@kortix/ui/badge';
@@ -284,7 +285,7 @@ export function DeviceDetailsModal({
             {t('close')}
           </Button>
           <Button size="sm" className="gap-1.5" disabled={!device} onClick={() => device && copy(diagnosticsText(device, name))}>
-            {copied ? <CheckIcon className="text-kortix-green size-3.5 shrink-0" /> : <CopyIcon className="size-3.5 shrink-0" />}
+            {copied ? <CheckIcon className="text-kortix-green size-3.5 shrink-0" /> : <Copy className="size-3.5 shrink-0" />}
             {copied ? t('copied') : t('copy')}
           </Button>
         </ModalFooter>

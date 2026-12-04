@@ -8,7 +8,11 @@ import { ProjectPageHeader } from './project-page-header';
 test('the standalone page header gives the page exactly one visible h1, named by its title', () => {
   const html = renderToStaticMarkup(createElement(ProjectPageHeader, { title: 'Apps' }));
   expect(html.match(/<h1\b/g)?.length).toBe(1);
-  expect(html).toMatch(/<h1 class="(?![^"]*sr-only)[^"]*">Apps<\/h1>/);
+  const [, attrs, text] = html.match(/<h1\b([^>]*)>([^<]*)<\/h1>/) ?? [];
+  expect(text).toBe('Apps');
+  // Visible: the h1 is not the screen-reader-only fallback.
+  expect(attrs).toMatch(/\bclass="[^"]*"/);
+  expect(attrs).not.toMatch(/\bclass="[^"]*\bsr-only\b/);
   // A page has one view: no one-tab underline bar.
   expect(html).not.toContain('role="tab"');
 });

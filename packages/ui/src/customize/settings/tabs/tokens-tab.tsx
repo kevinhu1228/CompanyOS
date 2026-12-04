@@ -75,7 +75,6 @@ import { Skeleton } from '../../../primitives/skeleton';
 import { errorToast, successToast } from '../../../primitives/toast';
 import { HubLink } from '../../../internal/account-hub/account-hub-location';
 import { MFA_REQUIRED_EVENT } from '../../../internal/auth/mfa-pending-action';
-import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import { CopyRow, type KebabItem } from '../../../access/access';
 import { RowKebab } from '../../../access/access/access-row';
@@ -105,6 +104,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SettingsTabHeader } from '../settings-tab-header';
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
 import { ConnectedApps } from './connected-apps';
+import { cn } from '../../../internal/lib/utils';
 
 /** Sentinel Select value for "not scoped to one project". */
 const WHOLE_WORKSPACE = '__workspace__';
@@ -132,6 +132,10 @@ const STATUS_BADGE: Record<ApiKeyStatus, { variant: 'success' | 'update' | 'mute
 };
 
 /** The account can demand a second factor before any key is readable. */
+/** The settings card (fill, edge, radius, keyline hang) without the row
+ *  hairlines: the header row and the list draw their own. */
+const KEY_CARD_CLASS = 'bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4';
+
 function isMfaRequired(error: unknown): boolean {
   return (error as { code?: string } | null)?.code === 'account_mfa_required';
 }
@@ -350,14 +354,14 @@ export function TokensTab({
       )}
 
       {mode !== 'personal' && !accountId ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14 rounded-md" />
-          <Skeleton className="h-14 rounded-md" />
+        <div className={cn(KEY_CARD_CLASS, 'divide-border/40 divide-y')}>
+          <Skeleton className="h-12 rounded-none" />
+          <Skeleton className="h-16 rounded-none opacity-60" />
         </div>
       ) : tokensQuery.isLoading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14 rounded-md" />
-          <Skeleton className="h-14 rounded-md" />
+        <div className={cn(KEY_CARD_CLASS, 'divide-border/40 divide-y')}>
+          <Skeleton className="h-12 rounded-none" />
+          <Skeleton className="h-16 rounded-none opacity-60" />
         </div>
       ) : tokensQuery.isError ? (
         isMfaRequired(tokensQuery.error) ? (
@@ -382,35 +386,14 @@ export function TokensTab({
             }
           />
         )
-      ) : rows.length === 0 ? (
-        <EmptyState
-          icon={KeyIcon}
-          size="sm"
-          title={t('emptyTitle')}
-          description={
-            mode === 'personal' ? tWorkspaces('personalKeysEmpty') : canCreate ? t('emptyCanCreate') : t('emptyNoPermission')
-          }
-          action={
-            canCreate ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => setCreateOpen(true)}
-              >
-                <PlusIcon className="size-3.5 shrink-0" />
-                {t('newKey')}
-              </Button>
-            ) : undefined
-          }
-        />
       ) : (
-        // Linear's API key list: one card, a header row with the count and
-        // the create action, then flat rows separated by hairlines. A row
-        // opens the key's details; its ⋯ keeps Revoke one click away.
-        <div className="bg-surface overflow-hidden rounded-lg border">
-          <div className="flex h-12 items-center justify-between gap-3 border-b pr-2 pl-4">
-            <span className="text-foreground text-sm font-medium">
+        // One card whether or not there are keys: a header row with the count
+        // and the create action, then the keys. With none, the card keeps its
+        // header and holds one quiet line, so the first key changes a row, not
+        // the page. Hangs into the gutter like every settings card (keyline).
+        <div className={KEY_CARD_CLASS}>
+          <div className="border-border/40 flex h-12 items-center justify-between gap-3 border-b pr-2 pl-4">
+            <span className="text-foreground text-sm font-medium tabular-nums">
               {t('keyCount', { count: rows.length })}
             </span>
             {canCreate ? (
@@ -425,7 +408,16 @@ export function TokensTab({
               </Button>
             ) : null}
           </div>
-          <ul className="divide-y">
+          {rows.length === 0 ? (
+            <p className="text-muted-foreground flex min-h-14 items-center px-4 py-3 text-sm text-pretty">
+              {mode === 'personal'
+                ? tWorkspaces('personalKeysEmpty')
+                : canCreate
+                  ? t('emptyCanCreate')
+                  : t('emptyNoPermission')}
+            </p>
+          ) : null}
+          <ul className="divide-border/40 divide-y">
             {rows.map((row) => {
               // An active key's ⋯ revokes it. A revoked key has nothing left
               // to revoke — its ⋯ deletes it: the API keeps revoked rows as
@@ -461,7 +453,7 @@ export function TokensTab({
               return (
                 <li
                   key={row.id}
-                  className="hover:bg-hover relative flex items-center gap-3 px-4 py-3"
+                  className="hover:bg-muted/50 relative flex items-center gap-3 px-4 py-3 transition-colors"
                 >
                   {/* The whole row opens the details; the ⋯ sits above it. */}
                   <button

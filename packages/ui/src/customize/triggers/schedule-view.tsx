@@ -706,7 +706,8 @@ export function ScheduleView({
               <>
                 {/* Beside an open trigger the header is one narrow row: the search keeps the room. */}
                 {eventsHref && !selected ? (
-                  <Button asChild variant="secondary" size="sm">
+                  // Default size (h-9): the same height as the search and the ⋯ / New trigger group.
+                  <Button asChild variant="secondary">
                     <UiLink href={eventsHref}>{tEvents('tabEvents')}</UiLink>
                   </Button>
                 ) : null}
