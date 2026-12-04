@@ -65,8 +65,7 @@ A change request (CR) is the only way to the default branch. Do every step:
 2. Commit small, working commits. Run `kortix validate` after a `kortix.yaml`
    change. Keep big files out of Git (`<machine>`).
 3. Push: `git push origin HEAD`. Rejected because the remote branch moved?
-   `git fetch origin && git push --force-with-lease origin HEAD`. Force only
-   your own session branch.
+   `git fetch origin && git push --force-with-lease origin HEAD`. Force only your own session branch.
 4. Open: `kortix cr open --title "<imperative summary>" --description "<what, why, how you tested,
    risks>"` (head: `$KORTIX_BRANCH_NAME`). `422 CR_HEAD_NOT_AHEAD`: the push did not land; push, then retry.
 5. Read the one outcome line it prints (`kortix cr show <n>` prints it again) and do what it says:
@@ -79,8 +78,9 @@ A change request (CR) is the only way to the default branch. Do every step:
 6. Share the CR number, title and URL from `cr open` or `cr show <n> --json`; never infer the URL. The
    web reply shows **Review**. Name `kortix cr merge <n>` only to a CLI or channel user.
 7. Never wait, poll, sleep, open a second CR or merge your own CR to get past a wait. Never add a permission to
-   your own grant. When a person merges a CR you opened, Kortix wakes this session with a `cr-merged` message: report it, or start the step that needs it, then. Add no trigger and no loop for your own CR. Merge
-   your own CR only when the user asks (`403 CR_SELF_MERGE_REFUSED` without `workspace.gitops.merge`).
+   your own grant. A CR you opened that merges after `kortix cr open` answered wakes this session with a
+   `cr-merged` message: report it, or start the step that needs it, then. Add no trigger and no loop for it.
+   Merge your own CR only when the user asks (`403 CR_SELF_MERGE_REFUSED` without `workspace.gitops.merge`).
 8. A CR merges by itself only where an operator turned that on for the workspace and your agent holds
    `workspace.config.automerge`. No user or agent setting turns it on: never offer or promise it.
 - Never push to the default branch, even when your grant allows it (`workspace.gitops.ref.any`): it skips review.
