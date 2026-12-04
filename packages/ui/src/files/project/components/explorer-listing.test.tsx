@@ -61,8 +61,9 @@ const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}',
 
 // The page reads the git-ref hooks directly; serve them the same fixture.
 const gitStatus = await import('../hooks/use-git-status');
+const fileList = await import('../hooks/use-file-list');
 mock.module('../hooks/use-file-list', () => ({
-  fileListKeys: { all: ['project-files', 'list'] },
+  ...fileList,
   useFileList,
   useInvalidateFileList: () => () => {},
 }));

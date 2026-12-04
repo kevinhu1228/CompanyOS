@@ -14,7 +14,7 @@
  * still enqueues (each on its own lock transaction).
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
-import { accountMembers, projectSessions, projects, sessionLifecycleCommands } from '@kortix/db';
+import { accountMembers, changeRequests, projectSessions, projects, sessionLifecycleCommands } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { extractTriggers, parseManifestString } from '../projects/triggers';
 import { reconcileProjectTriggerRuntime } from '../projects/trigger-runtime-catalog';
@@ -71,6 +71,27 @@ async function declaredTriggerOwning(sessionId: string, base: string, mode: stri
   await db.update(projectSessions).set({ metadata: { trigger_slug: slug, trigger_kind: 'git', trigger_session_key: 'feature' } }).where(eq(projectSessions.sessionId, sessionId));
 }
 
+let nextNumber = 21;
+/**
+ * The merged request's row: OWNER opened it. The notice goes only to a
+ * session the request's creator may prompt, so every merged request here has
+ * a row. Its origin is the one `emitChangeRequestsMerged` is given; the row
+ * names none, so the event's audience stays the readers of the repository.
+ */
+async function opened(_origin: string, cr: { title: string; base_ref: string; head_ref?: string }) {
+  const number = nextNumber++;
+  const [row] = await db.insert(changeRequests).values({
+    accountId: seeded.account_id,
+    projectId: seeded.project_id,
+    number,
+    title: cr.title,
+    baseRef: cr.base_ref,
+    headRef: cr.head_ref ?? `head-${number}`,
+    createdBy: OWNER,
+  }).returning({ crId: changeRequests.crId });
+  return { cr_id: row!.crId, number, ...cr };
+}
+
 async function projectRow() {
   const [row] = await db.select().from(projects).where(eq(projects.projectId, seeded.project_id));
   return row!;
@@ -105,6 +126,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await db.delete(changeRequests).where(eq(changeRequests.projectId, seeded.project_id));
   await db.delete(projectSessions).where(eq(projectSessions.projectId, seeded.project_id));
   await removeSeeded([seeded]);
 });
@@ -116,7 +138,7 @@ describe('merge notice order', () => {
   test('the origin hears of its merge while a trigger into another session is still firing', async () => {
     const origin = await seedSession(seeded, OWNER);
     const other = await seedSession(seeded, OWNER);
-    const cr = { cr_id: crypto.randomUUID(), number: 21, title: 'Ship it', base_ref: 'dev' };
+    const cr = await opened(origin, { title: 'Ship it', base_ref: 'dev' });
     const slow = await heldTrigger(other, cr.cr_id, true);
     const started = Date.now();
 
@@ -134,7 +156,7 @@ describe('merge notice order', () => {
   test('a trigger into the origin stays its one prompt while another trigger is held past the wait', async () => {
     const origin = await seedSession(seeded, OWNER);
     const other = await seedSession(seeded, OWNER);
-    const cr = { cr_id: crypto.randomUUID(), number: 22, title: 'Fix it', base_ref: 'dev' };
+    const cr = await opened(origin, { title: 'Fix it', base_ref: 'dev' });
     const slow = await heldTrigger(other, cr.cr_id, true);
     await heldTrigger(origin, cr.cr_id, false);
 
@@ -151,7 +173,7 @@ describe('merge notice order', () => {
   for (const riding of [false, true]) {
     test(`a trigger into the origin that lands after the notice adds no second one${riding ? ', the notice riding in another notice row' : ''}`, async () => {
       const origin = await seedSession(seeded, OWNER);
-      const cr = { cr_id: crypto.randomUUID(), number: 25, title: 'Late', base_ref: 'dev' };
+      const cr = await opened(origin, { title: 'Late', base_ref: 'dev' });
       const first = riding ? 'system:subagent-finished' : 'system:cr-merged';
       if (riding) {
         await enqueueSessionNotice({ source: first, projectId: seeded.project_id, accountId: seeded.account_id, sessionId: origin, actorUserId: OWNER, text: 'a subagent finished', key: `earlier:${cr.cr_id}` });
@@ -172,7 +194,7 @@ describe('merge notice order', () => {
     test(`a ${base} trigger whose session is the origin stays its one prompt while another trigger is held past the wait`, async () => {
       const origin = await seedSession(seeded, OWNER);
       const other = await seedSession(seeded, OWNER);
-      const cr = { cr_id: crypto.randomUUID(), number: 23, title: 'Reuse it', base_ref: base, head_ref: 'feature' };
+      const cr = await opened(origin, { title: 'Reuse it', base_ref: base, head_ref: 'feature' });
       await declaredTriggerOwning(origin, base, [...mode]);
       const slow = await heldTrigger(other, cr.cr_id, true);
 
@@ -190,7 +212,7 @@ describe('merge notice order', () => {
   test('a trigger pinned to a live session elsewhere, whose reuse fallback is the origin, neither delays nor replaces the notice', async () => {
     const origin = await seedSession(seeded, OWNER);
     const other = await seedSession(seeded, OWNER);
-    const cr = { cr_id: crypto.randomUUID(), number: 24, title: 'Pin it', base_ref: 'pinned' };
+    const cr = await opened(origin, { title: 'Pin it', base_ref: 'pinned' });
     await declaredTriggerOwning(origin, 'pinned', ['session_mode: pinned', `session_id: ${other}`]);
     const release = hold('merged-pinned');
     const started = Date.now();

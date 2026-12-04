@@ -10,6 +10,12 @@
  * runs already queued it into that session. That holds for each request the
  * merge carried too: its own origin session is told, not only the merged
  * request's.
+ *
+ * A notice is a steer into the session, so it goes only where it may: the
+ * request's creator may prompt that session now (`mayPromptSessions`; a
+ * request opened before the create test, or a creator who lost the session,
+ * gets none), and a manual merge by a session token passes its caller filter
+ * (`mergeNoticeFilterFor`). A skipped notice is logged as a count.
  */
 import { changeRequests, projectSessions } from '@kortix/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
@@ -17,6 +23,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { errorMessage } from '../../shared/error-message';
+import { mayPromptSessions } from '../../notifications/access';
 import { emit } from '../events/emit';
 import { changeRequestMergedEvent, sessionAudience } from '../events/producers';
 import { enqueueSessionNotice } from '../session-notice-batch';
@@ -50,14 +57,48 @@ async function originAudiences(projectId: string, crIds: readonly string[]): Pro
   return audiences;
 }
 
-/** The session that opened each request, for the requests that have a live origin. */
-async function originSessionsOf(projectId: string, crIds: readonly string[]): Promise<Map<string, string>> {
+/** The session that opened each request and the person who opened it. */
+async function originsOf(projectId: string, crIds: readonly string[]): Promise<Map<string, { sessionId: string | null; createdBy: string | null }>> {
   if (crIds.length === 0) return new Map();
   const rows = await db
-    .select({ crId: changeRequests.crId, sessionId: changeRequests.originSessionId })
+    .select({ crId: changeRequests.crId, sessionId: changeRequests.originSessionId, createdBy: changeRequests.createdBy })
     .from(changeRequests)
     .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, [...crIds])));
-  return new Map(rows.flatMap((row) => (row.sessionId ? [[row.crId, row.sessionId] as const] : [])));
+  return new Map(rows.map((row) => [row.crId, { sessionId: row.sessionId, createdBy: row.createdBy }]));
+}
+
+type Notice = { cr: MergedChangeRequest; sessionId: string; createdBy: string | null };
+
+/**
+ * The notices that may go out: the caller filter first (a manual merge by a
+ * session token), then the creator test. Logs how many each one skipped.
+ */
+async function allowedNotices(
+  project: ProjectRow,
+  notices: readonly Notice[],
+  mayNotify: ((sessionId: string) => Promise<boolean>) | undefined,
+): Promise<Notice[]> {
+  const byCaller: Notice[] = [];
+  for (const notice of notices) {
+    if (!mayNotify || (await mayNotify(notice.sessionId))) byCaller.push(notice);
+  }
+  const creators = [...new Set(byCaller.flatMap((notice) => (notice.createdBy ? [notice.createdBy] : [])))];
+  const promptable = new Map(
+    await Promise.all(
+      creators.map(async (creator) => {
+        const sessionIds = byCaller.filter((notice) => notice.createdBy === creator).map((notice) => notice.sessionId);
+        return [creator, await mayPromptSessions(creator, project.accountId, sessionIds)] as const;
+      }),
+    ),
+  );
+  const allowed = byCaller.filter((notice) => notice.createdBy !== null && promptable.get(notice.createdBy)?.has(notice.sessionId));
+  const skippedByCaller = notices.length - byCaller.length;
+  const skippedByCreator = byCaller.length - allowed.length;
+  if (skippedByCaller + skippedByCreator > 0) {
+    // Counts only: never a session, a request or a title.
+    logger.info('[cr-merge] merge notices skipped', { caller: skippedByCaller, creator: skippedByCreator });
+  }
+  return allowed;
 }
 
 /**
@@ -67,12 +108,14 @@ async function originSessionsOf(projectId: string, crIds: readonly string[]): Pr
  * `originSessionId` its origin session (null: no notice for it, the create
  * answer already said `merged`). The other entries are the requests the
  * merge carried: their origin sessions are read from the rows, and the null
- * never suppresses them. Returns the runs queued. Never throws.
+ * never suppresses them. `mayNotify`: the caller filter of a manual merge by a
+ * session token. Returns the runs queued. Never throws.
  */
 export async function emitChangeRequestsMerged(
   project: ProjectRow,
   merged: readonly MergedChangeRequest[],
   originSessionId: string | null = null,
+  options: { mayNotify?: (sessionId: string) => Promise<boolean> } = {},
 ): Promise<number> {
   if (merged.length === 0) return 0;
   try {
@@ -84,11 +127,15 @@ export async function emitChangeRequestsMerged(
       logger.warn('[triggers] change request runs failed', { projectId: project.projectId, error: errorMessage(error) });
       return [];
     });
-    const carriedOrigins = await originSessionsOf(project.projectId, merged.slice(1).map((cr) => cr.cr_id));
-    const notices = merged.flatMap((cr, index) => {
-      const sessionId = index === 0 ? originSessionId : carriedOrigins.get(cr.cr_id);
-      return sessionId ? [{ cr, sessionId }] : [];
-    });
+    const origins = await originsOf(project.projectId, merged.map((cr) => cr.cr_id));
+    const notices = await allowedNotices(
+      project,
+      merged.flatMap((cr, index) => {
+        const sessionId = index === 0 ? originSessionId : origins.get(cr.cr_id)?.sessionId;
+        return sessionId ? [{ cr, sessionId, createdBy: origins.get(cr.cr_id)?.createdBy ?? null }] : [];
+      }),
+      options.mayNotify,
+    );
     if (notices.length > 0) {
       await Promise.race([runs, sleep(NOTICE_WAITS_FOR_RUNS_MS)]);
       for (const { cr, sessionId } of notices) {
