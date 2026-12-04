@@ -2,10 +2,12 @@
  * The writers of the config write path suites (real Postgres): on one
  * workspace, an owner, an editor without `project.connector.write` and
  * `project.config.automerge`, a filer who also lacks `project.agent.write`, an
- * agent writer who lacks `project.file.write` instead, and a governed agent
+ * agent writer who lacks `project.file.write` instead, a governed agent
  * session of `worker` that holds `project.agent.write` and
- * `project.file.write`, no connector, no secret. Synthetic names and
- * `@example.test` addresses only.
+ * `project.file.write`, no connector, no secret, and a second governed
+ * session of `worker` that holds `project.agent.write` and
+ * `project.config.automerge` only. Synthetic names and `@example.test`
+ * addresses only.
  */
 import { sql } from 'drizzle-orm';
 import { accountMembers, projectSessions, sessionSandboxes } from '@kortix/db';
@@ -81,8 +83,36 @@ export async function seedConfigWriters(projectId: string, accountId: string, pr
     agentGrant: { agent: 'worker', permissions: ['project.agent.write', 'project.file.write'], connectors: [], env: [], apps: [] },
     serviceAccountId,
   });
+  // A second governed session of `worker`: it holds project.agent.write and project.config.automerge, nothing else.
+  const automergeSessionId = crypto.randomUUID();
+  await db.insert(projectSessions).values({
+    sessionId: automergeSessionId,
+    accountId,
+    projectId,
+    branchName: `session-${automergeSessionId.slice(0, 8)}`,
+    agentName: 'worker',
+    createdBy: owner,
+  });
+  await db.insert(sessionSandboxes).values({
+    sandboxId: automergeSessionId,
+    sessionId: automergeSessionId,
+    accountId,
+    projectId,
+    status: 'active',
+    externalId: `${prefix}-${automergeSessionId.slice(0, 8)}`,
+  });
+  const automergeToken = await createAccountToken({
+    accountId,
+    userId: owner,
+    projectId,
+    sessionId: automergeSessionId,
+    name: 'synthetic-automerge-session',
+    agentGrant: { agent: 'worker', permissions: ['project.agent.write', 'project.config.automerge'], connectors: [], env: [], apps: [] },
+    serviceAccountId,
+  });
   clearAuthorizeCaches();
   const person = (userId: string): Actor => ({ userId, accountId, credential: { kind: 'jwt' }, ctx: {} });
   const agent: Actor = { userId: owner, accountId, credential: await tokenCredential(token.tokenId, accountId, sessionId), ctx: {} };
-  return { owner: person(owner), editor: person(editor), filer: person(filer), agentWriter: person(agentWriter), agent, sessionId, ownerId: owner };
+  const automerger: Actor = { userId: owner, accountId, credential: await tokenCredential(automergeToken.tokenId, accountId, automergeSessionId), ctx: {} };
+  return { owner: person(owner), editor: person(editor), filer: person(filer), agentWriter: person(agentWriter), agent, automerger, sessionId, ownerId: owner };
 }

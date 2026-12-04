@@ -50,15 +50,18 @@
  *    `project.agent.write` (the agent config route); `skills/` needs
  *    `project.skill.write`, and a remove there also `project.agent.write`
  *    (the skills route); every other path `project.file.write` (the files
- *    route). The manifest (at either side) and the files it imports after
- *    the change need no path right: they take only the section actions of
- *    check 3, as the agent config route edits `kortix.yaml` with
- *    `project.agent.write` alone. A file the change drops from the import set
- *    takes its path right. 403 naming the action, with the route's code.
+ *    route). The manifest (at either side) and a file it imports both before
+ *    and after the change need no path right: they take only the section
+ *    actions of check 3, as the agent config route edits `kortix.yaml` with
+ *    `project.agent.write` alone. A change never exempts a file by importing
+ *    it: a file it adds to the import set (present at `base` or not) and a
+ *    file it drops from it take their path right. 403 naming the action,
+ *    with the route's code.
  * 3. Section permissions: each `kortix.yaml` section the change moves needs
  *    the action its direct route asserts (`requiredManifestActions`); a change
  *    after which an agent newly holds `project.config.automerge` needs a
- *    writer who holds it. 403 naming the action.
+ *    writer who holds it (`grantNewlyHolds`; My Kortix is not counted: it acts
+ *    as the person who starts each of its sessions). 403 naming the action.
  * 4. Grant ceiling: a governed agent grants only what it holds, to an agent
  *    or to the `default` session (`default_agent`), and leaves no governed
  *    manifest ungoverned (`assertNoGrantEscalationBy`). A side that does not
@@ -657,15 +660,19 @@ function configPathRefusal(
 
 /**
  * The files that take only the section actions (check 3): the manifest root
- * at either side, and the files the manifest imports after the change. A
- * file the change drops from the import set (directly, or as a nested import
- * of a file it edits) is not in the merged document after the change, so it
- * takes its path right.
+ * at either side, and a file the manifest imports both before and after the
+ * change. A change never exempts a file by importing it: a file it adds to
+ * the import set takes its path right, present at `base` or not, as the
+ * direct route that writes that path asserts. A file the change drops from
+ * the import set (directly, or as a nested import of a file it edits) is not
+ * in the merged document after the change, so it takes its path right too.
+ * A side that does not compile imports nothing here.
  */
 function manifestFiles(before: CompiledVersion, after: CompiledVersion): Set<string> {
   const files = new Set<string>();
   for (const c of [before, after]) if (c.manifest) files.add(c.manifest.path);
-  for (const f of after.manifest?.imports?.files ?? []) files.add(f.path);
+  const importedBefore = new Set((before.manifest?.imports?.files ?? []).map((f) => f.path));
+  for (const f of after.manifest?.imports?.files ?? []) if (importedBefore.has(f.path)) files.add(f.path);
   return files;
 }
 

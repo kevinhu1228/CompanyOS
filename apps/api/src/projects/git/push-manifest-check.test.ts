@@ -75,6 +75,20 @@ describe('pushedManifestSyntaxError', () => {
     expect(await pushedManifestSyntaxError(project, update, pack)).toBeNull();
   });
 
+  test('a manifest path git quotes (a non-ASCII byte) is read: a duplicate key there is the error', async () => {
+    const quoted = { ...project, manifestPath: 'kortix-ü.yaml' };
+    git('reset', '-q', '--hard', 'main');
+    const oldSha = git('rev-parse', 'HEAD');
+    writeFileSync(join(work, 'kortix-ü.yaml'), `${GOOD}  site:\n    always_on: false\n`);
+    git('add', '-A');
+    git('commit', '-q', '-m', 'manifest at a custom path');
+    const newSha = git('rev-parse', 'HEAD');
+    const pack = execFileSync('git', ['pack-objects', '--thin', '--stdout', '--revs', '-q'], { cwd: work, input: `${newSha}\n^${oldSha}\n` });
+    git('reset', '-q', '--hard', oldSha);
+    const error = await pushedManifestSyntaxError(quoted, { oldSha, newSha }, new Uint8Array(pack));
+    expect(error).toEqual({ path: 'kortix-ü.yaml', message: 'Map keys must be unique at line 8, column 3', line: 8, column: 3 });
+  });
+
   test('a pack the check cannot read passes: the gate never blocks on its own failure', async () => {
     const { update } = commit({ 'kortix.yaml': 'a: 1\na: 2\n' });
     expect(await pushedManifestSyntaxError(project, update, new TextEncoder().encode('PACKgarbage'))).toBeNull();

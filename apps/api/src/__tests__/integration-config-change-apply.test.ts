@@ -32,6 +32,11 @@
  *   governed); a path in a pathspec form and a message over 4096 bytes are
  *   refused; removing `kortix.yaml` asks the section actions; a listing's
  *   file type bits never read as a mode change.
+ * - A file the change adds to the import set (existing or new) takes the
+ *   path right its direct route asserts. My Kortix: a governed agent that
+ *   turns it on answers 403 `agent_grant_escalation`, also when it holds
+ *   `project.config.automerge`; a person whose role lacks that action turns
+ *   it on.
  *
  * The git store (flag off) is covered by
  * integration-config-change-apply-git.test.ts. No real sleep: the clock of
@@ -755,6 +760,59 @@ describe('a file that leaves the import set', () => {
   });
 });
 
+describe('a file the change adds to the import set takes its path right', () => {
+  /** The change: kortix.yaml imports `path`, and `path` holds a config-shaped body that adds no section. */
+  const importing = (path: string, base?: string) =>
+    change({ 'kortix.yaml': `imports: ['${path}']\n${MANIFEST}`, [path]: 'imports: []\n' }, base ? { base } : {});
+  const onProject = (w: W) => ({ type: 'project' as const, id: w.projectId });
+
+  test('an existing .github/workflows file, by a writer with project.settings.write but not project.file.write: 403 naming project.file.write, nothing saved; without the import: the same 403', async () => {
+    const w = await workspace();
+    expect((await authorize(w.agentWriter, 'project.settings.write', onProject(w))).allowed).toBe(true);
+    const denied = await authorize(w.agentWriter, 'project.file.write', onProject(w));
+    expect(denied.allowed).toBe(false);
+    // The volume holds the file and does not import it (another writer put it there).
+    const base = fake.land(w.volumeId, { '.github/workflows/x.yml': 'on: push\n' });
+    const mark = fake.writes.length;
+    const refusal = { status: 'refused', http_status: 403, code: denied.reason, action: 'project.file.write' };
+    expect(await apply(w, w.agentWriter, importing('.github/workflows/x.yml', base))).toMatchObject(refusal);
+    expect(await apply(w, w.agentWriter, change({ '.github/workflows/x.yml': 'imports: []\n' }, { base }))).toMatchObject(refusal);
+    savedNothing(mark);
+    expect(headOf(w)).toBe(base);
+  });
+
+  test('a new .github/workflows file, by the same writer: 403 naming project.file.write, nothing saved; without the import: 400 config_path_invalid', async () => {
+    const w = await workspace();
+    const mark = fake.writes.length;
+    expect(await apply(w, w.agentWriter, importing('.github/workflows/new.yml'))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.file.write' });
+    expect(await apply(w, w.agentWriter, change({ '.github/workflows/new.yml': 'imports: []\n' }))).toMatchObject({
+      status: 'refused',
+      http_status: 400,
+      code: 'config_path_invalid',
+      paths: ['.github/workflows/new.yml'],
+    });
+    savedNothing(mark);
+    expect(headOf(w)).toBe(V1);
+  });
+
+  test('the same change by a writer who also holds project.file.write: applied', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.editor, importing('.github/workflows/new.yml'));
+    expect(r).toMatchObject({ status: 'applied' });
+    expect(await readConfigFile((await findConfigVolume(w.projectId))!, '.github/workflows/new.yml')).toBe('imports: []\n');
+  });
+
+  test('a new file under agents/ that the change imports asks project.agent.write: a filer without it: 403 naming it, nothing saved', async () => {
+    const w = await workspace();
+    const denied = await authorize(w.filer, 'project.agent.write', onProject(w));
+    expect(denied.allowed).toBe(false);
+    const mark = fake.writes.length;
+    expect(await apply(w, w.filer, importing('agents/team.yaml'))).toMatchObject({ status: 'refused', http_status: 403, code: denied.reason, action: 'project.agent.write' });
+    savedNothing(mark);
+    expect(headOf(w)).toBe(V1);
+  });
+});
+
 describe('file mode, every execute bit', () => {
   test('a listing mode of 0o100755 is saved as 0o755', async () => {
     const w = await workspace();
@@ -948,15 +1006,35 @@ describe('file mode, the file type bits of a listing', () => {
 describe('My Kortix under the grant ceiling', () => {
   const ON = `builtin_agents:\n  my_kortix: true\n${MANIFEST}`;
 
-  // My Kortix's platform grant holds every action, so the first refusal is the automerge rule; the ceiling refuses it too (agent-grant-ceiling.test.ts).
-  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403, nothing saved; a person: applied; the agent turns it off: applied', async () => {
+  // My Kortix's platform grant holds every action: the grant ceiling refuses a governed agent that turns it on. The automerge
+  // rule asks nothing for it: the person who starts a My Kortix session caps it (agents/automerge-grant.ts).
+  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403 agent_grant_escalation, nothing saved; a person: applied; the agent turns it off: applied', async () => {
     const w = await workspace();
     const mark = fake.writes.length;
-    expect(await apply(w, w.agent, change({ 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
+    expect(await apply(w, w.agent, change({ 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
     expect(writesSince(mark)).toEqual([]);
     expect(headOf(w)).toBe(V1);
     const on = await ownerSaves(w, { 'kortix.yaml': ON });
     expect(await apply(w, w.agent, change({ 'kortix.yaml': MANIFEST }, { base: on }))).toMatchObject({ status: 'applied' });
+  });
+
+  test('a governed agent that also holds project.config.automerge, but not every grant, turns it on: 403 agent_grant_escalation, nothing saved', async () => {
+    const w = await workspace();
+    for (const action of ['project.agent.write', 'project.config.automerge']) {
+      expect((await authorize(w.automerger, action, { type: 'project', id: w.projectId })).allowed).toBe(true);
+    }
+    const mark = fake.writes.length;
+    expect(await apply(w, w.automerger, change({ 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(V1);
+  });
+
+  test('a person whose role lacks project.config.automerge turns it on: applied', async () => {
+    const w = await workspace();
+    expect((await authorize(w.editor, 'project.config.automerge', { type: 'project', id: w.projectId })).allowed).toBe(false);
+    const r = await apply(w, w.editor, change({ 'kortix.yaml': ON }));
+    expect(r).toMatchObject({ status: 'applied' });
+    expect(await readConfigFile((await findConfigVolume(w.projectId))!, 'kortix.yaml')).toBe(ON);
   });
 });
 

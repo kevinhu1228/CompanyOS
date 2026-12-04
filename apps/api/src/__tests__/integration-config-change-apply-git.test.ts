@@ -17,12 +17,19 @@
  *   whose name git quotes (a non-ASCII byte, a `"`, a control byte), and an
  *   import that starts with `-` or holds a segment that starts with `:`, read
  *   the same files on both sides, literally.
- * - My Kortix (`builtin_agents.my_kortix`) is under the grant ceiling.
+ * - My Kortix (`builtin_agents.my_kortix`) is under the grant ceiling: a
+ *   governed agent that turns it on answers 403 `agent_grant_escalation`, also
+ *   when it holds `project.config.automerge`. A person whose role lacks
+ *   `project.config.automerge` turns it on.
  * - A path the repo holds is no config path for that: a write or remove of
  *   app source or CI answers 400 `config_path_invalid`. A remove of a path
  *   `base` lacks: 400 `config_path_not_found`. A path or an import git would
  *   read as a pathspec: refused. A base that reached the remote after the
  *   mirror's last fetch: accepted.
+ * - A change never exempts a file from its path right by importing it: a file
+ *   the change adds to the import set (existing or new) takes the right its
+ *   direct route asserts; a file imported before and after takes only the
+ *   section actions.
  *
  * The volume store is covered by integration-config-change-apply.test.ts.
  */
@@ -36,6 +43,7 @@ const { readManifestFromRepo } = await import('../projects/git');
 const { compileFromReader } = await import('../projects/config-volume/record');
 const { parseManifestText } = await import('@kortix/manifest-schema');
 const { configWriterFor } = await import('../projects/config-source');
+const { authorize } = await import('../iam/authorize');
 type Actor = import('../iam/actor').Actor;
 
 beforeAll(() => {
@@ -199,6 +207,62 @@ describe('paths on a git-served workspace', () => {
   });
 });
 
+describe('a file the change adds to the import set takes its path right, on git', () => {
+  /** The change: kortix.yaml imports `path`, and `path` holds a config-shaped body that adds no section. */
+  const importing = (w: W, path: string) => change(w, { 'kortix.yaml': `imports: ['${path}']\n${MANIFEST}`, [path]: 'imports: []\n' });
+  const onProject = (w: W) => ({ type: 'project' as const, id: w.projectId });
+
+  test('an existing .github/workflows file, by a writer with project.settings.write but not project.file.write: 403 naming project.file.write, nothing pushed; without the import: 400 config_path_invalid', async () => {
+    const w = await workspace();
+    expect((await authorize(w.agentWriter, 'project.settings.write', onProject(w))).allowed).toBe(true);
+    const denied = await authorize(w.agentWriter, 'project.file.write', onProject(w));
+    expect(denied.allowed).toBe(false);
+    expect(await apply(w, w.agentWriter, importing(w, '.github/workflows/x.yml'))).toMatchObject({
+      status: 'refused',
+      http_status: 403,
+      code: denied.reason,
+      action: 'project.file.write',
+    });
+    expect(await apply(w, w.agentWriter, change(w, { '.github/workflows/x.yml': 'imports: []\n' }))).toMatchObject({
+      status: 'refused',
+      http_status: 400,
+      code: 'config_path_invalid',
+      paths: ['.github/workflows/x.yml'],
+    });
+    await pushedNothing(w);
+    expect(await upstreamFile(w.f, '.github/workflows/x.yml')).toBe('on: push\n');
+  });
+
+  test('a new .github/workflows file, by the same writer: 403 naming project.file.write, nothing pushed', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.agentWriter, importing(w, '.github/workflows/new.yml'))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.file.write' });
+    await pushedNothing(w);
+  });
+
+  test('the same change by a writer who also holds project.file.write: applied', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.editor, importing(w, '.github/workflows/x.yml'))).toMatchObject({ status: 'applied' });
+    expect(await upstreamFile(w.f, '.github/workflows/x.yml')).toBe('imports: []\n');
+  });
+
+  test('a new file under agents/ that the change imports asks project.agent.write: a filer without it: 403 naming it, nothing pushed', async () => {
+    const w = await workspace();
+    const denied = await authorize(w.filer, 'project.agent.write', onProject(w));
+    expect(denied.allowed).toBe(false);
+    expect(await apply(w, w.filer, importing(w, 'agents/team.yaml'))).toMatchObject({ status: 'refused', http_status: 403, code: denied.reason, action: 'project.agent.write' });
+    await pushedNothing(w);
+  });
+
+  test('a file imported before and after the change, edited by a writer without project.file.write: only the section actions, applied', async () => {
+    const w = await workspace();
+    await w.f.push({ 'kortix.yaml': `imports: [team/helper.yaml]\n${MANIFEST}`, 'team/helper.yaml': agentFile('helper') }, 'import a helper');
+    const base = await upstreamTip(w.f);
+    const edited = `${agentFile('helper')}    description: Still imported\n`;
+    expect(await apply(w, w.agentWriter, change(w, { 'team/helper.yaml': edited }, { base }))).toMatchObject({ status: 'applied' });
+    expect(await upstreamFile(w.f, 'team/helper.yaml')).toBe(edited);
+  });
+});
+
 describe('the base of a git-served change', () => {
   test('a base commit that reached the remote after the mirror\'s last fetch: one forced fetch finds it, applied', async () => {
     const w = await workspace();
@@ -285,13 +349,30 @@ describe('what the checks compile is what the runtime serves', () => {
 describe('My Kortix under the grant ceiling, on git', () => {
   const ON = `builtin_agents:\n  my_kortix: true\n${MANIFEST}`;
 
-  // My Kortix's platform grant holds every action, so the first refusal is the automerge rule; the ceiling refuses it too (agent-grant-ceiling.test.ts).
-  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403, nothing pushed; a person: applied; the agent turns it off: applied', async () => {
+  // My Kortix's platform grant holds every action: the grant ceiling refuses a governed agent that turns it on. The automerge
+  // rule asks nothing for it: the person who starts a My Kortix session caps it (agents/automerge-grant.ts).
+  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403 agent_grant_escalation, nothing pushed; a person: applied; the agent turns it off: applied', async () => {
     const w = await workspace();
-    expect(await apply(w, w.agent, change(w, { 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
+    expect(await apply(w, w.agent, change(w, { 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
     await pushedNothing(w);
     const on = await apply(w, w.owner, change(w, { 'kortix.yaml': ON }));
     if (on.status !== 'applied') throw new Error(JSON.stringify(on));
     expect(await apply(w, w.agent, change(w, { 'kortix.yaml': MANIFEST }, { base: on.version.id }))).toMatchObject({ status: 'applied' });
+  });
+
+  test('a governed agent that also holds project.config.automerge, but not every grant, turns it on: 403 agent_grant_escalation, nothing pushed', async () => {
+    const w = await workspace();
+    for (const action of ['project.agent.write', 'project.config.automerge']) {
+      expect((await authorize(w.automerger, action, { type: 'project', id: w.projectId })).allowed).toBe(true);
+    }
+    expect(await apply(w, w.automerger, change(w, { 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    await pushedNothing(w);
+  });
+
+  test('a person whose role lacks project.config.automerge turns it on: applied', async () => {
+    const w = await workspace();
+    expect((await authorize(w.editor, 'project.config.automerge', { type: 'project', id: w.projectId })).allowed).toBe(false);
+    expect(await apply(w, w.editor, change(w, { 'kortix.yaml': ON }))).toMatchObject({ status: 'applied' });
+    expect(await upstreamFile(w.f, 'kortix.yaml')).toBe(ON);
   });
 });
