@@ -39,6 +39,7 @@ import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { sandboxTokenMayActOnSession } from '../lib/sandbox-token-session';
 import { ChangeRequestListSchema, ChangeRequestSchema, projectsApp } from '../lib/app';
+import { readableCr } from '../lib/change-request-read';
 import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { normalizeString } from '../lib/serializers';
@@ -96,24 +97,6 @@ async function refreshCrTips(input: {
       error: error instanceof Error ? error.message : String(error),
     });
   }
-}
-
-/**
- * A change request this caller may read: `project.gitops.read`, and for a
- * non-manager only a CR they opened or whose origin session they may open.
- * Null answers 404, the same as a CR that does not exist.
- */
-async function readableCr(
-  c: Parameters<typeof projectReadView>[0],
-  loaded: Parameters<typeof projectReadView>[1],
-  crId: string,
-) {
-  const projectId = loaded.row.projectId;
-  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_READ);
-  const cr = await getCrById(crId, projectId);
-  if (!cr) return null;
-  const view = await projectReadView(c, loaded);
-  return (await view.allows({ sessionId: cr.originSessionId, createdBy: cr.createdBy })) ? cr : null;
 }
 
 export function registerChangeRequestsRoutes(): void {
@@ -642,7 +625,7 @@ export function registerChangeRequestsRoutes(): void {
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
       assertAgentScope(c, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       if (cr.status !== 'open') {
         return c.json({ error: `Cannot edit a ${cr.status} change request` }, 409);
@@ -712,7 +695,7 @@ export function registerChangeRequestsRoutes(): void {
       const feedback = normalizeString(body.feedback ?? body.text);
       if (!feedback) return c.json({ error: 'feedback is required' }, 400);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       if (cr.status !== 'open') {
         return c.json({ error: `Cannot request changes on a ${cr.status} change request` }, 409);

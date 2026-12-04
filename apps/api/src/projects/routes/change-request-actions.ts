@@ -1,4 +1,4 @@
-/** Change request resolution: merge, revert, close, and reopen. */
+/** Change request resolution: merge, revert, close, and reopen. Each reads the request first, as GET does (`readableCr`). */
 import { createRoute, z } from '@hono/zod-openapi';
 import { PROJECT_ACTIONS } from '../../iam';
 import { agentMayPerform, assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
@@ -12,6 +12,7 @@ import { auth, errors, json, lenientBody } from '../../openapi';
 import { closeChangeRequest, getCrById, reopenChangeRequest, serializeChangeRequest } from '../change-requests';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
+import { readableCr } from '../lib/change-request-read';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -69,7 +70,7 @@ export function registerChangeRequestActionsRoutes(): void {
       // CLI) pass through.
       assertAgentScope(c, PROJECT_ACTIONS.PROJECT_GITOPS_MERGE);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       if (cr.status !== 'open') {
         return c.json({ error: `Change request is ${cr.status}` }, 409);
@@ -160,7 +161,7 @@ export function registerChangeRequestActionsRoutes(): void {
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_MERGE);
       assertAgentScope(c, PROJECT_ACTIONS.PROJECT_GITOPS_MERGE);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       annotateAuditEvent({ metadata: { change_request: { cr_id: cr.crId, number: cr.number } } });
       if (cr.status !== 'merged') {
@@ -249,7 +250,7 @@ export function registerChangeRequestActionsRoutes(): void {
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
       assertAgentScope(c, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       if (cr.status === 'merged') {
         return c.json({ error: 'Cannot close a merged change request' }, 409);
@@ -296,7 +297,7 @@ export function registerChangeRequestActionsRoutes(): void {
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
       assertAgentScope(c, PROJECT_ACTIONS.PROJECT_GITOPS_PUSH);
 
-      const cr = await getCrById(crId, projectId);
+      const cr = await readableCr(c, loaded, crId);
       if (!cr) return c.json({ error: 'Change request not found' }, 404);
       if (cr.status !== 'closed') {
         return c.json({ error: `Cannot reopen a ${cr.status} change request` }, 409);
