@@ -132,10 +132,12 @@ function startServer(): string {
         url.pathname === `${base}/change-requests/${CR_ID}/request-changes` &&
         req.method === 'POST'
       ) {
-        if (!(body as { feedback?: string })?.feedback) {
+        const feedback = (body as { feedback?: string })?.feedback;
+        if (!feedback) {
           return Response.json({ error: 'feedback is required' }, { status: 400 });
         }
-        return Response.json({ change_request: changeRequest(), delivering: true });
+        // The server queues the note only for a session the caller may prompt.
+        return Response.json({ change_request: changeRequest(), delivering: feedback !== 'Saved only' });
       }
       if (url.pathname === `${base}/version-diff`) {
         if (url.searchParams.get('from') === 'empty') {
@@ -310,6 +312,19 @@ describe('kortix cr — review parity', () => {
     });
     expect(r.stdout).toContain('Delivering to the agent');
     expect(r.stdout).toContain('CR #4');
+  });
+
+  test('request-changes the server did not queue for a session: saved, and says it was not sent', async () => {
+    const config = writeConfig(startServer());
+    const r = await runCli(
+      ['cr', 'request-changes', CR_ID, '--message', 'Saved only', '--project', PROJECT],
+      config,
+    );
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('Saved on');
+    expect(r.stdout).toContain('CR #4');
+    expect(r.stdout).toContain('not sent: no originating session you may prompt');
+    expect(r.stdout).not.toContain('Delivering to the agent');
   });
 
   test('request-changes without --message exits 2 and never calls the API', async () => {

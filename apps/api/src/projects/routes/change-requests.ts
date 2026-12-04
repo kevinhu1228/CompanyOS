@@ -27,11 +27,14 @@ import {
 import { createRoute, z } from '@hono/zod-openapi';
 import { changeRequests, projectSessions, sessionSandboxes } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
+import type { Context } from 'hono';
 import {
   assertProjectCapability,
   loadProjectForUser,
 } from '../lib/access';
-import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { agentMayPerform, assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { logger } from '../../lib/logger';
+import { mayPromptSessions } from '../../notifications/access';
 import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
 import { changeRequestCreateRefusal } from '../change-request-lifecycle';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
@@ -58,6 +61,16 @@ import { workspaceIdParam } from '../../shared/route-params';
 // v1 is intentionally minimal: open / merged / closed, head_ref + base_ref,
 // head/base commit SHAs auto-refreshed on read. No reviews, no comments,
 // no mirrored revision history — git remains the source of truth.
+
+/**
+ * May the caller send `sessionId` a prompt? The rule peer messages use: the
+ * person the caller acts for may prompt it (`mayPromptSessions`), and an
+ * agent's grant includes project.session.start.
+ */
+async function mayPromptSession(c: Context, userId: string, accountId: string, sessionId: string): Promise<boolean> {
+  if (!agentMayPerform(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_START)) return false;
+  return (await mayPromptSessions(userId, accountId, [sessionId])).has(sessionId);
+}
 
 /**
  * Refresh the CR's cached head/base SHAs against the live git tips. Used by
@@ -197,7 +210,10 @@ export function registerChangeRequestsRoutes(): void {
             head_ref: z.string().openapi({ description: 'Branch with the changes.' }),
             description: z.string().optional().openapi({ description: 'Description, markdown.' }),
             base_ref: z.string().optional().openapi({ description: 'Branch to merge into. Defaults to the session base or the project default branch.' }),
-            session_id: z.string().optional().openapi({ description: 'Session that made the changes. Set automatically for a session token.' }),
+            session_id: z.string().optional().openapi({
+              description:
+                'Session that made the changes. It gets the request-changes notes and the merge notice, so it must be a session you may prompt (403 `CR_SESSION_CANNOT_PROMPT`). Set automatically for a session token.',
+            }),
           }) } } },
       },
       responses: {
@@ -266,6 +282,12 @@ export function registerChangeRequestsRoutes(): void {
           }
           originSessionId = null;
         } else {
+          // The origin session gets the request-changes notes and the merge
+          // notice, so a person names only a session they may prompt. A
+          // session token's origin is its own session (above).
+          if (!actorIsSession && !(await mayPromptSession(c, loaded.userId, loaded.row.accountId, sessionRow.sessionId))) {
+            return c.json({ error: 'session_id names a session you may not prompt.', code: 'CR_SESSION_CANNOT_PROMPT' }, 403);
+          }
           sessionBaseRef = normalizeString(sessionRow.baseRef);
           sessionBranch = sessionRow.branchName;
         }
@@ -680,6 +702,8 @@ export function registerChangeRequestsRoutes(): void {
       path: '/{workspaceId}/change-requests/{crId}/request-changes',
       tags: ['change-requests'],
       summary: 'Request changes on a change request',
+      description:
+        'Records the note on the change request. It goes to the session that opened the request as a new prompt only when you may prompt that session. `delivering` is true when the note was queued for that session.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string(), crId: z.string() }),
@@ -728,37 +752,33 @@ export function registerChangeRequestsRoutes(): void {
       });
       if (!row) return c.json({ error: 'Change request not found' }, 404);
 
-      // Deliver to the originating session's agent (best-effort, background — a
-      // sandbox boot can take seconds, so we never block the response on it).
-      const willDeliver = Boolean(cr.originSessionId);
-      if (cr.originSessionId) {
-        void deliverThroughQueue({
-          source: 'ui',
-          idempotencyKey: `change-request:${crId}:${at}`,
-          sessionId: cr.originSessionId,
-          text: `Please revise change request #${cr.number} ("${cr.title}") based on this feedback:\n\n${feedback}`,
-          userId: loaded.userId,
-        })
-          .then((outcome) => {
-            // `queued` is durable and retried by the queue. Anything else means
-            // the feedback never reaches the agent. Make it loud.
-            if (outcome !== 'delivered' && outcome !== 'queued') {
-              console.error('[change-requests] request-changes prompt not delivered', {
-                crId,
-                sessionId: cr.originSessionId,
-                outcome,
-              });
-            }
-          })
-          .catch((err) => {
-            console.warn('[change-requests] request-changes delivery failed', {
-              crId,
-              error: String(err),
-            });
-          });
+      // Reading a request is not the right to prompt its session: a manager
+      // reads every request, but another member's private session stays
+      // theirs. The note goes to the origin session only when the caller may
+      // prompt it; it is recorded either way.
+      let delivering = false;
+      const sessionId = cr.originSessionId;
+      if (sessionId && (await mayPromptSession(c, loaded.userId, loaded.row.accountId, sessionId))) {
+        // `wait: false`: the message is durable before the answer, and the
+        // drain (a sandbox boot can take seconds) runs on without it.
+        const outcome = await deliverThroughQueue(
+          {
+            source: 'ui',
+            projectId: loaded.row.projectId,
+            // The request's id, however the caller addressed it (id or number).
+            idempotencyKey: `change-request:${cr.crId}:${at}`,
+            sessionId,
+            text: `Please revise change request #${cr.number} ("${cr.title}") based on this feedback:\n\n${feedback}`,
+            userId: loaded.userId,
+          },
+          { wait: false },
+        ).catch((error: unknown) => `error: ${error instanceof Error ? error.message : String(error)}`);
+        delivering = outcome === 'queued' || outcome === 'delivered';
+        // The note never reaches the agent. Make it loud.
+        if (!delivering) logger.error('[change-requests] request-changes prompt not queued', { crId: cr.crId, sessionId, outcome });
       }
 
-      return c.json({ change_request: serializeChangeRequest(row), delivering: willDeliver });
+      return c.json({ change_request: serializeChangeRequest(row), delivering });
     },
   );
 

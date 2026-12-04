@@ -15,6 +15,13 @@
  * its `kortix_change_requests` tool does through the CLI with its session
  * token.
  *
+ * Reading a request is not the right to prompt its session. Request-changes
+ * records the feedback for every caller who may read the request, and queues
+ * it for the origin session only when the caller may prompt that session
+ * (`mayPromptSessions`): a Manager reads a member's request, but the member's
+ * private session stays the member's. A person who opens a request may name
+ * only a session they may prompt as its origin.
+ *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint.
  */
@@ -255,5 +262,86 @@ describe('a caller who may read the request', () => {
     const closed = await send('POST', `${toClose}/close`, mine.secret);
     expect(closed.status, await closed.clone().text()).toBe(200);
     expect((await world.row(toClose)).status).toBe('closed');
+  });
+});
+
+describe('the origin session gets a message only from a caller who may prompt it', () => {
+  /** WRITER's private session: the Manager reads its requests but may not prompt it. */
+  let writerSession: MintedSession;
+  beforeAll(async () => {
+    writerSession = await world.session('builder', WRITER);
+  });
+
+  /** A request WRITER's private session opened, on its own branch `cr-<number>`. */
+  async function requestOfWriterSession(number: number): Promise<string> {
+    world.providerPush(`cr-${number}`, { [`notes/cr-${number}.md`]: `change ${number}\n` });
+    const [row] = await db.insert(changeRequests).values({
+      accountId: world.project.account_id,
+      projectId: world.project.project_id,
+      number,
+      title: `Change ${number}`,
+      baseRef: 'main',
+      headRef: `cr-${number}`,
+      createdBy: WRITER,
+      originSessionId: writerSession.sessionId,
+    }).returning({ crId: changeRequests.crId });
+    return row!.crId;
+  }
+
+  /** The request-changes messages queued for `sessionId` on request `crId`. */
+  const queuedFor = (sessionId: string, crId: string) =>
+    db
+      .select({ commandId: sessionLifecycleCommands.commandId })
+      .from(sessionLifecycleCommands)
+      .where(and(
+        eq(sessionLifecycleCommands.sessionId, sessionId),
+        like(sessionLifecycleCommands.idempotencyKey, `change-request:${crId}:%`),
+      ));
+
+  test("request-changes by a Manager on a request from a member's private session: 200, the feedback is recorded, nothing is queued for the session", async () => {
+    const crId = await requestOfWriterSession(21);
+    const res = await send('POST', '21/request-changes', manager, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(false);
+    expect((await world.row(21)).metadata).toMatchObject({
+      requested_changes: [expect.objectContaining({ text: 'Please split the file.', by: world.MANAGER })],
+    });
+    expect(await queuedFor(writerSession.sessionId, crId)).toEqual([]);
+  });
+
+  test("request-changes by the session's own person: the feedback is recorded and queued for the session", async () => {
+    const crId = await requestOfWriterSession(22);
+    const res = await send('POST', '22/request-changes', writer, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(true);
+    expect((await world.row(22)).metadata).toMatchObject({
+      requested_changes: [expect.objectContaining({ text: 'Please split the file.', by: WRITER })],
+    });
+    // Queued before the answer: `delivering` is true only for a queued message.
+    expect(await queuedFor(writerSession.sessionId, crId)).toHaveLength(1);
+  });
+
+  test("a person who opens a request naming another member's private session: 403 CR_SESSION_CANNOT_PROMPT, and no request is written", async () => {
+    world.providerPush('cr-23', { 'notes/cr-23.md': 'change 23\n' });
+    const res = await world.post(base(), manager, { title: 'Aimed at a colleague', head_ref: 'cr-23', session_id: writerSession.sessionId });
+    const body = (await res.json()) as { code?: string; error?: string };
+    expect(res.status, JSON.stringify(body)).toBe(403);
+    expect(body.code).toBe('CR_SESSION_CANNOT_PROMPT');
+    const written = await db
+      .select({ crId: changeRequests.crId })
+      .from(changeRequests)
+      .where(and(eq(changeRequests.projectId, world.project.project_id), eq(changeRequests.headRef, 'cr-23')));
+    expect(written).toEqual([]);
+  });
+
+  test('a person who opens a request naming their own session: 201, with that session as the origin', async () => {
+    world.providerPush('cr-24', { 'notes/cr-24.md': 'change 24\n' });
+    const res = await world.post(base(), manager, { title: 'From my session', head_ref: 'cr-24', session_id: managerSession.sessionId });
+    const body = (await res.json()) as { origin_session_id?: string | null; status?: string };
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    expect(body.origin_session_id).toBe(managerSession.sessionId);
+    expect(body.status).toBe('open');
   });
 });
