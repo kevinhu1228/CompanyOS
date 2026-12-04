@@ -477,6 +477,10 @@ export interface ChangeRequest {
     /** A hold that is checked again on the next push, not a hold for a person. */
     retryable?: boolean;
   };
+  /** Only in the create answer: `true` (HTTP 200) when the session's open
+   *  request from the same branch into the same base took the new title
+   *  instead of a second request being written. Absent on an older API. */
+  updated?: boolean;
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;

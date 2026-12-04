@@ -907,7 +907,7 @@ const catalog = {
         },
         "change_request_lifecycle": {
           "name": "Change request lifecycle",
-          "description": "Kortix refuses a change request from an agent when its kortix.yaml does not validate or its branch conflicts with the base branch. The agent fixes the branch and opens the request again. Kortix turns it on, one workspace at a time."
+          "description": "Kortix refuses a change request from an agent when its kortix.yaml does not validate or its branch conflicts with the base branch. An agent session keeps one open change request: opening it again updates it, and Kortix closes it after 7 days without activity. Kortix turns it on, one workspace at a time."
         },
         "agent_rail": {
           "name": "Agent rail",

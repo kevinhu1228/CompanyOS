@@ -58,6 +58,9 @@ export {
 export { autoMergeAfterPush } from './change-request-automerge';
 export { markForeignSessionBranchPush, recordSessionBranchMove } from './lib/session-foreign-push';
 
+// The 7-day expiry of change requests agent sessions opened (consumed by worker/jobs/change-request-expiry).
+export { runChangeRequestExpiryTick } from './change-request-expiry';
+
 // A My Kortix session's grant, with the list a person allowed a colleague (consumed by platform/services/session-sandbox).
 export { myKortixSessionGrant } from './lib/colleague-access';
 

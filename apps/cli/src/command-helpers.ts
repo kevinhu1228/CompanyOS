@@ -16,7 +16,7 @@ import { LINK_LOCATION, loadLink, resolveProjectId, resolveProjectRef } from './
 import { ensureDefaultProjectBinding } from './project-bind.ts';
 import { NO_WORKSPACE_CODE, NO_WORKSPACE_LINE } from './api/no-workspace.ts';
 import { denialDetailFromBody, machineErrors, recordPermissionDenial, withIssues, writeMachineError } from './token-denial.ts';
-import { C, status } from './style.ts';
+import { C, severityLabel, status } from './style.ts';
 import type { MeResponse, ProjectSession, ProjectSummary } from './api/types.ts';
 
 interface ProjectContextOpts {
@@ -796,8 +796,10 @@ export function tokenRejectedLine(
 /**
  * The `issues` a refusal lists (`app_config_invalid`, the typed-route
  * "Validation failed" 400, …), one indented `path: message` line each. A zod
- * path is an array (`["models"]`), a kortix.yaml path a dotted string. When the
- * server kept fewer issues than it found, the last line says how many more.
+ * path is an array (`["models"]`), a kortix.yaml path a dotted string. An
+ * issue with a severity (a kortix.yaml issue: `error` or `warning`) starts with
+ * it, as `kortix validate` prints it. When the server kept fewer issues than it
+ * found, the last line says how many more.
  */
 function issueLines(err: unknown): string {
   const details = (err as { details?: { issues?: unknown; issue_count?: unknown } } | null)?.details;
@@ -805,9 +807,10 @@ function issueLines(err: unknown): string {
   if (!Array.isArray(issues)) return '';
   const where = (path: unknown) =>
     Array.isArray(path) ? path.join('.') : typeof path === 'string' ? path : '';
-  const lines = issues.map((issue: { path?: unknown; message?: string }) => {
+  const lines = issues.map((issue: { path?: unknown; message?: string; severity?: unknown }) => {
     const at = where(issue.path);
-    return `    ${at ? `${at}: ` : ''}${issue.message ?? ''}\n`;
+    const severity = issue.severity === 'error' || issue.severity === 'warning' ? `${severityLabel(issue.severity)}  ` : '';
+    return `    ${severity}${at ? `${at}: ` : ''}${issue.message ?? ''}\n`;
   });
   const more = typeof details?.issue_count === 'number' ? details.issue_count - issues.length : 0;
   if (more > 0) lines.push(`    … ${more} more\n`);

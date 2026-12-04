@@ -29,10 +29,21 @@ export class ApiError extends SdkApiError {
    *  DIFFERENT credential (inside a sandbox, the injected session token), and
    *  naming that sent the customer looking at the wrong token row. */
   credential?: ApiErrorCredential;
+  /** The response's `Retry-After`, in ms; null when it sent none. */
+  retryAfterMs: number | null = null;
   constructor(status: number, message: string, body: unknown = null) {
     super(message, { status, details: body });
     this.body = body;
   }
+}
+
+/** A `Retry-After` value (delta-seconds or an HTTP date) in ms from now, or null. */
+function retryAfterMs(response: unknown): number | null {
+  const value = (response as { headers?: { get?: (name: string) => string | null } } | null | undefined)?.headers?.get?.('retry-after');
+  if (!value) return null;
+  const seconds = Number(value);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  return Number.isFinite(ms) ? Math.max(0, ms) : null;
 }
 
 export interface ApiClient {
@@ -128,10 +139,12 @@ function unwrap<T>(res: { data?: T; error?: unknown; success: boolean }): T {
 
 function cliError(err: unknown): ApiError {
   if (err instanceof Error) {
-    const carrier = err as Error & { status?: unknown; details?: unknown; data?: unknown };
+    const carrier = err as Error & { status?: unknown; details?: unknown; data?: unknown; response?: unknown };
     const status = typeof carrier.status === 'number' ? carrier.status : 0;
     const body = carrier.details ?? carrier.data ?? null;
-    return new ApiError(status, err.message, body);
+    const error = new ApiError(status, err.message, body);
+    error.retryAfterMs = retryAfterMs(carrier.response);
+    return error;
   }
   return new ApiError(0, String(err ?? 'request failed'));
 }

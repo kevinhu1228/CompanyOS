@@ -226,6 +226,19 @@ export const DEADLINE_SERVED_VAR = 'requestDeadlineServed' as const;
 /** The `AbortController` of a request the deadline bounds; aborted when the deadline answers. */
 const DEADLINE_ABORT_VAR = 'requestDeadlineAbort' as const;
 
+/** When the deadline of a request it bounds answers its 503 (epoch ms). */
+const DEADLINE_AT_VAR = 'requestDeadlineAt' as const;
+
+/**
+ * When this request's deadline answers its 503 (epoch ms); null when no
+ * deadline bounds the request (exempt, or the guard off). Work that must end
+ * before the answer budgets against it (the change request create checks).
+ */
+export function requestDeadlineAt(c: Context): number | null {
+  const at = c.get(DEADLINE_AT_VAR) as number | undefined;
+  return typeof at === 'number' ? at : null;
+}
+
 /**
  * The signal that aborts the moment this request's deadline answers its 503,
  * with that exception as its reason; undefined when no deadline bounds the
@@ -302,5 +315,7 @@ export async function requestDeadline(c: Context, next: Next): Promise<void | Re
     return;
   }
   c.set(DEADLINE_ABORT_VAR, new AbortController());
+  // The timer below starts now, with this duration.
+  c.set(DEADLINE_AT_VAR, Date.now() + deadline);
   return deadline === DEADLINE_MS ? bounded(c, next) : completionBounded(c, next);
 }

@@ -12,9 +12,11 @@ import {
   insertChangeRequest,
   AUTO_MERGE_ORIGIN_KEY,
   listChangeRequestsForProject,
+  OPENED_BY_SESSION_KEY,
   recordRequestedChange,
   serializeChangeRequest,
   supersededByFor,
+  withLastActivity,
 } from '../change-requests';
 import {
   getBranchDiff,
@@ -34,11 +36,12 @@ import {
 import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { logger } from '../../lib/logger';
 import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
-import { changeRequestCreateRefusal } from '../change-request-lifecycle';
+import { changeRequestCreateRefusal, openSessionChangeRequest } from '../change-request-lifecycle';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
 import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { requestDeadlineAt } from '../../middleware/request-deadline';
 import { sandboxTokenMayActOnSession } from '../lib/sandbox-token-session';
 import { ChangeRequestListSchema, ChangeRequestSchema, projectsApp } from '../lib/app';
 import { mayPromptSession } from '../lib/change-request-prompt';
@@ -47,6 +50,7 @@ import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
+import { annotateAuditEvent } from '../../shared/audit-scope';
 import { deliverThroughQueue } from '../session-lifecycle';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -190,7 +194,7 @@ export function registerChangeRequestsRoutes(): void {
       tags: ['change-requests'],
       summary: 'Open a change request',
       description:
-        'Open a change request from a branch. A request an agent session opens can be refused before it is written: 409 `MERGE_CONFLICT` (`conflicts`) when the branch conflicts with its base, 422 `MANIFEST_INVALID` (`issues`) when its kortix.yaml does not validate.',
+        'Open a change request from a branch. With the project flag `change_request_lifecycle` on, a request an agent session opens with its own credential can be refused before it is written: 409 `MERGE_CONFLICT` (`conflicts`) when the branch conflicts with its base, 422 `MANIFEST_INVALID` (`issues`) when its kortix.yaml does not validate. With the same flag, a session that opens again while its request from the same branch into the same base is open updates that request: 200 with `updated: true`, the new title, and the new description when one is given. A second create of the same session while the first still runs answers 429 `CR_OPEN_BUSY` with `Retry-After`. A person\'s create always writes a new request (201).',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string() }),
@@ -206,8 +210,9 @@ export function registerChangeRequestsRoutes(): void {
           }) } } },
       },
       responses: {
+        200: json(ChangeRequestSchema, 'The session\'s open change request, updated in place: `updated: true`'),
         201: json(ChangeRequestSchema, 'The created change request'),
-        ...errors(400, 403, 404, 409, 422, 500),
+        ...errors(400, 403, 404, 409, 422, 429, 500),
       },
     }),
     async (c) => {
@@ -235,7 +240,8 @@ export function registerChangeRequestsRoutes(): void {
 
       const title = normalizeString(body.title);
       if (!title) return c.json({ error: 'title is required' }, 400);
-      const description = normalizeString(body.description) ?? '';
+      // Null when the body gives none: an update keeps the request's own.
+      const givenDescription = normalizeString(body.description);
       const headRef = normalizeString(body.head_ref ?? body.headRef);
       if (!headRef) return c.json({ error: 'head_ref is required' }, 400);
       // The session must be resolved BEFORE the base, because a session's own
@@ -350,16 +356,19 @@ export function registerChangeRequestsRoutes(): void {
       // with the project flag `change_request_lifecycle` on, a head that
       // conflicts with the base (409 `MERGE_CONFLICT`) or a kortix.yaml that
       // does not validate (422 `MANIFEST_INVALID`) refuses the request here,
-      // before any row exists and before auto-merge. A check that cannot run
-      // lets the request through.
-      if (
-        ownSessionRequest &&
-        projectForGit &&
-        baseSha &&
-        headSha &&
-        resolveFeatureFlag(loaded.row.metadata, 'change_request_lifecycle')
-      ) {
-        const refused = await changeRequestCreateRefusal({ project: projectForGit, baseRef, headRef, baseSha, headSha });
+      // before any row exists or changes and before auto-merge. A check that
+      // cannot run lets the request through.
+      const lifecycleOn = resolveFeatureFlag(loaded.row.metadata, 'change_request_lifecycle');
+      if (ownSessionRequest && projectForGit && baseSha && headSha && lifecycleOn) {
+        const refused = await changeRequestCreateRefusal({
+          project: projectForGit,
+          baseRef,
+          headRef,
+          baseSha,
+          headSha,
+          // The checks answer before the request's deadline, with time left for the write.
+          deadlineAt: requestDeadlineAt(c),
+        });
         if (refused) return c.json(refused.body, refused.status);
       }
       // With `change_request_automerge` on, the row carries the auto-merge
@@ -367,39 +376,71 @@ export function registerChangeRequestsRoutes(): void {
       // the session's own branch.
       const automergeOrigin =
         ownSessionRequest && resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge') ? ownSessionRequest : null;
-      // Atomically allocate the next per-project number and insert, retrying
-      // on a unique-constraint collision (only happens under racing opens).
-      const inserted = await insertChangeRequest({
+      // A session's own create marks the row with the session, the flag on or
+      // off: only a request the session opened itself is updated in place by
+      // its next open and expires (change-request-lifecycle.ts). A person who
+      // names a session as the origin writes no mark.
+      const marks = {
+        ...(actorIsSession && originSessionId ? { [OPENED_BY_SESSION_KEY]: originSessionId } : {}),
+        ...(automergeOrigin ? { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } : {}),
+      };
+      const values = {
         accountId: loaded.row.accountId,
         projectId,
         title,
-        description,
+        description: givenDescription ?? '',
         baseRef,
         headRef,
         headCommitSha: headSha,
         baseCommitSha: baseSha,
         originSessionId,
         createdBy: loaded.userId,
-        ...(automergeOrigin ? { metadata: { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } } : {}),
-      });
-      if (!inserted) return c.json({ error: 'Failed to allocate CR number' }, 500);
+        ...(Object.keys(marks).length > 0 ? { metadata: marks } : {}),
+      };
+      // One open request per session (change-request-lifecycle.ts): with the
+      // flag on, the session's own create updates its open request from this
+      // branch into this base instead of writing a second row, and answers
+      // 200 with `updated: true`. Otherwise atomically allocate the next
+      // per-project number and insert, retrying on a unique-constraint
+      // collision (only happens under racing opens).
+      const written =
+        ownSessionRequest && lifecycleOn
+          ? await openSessionChangeRequest({ values, sessionId: ownSessionRequest, description: givenDescription })
+          : await insertChangeRequest(values).then((row) => (row ? { row, updated: false } : null));
+      if (written && 'busy' in written) {
+        // Another create of this session holds its lock: never wait behind it.
+        return c.json(
+          {
+            error: 'This session is opening a change request in another request right now. Open it again in a moment.',
+            code: 'CR_OPEN_BUSY',
+          },
+          429,
+          { 'Retry-After': '1' },
+        );
+      }
+      if (!written) return c.json({ error: 'Failed to allocate CR number' }, 500);
+      const cr = written.row;
+      // The audit row names the request, and says whether this create updated
+      // an open one (200) or wrote a new one (201).
+      annotateAuditEvent({ metadata: { change_request: { cr_id: cr.crId, number: cr.number }, updated: written.updated } });
 
       // Auto-merge (change-request-automerge.ts): with the project flag
       // `change_request_automerge` on, a request this agent session opened
       // merges now when the agent holds `project.config.automerge`, or stays
-      // open with `auto_merge.reason`. Flag off, or a person outside a
-      // session: null, and the response is the row as inserted. The run gets
+      // open with `auto_merge.reason`; an updated request runs exactly as a
+      // created one. Flag off, or a person outside a session: null, and the
+      // response is the row as written. The run gets
       // `CREATE_AUTOMERGE_BUDGET_MS` of the request deadline; past it the
       // answer is the row as it stands and the run finishes in the background
       // (its lease keeps a push from starting a second one). The session gets
       // no merge notice when this answer already says `merged`.
-      let afterAutoMerge: typeof inserted | null = null;
+      let afterAutoMerge: typeof cr | null = null;
       if (automergeOrigin && tokenId && headSha) {
         let answered = false;
         const leaseTaken = Promise.withResolvers<void>();
         const run = autoMergeChangeRequest({
           project: loaded.row,
-          cr: inserted,
+          cr,
           session: { sessionId: automergeOrigin, tokenId },
           // The head resolved above: the run merges only that commit.
           expectedHeadSha: headSha,
@@ -417,11 +458,13 @@ export function registerChangeRequestsRoutes(): void {
           afterAutoMerge = outcome.row;
         } else {
           answered = true;
-          afterAutoMerge = await getCrById(inserted.crId, projectId);
+          afterAutoMerge = await getCrById(cr.crId, projectId);
         }
       }
 
-      return c.json(serializeChangeRequest(afterAutoMerge ?? inserted), 201);
+      const answer = serializeChangeRequest(afterAutoMerge ?? cr);
+      // An update answers 200 and says so; a new request answers 201, as before.
+      return written.updated ? c.json({ ...answer, updated: true }, 200) : c.json(answer, 201);
     },
   );
 
@@ -660,8 +703,9 @@ export function registerChangeRequestsRoutes(): void {
         return c.json({ error: `Cannot edit a ${cr.status} change request` }, 409);
       }
 
+      const now = new Date();
       const updates: Partial<typeof changeRequests.$inferInsert> = {
-        updatedAt: new Date(),
+        updatedAt: now,
       };
       const title = normalizeString(body.title);
       if (title) updates.title = title;
@@ -669,7 +713,8 @@ export function registerChangeRequestsRoutes(): void {
 
       const [row] = await db
         .update(changeRequests)
-        .set(updates)
+        // An edit is activity: it keeps the request from the 7-day expiry (lastActivityOf).
+        .set({ ...updates, metadata: withLastActivity(now) })
         // Bind the write to the resolved row's canonical id (see the merge route
         // in routes/change-request-actions.ts): the raw path param may be the
         // display number, which matched the CR above but would 22P02 here.

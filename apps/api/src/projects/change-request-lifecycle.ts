@@ -1,28 +1,44 @@
 /**
  * The change request rules for agent sessions (project flag
- * `change_request_lifecycle`, Config Volume Plan P1.4).
+ * `change_request_lifecycle`, Config Volume Plan P1.4 and P1.5). The create
+ * route applies the first two only to a request a session opens with its own
+ * credential from its own branch: a person's create never changes.
  *
- * A request an agent session opens from its own branch is refused at create,
- * before any row is written, when the agent can fix it itself:
+ * 1. Refused at create (P1.4), before any row is written, when the agent can
+ *    fix it itself:
  *
  *   - 409 `MERGE_CONFLICT`: its head conflicts with the base branch.
  *     `conflicts` lists the files (`previewMerge`).
  *   - 422 `MANIFEST_INVALID`: the kortix.yaml the merge would land does not
  *     validate (`manifestRefusal`, the merge's own check). `issues` lists at
- *     most 20 problems and `issue_count` counts all of them.
+ *     most 20 problems, errors first, and `issue_count` counts all of them.
  *
- * The codes and the body fields are the merge route's, so an agent reads one
- * shape at create and at merge. Only `error` differs: it says what to do.
+ *    The codes and the body fields are the merge route's, so an agent reads one
+ *    shape at create and at merge. Only `error` differs: it says what to do.
  *
- * Fail open: a refusal needs a positive finding. A check that throws, that
- * does not answer within its budget, or that cannot read the manifest (502
- * `MANIFEST_UNREADABLE`) lets the request through, as with the flag off, and
- * logs one warning. The create route runs this only for a request a session
- * opens with its own credential from its own branch: a person's create never
- * runs it.
+ *    Fail open: a refusal needs a positive finding. A check that throws, that
+ *    does not answer within its budget, or that cannot read the manifest (502
+ *    `MANIFEST_UNREADABLE`) lets the request through, as with the flag off, and
+ *    logs one warning.
+ *
+ * 2. One open request per session (P1.5, `openSessionChangeRequest`): a
+ *    session that opens again while a request it opened itself from the same
+ *    branch into the same base is open updates that request. The create
+ *    answers `200` with `updated: true`; no second row is written. A create
+ *    while another create of the same session runs answers `429`
+ *    `CR_OPEN_BUSY` with `Retry-After`. The session's own create marks its row
+ *    (`opened_by_session`, change-requests.ts); a person's request that names
+ *    the session has no mark and is never updated by it.
+ *
+ * 3. A request a session opened itself closes after 7 days without activity
+ *    (P1.5, `change-request-expiry.ts`, the worker job `change-request-expiry`).
  */
+import { changeRequests } from '@kortix/db';
+import { and, desc, eq, sql } from 'drizzle-orm';
 import { logger } from '../lib/logger';
+import { db, withDbTransaction } from '../shared/db';
 import { manifestRefusal } from './change-request-merge';
+import { AUTO_MERGE_ORIGIN_KEY, insertChangeRequest, OPENED_BY_SESSION_KEY, withLastActivity } from './change-requests';
 // Its own modules, not the `./git` barrel: several route suites replace the
 // barrel wholesale with `mock.module`.
 import { MergeConflictError, previewMerge, wouldBeMergeCommit } from './git/merge';
@@ -30,7 +46,7 @@ import { existingProjectMirrorPath } from './git/mirror';
 import type { withProjectGitAuth } from './lib/git';
 
 /**
- * The time both checks may take together. The create route answers inside
+ * The most time both checks may take together. The create route answers inside
  * the API's 25 s request deadline (middleware/request-deadline.ts), and an
  * agent's request can still run auto-merge for 15 s after this. Locally both
  * checks take well under a second; a check that reaches the git host (a head
@@ -39,12 +55,29 @@ import type { withProjectGitAuth } from './lib/git';
 const CREATE_CHECK_BUDGET_MS = 5_000;
 let budgetMs = CREATE_CHECK_BUDGET_MS;
 
+/**
+ * The time the create keeps after the checks, inside the request deadline: the
+ * insert or update and the answer. A create that waited out a slow git host
+ * before it reached the checks still answers before its deadline.
+ */
+export const CREATE_INSERT_MARGIN_MS = 2_000;
+
 /** Tests: a short budget instead of waiting out the real one. Null restores it. */
 export function setCreateCheckBudgetForTests(ms: number | null): void {
   budgetMs = ms ?? CREATE_CHECK_BUDGET_MS;
 }
 
-const REAL_CHECKS = { wouldBeMergeCommit, previewMerge, manifestRefusal };
+/**
+ * The checks' budget at `now`: 5 s, or the time to the request's deadline
+ * (`deadlineAt`, epoch ms) minus `CREATE_INSERT_MARGIN_MS` when that is less.
+ * Never below 0. Null `deadlineAt`: no deadline bounds the request.
+ */
+export function createCheckBudgetMs(deadlineAt: number | null, now = Date.now()): number {
+  if (deadlineAt === null) return budgetMs;
+  return Math.max(0, Math.min(budgetMs, deadlineAt - CREATE_INSERT_MARGIN_MS - now));
+}
+
+const REAL_CHECKS = { mirrorPath: existingProjectMirrorPath, wouldBeMergeCommit, previewMerge, manifestRefusal };
 let checks = REAL_CHECKS;
 
 /** Tests: make one step fail or hang without breaking a repository. Null restores the real steps. */
@@ -67,6 +100,8 @@ export interface CreateCheckInput {
   /** The tips the create route resolved: the head from the git host, the base inside its tip proof. */
   baseSha: string;
   headSha: string;
+  /** When the request's deadline answers (`requestDeadlineAt`, epoch ms); null when none bounds it. */
+  deadlineAt: number | null;
 }
 
 /** A check that could not answer. Never a finding: the request is created. */
@@ -79,12 +114,17 @@ class CreateCheckUnread extends Error {
 
 /**
  * The refusal of an agent session's create, or null: the request may be
- * created. Never throws, and answers within the budget.
+ * created. Never throws, and answers within the budget (`createCheckBudgetMs`).
  */
 export async function changeRequestCreateRefusal(input: CreateCheckInput): Promise<CreateRefusal | null> {
+  const ms = createCheckBudgetMs(input.deadlineAt);
+  if (ms <= 0) {
+    warnUnchecked(input, 'deadline');
+    return null;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const budget = new Promise<'budget'>((resolve) => {
-    timer = setTimeout(() => resolve('budget'), budgetMs);
+    timer = setTimeout(() => resolve('budget'), ms);
   });
   try {
     const answer = await Promise.race([findRefusal(input), budget]);
@@ -107,7 +147,7 @@ export async function changeRequestCreateRefusal(input: CreateCheckInput): Promi
 }
 
 async function findRefusal(input: CreateCheckInput): Promise<CreateRefusal | null> {
-  const repoPath = existingProjectMirrorPath(input.project);
+  const repoPath = checks.mirrorPath(input.project);
   if (!repoPath) throw new CreateCheckUnread('mirror_missing');
   // What the merge would land, read as the merge reads it
   // (change-request-governance.ts): the head on a fast-forward, a merge commit
@@ -147,5 +187,99 @@ function warnUnchecked(input: CreateCheckInput, reason: string, code: unknown = 
     projectId: input.project.projectId,
     reason,
     code,
+  });
+}
+
+type ChangeRequestRow = typeof changeRequests.$inferSelect;
+
+/** What a session's own create wrote: the request, and whether it was an open one updated in place. */
+export interface SessionOpenResult {
+  row: ChangeRequestRow;
+  updated: boolean;
+}
+
+/** Another create of the same session holds the lock right now: nothing was written. */
+export const SESSION_OPEN_BUSY = { busy: true } as const;
+
+/** The advisory lock key of one session's creates in one project. */
+export function sessionOpenLockKey(projectId: string, sessionId: string): string {
+  return `cr-session-open:${projectId}:${sessionId}`;
+}
+
+/**
+ * One open request per session. `values` is the row the create would insert
+ * (its `originSessionId` is `sessionId`, its metadata names the session in
+ * `opened_by_session`). When the session already has an open request it
+ * opened itself from `values.headRef` into `values.baseRef`, that request
+ * takes the new title, the description when the body gave one, the tips the
+ * create resolved and the auto-merge marker when `values` carries it, and its
+ * last activity is now; no row is written. A person's request that names the
+ * session is never one of them. Several open ones (opened before the flag):
+ * the newest. Else the row is inserted. Null when no number could be
+ * allocated.
+ *
+ * Two opens of one session at the same moment write one row: each takes a
+ * transaction advisory lock keyed by project and session. Not a unique index:
+ * existing data can hold several open requests of one session. The lock is a
+ * try-lock: a create that finds it held writes nothing and gets
+ * `SESSION_OPEN_BUSY` (the route answers 429), so no request waits behind one
+ * its client may have given up on (learnings ledger, 2026-10-14).
+ */
+export async function openSessionChangeRequest(input: {
+  values: Omit<typeof changeRequests.$inferInsert, 'number'>;
+  sessionId: string;
+  /** The description the body gave; null when it gave none, so the request keeps its own. */
+  description: string | null;
+}): Promise<SessionOpenResult | typeof SESSION_OPEN_BUSY | null> {
+  const { values, sessionId } = input;
+  return withDbTransaction(async () => {
+    const [lock] = await db.execute<{ locked: boolean }>(
+      sql`select pg_try_advisory_xact_lock(hashtextextended(${sessionOpenLockKey(values.projectId, sessionId)}, 0)) as locked`,
+    );
+    if (!lock?.locked) return SESSION_OPEN_BUSY;
+    const [open] = await db
+      .select({ crId: changeRequests.crId })
+      .from(changeRequests)
+      .where(
+        and(
+          eq(changeRequests.projectId, values.projectId),
+          eq(changeRequests.originSessionId, sessionId),
+          // The session opened it itself: a person's request that names the session is never updated.
+          sql`${changeRequests.metadata} ->> ${OPENED_BY_SESSION_KEY} = ${sessionId}`,
+          eq(changeRequests.baseRef, values.baseRef),
+          eq(changeRequests.headRef, values.headRef),
+          eq(changeRequests.status, 'open'),
+        ),
+      )
+      .orderBy(desc(changeRequests.number))
+      .limit(1);
+    if (open) {
+      const marker = (values.metadata as Record<string, unknown> | null | undefined)?.[AUTO_MERGE_ORIGIN_KEY];
+      const now = new Date();
+      const [row] = await db
+        .update(changeRequests)
+        .set({
+          title: values.title,
+          ...(input.description !== null ? { description: input.description } : {}),
+          headCommitSha: values.headCommitSha,
+          baseCommitSha: values.baseCommitSha,
+          updatedAt: now,
+          // What a create writes on its row, merged so every other key stays.
+          // The update is activity (lastActivityOf).
+          metadata: withLastActivity(
+            now,
+            typeof marker === 'string'
+              ? sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_ORIGIN_KEY]: marker })}::jsonb`
+              : undefined,
+          ),
+        })
+        // Open only: a merge or close that won the row meanwhile keeps it, and the create writes a new one.
+        .where(and(eq(changeRequests.crId, open.crId), eq(changeRequests.status, 'open')))
+        .returning();
+      if (row) return { row, updated: true };
+    }
+    // Inside this transaction: each number allocation is a savepoint.
+    const row = await insertChangeRequest(values, withDbTransaction);
+    return row ? { row, updated: false } : null;
   });
 }

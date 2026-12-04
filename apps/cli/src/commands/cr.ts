@@ -6,6 +6,7 @@ import type {
   ChangeRequestStatus,
   ChangeRequestsListResponse,
 } from '../api/types.ts';
+import { ApiError, type ApiClient } from '../api/client.ts';
 import { type ReportArgError, rejectUnknownArgs, splitHelp } from '../command-argv.ts';
 import {
   emitJson,
@@ -396,6 +397,30 @@ async function crShow(ref: string | undefined, opts: CtxOpts, json = false): Pro
   return 0;
 }
 
+/** The most tries of a create that answers 429 `CR_OPEN_BUSY`, and the most time they take together. */
+const OPEN_BUSY_TRIES = 3;
+const OPEN_BUSY_BUDGET_MS = 5_000;
+
+/**
+ * The create. A 429 `CR_OPEN_BUSY` (another create of this session holds its
+ * lock; the API wrote nothing) is sent again after the answer's `Retry-After`
+ * (1 s without one): at most 3 tries and 5 s in total. Then the last error
+ * goes to the caller.
+ */
+async function postOpen(client: ApiClient, path: string, body: Record<string, unknown>): Promise<ChangeRequest> {
+  const started = Date.now();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await client.post<ChangeRequest>(path, body);
+    } catch (err) {
+      const busy = err instanceof ApiError && err.status === 429 && (err.body as { code?: unknown } | null)?.code === 'CR_OPEN_BUSY';
+      const wait = busy ? (err.retryAfterMs ?? 1_000) : null;
+      if (wait === null || attempt >= OPEN_BUSY_TRIES || Date.now() - started + wait > OPEN_BUSY_BUDGET_MS) throw err;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 async function crOpen(argv: string[], opts: CtxOpts, json = false): Promise<number> {
   let headRef: string | undefined;
   let baseRef: string | undefined;
@@ -434,20 +459,22 @@ async function crOpen(argv: string[], opts: CtxOpts, json = false): Promise<numb
 
   let created: ChangeRequest;
   try {
-    created = await ctx.client.post<ChangeRequest>(
-      `/workspaces/${ctx.projectId}/change-requests`,
-      body,
-    );
+    created = await postOpen(ctx.client, `/workspaces/${ctx.projectId}/change-requests`, body);
   } catch (err) {
     return surfaceApiError(err);
   }
+  // 200 `updated: true`: this session's open request from the branch took the
+  // new title; no second request exists (project flag `change_request_lifecycle`).
+  // Read before the check reads below: a read of the request does not say it.
+  const updated = created.updated === true;
   created = await waitForCheck(ctx, created);
 
   if (json) {
-    emitJson(await crJsonPayload(ctx, created));
+    const payload = await crJsonPayload(ctx, created);
+    emitJson(updated ? { ...payload, change_request: { ...payload.change_request, updated: true } } : payload);
   } else {
     process.stdout.write(
-      `\n  ${C.green}✓${C.reset} Opened ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
+      `\n  ${C.green}✓${C.reset} ${updated ? 'Updated' : 'Opened'} ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
     );
     process.stdout.write(
       `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n`,

@@ -70,6 +70,28 @@ async function originsOf(projectId: string, crIds: readonly string[]): Promise<M
 type Notice = { cr: MergedChangeRequest; sessionId: string; createdBy: string | null };
 
 /**
+ * The creator test of a notice into a request's origin session: the notices
+ * whose request creator (`createdBy`) may prompt that session now
+ * (`mayPromptSessions`). A notice without a creator never goes out. The merge
+ * notice and the expiry notice (change-request-expiry.ts) both apply it.
+ */
+export async function noticesCreatorMayPrompt<T extends { sessionId: string; createdBy: string | null }>(
+  accountId: string,
+  notices: readonly T[],
+): Promise<T[]> {
+  const creators = [...new Set(notices.flatMap((notice) => (notice.createdBy ? [notice.createdBy] : [])))];
+  const promptable = new Map(
+    await Promise.all(
+      creators.map(async (creator) => {
+        const sessionIds = notices.filter((notice) => notice.createdBy === creator).map((notice) => notice.sessionId);
+        return [creator, await mayPromptSessions(creator, accountId, sessionIds)] as const;
+      }),
+    ),
+  );
+  return notices.filter((notice) => notice.createdBy !== null && promptable.get(notice.createdBy)?.has(notice.sessionId));
+}
+
+/**
  * The notices that may go out: the caller filter first (a manual merge by a
  * session token), then the creator test. Logs how many each one skipped.
  */
@@ -82,16 +104,7 @@ async function allowedNotices(
   for (const notice of notices) {
     if (!mayNotify || (await mayNotify(notice.sessionId))) byCaller.push(notice);
   }
-  const creators = [...new Set(byCaller.flatMap((notice) => (notice.createdBy ? [notice.createdBy] : [])))];
-  const promptable = new Map(
-    await Promise.all(
-      creators.map(async (creator) => {
-        const sessionIds = byCaller.filter((notice) => notice.createdBy === creator).map((notice) => notice.sessionId);
-        return [creator, await mayPromptSessions(creator, project.accountId, sessionIds)] as const;
-      }),
-    ),
-  );
-  const allowed = byCaller.filter((notice) => notice.createdBy !== null && promptable.get(notice.createdBy)?.has(notice.sessionId));
+  const allowed = await noticesCreatorMayPrompt(project.accountId, byCaller);
   const skippedByCaller = notices.length - byCaller.length;
   const skippedByCreator = byCaller.length - allowed.length;
   if (skippedByCaller + skippedByCreator > 0) {

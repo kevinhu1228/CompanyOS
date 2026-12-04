@@ -76,6 +76,12 @@ export interface ChangeRequest {
     reverted_by: string;
     reverted_at: string;
   };
+  /** Only in the answer of `openChangeRequest`: `true` when an agent session
+   *  opened again while its request from the same branch into the same base
+   *  was open, and that request took the new title (HTTP 200, project flag
+   *  `change_request_lifecycle`). Absent when a new request was written, on
+   *  every other read, and on older servers. */
+  updated?: boolean;
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;

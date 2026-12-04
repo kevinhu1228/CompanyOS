@@ -15,7 +15,7 @@ import {
 import { resolveLocalManifestImports } from './manifest-imports.ts';
 import { convertLocalLegacy, localLegacyManifest, readLegacyManifest } from './manifest-legacy.ts';
 import { type ProjectIssue, lintProject } from './project-lint.ts';
-import { C } from './style.ts';
+import { severityLabel } from './style.ts';
 
 /** The `[env]` contract from the manifest — names the runtime needs. */
 export interface EnvSpec {
@@ -219,6 +219,5 @@ export function formatIssueLine(issue: FileIssue, cwd: string = process.cwd()): 
   const rel = relative(cwd, issue.file);
   const file = rel && !rel.startsWith('..') ? rel : issue.file;
   const at = issue.line ? `:${issue.line}${issue.column ? `:${issue.column}` : ''}` : '';
-  const severity = issue.severity === 'error' ? `${C.red}error${C.reset}` : `${C.yellow}warning${C.reset}`;
-  return `${file}${at}  ${severity}  ${issue.path}  ${issue.message}`;
+  return `${file}${at}  ${severityLabel(issue.severity === 'error' ? 'error' : 'warning')}  ${issue.path}  ${issue.message}`;
 }
