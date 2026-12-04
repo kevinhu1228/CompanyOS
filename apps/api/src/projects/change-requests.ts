@@ -108,8 +108,17 @@ function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.
 }
 
 /** `autoMergeLeaseLive` as a SQL condition at `now`. */
+/**
+ * The end of the auto-merge lease, or NULL when there is none or it does not
+ * parse. An unparsable value counts as absent (`kortix.try_timestamptz`): one
+ * bad row never fails a statement that reads many.
+ */
+function leaseEndSql(): SQL {
+  return sql`kortix.try_timestamptz(${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')`;
+}
+
 export function autoMergeLeaseLiveSql(now: Date): SQL {
-  return sql`coalesce((${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')::timestamptz > ${now.toISOString()}::timestamptz, false)`;
+  return sql`coalesce(${leaseEndSql()} > ${now.toISOString()}::timestamptz, false)`;
 }
 
 /**
@@ -128,7 +137,7 @@ export function lastActivityOf(row: Pick<ChangeRequestRow, 'metadata' | 'created
 
 /** `lastActivityOf` in SQL. */
 export function lastActivitySql(): SQL {
-  return sql`coalesce((${changeRequests.metadata} ->> ${LAST_ACTIVITY_KEY})::timestamptz, ${changeRequests.createdAt})`;
+  return sql`coalesce(kortix.try_timestamptz(${changeRequests.metadata} ->> ${LAST_ACTIVITY_KEY}), ${changeRequests.createdAt})`;
 }
 
 /** The metadata of a write that is activity: `metadata` (the row's own by default) with `last_activity_at` = `at`. */
@@ -426,7 +435,7 @@ export async function takeAutoMergeLease(crId: string, token: string, ttlMs: num
         eq(changeRequests.status, 'open'),
         sql`(
           ${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} is null
-          or (${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')::timestamptz < now()
+          or coalesce(${leaseEndSql()} < now(), true)
         )`,
       ),
     )

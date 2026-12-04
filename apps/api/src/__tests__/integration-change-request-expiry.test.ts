@@ -19,7 +19,7 @@ import { accountMembers, auditEvents, changeRequests, projectMembers, projectSes
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { changeRequestExpiryDue, runChangeRequestExpiryTick } from '../projects/change-request-expiry';
 import { openSessionChangeRequest } from '../projects/change-request-lifecycle';
-import { closeChangeRequest, recordAutoMergeHeld, recordRequestedChange, reopenChangeRequest } from '../projects/change-requests';
+import { closeChangeRequest, recordAutoMergeHeld, recordRequestedChange, reopenChangeRequest, takeAutoMergeLease } from '../projects/change-requests';
 import { selectExpiredSessionBranches } from '../projects/maintenance';
 import { setNoticeBatchHoldForTests } from '../projects/session-notice-batch';
 import { logger } from '../lib/logger';
@@ -295,6 +295,28 @@ describe('change request expiry', () => {
     // The same guard closes a due request.
     const due = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-due`, createdAt: daysAgo(8) });
     expect((await closeChangeRequest(due.crId, null, { guard })).applied).toBe(true);
+  });
+
+  test('an unparsable last activity or lease end counts as absent: the tick does not fail, and it closes the others', async () => {
+    const session = await seedSession(flagged, OWNER);
+    const branch = `session/${session}`;
+    // Unparsable activity: the clock is the creation (8 days, due; 1 day, kept).
+    const badOld = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-bad-old`, createdAt: daysAgo(8), metadata: { last_activity_at: 'x' } });
+    const badYoung = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-bad-young`, createdAt: daysAgo(1), metadata: { last_activity_at: 'x' } });
+    // An unparsable lease end: no live lease.
+    const badLease = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-bad-lease`, createdAt: daysAgo(8), metadata: { auto_merge_lease: { token: 't', expires_at: 'x' } } });
+    const due = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-due`, createdAt: daysAgo(8) });
+    expect(await runChangeRequestExpiryTick(NOW)).toBe(3);
+    expect(await statusOf(badOld.crId)).toBe('closed');
+    expect(await statusOf(badYoung.crId)).toBe('open');
+    expect(await statusOf(badLease.crId)).toBe('closed');
+    expect(await statusOf(due.crId)).toBe('closed');
+  });
+
+  test('an unparsable lease end does not block the next auto-merge run from taking the lease', async () => {
+    const session = await seedSession(flagged, OWNER);
+    const held = await seedRequest(flagged, { originSessionId: session, headRef: `session/${session}-lease`, createdAt: daysAgo(1), metadata: { auto_merge_lease: { token: 't', expires_at: 'x' } } });
+    expect(await takeAutoMergeLease(held.crId, crypto.randomUUID(), 60_000)).toBe(true);
   });
 
   test('the reaper drops the branch of an expired request, never a branch another open request uses', async () => {
