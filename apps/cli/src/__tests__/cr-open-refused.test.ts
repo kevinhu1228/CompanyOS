@@ -145,11 +145,12 @@ describe('kortix cr open prints a refused create and exits 1', () => {
     expect(refusalLines(run.stderr)).toEqual([`HTTP 409: ${CONFLICT_SENTENCE}`, ...paths(20), '… 5 more']);
   });
 
-  test('422 MANIFEST_INVALID: the sentence, then each issue the API kept, then how many more', async () => {
+  test('422 MANIFEST_INVALID: the sentence, then each issue the API kept with its severity, then how many more', async () => {
+    // The API sends the errors first, then the warnings (Config Volume P1.5).
     const issues = Array.from({ length: 20 }, (_, i) => ({
       path: `agents.agent-${i + 1}.model`,
-      message: 'Expected string, received number',
-      severity: 'error',
+      message: i < 18 ? 'Expected string, received number' : 'Unknown key: the running project ignores it',
+      severity: i < 18 ? 'error' : 'warning',
     }));
     refusal = { status: 422, body: { error: MANIFEST_SENTENCE, code: 'MANIFEST_INVALID', issues, issue_count: 23 } };
     const run = await runCli(OPEN, writeConfig(startServer()));
@@ -158,7 +159,7 @@ describe('kortix cr open prints a refused create and exits 1', () => {
     expect(run.stdout).toBe('');
     expect(refusalLines(run.stderr)).toEqual([
       `HTTP 422: ${MANIFEST_SENTENCE}`,
-      ...issues.map((issue) => `${issue.path}: ${issue.message}`),
+      ...issues.map((issue) => `${issue.severity}  ${issue.path}: ${issue.message}`),
       '… 3 more',
     ]);
   });
