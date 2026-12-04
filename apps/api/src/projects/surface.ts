@@ -391,4 +391,4 @@ export function loadProjectFolderImport(): Promise<typeof import('./config-volum
 }
 
 // Other people's private work in the workspace-wide logs (consumed by ../accounts/audit).
-export { redactPrivateAuditRows } from './lib/private-work';
+export { auditSearchOpenToSql, redactPrivateAuditRows } from './lib/private-work';

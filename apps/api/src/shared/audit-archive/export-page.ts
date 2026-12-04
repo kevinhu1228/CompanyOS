@@ -10,7 +10,7 @@
  * The cursor of an archived row keeps microseconds (`...123456Z|<event_id>`).
  */
 import { type Database, auditEvents, auditEventsAll } from '@kortix/db';
-import { and, asc, getTableColumns, sql } from 'drizzle-orm';
+import { type SQL, and, asc, getTableColumns, sql } from 'drizzle-orm';
 import { type AuditFilterInput, buildFilters } from '../../accounts/audit-filters';
 import { type AuditEventRow, buildAuditCursorCondition } from '../audit-query';
 import { decodeRows, weekEnd, weekStartOf } from './format';
@@ -32,6 +32,12 @@ export interface ExportPageInput {
   filters: AuditFilterInput;
   cursor: ExportCursor | null;
   limit: number;
+  /**
+   * The rows the reader may be shown, when not all of them: `where` for the PostgreSQL read, `keep`
+   * (the same rule, of the given rows the ones to keep) for archived rows. Applied before a row is
+   * counted, so the page and its cursor never reach past rows the reader is not shown.
+   */
+  visible?: { where: SQL; keep: (events: AuditEventRow[]) => Promise<AuditEventRow[]> };
 }
 
 const rows = <T>(result: unknown): T[] => Array.from(result as Iterable<T>);
@@ -90,14 +96,21 @@ export async function readExportPage(
       for (const key of parts) {
         const bytes = await store.getBytes(key);
         if (!bytes) throw new Error(`audit archive object ${key} is missing`);
+        const matched: Array<{ event: AuditEventRow; cursor: string }> = [];
         for (const raw of decodeRows(bytes)) {
-          if (found.length >= want) break;
+          if (!input.visible && found.length + matched.length >= want) break;
           if (!rowMatches(raw, input.accountId, input.filters)) continue;
           const at = normalizeInstant(String(raw.occurred_at));
           const rowKey = `${at}|${raw.event_id}`;
           if (cursorKey && rowKey <= cursorKey) continue;
-          found.push({ event: archiveRowToEvent(raw), cursor: rowKey });
+          matched.push({ event: archiveRowToEvent(raw), cursor: rowKey });
         }
+        const kept = input.visible ? new Set(await input.visible.keep(matched.map((m) => m.event))) : null;
+        for (const m of matched) {
+          if (found.length >= want) break;
+          if (!kept || kept.has(m.event)) found.push(m);
+        }
+        if (found.length >= want) break;
       }
     }
   }
@@ -105,6 +118,7 @@ export async function readExportPage(
   if (found.length < want) {
     const conditions = buildFilters(input.accountId, input.filters, { floorFreeTextSearch: false });
     if (input.cursor) conditions.push(buildAuditCursorCondition(input.cursor, input.accountId, 'ascending'));
+    if (input.visible) conditions.push(input.visible.where);
     const fetched = await db
       .select()
       .from(auditEventsAll)

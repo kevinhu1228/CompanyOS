@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { auditEventsAll } from '@kortix/db';
-import { and, asc } from 'drizzle-orm';
+import { and, asc, sql } from 'drizzle-orm';
 import { PgClient } from '../../__tests__/helpers/pg-client';
 import { type AuditFilterInput, buildFilters } from '../../accounts/audit-filters';
-import { parseAuditCursor } from '../audit-query';
+import { type AuditEventRow, parseAuditCursor } from '../audit-query';
 import { db } from '../db';
 import { type ArchiveStore, runArchivePass } from './archive';
 import { readExportPage } from './export-page';
@@ -66,6 +66,26 @@ async function allPages(store: ReturnType<typeof fakeStore> | null, filters: Par
   throw new Error('export did not terminate');
 }
 
+// A reader who may not see two kinds of rows, one archived and one in PostgreSQL.
+const HIDDEN_ACTIONS = ['iam.group.create', 'session.created'];
+const visible = {
+  where: sql`${auditEventsAll.action} not in ('iam.group.create', 'session.created')`,
+  keep: async (events: AuditEventRow[]) => events.filter((event) => !HIDDEN_ACTIONS.includes(event.action)),
+};
+
+/** Every page of the export with `visible`, oldest first. */
+async function visiblePages(store: ReturnType<typeof fakeStore>, limit: number): Promise<string[][]> {
+  const pages: string[][] = [];
+  let cursor: ReturnType<typeof parseAuditCursor> = null;
+  for (let page = 0; page < 100; page += 1) {
+    const result = await readExportPage({ db, store }, { accountId: A, filters: none, cursor, limit, visible });
+    pages.push(result.rows.map((row) => row.eventId));
+    if (!result.nextCursor) return pages;
+    cursor = parseAuditCursor(result.nextCursor);
+  }
+  throw new Error('export did not terminate');
+}
+
 describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real database, in-memory store', () => {
   const wOld1 = weekStartOf(new Date(Date.now() - 130 * DAY));
   const wOld2 = weekStartOf(new Date(Date.now() - 110 * DAY));
@@ -112,6 +132,11 @@ describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real
     for (let i = 0; i < 3; i += 1) await ins(A, 'kept.in.postgres', daysAgo(7 - i / 10));
     for (const [name, filters] of FILTERS) expected.set(name, await pgIds(filters));
     expected.set('micro', await pgIds({ actionPrefix: 'micro.' }));
+    expected.set('visible', (await db
+      .select({ id: auditEventsAll.eventId })
+      .from(auditEventsAll)
+      .where(and(...buildFilters(A, none), visible.where))
+      .orderBy(asc(auditEventsAll.occurredAt), asc(auditEventsAll.eventId))).map((r) => r.id));
     expect(expected.get('no filter')!.length).toBe(2 + 6 + 5 + 4 + 1 + 3);
     // Archive and drop every week older than HOT_DAYS.
     const result = await runArchivePass({ db, store, mode: 'COMPLIANCE', rowsPerSecond: 1_000_000, batchRows: 4 }, Date.now() + 120_000);
@@ -156,6 +181,17 @@ describe.skipIf(!databaseUrl)('export across the archive and PostgreSQL — real
     const ids = await allPages(store, { actionPrefix: 'kept.' }, 1000);
     expect(ids).toHaveLength(3); // the three PostgreSQL rows; the bogus archive object is ignored
     expect(ids).not.toContain('00000000-0000-4000-8000-00000000bad1');
+  });
+
+  test('rows the reader may not see never enter a page or its cursor, archived or in PostgreSQL', async () => {
+    const all = expected.get('no filter')!;
+    const shown = expected.get('visible')!;
+    expect(shown.length).toBe(all.length - 3 - 4); // 3 archived iam.group.create rows, 4 PostgreSQL session.created rows
+    for (const limit of [1, 2, 3]) {
+      const pages = await visiblePages(store, limit);
+      expect({ limit, empty: pages.filter((page) => page.length === 0).length }).toEqual({ limit, empty: 0 });
+      expect(pages.flat()).toEqual(shown);
+    }
   });
 
   test('without a store the export is PostgreSQL only', async () => {

@@ -125,9 +125,9 @@ export const PickerSheet = React.forwardRef<SheetRef, PickerSheetProps>(
         }}
         keyboardBehavior="interactive"
         keyboardBlurBehavior="restore">
-        <View style={tabs ? { flex: 1 } : undefined}>
+        <View style={searchable || tabs ? { flex: 1 } : undefined}>
         <SheetScrollView
-          style={tabs ? { flex: 1 } : undefined}
+          style={searchable || tabs ? { flex: 1 } : undefined}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{
