@@ -150,6 +150,13 @@ describe('ComposerUnderbar — the attach control lives here, not in the card', 
  * to the server's 403, so the empty roster now RENDERS — disabled, and saying
  * both what is wrong and what the user can do about it.
  */
+function agentPickerTrigger(html: string): string | undefined {
+  return [...html.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)]
+    .map(([button]) => button)
+    .find((button) => /aria-label="(?:Select agent|No agents available to you)[^"]*"/.test(button)
+      || />Agent<\/span>/.test(button));
+}
+
 describe('ComposerUnderbar — the agent picker is unconditional', () => {
   // The regression this replaces: the picker rendered only when the roster was
   // non-empty AND the host accepted a change. A member with no agent grant got
@@ -159,8 +166,7 @@ describe('ComposerUnderbar — the agent picker is unconditional', () => {
   // that shows it cannot be conditional.
 
   function agentTrigger(html: string): string | undefined {
-    // The picker's trigger: a size-xs button (`h-7`) that is not the attach one.
-    return /<button(?![^>]*aria-label="Attach files")[^>]*\bh-7\b[^>]*>/.exec(html)?.[0];
+    return agentPickerTrigger(html);
   }
 
   test('renders with a populated roster', () => {
@@ -190,7 +196,7 @@ describe('ComposerUnderbar — the agent picker is unconditional', () => {
  */
 describe('ComposerUnderbar — the denied roster looks like an ordinary picker', () => {
   function triggerClasses(html: string): string {
-    const button = /<button(?![^>]*aria-label="Attach files")[^>]*\bh-7\b[^>]*>/.exec(html)?.[0];
+    const button = agentPickerTrigger(html);
     return /class="([^"]*)"/.exec(button ?? '')?.[1] ?? '';
   }
 

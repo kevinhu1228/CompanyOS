@@ -5,7 +5,7 @@
  * drive fails with 404 forever. The SDK's event stream invalidates every open
  * file query on each `file.edited` and at turn end, so one dead preview card
  * re-read the miss for as long as its session ran. These tests hold the
- * contract: the first read fails once; invalidations inside the suppress
+ * contract: the first read exhausts the sync retries; invalidations inside the suppress
  * window touch the file system again not at all; after the window they do;
  * both hooks consult one shared mark, so a success on either clears it while
  * it is still fresh (pinned with reads parked in flight on both hooks).
@@ -13,7 +13,7 @@
 import { ApiError } from '@kortix/sdk';
 import { binaryBlobKeys, fileContentKeys } from '@kortix/sdk/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, jest, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { ReactNode } from 'react';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
@@ -92,6 +92,9 @@ const saved = new Map<string, PropertyDescriptor | undefined>();
 let win: Window;
 
 beforeEach(() => {
+  jest.useFakeTimers();
+  blobState = undefined;
+  contentError = undefined;
   behavior.clear();
   blobReads.length = 0;
   textReads.length = 0;
@@ -120,6 +123,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const root of roots.splice(0)) await act(async () => root.unmount());
   queryClient.clear();
+  jest.useRealTimers();
   await win.happyDOM.abort();
   for (const [key, descriptor] of saved) {
     if (descriptor) Object.defineProperty(globalThis, key, descriptor);
@@ -130,7 +134,15 @@ afterEach(async () => {
 });
 
 async function settle() {
-  for (let i = 0; i < 5; i++) await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  for (let i = 0; i < 5; i++) await act(async () => { jest.advanceTimersByTime(0); });
+}
+
+/** Run the real drive-sync retry loop: initial read plus 30 two-second retries. */
+async function exhaustSyncRetries() {
+  for (let retry = 0; retry < 30; retry++) {
+    await act(async () => { jest.advanceTimersByTime(2_000); });
+    await settle();
+  }
 }
 
 async function mount(node: ReactNode) {
@@ -167,66 +179,72 @@ function ContentProbe({ path, onError }: { path: string; onError: (state: unknow
 const DEAD = '/drives/me/dead.png';
 const DEAD_TEXT = '/drives/me/dead.txt';
 
-test('a missing drive file is read once; turn-end refetches stay silent in the window; a later one reads again', async () => {
+test('a missing drive file exhausts sync retries; turn-end refetches stay silent in the window; a later one reads again', async () => {
   behavior.set(DEAD, 'dead');
   await mount(<BinaryProbe path={DEAD} onState={(s) => (blobState = s)} />);
-  expect(blobReads).toEqual([DEAD]);
+  await exhaustSyncRetries();
+  expect(blobReads).toEqual(Array(31).fill(DEAD));
   expect(blobState?.error).toBe('File or folder not found');
 
   // The SDK invalidates every open blob query at each file write and turn
   // end. Inside the window none of it may reach the file system.
   await invalidateAll('blob');
   await invalidateAll('blob');
-  expect(blobReads).toEqual([DEAD]);
+  expect(blobReads).toEqual(Array(31).fill(DEAD));
   expect(blobState?.error).toBe('File or folder not found');
 
   // After the window the next invalidation reads again (the file may be back).
   await act(async () => { date += 5 * 60_000 + 1; });
   await invalidateAll('blob');
-  expect(blobReads).toEqual([DEAD, DEAD]);
+  await exhaustSyncRetries();
+  expect(blobReads).toEqual(Array(62).fill(DEAD));
 });
 
-test('a missing text file is read once; touch-again events re-read nothing until the window passes', async () => {
+test('a missing text file exhausts sync retries; touch-again events re-read nothing until the window passes', async () => {
   behavior.set(DEAD_TEXT, 'dead');
   await mount(<ContentProbe path={DEAD_TEXT} onError={(s) => (contentError = s)} />);
-  expect(textReads).toEqual([DEAD_TEXT]);
+  await exhaustSyncRetries();
+  expect(textReads).toEqual(Array(31).fill(DEAD_TEXT));
 
   await invalidateAll('content');
-  expect(textReads).toEqual([DEAD_TEXT]);
+  expect(textReads).toEqual(Array(31).fill(DEAD_TEXT));
 
   await act(async () => { date += 5 * 60_000 + 1; });
   await invalidateAll('content');
-  expect(textReads).toEqual([DEAD_TEXT, DEAD_TEXT]);
+  await exhaustSyncRetries();
+  expect(textReads).toEqual(Array(62).fill(DEAD_TEXT));
 });
 
 test('a marked miss stays silent after the file is back — the window, not the result, gates the re-read', async () => {
   behavior.set(DEAD, 'dead');
   await mount(<BinaryProbe path={DEAD} onState={(s) => (blobState = s)} />);
-  expect(blobReads).toEqual([DEAD]);
+  await exhaustSyncRetries();
+  expect(blobReads).toEqual(Array(31).fill(DEAD));
 
   // The file is back but the mark is fresh: the next invalidation is still
   // suppressed. (The clear only ever runs on a read that found the file, and
   // a suppressed refetch is not one — see the in-flight tests below.)
   behavior.set(DEAD, 'alive');
   await invalidateAll('blob');
-  expect(blobReads).toEqual([DEAD]);
+  expect(blobReads).toEqual(Array(31).fill(DEAD));
 
   // After the window the next invalidation reads again; a success then lands,
   // and from there every invalidation reads through.
   await act(async () => { date += 5 * 60_000 + 1; });
   await invalidateAll('blob');
-  expect(blobReads).toEqual([DEAD, DEAD]);
+  expect(blobReads).toEqual([...Array(31).fill(DEAD), DEAD]);
   expect(blobState?.blob).not.toBeNull();
 
   await invalidateAll('blob');
-  expect(blobReads).toEqual([DEAD, DEAD, DEAD]);
+  expect(blobReads).toEqual([...Array(31).fill(DEAD), DEAD, DEAD]);
 });
 
 const SHARED = '/drives/me/shared.txt';
 test('both hooks consult one mark: a text miss fast-fails the binary read of the same path without touching it', async () => {
   behavior.set(SHARED, 'dead');
   await mount(<ContentProbe path={SHARED} onError={(s) => (contentError = s)} />);
-  expect(textReads).toEqual([SHARED]);
+  await exhaustSyncRetries();
+  expect(textReads).toEqual(Array(31).fill(SHARED));
 
   await mount(<BinaryProbe path={SHARED} onState={(s) => (blobState = s)} />);
   expect(blobReads).toEqual([]);
@@ -254,13 +272,18 @@ test('a parked text read that succeeds clears the fresh mark — the binary hook
   expect(textReads).toEqual([LIVE]);
   expect(blobReads).toEqual([LIVE]);
 
-  // The text read fails 404: the mark exists.
+  // Keep the path missing through every retry before the shared mark exists.
+  behavior.set(LIVE, 'dead');
   parkingText.fail();
   await settle();
+  expect(contentError).toBeNull();
+  await exhaustSyncRetries();
+  expect(textReads).toEqual(Array(31).fill(LIVE));
   expect(contentError instanceof Error && contentError.message).toBe('File or folder not found');
 
   // The blob read, never suppressed (it took flight before any miss),
   // succeeds: the clear must land on the shared mark.
+  behavior.set(LIVE, 'alive');
   parkingBlob.succeed();
   await settle();
 
@@ -279,10 +302,15 @@ test('the same through the binary hook: its success clears, and the text hook re
     </>,
   );
 
+  behavior.set(LIVE, 'dead');
   parkingBlob.fail();
   await settle();
+  expect(blobState?.error).toBeNull();
+  await exhaustSyncRetries();
+  expect(blobReads).toEqual(Array(31).fill(LIVE));
   expect(blobState?.error).toBe('File or folder not found');
 
+  behavior.set(LIVE, 'alive');
   parkingText.succeed();
   await settle();
 

@@ -26,7 +26,10 @@ mock.module('./providers', () => ({
 }));
 
 let ensureError: Error | null = null;
+// Spread the real module: modules this test loads read its other exports (deleteSandboxImage, ensureSessionImage).
+const realBuilder = await import('./builder');
 mock.module('./builder', () => ({
+  ...realBuilder,
   ensureSandboxImage: async () => {
     if (ensureError) throw ensureError;
   },
