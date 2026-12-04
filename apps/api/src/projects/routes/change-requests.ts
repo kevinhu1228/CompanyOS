@@ -27,14 +27,12 @@ import {
 import { createRoute, z } from '@hono/zod-openapi';
 import { changeRequests, projectSessions, sessionSandboxes } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
-import type { Context } from 'hono';
 import {
   assertProjectCapability,
   loadProjectForUser,
 } from '../lib/access';
-import { agentMayPerform, assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { logger } from '../../lib/logger';
-import { mayPromptSessions } from '../../notifications/access';
 import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
 import { changeRequestCreateRefusal } from '../change-request-lifecycle';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
@@ -43,11 +41,11 @@ import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
 import { sandboxTokenMayActOnSession } from '../lib/sandbox-token-session';
 import { ChangeRequestListSchema, ChangeRequestSchema, projectsApp } from '../lib/app';
+import { mayPromptSession } from '../lib/change-request-prompt';
 import { readableCr } from '../lib/change-request-read';
 import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { normalizeString } from '../lib/serializers';
-import { sessionTokenMayMessage } from '../lib/session-visibility';
 import { readJsonObject } from '../../shared/http-body';
 import { deliverThroughQueue } from '../session-lifecycle';
 import { rethrowDatabaseError } from '../../shared/database-errors';
@@ -62,34 +60,6 @@ import { workspaceIdParam } from '../../shared/route-params';
 // v1 is intentionally minimal: open / merged / closed, head_ref + base_ref,
 // head/base commit SHAs auto-refreshed on read. No reviews, no comments,
 // no mirrored revision history — git remains the source of truth.
-
-/**
- * May the caller send `sessionId` a prompt? The person the caller acts for may
- * prompt it (`mayPromptSessions`), and an agent's grant includes
- * project.session.start. A caller with a session binding is judged as the
- * token too (`sessionTokenMayMessage`, the rule a token's session reads use):
- * the note arrives as its person's own prompt, so a token sends it only to a
- * session it may read, never to another end user's backend session.
- */
-async function mayPromptSession(
-  c: Context,
-  loaded: { userId: string; row: { accountId: string; projectId: string } },
-  sessionId: string,
-): Promise<boolean> {
-  const agentMayPrompt = agentMayPerform(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_START);
-  const bound = callerKortixSessionId(c);
-  if (bound !== null) {
-    return sessionTokenMayMessage({
-      userId: loaded.userId,
-      accountId: loaded.row.accountId,
-      projectId: loaded.row.projectId,
-      sessionId,
-      agentMayPrompt,
-      boundCredentialSessionId: bound,
-    });
-  }
-  return agentMayPrompt && (await mayPromptSessions(loaded.userId, loaded.row.accountId, [sessionId])).has(sessionId);
-}
 
 /**
  * Refresh the CR's cached head/base SHAs against the live git tips. Used by
@@ -773,9 +743,9 @@ export function registerChangeRequestsRoutes(): void {
 
       // Reading a request is not the right to prompt its session: a manager
       // reads every request, but another member's private session stays
-      // theirs, and a session token reads every request its person opened,
-      // but not every session of that person. The note goes to the origin
-      // session only when the caller may prompt it; it is recorded either way.
+      // theirs, and an agent's grant may lack project.session.start. The note
+      // goes to the origin session only when the caller may prompt it
+      // (`mayPromptSession`); it is recorded either way.
       let delivering = false;
       const sessionId = cr.originSessionId;
       if (sessionId && (await mayPromptSession(c, loaded, sessionId))) {

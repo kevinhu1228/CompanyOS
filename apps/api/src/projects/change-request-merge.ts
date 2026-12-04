@@ -122,6 +122,13 @@ export interface MergeChangeRequestInput {
    * (the create response already says `merged`). Default: notify.
    */
   notifyOriginSession?: () => boolean;
+  /**
+   * A manual merge by a session-bound caller: the sessions it may send the
+   * merge notice to (`mergeNoticeFilterFor`). A session it refuses gets no
+   * notice. Absent: no caller filter. Every notice also passes the creator
+   * test in `emitChangeRequestsMerged`.
+   */
+  mayNotifySession?: (sessionId: string) => Promise<boolean>;
 }
 
 export interface MergeSuccessBody {
@@ -546,6 +553,7 @@ function afterMerge(
           ...alsoMerged.map((other) => ({ cr_id: other.cr_id, number: other.number, base_ref: cr.baseRef, merge_commit_sha: result.merge_commit_sha })),
         ],
         (input.notifyOriginSession?.() ?? true) ? cr.originSessionId : null,
+        { mayNotify: input.mayNotifySession },
       ),
     )
     .catch(() => {});

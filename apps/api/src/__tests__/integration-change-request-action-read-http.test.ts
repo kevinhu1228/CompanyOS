@@ -23,17 +23,20 @@
  * only a session they may prompt as its origin. A session token is judged as
  * the token too (`sessionTokenMayMessage`): its note reaches only a session
  * the token may read, never another end user's backend session of the same
- * person, and its own request names only its own session.
+ * person, and its own request names only its own session. A session token
+ * does not even read a request of such a session (`projectReadView`).
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { accountMembers, changeRequests, projectSessions, sessionLifecycleCommands } from '@kortix/db';
+import { accountMembers, changeRequests, projectSessions, projectSpaces, sessionLifecycleCommands } from '@kortix/db';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { app } from '../index';
 import { clearAuthorizeCaches } from '../iam/authorize';
+import { createAccountToken } from '../repositories/account-tokens';
 import { db } from '../shared/db';
+import { bustSpaceAccess } from '../shared/space-access';
 import { createAutomergeWorld, type AutomergeWorld, type MintedSession } from './helpers/automerge-world';
 import { insertIntoView } from './helpers/compat-views';
 
@@ -377,7 +380,7 @@ describe("a session token's note reaches only a session the token may read", () 
     return { number: body.number, crId: (await world.row(body.number)).crId };
   }
 
-  test("request-changes from a session token on a request its backend sibling opened: 200, the note is recorded, nothing is queued for the sibling", async () => {
+  test("request-changes from a session token on a request its backend sibling opened: GET's 404, no note is recorded, nothing is queued for the sibling", async () => {
     const sibling = await backendSibling();
     const { number, crId } = await openedBy(sibling, 'sibling-31');
     const read = await app.request(`/v1/projects/${world.project.project_id}/sessions/${sibling.sessionId}`, {
@@ -386,11 +389,8 @@ describe("a session token's note reaches only a session the token may read", () 
     expect(read.status, await read.text()).toBe(404);
     const res = await send('POST', `${number}/request-changes`, token.secret, { feedback: 'Please split the file.' });
     const body = (await res.json()) as { delivering?: boolean };
-    expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body.delivering).toBe(false);
-    expect((await world.row(number)).metadata).toMatchObject({
-      requested_changes: [expect.objectContaining({ text: 'Please split the file.', by: world.MANAGER })],
-    });
+    expect(res.status, JSON.stringify(body)).toBe(404);
+    expect((await world.row(number)).metadata ?? {}).not.toHaveProperty('requested_changes');
     expect(await queuedFor(sibling.sessionId, crId)).toEqual([]);
   });
 
@@ -425,5 +425,102 @@ describe("a session token's note reaches only a session the token may read", () 
       .from(changeRequests)
       .where(and(eq(changeRequests.projectId, world.project.project_id), eq(changeRequests.headRef, 'cr-34')));
     expect(written).toEqual([]);
+  });
+});
+
+describe('the right to prompt needs the agent grant and the person', () => {
+  /** An agent grant that reviews and merges, without project.session.start. */
+  const noPromptGrant = { agent: 'reviewer-bot', permissions: ['project.gitops.read', 'project.gitops.merge', 'project.gitops.push', 'project.review.act'], connectors: [] };
+
+  test('a session-bound caller whose grant lacks project.session.start requests changes on a request of another session it may read: 200, the note is recorded, delivering false, nothing queued', async () => {
+    const mine = await world.session('mykortix', world.MANAGER);
+    const bound = (await createAccountToken({
+      accountId: world.project.account_id,
+      userId: world.MANAGER,
+      projectId: world.project.project_id,
+      sessionId: mine.sessionId,
+      name: 'action-read-bound-no-prompt',
+      agentGrant: noPromptGrant,
+    })).secretKey;
+    const other = await world.session('builder', world.MANAGER);
+    await world.pushBranch(other.branch, { 'notes/no-prompt-41.md': '41\n' });
+    const opened = await world.post(base(), other.secret, { title: 'Change 41', head_ref: other.branch });
+    const { number } = (await opened.json()) as { number: number };
+    expect(opened.status).toBe(201);
+    const crId = (await world.row(number)).crId;
+    const shown = await send('GET', `${number}`, bound);
+    expect(shown.status, await shown.clone().text()).toBe(200);
+
+    const res = await send('POST', `${number}/request-changes`, bound, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(false);
+    expect((await world.row(number)).metadata).toMatchObject({
+      requested_changes: [expect.objectContaining({ text: 'Please split the file.', by: world.MANAGER })],
+    });
+    expect(await queuedFor(other.sessionId, crId)).toEqual([]);
+  });
+
+  test("a session token that reads its own session while its person may not prompt it (a trigger run in a private channel its person is not in): delivering false, nothing queued", async () => {
+    // A trigger run keeps its own private channel; its launcher, not a member, does not see it.
+    const [channel] = await db.insert(projectSpaces).values({
+      accountId: world.project.account_id,
+      projectId: world.project.project_id,
+      kind: 'channel',
+      slug: 'action-read-private',
+      name: 'Private channel',
+      visibility: 'private',
+      createdBy: world.OWNER,
+    }).returning({ spaceId: projectSpaces.spaceId });
+    const run = await world.session('mykortix', world.MANAGER);
+    await db.update(projectSessions)
+      .set({ spaceId: channel!.spaceId, initiatorType: 'trigger' })
+      .where(eq(projectSessions.sessionId, run.sessionId));
+    bustSpaceAccess(world.project.project_id);
+    await world.pushBranch(run.branch, { 'notes/no-prompt-42.md': '42\n' });
+    const opened = await world.post(base(), run.secret, { title: 'Change 42', head_ref: run.branch });
+    const openedBody = (await opened.json()) as { number: number; origin_session_id: string | null };
+    expect(opened.status, JSON.stringify(openedBody)).toBe(201);
+    expect(openedBody.origin_session_id).toBe(run.sessionId);
+    const crId = (await world.row(openedBody.number)).crId;
+    const shown = await send('GET', `${openedBody.number}`, run.secret);
+    expect(shown.status, await shown.clone().text()).toBe(200);
+
+    const res = await send('POST', `${openedBody.number}/request-changes`, run.secret, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(false);
+    expect(await queuedFor(run.sessionId, crId)).toEqual([]);
+  });
+
+  test('a caller with no session binding whose agent grant lacks project.session.start: request-changes answers delivering false; a create naming a session answers 400 CR_SESSION_ID_REQUIRED', async () => {
+    const plain = (await createAccountToken({
+      accountId: world.project.account_id,
+      userId: world.MANAGER,
+      projectId: world.project.project_id,
+      name: 'action-read-plain-no-prompt',
+      agentGrant: noPromptGrant,
+    })).secretKey;
+    // The Manager's own session: the Manager, unbound, may prompt it.
+    const own = await world.session('builder', world.MANAGER);
+    await world.pushBranch(own.branch, { 'notes/no-prompt-43.md': '43\n' });
+    const opened = await world.post(base(), own.secret, { title: 'Change 43', head_ref: own.branch });
+    const { number } = (await opened.json()) as { number: number };
+    expect(opened.status).toBe(201);
+    const crId = (await world.row(number)).crId;
+
+    const res = await send('POST', `${number}/request-changes`, plain, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(false);
+    expect(await queuedFor(own.sessionId, crId)).toEqual([]);
+
+    // An agent grant makes the caller a session principal: it names no session
+    // of its own, so the create refuses before the prompt test.
+    world.providerPush('cr-44', { 'notes/cr-44.md': 'change 44\n' });
+    const create = await world.post(base(), plain, { title: 'Aimed at a session', head_ref: 'cr-44', session_id: own.sessionId });
+    const createBody = (await create.json()) as { code?: string };
+    expect(create.status, JSON.stringify(createBody)).toBe(400);
+    expect(createBody.code).toBe('CR_SESSION_ID_REQUIRED');
   });
 });

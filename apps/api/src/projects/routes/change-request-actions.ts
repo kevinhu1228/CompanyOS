@@ -12,6 +12,7 @@ import { auth, errors, json, lenientBody } from '../../openapi';
 import { closeChangeRequest, getCrById, reopenChangeRequest, serializeChangeRequest } from '../change-requests';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
+import { mergeNoticeFilterFor } from '../lib/change-request-prompt';
 import { readableCr } from '../lib/change-request-read';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
@@ -112,6 +113,8 @@ export function registerChangeRequestActionsRoutes(): void {
         allowSecrets: body.allow_secrets === true,
         mode: 'manual',
         mergedBy: loaded.userId,
+        // A session token's merge notice reaches only a session it may message.
+        mayNotifySession: mergeNoticeFilterFor(c, loaded),
       });
       if (!merged.ok) {
         if (merged.rethrow) throw merged.rethrow;
