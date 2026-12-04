@@ -22,7 +22,12 @@ mock.module('../iam', () => ({
     if (denyAll) throw new HTTPException(403, { message: `denied:${action}` });
   },
 }));
-mock.module('../iam/actor', () => ({ actorOf: async () => ({ userId: USER_ID, accountId: ACCOUNT_ID }) }));
+mock.module('../iam/actor', () => ({
+  actorOf: async () => ({ userId: USER_ID, accountId: ACCOUNT_ID }),
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async () => ({ userId: USER_ID, accountId: ACCOUNT_ID }),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
+}));
 mock.module('../accounts/iam/http-helpers', () => ({
   auditIam: async (_c: unknown, args: Record<string, unknown>) => {
     audits.push(args);

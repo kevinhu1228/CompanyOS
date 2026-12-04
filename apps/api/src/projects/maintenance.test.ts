@@ -33,7 +33,8 @@ function tracked<T>(result: T): () => Promise<T> {
     return result;
   };
 }
-mock.module('@kortix/db', () => ({ projectSessions: {}, projects: {} }));
+// drives/project-folder.ts imports accountTokens and readStoredAgentGrant; never read here.
+mock.module('@kortix/db', () => ({ accountTokens: {}, projectSessions: {}, projects: {}, readStoredAgentGrant: () => null }));
 // The stub tables above carry no table config for qualifiedColumn to read.
 mock.module('../shared/sql-qualified-column', () => ({ qualifiedColumn: () => '' }));
 mock.module('../connectors/attachments', () => ({

@@ -33,6 +33,9 @@ mock.module('../iam/actor', () => ({
     probed.push(userId);
     return { userId, accountId: ACCOUNT_ID };
   },
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async (userId: string) => ({ userId, accountId: ACCOUNT_ID }),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 
 const { iamRouter } = await import('../accounts/iam/app');

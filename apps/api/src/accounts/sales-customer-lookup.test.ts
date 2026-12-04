@@ -3,7 +3,8 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 let memberships: { accountId: string }[] = [];
 let reads: unknown[][] = [];
 let pages: { has_more: boolean; data: unknown[] }[] = [];
-mock.module('../iam/membership-read', () => ({ userAccountRows: async () => memberships }));
+// drives/project-folder.ts imports accountMemberRow; never called here.
+mock.module('../iam/membership-read', () => ({ accountMemberRow: async () => [], userAccountRows: async () => memberships }));
 mock.module('../shared/db', () => ({ db: { select: () => ({ from: () => ({ where: async () => reads.shift() ?? [] }) }) } }));
 mock.module('../shared/stripe', () => ({ getStripe: () => ({ subscriptions: { list: async () => {
   const page = pages.shift();

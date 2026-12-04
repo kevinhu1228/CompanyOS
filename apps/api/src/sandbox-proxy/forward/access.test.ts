@@ -42,6 +42,9 @@ mock.module('../../iam', () => ({
 }));
 mock.module('../../iam/actor', () => ({
   actorForUser: (userId: string, accountId: string) => ({ type: 'user', id: userId, accountId }),
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async (userId: string, accountId: string) => ({ type: 'user', id: userId, accountId }),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 // access.ts reaches turn-start.ts and forward-to-sandbox.ts, which import the
 // rest of these names: a wholesale mock must list each one, or the module

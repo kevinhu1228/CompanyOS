@@ -7,7 +7,12 @@ let permitted = true;
 mock.module('../middleware/resolve-account', () => ({
   resolveScopedAccountId: async (c: { req: { header(name: string): string | undefined } }) => c.req.header('x-test-account') ?? 'account-a',
 }));
-mock.module('../iam/actor', () => ({ actorOf: async () => ({}) }));
+mock.module('../iam/actor', () => ({
+  actorOf: async () => ({}),
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async () => ({}),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
+}));
 mock.module('../iam/authorize', () => ({ assertAuthorized: async () => {
   if (!permitted) throw new HTTPException(403);
 } }));

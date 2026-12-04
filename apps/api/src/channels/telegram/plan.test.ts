@@ -127,6 +127,12 @@ mock.module('../../projects/surface', () => ({
   readConfigFileBytes: async () => new Uint8Array(),
   findConfigVolume: async () => null,
   readConfigTree: async () => [],
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 
 let dbResults: unknown[][] = [];

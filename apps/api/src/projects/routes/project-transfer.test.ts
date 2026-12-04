@@ -100,6 +100,9 @@ mock.module('../../iam/actor', () => ({
     credential: { kind: 'jwt' },
     ctx: {},
   }),
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async (userId: string, accountId: string) => ({ userId, accountId, credential: { kind: 'jwt' }, ctx: {} }),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 
 const realQuota = await import('../lib/project-quota');

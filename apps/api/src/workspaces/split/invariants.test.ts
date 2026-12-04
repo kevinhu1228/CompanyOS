@@ -61,6 +61,12 @@ mock.module('../../projects/surface', () => ({
   PROJECT_TRANSFER_TABLES: [] as Array<Record<string, unknown>>,
   projectGrantCounts: async () => ({}),
   reachingUsersSql: () => 'true',
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 
 const { checkSplitRunsMoved, checkWorkspaceInvariants } = await import('./invariants');

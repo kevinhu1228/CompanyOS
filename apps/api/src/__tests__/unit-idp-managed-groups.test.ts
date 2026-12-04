@@ -56,6 +56,9 @@ mock.module('../iam/actor', () => ({
     credential: { kind: 'jwt' as const },
     ctx: {},
   }),
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async (userId: string, accountId: string) => ({ userId, accountId, credential: { kind: 'jwt' as const }, ctx: {} }),
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 
 // The read routes ask which groups the caller may see; this suite is about
@@ -68,6 +71,18 @@ mock.module('../iam/directory-visibility', () => ({
 // project folder in line (`followAccessChange`); this suite has no box.
 mock.module('../drives/service', () => ({
   followAccessChange: async () => {},
+  // Names other importers of the drive service link against; inert in this suite.
+  enforceDriveMounts: async () => ({ sessions: 0, failed: 0 }),
+  ensureProjectDrive: async () => null,
+  findProjectDrive: async () => null,
+  followRepositoryAccess: async () => {},
+  listFolderGrants: async () => [],
+  projectFolderGrantFor: async () => null,
+  queueProjectFolderRecheck: async () => {},
+  readDriveVolume: async (_drive: unknown, _op: unknown, empty: () => unknown) => empty(),
+  recordBootedBox: async () => null,
+  widenSessionReach: async (_scope: unknown, write: () => Promise<unknown>) => ({ value: await write() }),
+  writeDriveVolume: async () => undefined,
 }));
 
 const base = {

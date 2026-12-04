@@ -46,6 +46,12 @@ mock.module('../projects/surface', () => ({
   savedProjectConfig: async () => null,
   // The live config's store (`configReaderAt`): git, with no files.
   configReaderAt: async () => ({ store: 'git', version: undefined, listFiles: async () => [] }),
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 mock.module('../projects/git', () => ({
   listRepoFiles: async () => [],

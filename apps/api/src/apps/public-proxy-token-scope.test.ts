@@ -99,6 +99,8 @@ mock.module('../iam/actor', () => ({
       : { kind: 'jwt' },
     ctx: {},
   }),
+  // projects/lib/session-token-grant.ts clears this binding cache; inert in this suite.
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 
 mock.module('../iam', () => ({

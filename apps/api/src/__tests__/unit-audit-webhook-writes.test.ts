@@ -63,6 +63,9 @@ mock.module('../iam', () => ({
 }));
 mock.module('../iam/actor', () => ({
   actorOf: async (c: Context) => `${c.get('userId')}@actor`,
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async (userId: string) => `${userId}@actor`,
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
 }));
 
 const { auditRouter } = await import('../accounts/audit');

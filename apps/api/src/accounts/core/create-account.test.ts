@@ -18,12 +18,13 @@ mock.module('../../shared/db', () => ({ db: {
     writes.push('membership');
   } }),
 } }));
+// The other names: drives/project-folder.ts (rows) and iam/expiry-sweeper.ts (assignments) import them; inert here.
 mock.module('../../workspaces/rows', () => ({ insertAccountRow: async () => {
   if (failure === 'account') throw new Error('account failed');
   writes.push('account');
   return { accountId };
-} }));
-mock.module('../../iam/assignments', () => ({ SYSTEM_ACTOR: {}, assignRole: async () => {
+}, metadataMerge: () => ({}), projectsView: {}, updateProjectRows: async () => {} }));
+mock.module('../../iam/assignments', () => ({ SYSTEM_ACTOR: {}, followAssignment: async () => {}, assignRole: async () => {
   if (failure === 'role') throw new Error('role failed');
   writes.push('role');
 } }));
