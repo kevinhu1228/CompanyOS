@@ -21,6 +21,7 @@ import { Button } from '../../primitives/button';
 import { Textarea } from '../../primitives/textarea';
 import Loading from '../../primitives/loading';
 import { Close } from '../../icons/close';
+import { useIsPhone } from '../../hooks/use-mobile';
 import { confirmRowLabels, questionPlainLine } from './question-labels';
 
 // ---------------------------------------------------------------------------
@@ -112,6 +113,7 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
     const questions = request.questions;
     const isSingle = questions.length === 1 && !questions[0].multiple;
 
+    const isPhone = useIsPhone();
     const [tab, setTab] = useState(0);
     // The question and its options share one scroll region: each question
     // starts at its top, never at the last one's offset.
@@ -391,9 +393,9 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
 
     // Two groups, apart: the pager, then the card's own controls. No
     // enlarged hit areas here: on neighbours they overlap, and a click meant
-    // for minimize landed on dismiss.
+    // for minimize landed on dismiss. A phone gets bigger buttons instead.
     const controls = (
-      <div className="flex h-7 shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center gap-3">
         {!isSingle && (
           <div
             className={cn(
@@ -466,6 +468,10 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
             </button>
             {controls}
           </div>
+        ) : isPhone ? (
+          // A phone: the controls get a row of their own above the scroll
+          // region, clear of its scroll bar, and stay put while it scrolls.
+          <div className="flex justify-end pr-1">{controls}</div>
         ) : null}
 
         {/* One scroll region for the question and its answers: a long question
@@ -481,7 +487,7 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
           {/* The controls float top-right: the question wraps beside them,
               then takes the card's full width below them. */}
           <div className="flow-root pt-0.5 pr-1 pl-3">
-            {collapsed ? null : <div className="float-right ml-2">{controls}</div>}
+            {collapsed || isPhone ? null : <div className="float-right ml-2">{controls}</div>}
             <div className="text-foreground min-h-7 py-1 text-sm leading-5">
               {isConfirm || !currentQuestion ? (
                 title
@@ -692,7 +698,7 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
 );
 
 const ICON_BUTTON =
-  'text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40';
+  'text-muted-foreground hover:text-foreground hover:bg-muted inline-flex size-7 max-sm:size-12 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors disabled:pointer-events-none disabled:opacity-40';
 
 const ROW =
   'hover:bg-muted/70 flex w-full cursor-pointer rounded-lg px-3 py-1.5 text-left text-sm transition-colors';

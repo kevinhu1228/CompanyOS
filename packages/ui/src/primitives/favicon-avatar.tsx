@@ -30,7 +30,7 @@ export function FaviconAvatar({ value, size = 'xs', className, alt = '' }: Favic
   return (
     <Avatar
       data-slot="favicon-avatar"
-      className={cn('bg-muted/60 rounded', sizes.avatar, className)}
+      className={cn('bg-muted/60 rounded-sm', sizes.avatar, className)}
     >
       {src ? (
         <AvatarImage

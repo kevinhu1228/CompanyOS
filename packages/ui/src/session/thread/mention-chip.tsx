@@ -114,7 +114,7 @@ export function chipAriaLabel(kind: string, label: string): string {
  * stretching it.
  *
  * `text-[0.95em]`, not a fixed size. The size has to be relative because this
- * chip sits in two type contexts: the composer's editor (`text-base sm:text-sm`)
+ * chip sits in two type contexts: the composer's editor (`text-sm`)
  * and the message bubble's `text-[0.9rem]`. A fixed `text-base` is very
  * slightly smaller than the composer's own body on desktop, which is what the
  * chip already looked like — but dropped into the 14.4px bubble it would render

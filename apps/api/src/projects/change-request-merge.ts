@@ -16,6 +16,7 @@
  */
 import type { AgentGrant, changeRequests } from '@kortix/db';
 import type { ChangeRequest } from '@kortix/api-contract';
+import type { SQL } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import type { Actor } from '../iam/actor';
@@ -37,6 +38,7 @@ import { grantNewlyHolds } from './agents/automerge-grant';
 import {
   markChangeRequestsLanded,
   recordChangeRequestMerge,
+  refsVisibleTo,
   serializeChangeRequest,
   type ChangeRequestRef,
 } from './change-requests';
@@ -59,10 +61,10 @@ import { existingProjectMirrorPath, isGitOperationError, runGit } from './git/mi
 
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
 
-/** Checks and merges one request runs when only its base branch moves meanwhile. */
-const CR_MERGE_ATTEMPTS = 3;
+/** Checks and merges one request runs when only its base branch moves meanwhile. A revert runs as many. */
+export const CR_MERGE_ATTEMPTS = 3;
 /** No new attempt starts this late: the API answers every request within 25 s. */
-const CR_MERGE_RETRY_WINDOW_MS = 12_000;
+export const CR_MERGE_RETRY_WINDOW_MS = 12_000;
 
 /** Who merges, as the request authenticated it. */
 export interface MergeCaller {
@@ -122,6 +124,21 @@ export interface MergeChangeRequestInput {
    * (the create response already says `merged`). Default: notify.
    */
   notifyOriginSession?: () => boolean;
+  /**
+   * A merge by a session-bound caller, manual or automatic: the sessions it
+   * may send the merge notice to (`sessionTokenNoticeFilter`). A session it
+   * refuses gets no notice. Absent: no caller filter (a person outside a
+   * session). Every notice also passes the creator test in
+   * `emitChangeRequestsMerged`.
+   */
+  mayNotifySession?: (sessionId: string) => Promise<boolean>;
+  /**
+   * The caller's read filter (`ProjectReadView.where`): `also_merged` names
+   * only the carried requests it allows. Every carried request is still
+   * marked merged. Undefined: the full view. Required, so a new caller states
+   * what its answer may name.
+   */
+  visibleTo: SQL | undefined;
 }
 
 export interface MergeSuccessBody {
@@ -146,7 +163,22 @@ export interface MergeRefusal {
 
 export type MergeChangeRequestResult = { ok: true; body: MergeSuccessBody; row: ChangeRequestRow } | MergeRefusal;
 
-function refuse(status: MergeRefusal['status'], code: string, body: Record<string, unknown>): MergeRefusal {
+/**
+ * What `checkChange` reads: who changes the base branch, which request, and
+ * how. `MergeChangeRequestInput` is one; the revert
+ * (change-request-revert.ts) builds one for its inverse change.
+ */
+export interface ChangeCheckInput {
+  caller: MergeCaller;
+  project: Pick<ProjectRow, 'projectId'>;
+  cr: Pick<ChangeRequestRow, 'number' | 'baseRef'>;
+  mode: 'manual' | 'auto';
+  allowSecrets?: boolean;
+  /** The words of a refusal. Default `merge`. */
+  operation?: 'merge' | 'revert';
+}
+
+export function refuse(status: MergeRefusal['status'], code: string, body: Record<string, unknown>): MergeRefusal {
   return { ok: false, status, code, body };
 }
 
@@ -166,14 +198,20 @@ function denialRefusal(error: HTTPException, code: string, action: string | null
   };
 }
 
-/** The would-be-merged manifest must validate; null when it does or when there is none. */
-async function manifestRefusal(
+/**
+ * The would-be-merged manifest must validate; null when it does or when there
+ * is none. The create checks of an agent's request (change-request-lifecycle.ts)
+ * run it too.
+ */
+export async function manifestRefusal(
   project: Awaited<ReturnType<typeof withProjectGitAuth>>,
-  change: MergeClassification,
+  change: Pick<MergeClassification, 'manifestRef'>,
+  operation: 'merge' | 'revert' = 'merge',
 ): Promise<MergeRefusal | null> {
   // Read from what the merge makes authoritative, preferring kortix.yaml over
   // kortix.yml. A head without a manifest still merges. The same validator
   // runs in the CLI's `kortix ship` pre-flight.
+  const blocked = `Manifest validation failed — ${operation} blocked.`;
   try {
     const { validateManifest, manifestCandidatePaths, ManifestImportError } = await import('@kortix/manifest-schema');
     // `found.content` is the MERGED document when the head declares `imports:`,
@@ -189,7 +227,7 @@ async function manifestRefusal(
     );
     if (found && 'importError' in found) {
       return refuse(422, 'MANIFEST_INVALID', {
-        error: 'Manifest validation failed — merge blocked.',
+        error: blocked,
         code: 'MANIFEST_INVALID',
         ...boundedIssues([{ path: 'imports', message: found.importError, severity: 'error' }]),
       });
@@ -199,7 +237,7 @@ async function manifestRefusal(
       const verdict = validateManifest(found.imports ? found.imports.raw : found.content);
       if (!verdict.valid) {
         return refuse(422, 'MANIFEST_INVALID', {
-          error: 'Manifest validation failed — merge blocked.',
+          error: blocked,
           code: 'MANIFEST_INVALID',
           ...boundedIssues(verdict.issues),
         });
@@ -211,7 +249,8 @@ async function manifestRefusal(
     // else is a 502 so the person knows something else is broken.
     const msg = err instanceof Error ? err.message : String(err);
     if (/(not found|enoent|404)/i.test(msg)) return null;
-    return refuse(502, 'MANIFEST_UNREADABLE', { error: `Failed to read the manifest from head branch: ${msg}` });
+    const source = operation === 'revert' ? 'the revert commit' : 'head branch';
+    return refuse(502, 'MANIFEST_UNREADABLE', { error: `Failed to read the manifest from ${source}: ${msg}` });
   }
 }
 
@@ -318,14 +357,18 @@ async function tipContains(
   return (await answers(['cat-file', '-e', commit])) && (await answers(['merge-base', '--is-ancestor', commit, tip]));
 }
 
-/** The checks of one classified change; null when it may merge. */
-async function checkChange(
-  input: MergeChangeRequestInput,
+/**
+ * The checks of one classified change; null when it may land. A merge checks
+ * its would-be merge; a revert (change-request-revert.ts) its revert commit.
+ */
+export async function checkChange(
+  input: ChangeCheckInput,
   projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
   change: MergeClassification,
 ): Promise<MergeRefusal | null> {
   const { cr, caller } = input;
   const projectId = input.project.projectId;
+  const operation = input.operation ?? 'merge';
   // A change to `agents`, `default_agent`, `triggers`, `connectors`,
   // `policies` or `policy` needs the permission the direct route for that
   // change asserts: a merge never does what its merger could not do directly.
@@ -373,9 +416,10 @@ async function checkChange(
     scan: change.secrets,
     actorIsPerson,
     allowSecrets: input.allowSecrets === true,
+    operation,
   });
   if (secrets) return refuse(secrets.status, String(secrets.body.code), { ...secrets.body });
-  return manifestRefusal(projectForGit, change);
+  return manifestRefusal(projectForGit, change, operation);
 }
 
 /**
@@ -439,7 +483,22 @@ function secretMetadata(
   change: MergeClassification,
   at: string,
 ): Record<string, unknown> | undefined {
-  const by = input.mergedBy;
+  return secretCheckRecord({ by: input.mergedBy, projectId: input.project.projectId, crNumber: input.cr.number, operation: 'merge' }, change, at);
+}
+
+/**
+ * What lets a change past the secret check: `secret_override` (a person's
+ * override of findings) or `secret_scan_skipped` (a change the check could not
+ * read in full), each logged. Undefined when the check passed. Never a value.
+ * A merge stores it on the row; a revert in its audit row.
+ */
+export function secretCheckRecord(
+  input: { by: string; projectId: string; crNumber: number; operation: 'merge' | 'revert' },
+  change: MergeClassification,
+  at: string,
+): Record<string, unknown> | undefined {
+  const by = input.by;
+  const [log, did] = input.operation === 'revert' ? ['[cr-revert]', 'reverted'] : ['[cr-merge]', 'merged'];
   const secretOverride =
     change.secrets.total > 0
       ? {
@@ -451,11 +510,11 @@ function secretMetadata(
         }
       : null;
   const secretScanSkipped = !secretOverride && change.secrets.unscanned ? { reason: change.secrets.unscanned, by, at } : null;
-  const projectId = input.project.projectId;
+  const projectId = input.projectId;
   if (secretOverride) {
-    logger.warn('[cr-merge] a person merged past the secret check', {
+    logger.warn(`${log} a person ${did} past the secret check`, {
       projectId,
-      cr: input.cr.number,
+      cr: input.crNumber,
       userId: by,
       rules: [...new Set(secretOverride.findings.map((f) => f.rule))],
       findings: secretOverride.findings_total,
@@ -463,9 +522,9 @@ function secretMetadata(
     });
   }
   if (secretScanSkipped) {
-    logger.warn('[cr-merge] a person merged a change the secret check could not read', {
+    logger.warn(`${log} a person ${did} a change the secret check could not read`, {
       projectId,
-      cr: input.cr.number,
+      cr: input.crNumber,
       userId: by,
       reason: secretScanSkipped.reason,
     });
@@ -477,7 +536,7 @@ function secretMetadata(
   };
 }
 
-/** Best-effort work after a durable merge: snapshot, goal wake, triggers, convergence, builds, connectors. */
+/** Best-effort work after a durable merge: what a moved base branch runs, then the goal wake and the triggers. */
 function afterMerge(
   input: MergeChangeRequestInput,
   projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
@@ -486,17 +545,12 @@ function afterMerge(
 ): void {
   const { project, cr } = input;
   const projectId = project.projectId;
-  const warn = (what: string) => (error: unknown) =>
-    logger.warn(`[cr-merge] ${what} failed`, { projectId, error: error instanceof Error ? error.message : String(error) });
-  // The base tip moved server-side (no proxy push saw it): queue the project
-  // snapshot archive for the exact merged SHA so the next fresh session boots
-  // from S3. Fire-and-forget; the merge is already durable.
-  void enqueueProjectSnapshot({ projectId, ref: cr.baseRef, commitSha: result.base_sha_after, repoUrl: project.repoUrl }).catch(
-    warn('project snapshot enqueue'),
-  );
+  afterBaseBranchMoved(project, projectForGit, { baseRef: cr.baseRef, commitSha: result.base_sha_after, operation: 'merge' });
   // SEAM (Triggers, "change request merged" source): a merge wakes the goal
   // the CR's origin session works on (lib/goal-wake.ts).
-  void wakeGoalForMergedChangeRequest({ project, changeRequest: cr }).catch(warn('goal wake'));
+  void wakeGoalForMergedChangeRequest({ project, changeRequest: cr }).catch((error: unknown) =>
+    logger.warn('[cr-merge] goal wake failed', { projectId, error: error instanceof Error ? error.message : String(error) }),
+  );
   // Each merged request is a `change_request.merged` event: every trigger it
   // matches runs, and the CR's origin session gets its one merge notice
   // (lib/change-request-triggers.ts). Not awaited: the merge is durable.
@@ -509,24 +563,54 @@ function afterMerge(
           ...alsoMerged.map((other) => ({ cr_id: other.cr_id, number: other.number, base_ref: cr.baseRef, merge_commit_sha: result.merge_commit_sha })),
         ],
         (input.notifyOriginSession?.() ?? true) ? cr.originSessionId : null,
+        { mayNotify: input.mayNotifySession },
       ),
     )
     .catch(() => {});
-  // The merge moved the CR's base branch. Sessions on it converge.
+}
+
+/**
+ * Best-effort work after a merge or a revert moved `baseRef` to `commitSha`
+ * server-side: snapshot, convergence, builds, connectors. Never what only a
+ * merge runs (the goal wake, the `change_request.merged` triggers).
+ */
+export function afterBaseBranchMoved(
+  project: ProjectRow,
+  projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  move: { baseRef: string; commitSha: string; operation: 'merge' | 'revert' },
+): void {
+  const projectId = project.projectId;
+  const [log, context] =
+    move.operation === 'revert'
+      ? (['[cr-revert]', 'change-request-revert'] as const)
+      : (['[cr-merge]', 'change-request-merge'] as const);
+  // A revert's builds keep the merge's source: `source` is a value of the
+  // public `ProjectSnapshotBuild.source` union (@kortix/sdk), which has no
+  // revert member, and both land through a change request.
+  const source = 'cr-merge';
+  const warn = (what: string) => (error: unknown) =>
+    logger.warn(`${log} ${what} failed`, { projectId, error: error instanceof Error ? error.message : String(error) });
+  // The base tip moved server-side (no proxy push saw it): queue the project
+  // snapshot archive for the exact new SHA so the next fresh session boots
+  // from S3. Fire-and-forget; the move is already durable.
+  void enqueueProjectSnapshot({ projectId, ref: move.baseRef, commitSha: move.commitSha, repoUrl: project.repoUrl }).catch(
+    warn('project snapshot enqueue'),
+  );
+  // The CR's base branch moved. Sessions on it converge.
   void import('./lib/config-convergence-triggers')
-    .then((triggers) => triggers.notifyBaseBranchMoved(projectId, cr.baseRef, 'change-request-merge'))
+    .then((triggers) => triggers.notifyBaseBranchMoved(projectId, move.baseRef, context))
     .catch(() => {});
-  // A merged CR may have edited a `sandbox.templates` Dockerfile or spec:
+  // The change may have edited a `sandbox.templates` Dockerfile or spec:
   // pre-build this project's templates whose identity drifted.
-  kickProjectTemplatePrebuilds(projectForGit, { accountId: project.accountId, source: 'cr-merge' });
-  // A merged CR may have changed kortix.yaml `harnesses.pi`: build every
+  kickProjectTemplatePrebuilds(projectForGit, { accountId: project.accountId, source });
+  // The change may have changed kortix.yaml `harnesses.pi`: build every
   // distinct agent package list now.
-  void resolveManifestPiPackageLists(projectForGit, cr.baseRef)
+  void resolveManifestPiPackageLists(projectForGit, move.baseRef)
     .then((lists) => {
-      for (const packages of lists) kickPiPackageBundle(packages, { projectId, source: 'cr-merge' });
+      for (const packages of lists) kickPiPackageBundle(packages, { projectId, source });
     })
     .catch(warn('pi package bundle'));
-  // A merged CR may have edited kortix.yaml's `connectors:` list. The connector
+  // The change may have edited kortix.yaml's `connectors:` list. The connector
   // DB cache is derived from the manifest: reconcile it from the new tip. The
   // periodic sweep is the backstop if this call fails.
   void import('../connectors/sync')
@@ -601,10 +685,19 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
   });
 
   invalidateProjectMirror(projectId);
+  // Every carried request's origin hears of the merge (each notice passes its own tests).
   afterMerge(input, projectForGit, result, alsoMerged);
+  // The answer names only what the caller may read. A failed read names none: the merge is durable.
+  const served = await refsVisibleTo(projectId, alsoMerged, input.visibleTo).catch((error: unknown) => {
+    logger.warn('[cr-merge] could not filter the carried requests by the caller\'s read view', {
+      projectId,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return [] as ChangeRequestRef[];
+  });
   return {
     ok: true,
     row: merged.row,
-    body: { change_request: serializeChangeRequest(merged.row), merge: result, also_merged: alsoMerged },
+    body: { change_request: serializeChangeRequest(merged.row), merge: result, also_merged: served },
   };
 }

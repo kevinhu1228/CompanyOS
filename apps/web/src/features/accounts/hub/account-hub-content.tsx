@@ -80,6 +80,7 @@ import {
   InputGroupSearchInput,
 } from '@kortix/ui/input-group';
 import Loading from '@kortix/ui/loading';
+import { SettingsSubsectionHeader } from '@kortix/ui/settings-subsection-header';
 import { SettingsRowGroup } from '@kortix/ui/settings-row';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
 import { Skeleton } from '@kortix/ui/skeleton';
@@ -264,6 +265,7 @@ export function AccountHubContent({
   const closeHubSheet = hubSheet.close;
   const inviteOpenedRef = useRef(false);
   const openInviteRef = useRef<((target: AccountDetail) => void) | null>(null);
+  const [inviteDialogTarget, setInviteDialogTarget] = useState<AccountDetail | null>(null);
   // The page's own query (`?invite=1`), not the hub's mapped params.
   const pageSearchParams = useUiSearchParams();
   // The workspace's own name for the invite title; the account name is the
@@ -271,6 +273,7 @@ export function AccountHubContent({
   const workspaceName = useWorkspace(workspaceId).data?.name;
   useEffect(() => {
     closeHubSheet();
+    setInviteDialogTarget(null);
     inviteOpenedRef.current = false;
   }, [accountId, activeSection, closeHubSheet]);
   // `?invite=1` (the workspace menu's and the palette's "Invite people")
@@ -365,51 +368,37 @@ export function AccountHubContent({
       void queryClient.invalidateQueries({ queryKey: [key, accountIdToBust] });
     }
   };
-  const openInvite = (target: AccountDetail) =>
+  // Invites open as a centered modal, the same shell as the session and
+  // space invite dialogs, not in the hub's split sheet.
+  const openInvite = (target: AccountDetail) => setInviteDialogTarget(target);
+  const closeInvite = (next: boolean) => {
+    if (!next) setInviteDialogTarget(null);
+  };
+  const inviteDialog = !inviteDialogTarget ? null : workspaceId && inviteDialogTarget.project_count <= 1 ? (
     // One workspace, one role: "Invite people to {workspace}" (finding 19).
+    <InvitePeopleDialog
+      open
+      onOpenChange={closeInvite}
+      workspaceId={workspaceId}
+      workspaceName={workspaceName ?? inviteDialogTarget.name}
+      canGrantAdmin={canUpdateMember}
+      onDone={() => invalidateAfterInvite(inviteDialogTarget.account_id)}
+    />
+  ) : (
     // A legacy account that still holds several workspaces keeps the
     // per-workspace grant form until the split runs.
-    workspaceId && target.project_count <= 1
-      ? hubSheet.open({
-          title: tSettings('inviteTitle', { name: workspaceName ?? target.name }),
-          body: (
-            <InvitePeopleDialog
-              open
-              onOpenChange={(next) => {
-                if (!next) hubSheet.close();
-              }}
-              workspaceId={workspaceId}
-              workspaceName={workspaceName ?? target.name}
-              canGrantAdmin={canUpdateMember}
-              onDone={() => invalidateAfterInvite(target.account_id)}
-            />
-          ),
-        })
-      : hubSheet.open({
-      title: tI18nComplete.raw('text8693768c7e08'),
-      body: (
-        <AccessDialog
-          open
-          onOpenChange={(next) => {
-            if (!next) hubSheet.close();
-          }}
-          accountId={target.account_id}
-          accountName={target.name}
-          scope={{ kind: 'account' }}
-          mode={{ kind: 'grant' }}
-          rbacEnabled={rbacEnabled}
-          canManageRoles={canManageRoles}
-          onDone={() => {
-            // Membership, roles and invites all move verdicts; the probes are
-            // cached 5 minutes. Same set `MembersCard` busts after a change.
-            void invalidatePermissionProbes(queryClient, { accountId: target.account_id });
-            for (const key of ['account-members', 'account-invites', 'account']) {
-              void queryClient.invalidateQueries({ queryKey: [key, target.account_id] });
-            }
-          }}
-        />
-      ),
-    });
+    <AccessDialog
+      open
+      onOpenChange={closeInvite}
+      accountId={inviteDialogTarget.account_id}
+      accountName={inviteDialogTarget.name}
+      scope={{ kind: 'account' }}
+      mode={{ kind: 'grant' }}
+      rbacEnabled={rbacEnabled}
+      canManageRoles={canManageRoles}
+      onDone={() => invalidateAfterInvite(inviteDialogTarget.account_id)}
+    />
+  );
 
   openInviteRef.current = openInvite;
 
@@ -688,8 +677,8 @@ export function AccountHubContent({
               Pause all triggers and the Danger zone are General's. */}
           {activeSection === 'settings' && canWriteAccount ? (
             <div className="space-y-10">
-              {/* The pane header already says Security: no second heading. */}
-              <div className="space-y-3">
+              <section className="space-y-3">
+                <SettingsSubsectionHeader title={tI18nComplete.raw('text5bbbe53187ad')} />
                 <SettingsRowGroup>
                   <MfaRequiredCard accountId={account.account_id} canManage={canWriteAccount} />
                   <SessionControlsCard accountId={account.account_id} canManage={canWriteAccount} />
@@ -698,21 +687,25 @@ export function AccountHubContent({
                       everyone else. See `session-oversight-card.tsx`. */}
                   <SessionOversightCard accountId={account.account_id} />
                 </SettingsRowGroup>
-                <AccountSessionsPanel accountId={account.account_id} canManage={canWriteAccount} />
-              </div>
+              </section>
+              <AccountSessionsPanel accountId={account.account_id} canManage={canWriteAccount} />
               <KeyRulesCard accountId={account.account_id} canManage={canWriteAccount} />
-              {/* Where the workspace's data lives, and the switch that keeps
-                  it in the EU. The API decides every state and refusal
-                  (accounts/data-boundary.ts); see `data-boundary-card.tsx`. */}
-              <DataBoundaryCard accountId={account.account_id} />
-              {/* The optional DPA, signed on Documenso. Kortix cloud only;
-                  the row hides itself on a self-hosted deployment. */}
-              <DpaCard />
+              <section className="space-y-3">
+                <SettingsSubsectionHeader title={tI18nComplete.raw('text4a109cc49467')} />
+                {/* Where the workspace's data lives, and the switch that keeps
+                    it in the EU. The API decides every state and refusal
+                    (accounts/data-boundary.ts); see `data-boundary-card.tsx`. */}
+                <DataBoundaryCard accountId={account.account_id} workspaceId={workspaceId} />
+                {/* The optional DPA, signed on Documenso. Kortix cloud only;
+                    the row hides itself on a self-hosted deployment. */}
+                <DpaCard />
+              </section>
             </div>
           ) : null}
           {/* section-panes:end — source tests slice the panes up to here. */}
         </div>
       ) : null}
+      {inviteDialog}
     </AccountPane>
   );
 
@@ -1330,13 +1323,13 @@ function MembersCard({
           {/* The toolbar: search, a role filter, and Invite pushed right.
               Search filters invites and members alike. */}
           <div className="flex items-center gap-2">
-            {/* h-8 like the select and Invite beside it. */}
+            {/* One height across the row: search, role filter and Invite are all h-9. */}
             <InputGroupSearch className="w-full max-w-90">
               <InputGroupSearchIcon className="left-2.5">
                 <Search className="size-4" />
               </InputGroupSearchIcon>
               <InputGroupSearchInput
-                size="xs"
+                size="sm"
                 className="pl-8 text-sm"
                 placeholder={tI18nComplete.raw('text6497fc6f8400')}
                 value={search}
@@ -1358,7 +1351,7 @@ function MembersCard({
             </Select>
             <div className="ml-auto flex shrink-0 items-center gap-3">
             {canInvite ? (
-              <Button size="sm" className="shrink-0 gap-1.5" onClick={onInvite}>
+              <Button className="shrink-0 gap-1.5" onClick={onInvite}>
                 <Plus className="size-3.5" />
                 {tI18nComplete.raw('text1fd9ae1607aa')}
               </Button>

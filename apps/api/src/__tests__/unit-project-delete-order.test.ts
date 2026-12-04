@@ -1,8 +1,11 @@
 /**
  * `DELETE /v1/projects/:projectId` on a legacy project of a `split_pending`
- * account (the pre-K2 delete) runs five steps in a fixed order, and each order
+ * account (the pre-K2 delete) runs its steps in a fixed order, and each order
  * was a production bug:
  *
+ * 0. Refuse with 409, before anything changes, when another workspace's
+ *    repository uses one of this project's Git sign-ins: the purge below would
+ *    delete that sign-in.
  * 1. Release prompt attachments. After the archive the project answers 404, so
  *    a release that failed later could never be retried (#7148).
  * 2. Delete the managed repository. A failure answers 502 and the project stays
@@ -27,13 +30,16 @@
  * so the fault paths live here.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { HTTPException } from 'hono/http-exception';
 import { mockIamEngineAllowAll } from './helpers/iam-mocks';
+import { GIT_HOSTING_DEPENDENCY_MESSAGE } from '../shared/git-hosting-dependency';
 
 const PROJECT_ID = '00000000-0000-4000-a000-000000000201';
 const steps: string[] = [];
 let releaseError: Error | null = null;
 let repoError: Error | null = null;
 let connectorError: Error | null = null;
+let dependencyError: Error | null = null;
 let splitPending = true;
 
 // The 1:1 close asks the engine for account.delete; this suite covers the step
@@ -70,6 +76,15 @@ mock.module('../projects/lib/project-deletion', () => ({
   purgeProjectConnectors: async () => {
     steps.push('purge-connectors');
     if (connectorError) throw connectorError;
+  },
+}));
+
+const realDependency = await import('../shared/git-hosting-dependency');
+mock.module('../shared/git-hosting-dependency', () => ({
+  ...realDependency,
+  assertGitHostingSourceDeletable: async () => {
+    steps.push('dependency-check');
+    if (dependencyError) throw dependencyError;
   },
 }));
 
@@ -110,6 +125,7 @@ beforeEach(() => {
   releaseError = null;
   repoError = null;
   connectorError = null;
+  dependencyError = null;
   splitPending = true;
 });
 
@@ -119,7 +135,16 @@ describe('DELETE /projects/:projectId step order', () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ ok: true, deleted: true, archived: true, repo_deleted: true, deletion_scheduled_for: null });
-    expect(steps).toEqual(['release', 'delete-repo', 'purge-connectors', 'release-channels', 'archive', 'release-events']);
+    expect(steps).toEqual(['dependency-check', 'release', 'delete-repo', 'purge-connectors', 'release-channels', 'archive', 'release-events']);
+  });
+
+  test('a Git sign-in another workspace uses answers 409 before any step runs', async () => {
+    dependencyError = new HTTPException(409, { message: GIT_HOSTING_DEPENDENCY_MESSAGE });
+
+    const res = await deleteProject();
+
+    expect(res.status).toBe(409);
+    expect(steps).toEqual(['dependency-check']);
   });
 
   test('a 1:1 workspace is closed instead: no step of the immediate delete runs', async () => {
@@ -144,7 +169,7 @@ describe('DELETE /projects/:projectId step order', () => {
 
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: 'Failed to delete managed project repository' });
-    expect(steps).toEqual(['release', 'delete-repo']);
+    expect(steps).toEqual(['dependency-check', 'release', 'delete-repo']);
   });
 
   test('a failed connector purge answers 500 and leaves the project active', async () => {
@@ -154,7 +179,7 @@ describe('DELETE /projects/:projectId step order', () => {
 
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Failed to purge project connectors' });
-    expect(steps).toEqual(['release', 'delete-repo', 'purge-connectors']);
+    expect(steps).toEqual(['dependency-check', 'release', 'delete-repo', 'purge-connectors']);
   });
 
   test('a failed attachment release answers 500 before the repository is touched', async () => {
@@ -163,6 +188,6 @@ describe('DELETE /projects/:projectId step order', () => {
     const res = await deleteProject();
 
     expect(res.status).toBe(500);
-    expect(steps).toEqual(['release']);
+    expect(steps).toEqual(['dependency-check', 'release']);
   });
 });

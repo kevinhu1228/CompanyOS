@@ -40,22 +40,22 @@ const levelConfig: Record<
 > = {
   info: {
     icon: Info,
-    tile: 'bg-kortix-blue/10 text-kortix-blue',
-    border: 'border-kortix-blue/25',
+    tile: 'border-transparent bg-kortix-blue/15 text-kortix-blue',
+    border: 'border-border',
     dismissible: true,
     defaultTitle: 'Notice',
   },
   warning: {
     icon: AlertTriangle,
-    tile: 'bg-kortix-orange/10 text-kortix-orange',
-    border: 'border-kortix-orange/25',
+    tile: 'border-transparent bg-kortix-orange/15 text-kortix-orange',
+    border: 'border-border',
     dismissible: true,
     defaultTitle: 'Scheduled maintenance',
   },
   critical: {
     icon: AlertCircle,
-    tile: 'bg-kortix-red/10 text-kortix-red',
-    border: 'border-kortix-red/25',
+    tile: 'border-transparent bg-kortix-red/15 text-kortix-red',
+    border: 'border-border',
     dismissible: false,
     defaultTitle: 'Service disruption',
   },
@@ -167,15 +167,15 @@ export function MaintenanceBanner({ config }: MaintenanceBannerProps) {
       {shouldRender && lc && (
         <m.div
           key="maintenance-banner"
-          initial={{ opacity: 0, y: 24, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 12 }}
-          transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.25, ease: 'easeOut' }}
           className="fixed right-4 bottom-4 z-[110] w-[360px] max-w-[calc(100vw-2rem)]"
         >
           <div
             className={cn(
-              'bg-background relative flex items-start gap-3 rounded-[0.64rem] border p-4 shadow-md',
+              'bg-background relative flex items-start gap-3 rounded-lg border p-4 shadow-md',
               lc.border,
             )}
           >

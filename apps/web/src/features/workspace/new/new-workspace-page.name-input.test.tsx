@@ -76,6 +76,7 @@ mock.module('@/features/workspace/account-top-bar', () => ({
 mock.module('@kortix/ui/workspace/new/advanced-fields', () => ({
   AdvancedFields: () => createElement('div', { 'data-testid': 'advanced-stub' }),
 }));
+mock.module('@kortix/ui/workspace/new/use-git-account-choice', () => ({ useGitAccountChoiceShown: () => false }));
 
 // motion/react with no DOM: render the same tag with the animation-only props
 // stripped, and always claim reduced motion so no animation timing runs. The

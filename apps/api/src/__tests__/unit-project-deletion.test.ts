@@ -62,3 +62,29 @@ describe('deleteManagedProjectRepo', () => {
     expect(deleteRepo).not.toHaveBeenCalled();
   });
 });
+
+
+test('explicit deletion cleans retained managed source without deleting owned destination', async () => {
+  const deleteRepo = mock(async (_ref: unknown) => undefined);
+  const migrated = { ...project, repoUrl: 'https://gitlab.com/example/destination.git', metadata: {
+    git: { managed: false, provider: 'gitlab' },
+    git_migration: { source_repo_url: 'https://github.com/managed-owner/retained.git' },
+  } };
+  const deleted = await deleteManagedProjectRepo(migrated, {
+    getConnection: async () => null, getBackend: () => ({ deleteRepo }),
+    managedOwner: () => 'managed-owner', sourceReferenced: async () => false,
+  });
+  expect(deleted).toBe(true);
+  expect(deleteRepo.mock.calls[0]?.[0]).toMatchObject({ provider: 'github', upstreamUrl: 'https://github.com/managed-owner/retained.git', managed: true });
+  expect(deleteRepo).toHaveBeenCalledTimes(1);
+});
+
+test('retained sources on another owner or still shared are never deleted', async () => {
+  for (const [source, referenced] of [['https://github.com/other-owner/retained.git', false], ['https://github.com/managed-owner/retained.git', true], ['https://gitlab.com/managed-owner/retained.git', false]] as const) {
+    const deleteRepo = mock(async (_ref: unknown) => undefined);
+    expect(await deleteManagedProjectRepo({ ...project, metadata: { git: { managed: false }, git_migration: { source_repo_url: source } } }, {
+      getConnection: async () => null, getBackend: () => ({ deleteRepo }), managedOwner: () => 'managed-owner', sourceReferenced: async () => referenced,
+    })).toBe(false);
+    expect(deleteRepo).not.toHaveBeenCalled();
+  }
+});

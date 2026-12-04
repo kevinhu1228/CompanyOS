@@ -5,6 +5,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (one open change request per agent session; additive)
+- `ChangeRequest.updated`: `true` in the answer of `openChangeRequest` when an agent session
+  opened again while its request from the same branch into the same base was open. The API
+  updates that request (the new title, and the new description when one is given) and answers
+  `200` instead of writing a second request (`201`). Project flag `change_request_lifecycle`
+  only; a person's create always writes a new request. Optional: absent on a new request and
+  on an older API.
+
 ### Added (the store that answered a files listing or a history; additive)
 - `WorkspaceDirectoryListing.source`, `WorkspaceFileHistoryResponse.source` and
   `WorkspaceCommitsResponse.source`: `'config_volume'` or `'git'`, the store the API read. A
@@ -20,15 +28,23 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `GatewayBudgetsResponse.groups`: the account groups a budget manager can cap, empty for anyone
   else. The new fields are optional: an older API does not send them.
 
+### Added (feature flag `change_request_lifecycle`; additive)
+- `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `change_request_lifecycle`: the change-request
+  rules for agent sessions. With it on, a request an agent session opens on its own branch is
+  refused at create when its `kortix.yaml` does not validate (`422 MANIFEST_INVALID`, with
+  `issues`) or when it conflicts with its base (`409 MERGE_CONFLICT`, with `conflicts`). No
+  request is written. A person's create does not change. Operator-only and off by default; the
+  API lists it only while it is on. `KortixProject.experimental.change_request_lifecycle`
+  carries it.
+
 ### Added (feature flags `config_volume` and `change_request_automerge`; additive)
 - `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `config_volume`: the workspace config on one
   versioned Platinum volume. Operator-only and off by default; the API lists it only while it is
-  on, and no feature code reads it yet. `KortixProject.experimental.config_volume` carries it.
+  on. `KortixProject.experimental.config_volume` carries it.
 - `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `change_request_automerge`: an agent's change
-  request will merge by itself when the flag is on and the agent holds `project.config.automerge`.
-  Operator-only and off by default; the API lists it only while it is on, and no feature code
-  reads it yet. The reader lands in a later change. `KortixProject.experimental.change_request_automerge`
-  carries it.
+  request merges by itself when the flag is on and the agent holds `project.config.automerge`.
+  Operator-only and off by default; the API lists it only while it is on.
+  `KortixProject.experimental.change_request_automerge` carries it.
 
 ### Added (channel delivery health; additive)
 - `getChannelDeliveryHealth(projectId)` and `kortix.project(id).channels.health()`: `GET

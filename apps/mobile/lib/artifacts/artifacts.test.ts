@@ -6,6 +6,7 @@ import {
   artifactInProject,
   artifactKind,
   artifactMatchesKind,
+  artifactPreviewUrl,
   artifactShareUrl,
   artifactsEmptyState,
   decideArtifactNavigation,
@@ -159,5 +160,19 @@ describe('artifactKind / artifactMatchesKind', () => {
     expect(artifactMatchesKind(deck, 'slides')).toBe(true);
     expect(artifactMatchesKind(deck, 'all')).toBe(true);
     expect(artifactMatchesKind(deck, 'app')).toBe(false);
+  });
+});
+
+describe('artifactPreviewUrl', () => {
+  const page = { type: 'html' as const, entry: 'index.html', view_url: VIEW };
+  test('a doc or a page frames its signed view URL', () => {
+    expect(artifactPreviewUrl(page)).toBe(VIEW);
+    expect(artifactPreviewUrl({ ...page, type: 'doc', entry: 'index.md' })).toBe(VIEW);
+  });
+  test('a PDF, or a URL that is not a content URL, keeps the glyph', () => {
+    expect(artifactPreviewUrl({ ...page, entry: 'report.PDF' })).toBeNull();
+    expect(artifactPreviewUrl({ ...page, kind: 'pdf' })).toBeNull();
+    expect(artifactPreviewUrl({ ...page, view_url: 'https://evil.test/index.html' })).toBeNull();
+    expect(artifactPreviewUrl({ ...page, view_url: '' })).toBeNull();
   });
 });

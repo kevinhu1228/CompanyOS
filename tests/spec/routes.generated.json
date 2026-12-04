@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 1935,
-  "aliases": 745,
+  "count": 1947,
+  "aliases": 768,
   "routes": [
     {
       "method": "GET",
@@ -3198,6 +3198,11 @@
       "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/request-changes"
     },
     {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/change-requests/:crId/revert",
+      "aliasOf": "/v1/workspaces/:workspaceId/change-requests/:crId/revert"
+    },
+    {
       "method": "GET",
       "path": "/v1/projects/:workspaceId/channels/bindings",
       "aliasOf": "/v1/workspaces/:workspaceId/channels/bindings"
@@ -4031,6 +4036,31 @@
       "method": "GET",
       "path": "/v1/projects/:workspaceId/git/connection",
       "aliasOf": "/v1/workspaces/:workspaceId/git/connection"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/git/migrate",
+      "aliasOf": "/v1/workspaces/:workspaceId/git/migrate"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/git/providers",
+      "aliasOf": "/v1/workspaces/:workspaceId/git/providers"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/git/providers/:provider/connect",
+      "aliasOf": "/v1/workspaces/:workspaceId/git/providers/:provider/connect"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/git/providers/:provider/repositories",
+      "aliasOf": "/v1/workspaces/:workspaceId/git/providers/:provider/repositories"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/git/providers/:provider/repositories",
+      "aliasOf": "/v1/workspaces/:workspaceId/git/providers/:provider/repositories"
     },
     {
       "method": "PUT",
@@ -6402,6 +6432,10 @@
       "path": "/v1/workspaces/:workspaceId/change-requests/:crId/request-changes"
     },
     {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/change-requests/:crId/revert"
+    },
+    {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/channels/bindings"
     },
@@ -7080,6 +7114,26 @@
     {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/git/connection"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/git/migrate"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/git/providers"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/git/providers/:provider/connect"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/git/providers/:provider/repositories"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/git/providers/:provider/repositories"
     },
     {
       "method": "PUT",

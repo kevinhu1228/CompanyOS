@@ -160,7 +160,7 @@ export function RestartFallback({
         {pending ? (
           <Loading className="size-3.5 shrink-0 text-current motion-reduce:animate-none" />
         ) : (
-          <RotateCcw className="size-3.5 shrink-0" />
+          <RotateCcw />
         )}
         {pending ? tI18nComplete.raw('text75d0f1469d16') : (labels?.restart ?? tI18nComplete.raw('textcb886371afc6'))}
       </Button>
@@ -278,6 +278,7 @@ export function SessionConnectingBanner({
   const clockStart = useRestartedBootClock(restart);
   const stuck = now - clockStart >= STUCK_AFTER_MS;
   const canRestart = canOfferBootRestart(session, projectId, sessionId);
+  const labels = useContext(TranscriptRowsContext)?.labels;
   // A normal wake is silent: opening the session wakes its computer in the
   // background, and a send goes out as soon as it is up. The pill speaks only
   // when something is wrong: the wake escalated or waits on a retry
@@ -294,24 +295,27 @@ export function SessionConnectingBanner({
         className,
       )}
     >
-      <div className="bg-background/85 text-muted-foreground flex max-w-full items-center gap-2 rounded-full border px-3 py-1.5 text-xs shadow-xs backdrop-blur-sm">
+      <div className="bg-background text-muted-foreground pointer-events-auto flex max-w-md items-center gap-3 rounded-lg border py-2 pr-2 pl-3 text-xs shadow-sm">
         <Loading
           variant="spokes"
           className="size-3.5 shrink-0 text-current motion-reduce:animate-none"
         />
-        <span className="min-w-0 text-pretty">
+        <span className="text-foreground min-w-0 flex-1 text-pretty">
           {statusNote ?? tI18nComplete.raw('textbeda94e911d3')}
         </span>
         {stuck && canRestart ? (
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="sm"
-            className="pointer-events-auto -mr-2 h-6 px-2 text-xs"
+            className="shrink-0 active:scale-[0.96]"
             disabled={restart.isPending}
             onClick={restart.restart}
           >
-            {restart.isPending ? tI18nComplete.raw('text75d0f1469d16') : 'Restart'}
+            <RotateCcw />
+            {restart.isPending
+              ? tI18nComplete.raw('text75d0f1469d16')
+              : (labels?.restart ?? tI18nComplete.raw('textcb886371afc6'))}
           </Button>
         ) : null}
       </div>

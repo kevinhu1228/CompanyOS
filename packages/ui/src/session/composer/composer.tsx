@@ -130,6 +130,7 @@ import { useLatestRef } from './hooks/use-latest-ref';
 import { controlToOpenFor, hostSlashActions, localizedSlashActions, slashActionShown, type SlashAction } from './menus/slash-actions';
 import type { SlashFile } from './menus/slash-files';
 import { promptHistoryEntries, stepPromptHistory } from './prompt-history';
+import { SUGGESTION_MENU_ATTR } from './esc-to-stop';
 import { QuoteList } from './quote-list';
 import { createSubmitLatch } from './submit-latch';
 import type { AttachedFile, TrackedMention } from './types';
@@ -1341,8 +1342,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     const isSuggestionListbox = (el: Element): el is HTMLElement => {
       if (!(el instanceof HTMLElement)) return false;
       if (el.getAttribute('role') !== 'listbox') return false;
-      const label = el.getAttribute('aria-label');
-      return label === 'Mention suggestions' || label === 'Commands and actions';
+      return el.hasAttribute(SUGGESTION_MENU_ATTR);
     };
 
     let attached: HTMLElement | null = null;
@@ -1352,8 +1352,7 @@ function ComposerImpl(props: SessionChatInputProps) {
     const sync = () => {
       if (!attached) return;
       if (!attached.id) {
-        const suffix =
-          attached.getAttribute('aria-label') === 'Mention suggestions' ? 'mention' : 'slash';
+        const suffix = attached.getAttribute(SUGGESTION_MENU_ATTR) === 'mention' ? 'mention' : 'slash';
         attached.id = `composer-suggestions-${suffix}`;
       }
       editorElement.setAttribute('aria-controls', attached.id);

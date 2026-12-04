@@ -22,7 +22,8 @@
  * task may change them on purpose.
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Mode, Workspace } from './helpers/config-volume-readers';
 
 const { readerFixtures } = await import('./helpers/config-volume-readers');
@@ -34,6 +35,7 @@ const { db } = await import('../shared/db');
 const gitAuth = await import('../projects/lib/git');
 const { kortixAgentMcpUrl } = await import('../connectors/kortix-agent/host');
 const { provisionAgentVaults } = await import('../connectors/kortix-agent/provision');
+const manifestMutation = await import('../connectors/manifest-mutation');
 
 const fake = fakePlatinum();
 const fx = readerFixtures(fake, 'kortix-cv-rules-flag-off-');
@@ -134,6 +136,19 @@ async function withEmptyRepository(): Promise<Workspace> {
   return w;
 }
 
+/** A flag-off workspace whose repository has one commit, and its kortix.yaml does not parse: no last good commit. */
+async function withOnlyAnInvalidManifest(): Promise<Workspace> {
+  const w = await withRepositoryGone('off');
+  git(fx.root, 'init', '-q', '--bare', '--initial-branch=main', w.bare);
+  const work = mkdtempSync(join(fx.root, 'invalid-'));
+  git(work, 'init', '-q', '--initial-branch=main');
+  writeFileSync(join(work, 'kortix.yaml'), 'agents: [unclosed\n');
+  git(work, 'add', '.');
+  git(work, 'commit', '-q', '-m', 'synthetic invalid manifest');
+  git(work, 'push', '-q', w.bare, 'main');
+  return w;
+}
+
 /** `run()` with the git credential lookup failing. */
 async function withoutGitCredential<T>(run: () => Promise<T>): Promise<T> {
   const lookup = spyOn(gitAuth, 'withProjectGitAuth').mockRejectedValue(new Error('synthetic: the git credential lookup failed'));
@@ -195,4 +210,108 @@ describe('flag off: the agent vaults of Kortix Vault', () => {
     // Before the config volume, a git read that failed read as the blank manifest, whose one agent is `worker`.
     expect(vaults.map((vault) => vault.label)).toEqual(['worker']);
   });
+});
+
+describe('flag off: a kortix.yaml that does not parse, with no last good commit', () => {
+  test('flag off: GET /policies answers 200, no rule, allow_all, as before the config volume', async () => {
+    const w = await withOnlyAnInvalidManifest();
+    expect(await read(w, `/v1/connectors/projects/${w.projectId}/policies`)).toEqual({ status: 200, body: NO_RULES });
+  });
+});
+
+describe('flag on with no config volume head: a git credential that cannot be resolved', () => {
+  for (const route of ROUTES) {
+    test(`no config volume head: ${route.name} answers as before the config volume`, async () => {
+      const w = await fx.workspace('nohead');
+      expect(await withoutGitCredential(() => read(w, route.path(w)))).toEqual(route.noCredential);
+    });
+  }
+});
+
+describe('flag off: turning Kortix Vault on when a database read fails', () => {
+  test('flag off: PATCH /features agent_vault fails when loading the workspace row fails, as before the config volume', async () => {
+    const w = await fx.workspace('off');
+    await db
+      .insert(connectors)
+      .values({ accountId: w.accountId, projectId: w.projectId, slug: 'kortix-vault', name: 'Kortix Vault', providerType: 'mcp', config: { url: kortixAgentMcpUrl('vault'), transport: 'http' } });
+    // The vault exists, so the flag provisions the agent vaults, whose read of kortix.yaml loads the row first.
+    const loadRow = spyOn(manifestMutation, 'loadRow').mockRejectedValue(new Error('synthetic: the database read failed'));
+    try {
+      const got = await fx.request(w, 'PATCH', `/v1/projects/${w.projectId}/features`, { feature: 'agent_vault', enabled: true });
+      expect([got.status, JSON.parse(got.text)]).toEqual([500, { error: true, message: 'Internal server error', status: 500 }]);
+      expect(loadRow).toHaveBeenCalled();
+    } finally {
+      loadRow.mockRestore();
+    }
+  });
+});
+
+// A kortix.yaml that does not parse is no agent on git (`readRulesManifest` reads it as null): the
+// flag turns on and no agent vault is made. The config volume answers the same, never 409 or 500.
+describe('Kortix Vault on a kortix.yaml that does not parse: the config volume answers as git does', () => {
+  /** A workspace in `mode` whose only config version holds `yaml` as kortix.yaml (no last good version), with a Kortix Vault connector. */
+  async function vaultWorkspace(mode: 'on' | 'off', yaml: string): Promise<Workspace> {
+    let w: Workspace;
+    if (mode === 'on') {
+      w = await fx.workspace('on');
+      (await fx.volumeFiles(w)).set('kortix.yaml', yaml);
+    } else {
+      w = await withRepositoryGone('off');
+      git(fx.root, 'init', '-q', '--bare', '--initial-branch=main', w.bare);
+      const work = mkdtempSync(join(fx.root, 'vault-'));
+      git(work, 'init', '-q', '--initial-branch=main');
+      writeFileSync(join(work, 'kortix.yaml'), yaml);
+      git(work, 'add', '.');
+      git(work, 'commit', '-q', '-m', 'synthetic manifest');
+      git(work, 'push', '-q', w.bare, 'main');
+    }
+    await db
+      .insert(connectors)
+      .values({ accountId: w.accountId, projectId: w.projectId, slug: 'kortix-vault', name: 'Kortix Vault', providerType: 'mcp', config: { url: kortixAgentMcpUrl('vault'), transport: 'http' } });
+    return w;
+  }
+
+  /**
+   * The body with what names the workspace replaced: its ids, name and
+   * repository, its times, and the flag `config_volume` (its key, and its entry
+   * in a feature list), the one setting the two workspaces differ in by design.
+   */
+  function normalized(value: unknown, w: Workspace, key = ''): unknown {
+    if (key === 'config_volume') return '<flag>';
+    if (key === 'created_at' || key === 'updated_at') return '<time>';
+    if (Array.isArray(value)) {
+      const flagless = value.filter((item) => !(item && typeof item === 'object' && (item as { key?: unknown }).key === 'config_volume'));
+      return flagless.map((item) => normalized(item, w));
+    }
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, normalized(v, w, k)]));
+    if (typeof value !== 'string') return value;
+    if (key === 'name' && value.startsWith('cvr-')) return '<name>';
+    return value.replaceAll(w.projectId, '<project>').replaceAll(w.accountId, '<account>').replaceAll(w.bare, '<repo>');
+  }
+
+  /** `PATCH /features agent_vault` as `w`'s owner: the status, the body without what names the workspace, and the agent vaults made. */
+  async function turnOnVault(w: Workspace) {
+    const got = await fx.request(w, 'PATCH', `/v1/projects/${w.projectId}/features`, { feature: 'agent_vault', enabled: true });
+    const parsed = normalized(JSON.parse(got.text), w);
+    const vaults = await db
+      .select({ label: connectorConnections.label })
+      .from(connectorConnections)
+      .innerJoin(connectors, eq(connectors.connectorId, connectorConnections.connectorId))
+      .where(and(eq(connectors.projectId, w.projectId), sql`${connectorConnections.metadata} ? 'vault_agent_service_account'`));
+    return { status: got.status, body: parsed, vaults: vaults.map((vault) => vault.label) };
+  }
+
+  const INVALID: Array<[string, string]> = [
+    ['a YAML syntax error', 'agents: [unclosed\n'],
+    ['an `imports` that is not a list', 'imports: not-a-list\nagents:\n  helper:\n    description: synthetic\n'],
+  ];
+  for (const [name, yaml] of INVALID) {
+    test(`${name}: PATCH /features agent_vault provisions nothing and answers as git`, async () => {
+      const fromVolume = await turnOnVault(await vaultWorkspace('on', yaml));
+      const fromGit = await turnOnVault(await vaultWorkspace('off', yaml));
+      expect(fromGit.status).toBe(200);
+      expect(fromGit.vaults).toEqual([]);
+      expect(fromVolume).toEqual(fromGit);
+    });
+  }
 });

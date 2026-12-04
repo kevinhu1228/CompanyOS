@@ -27,7 +27,7 @@ import {
 import { loadAgentRosterAtCommit } from './agent-roster';
 import { releaseVariantFor, resolveSessionReleaseAgent, type DeclaredAgentRoster } from './session-agent';
 import { dbConfigReleaseLedger, PROJECT_QUARANTINE_SESSIONS, type ConfigReleaseLedger } from './quarantine';
-import { servedConfigVolumeHead, VOLUME_VERSION_ID } from '../projects/surface';
+import { ConfigVolumeUnavailableError, servedConfigVolumeHead, VOLUME_VERSION_ID } from '../projects/surface';
 
 
 export class BaseRefUnresolvedError extends Error {
@@ -258,14 +258,31 @@ export async function resolveDesiredRelease(
     if (unusable) {
       const fallback = await deps.ledger.lastProven(projectId, variantKey, PROJECT_QUARANTINE_SESSIONS);
       if (fallback && fallback.releaseId !== descriptor.release_id) {
-        const rebuilt = await deps.build(input.project, fallback.sourceCommit, variant);
-        const candidate = toDescriptor(rebuilt, shape);
-        // Assign the fallback only when the rebuild reproduces the proven ID.
-        if (candidate.release_id === fallback.releaseId) {
+        const from = VOLUME_VERSION_ID.test(fallback.sourceCommit) ? `version ${fallback.sourceCommit}` : `commit ${fallback.sourceCommit.slice(0, 12)}`;
+        // A rebuild assigns the fallback only when it reproduces the proven ID.
+        // Otherwise nothing changes, and the answer says why the tip is not used
+        // and why the last config that loaded is not used either: a config volume
+        // outage, a deferred build (the builder is busy), a build reason, or a
+        // different release. Any other error propagates to the warn log below and
+        // never reaches `fallback_reason`, which a user reads.
+        let rebuilt: Awaited<ReturnType<typeof buildConfigRelease>> | null = null;
+        let notRebuilt: string | null = null;
+        try {
+          rebuilt = await deps.build(input.project, fallback.sourceCommit, variant);
+        } catch (error) {
+          if (!(error instanceof ConfigVolumeUnavailableError)) throw error;
+          notRebuilt = error.message;
+        }
+        const candidate = rebuilt ? toDescriptor(rebuilt, shape) : null;
+        if (candidate && candidate.release_id === fallback.releaseId) {
           quarantinedReleaseId = descriptor.release_id;
           descriptor = candidate;
-          const from = VOLUME_VERSION_ID.test(fallback.sourceCommit) ? `version ${fallback.sourceCommit}` : `commit ${fallback.sourceCommit.slice(0, 12)}`;
           fallbackReason = `${unusable}. Sessions run the last config that loaded (${from}).`;
+        } else {
+          if (rebuilt?.deferred) notRebuilt = `its build is deferred (${(candidate?.reason ?? 'the config builder is busy').replace(/\.$/, '')})`;
+          else if (candidate && !candidate.release_id) notRebuilt = candidate.reason ?? 'no reason given';
+          else if (candidate) notRebuilt = `it built release ${candidate.release_id}, not ${fallback.releaseId}`;
+          fallbackReason = `${unusable}. The last config that loaded (${from}) could not be rebuilt now: ${(notRebuilt ?? 'no reason given').replace(/\.$/, '')}.`;
         }
       }
       // No proven release to fall back to: an unbuildable tip stays
@@ -276,7 +293,7 @@ export async function resolveDesiredRelease(
     }
   } catch (error) {
     // The ledger is bookkeeping. Without it the base release is assigned.
-    console.warn(`[config-releases] quarantine lookup failed for ${projectId}: ${(error as Error).message}`);
+    console.warn(`[config-releases] quarantine lookup failed for ${projectId}: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   // A volume release records its version id: the ledger's fallback rebuilds from it (`deps.build`).

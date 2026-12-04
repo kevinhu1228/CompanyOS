@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
+  PREVIEW_CONTENT_JS,
   PREVIEW_INJECTED_JS,
   PREVIEW_VIEWPORT_WIDTH,
   allowPreviewNavigation,
@@ -128,5 +129,34 @@ describe('PREVIEW_INJECTED_JS', () => {
   test('sets the desktop viewport width and parses as a script', () => {
     expect(PREVIEW_INJECTED_JS).toContain(`width=${PREVIEW_VIEWPORT_WIDTH}`);
     expect(() => new Function(PREVIEW_INJECTED_JS)).not.toThrow();
+  });
+});
+
+describe('PREVIEW_CONTENT_JS', () => {
+  /** Runs the script against a stub page; timers and `load` fire at once. */
+  function check(body: { text: string; media?: boolean } | null, readyState = 'complete') {
+    const posted: string[] = [];
+    const document = {
+      readyState,
+      body: body && { innerText: body.text, querySelector: () => (body.media ? {} : null) },
+    };
+    const window = {
+      ReactNativeWebView: { postMessage: (message: string) => posted.push(message) },
+      addEventListener: (_event: string, listener: () => void) => listener(),
+    };
+    new Function('document', 'window', 'setTimeout', PREVIEW_CONTENT_JS)(document, window, (run: () => void) => run());
+    return posted;
+  }
+
+  test('a page with text or a picture has content', () => {
+    expect(check({ text: 'Quarterly plan' })).toEqual(['content']);
+    expect(check({ text: '  ', media: true })).toEqual(['content']);
+  });
+  test('an empty body, or no body, is empty', () => {
+    expect(check({ text: ' \n ' })).toEqual(['empty']);
+    expect(check(null)).toEqual(['empty']);
+  });
+  test('a page still loading is checked on load', () => {
+    expect(check({ text: 'Drawn by a script' }, 'loading')).toEqual(['content']);
   });
 });

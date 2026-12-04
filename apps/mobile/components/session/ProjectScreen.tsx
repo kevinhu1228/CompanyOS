@@ -88,7 +88,7 @@ import {
 } from '@/components/session/SessionActionsSheet';
 import { Drawer } from 'react-native-drawer-layout';
 import { DrawerPeekCard, DrawerSidebarDim, useDrawerBackdropColor } from '@/components/session/DrawerPeekCard';
-import { haptics } from '@/lib/haptics';
+import { haptics, useOpenHaptic } from '@/lib/haptics';
 import {
   useProject,
   useProjectSession,
@@ -393,6 +393,10 @@ export function ProjectScreen() {
   }, [openSessionActions]);
   // Left drawer open state (ProjectLeftDrawer).
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // One subtle haptic per closed → open change, from a menu button or a
+  // committed swipe. Not in `openDrawer`: the Drawer calls `onOpen` again
+  // after the `open` prop changes and on a rerender, with no state change.
+  useOpenHaptic(drawerOpen);
   // Stable handlers, so a memoized SessionPage skips parent re-renders.
   // The drawer swap a tap recorded (below) and the view the store shows.
   const drawerSwapRef = useRef<string | null>(null);

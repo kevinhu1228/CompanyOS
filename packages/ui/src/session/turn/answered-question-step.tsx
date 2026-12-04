@@ -22,7 +22,7 @@ import { UnifiedMarkdown } from '../../markdown/unified-markdown';
 import { DisclosureContent } from '../../primitives/disclosure';
 import { toToolView, type ToolCallBlock } from '@kortix/sdk';
 import { ChatTeardropTextIcon } from '@phosphor-icons/react';
-import { memo } from 'react';
+import { createContext, memo, useContext } from 'react';
 import { isQuestionTool } from '@kortix/sdk';
 import { ChainStepTrigger } from './chain-step-trigger';
 import { ChainOfThought, ChainOfThoughtStep } from '../../primitives/chain-of-thought';
@@ -53,6 +53,44 @@ export function isAnsweredQuestionCall(call: ToolCallBlock): boolean {
 
 function AnsweredQuestionStepImpl({ call }: { call: ToolCallBlock; bare?: boolean }) {
   return <AnsweredQuestionsView questions={readQuestions(call)} answers={readAnswers(call)} />;
+}
+
+/** One key per question text: the parked answer quotes it line by line, so whitespace may differ. */
+export function questionKey(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * The answers to parked questions, read from the later turns that carried
+ * them, keyed by the first question's text. A parked question call looks its
+ * answer up here and draws it in place, so the answer never needs a row of
+ * its own.
+ */
+export interface ParkedAnswers {
+  byQuestion: ReadonlyMap<string, ParkedQuestionAnswer>;
+  /** First-question keys of the question calls in the loaded transcript. */
+  askedQuestions: ReadonlySet<string>;
+}
+
+export const ParkedAnswersContext = createContext<ParkedAnswers | null>(null);
+
+/** The parked answer for this question call, when a later turn carried one. */
+export function useParkedAnswerFor(call: ToolCallBlock): ParkedQuestionAnswer | null {
+  const parked = useContext(ParkedAnswersContext);
+  if (!parked || !isQuestionTool(call.name) || isAnsweredQuestionCall(call)) return null;
+  const first = readQuestions(call)[0];
+  return first ? (parked.byQuestion.get(questionKey(first.question)) ?? null) : null;
+}
+
+/** A parked question call with the answer a later turn carried, drawn as the answered-question row. */
+export function ParkedQuestionStep({ call, answer }: { call: ToolCallBlock; answer: ParkedQuestionAnswer }) {
+  return <AnsweredQuestionsView questions={readQuestions(call)} answers={answer.answers} />;
+}
+
+/** True when the loaded transcript holds the question call this answer belongs to. */
+export function isParkedAnswerShownInCall(parked: ParkedAnswers | null, answer: ParkedQuestionAnswer): boolean {
+  const first = answer.questions[0];
+  return !!parked && !!first && parked.askedQuestions.has(questionKey(first.question));
 }
 
 /** The answered-question chain row and its Q&A pairs: what a person picked or typed, under each question. */

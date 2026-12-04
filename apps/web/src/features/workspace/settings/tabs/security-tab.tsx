@@ -587,11 +587,11 @@ export function DevicesSection({
                       >
                         <span
                           data-device-brand={device.brand}
-                          className="ring-popover absolute -right-1.5 -bottom-1.5 inline-flex rounded ring-1"
+                          className="ring-popover absolute -right-1.5 -bottom-1.5 inline-flex rounded-sm ring-1"
                         >
                           {/* size-5 around a size-3.5 mark: clear on every side, so a
                               round logo never meets the border. */}
-                          <span className="border-border bg-background flex size-5 items-center justify-center rounded border">
+                          <span className="border-border bg-background flex size-5 items-center justify-center rounded-sm border">
                             <BrandMark className="size-3.5 shrink-0" />
                           </span>
                         </span>

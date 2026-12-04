@@ -200,7 +200,7 @@ function FolderRow({
           'text-muted-foreground size-3 shrink-0',
           // Named property, never `transition-all` — the row already
           // transitions its background and scale on the same element.
-          'transition-transform duration-200 ease-out motion-reduce:transition-none',
+          'transition-transform duration-moderate ease-out motion-reduce:transition-none',
           open && 'rotate-90',
         )}
       />

@@ -185,7 +185,7 @@ function InputGroupSearchClear({
       aria-label="Clear"
       data-slot="input-group-search-clear"
       className={cn(
-        'absolute top-1/2 right-2 size-6 -translate-y-1/2 rounded-sm opacity-0 peer-focus:opacity-100',
+        'absolute top-1/2 right-2 size-6 -translate-y-1/2 rounded-sm opacity-0 peer-focus:opacity-100 focus-visible:opacity-100',
         className,
       )}
       {...props}

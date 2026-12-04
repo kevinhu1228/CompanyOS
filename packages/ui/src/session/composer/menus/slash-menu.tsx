@@ -201,6 +201,7 @@ export function SlashMenu({
       >
         <div
           role="listbox"
+          data-suggestion-menu="slash"
           aria-label={t('commandsAndActions')}
           aria-activedescendant={`slash-row-${selectedIndex}`}
           // `-1`, matching `mention-menu.tsx`: focusable for AT, but never a tab

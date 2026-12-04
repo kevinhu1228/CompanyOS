@@ -10,6 +10,9 @@
  * `kortix.yaml/x`, or a listing of a missing folder), `409 not_a_file` (a read
  * of a folder), `409 not_a_directory` (a listing of a file), `400 bad_request`
  * (its path rule: a NUL byte, a path over 4,096 bytes, a name over 255 bytes).
+ * A route or method this fake does not serve answers `501 fake_route_missing`,
+ * never a 400: the reader takes a 400 as Platinum's path rule ("no such path"),
+ * and a test could pass for that wrong reason.
  * `inject` answers a matching call instead (a fault); `gate` holds every call,
  * or each call it matches, until the test releases it.
  *
@@ -374,7 +377,7 @@ export function fakePlatinum(): FakePlatinum {
     const at = url.searchParams.get('at') ?? '';
     const files = versions.get(at);
     if (!files) return refuse(404, 'commit_not_found');
-    if (method !== 'GET') return refuse(400, 'unhandled');
+    if (method !== 'GET') return refuse(501, 'fake_route_missing');
     if (path.includes('\0') || Buffer.byteLength(path) > 4096 || path.split('/').some((name) => Buffer.byteLength(name) > 255)) return refuse(400, 'bad_request');
     if (route === 'stat') {
       const name = path.replace(/^\//, '');
@@ -405,7 +408,7 @@ export function fakePlatinum(): FakePlatinum {
         });
       return Response.json({ entries, next_cursor: null });
     }
-    return refuse(400, 'unhandled');
+    return refuse(501, 'fake_route_missing');
   }
 
   return {

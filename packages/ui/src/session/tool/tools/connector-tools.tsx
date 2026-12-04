@@ -80,7 +80,7 @@ export function ConnectorsTool({ call, defaultOpen, forceOpen, locked }: ToolPro
               </span>
               <span
                 className={cn(
-                  'text-[10px] font-semibold uppercase',
+                  'text-xs font-medium capitalize',
                   c.status === 'active' ? STATUS_TEXT.success : 'text-muted-foreground',
                 )}
               >

@@ -344,7 +344,9 @@ export function AccessList({ children, header, selectable, className }: AccessLi
           </div>
         </div>
       ) : null}
-      <ul className="space-y-2">{children}</ul>
+      <ul className="bg-popover overflow-hidden rounded-md border empty:hidden [&>li]:rounded-none [&>li]:border-x-0 [&>li]:border-t-0 [&>li]:bg-transparent [&>li:last-child]:border-b-0">
+        {children}
+      </ul>
     </div>
   );
 }

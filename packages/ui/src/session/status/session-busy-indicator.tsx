@@ -29,7 +29,7 @@ const ROLL_SWAP = {
   initial: { transform: 'translateY(100%)', opacity: 0 },
   animate: { transform: 'translateY(0%)', opacity: 1 },
   exit: { transform: 'translateY(-100%)', opacity: 0 },
-  transition: { type: 'spring', duration: 0.4, bounce: 0 },
+  transition: { type: 'spring', duration: 0.3, bounce: 0 },
 } as const;
 
 const FADE_SWAP = {

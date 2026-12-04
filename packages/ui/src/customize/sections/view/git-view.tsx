@@ -13,7 +13,7 @@ import {
   CommandPopoverContent,
   CommandPopoverTrigger,
 } from '../../../primitives/command';
-import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
+import { Alert as BannerAlert, AlertActions as BannerAlertActions, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
 import { Input } from '../../../primitives/input';
 import Loading from '../../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from '../../../primitives/modal';
@@ -33,21 +33,26 @@ import { Github as GithubIcon } from '../../../internal/icons/github';
 import { ErrorState } from '../../../primitives/error-state';
 import { useDebounce } from '../../../hooks/use-debounce';
 import { useTranslations as useI18nTranslations } from '../../../i18n';
-import { requestGitHubUserProof } from '../../../internal/lib/github-user-proof';
 import { PROJECT_ACTIONS } from '../../../internal/lib/project-actions';
 import { useDeploymentCliInstallCommand } from '../../../internal/lib/use-deployment-cli-install-command';
 import { useProjectCans } from '../../../internal/lib/use-project-can';
 import { ManifestIssuesRow } from './manifest-issues-row';
+import { useViewerIsAccountAdmin } from '../../../internal/account-hub/use-account-members';
+import {
+  EMPTY_GITHUB_APP_REPOSITORY,
+  GitHubAppRepositoryFields,
+  githubAppRepositoryReady,
+  type GitHubAppRepository,
+} from '../../../workspace/git/github-app-repository-fields';
+import { MigrateGitDialog } from '../../../workspace/git/migrate-git-dialog';
 import { cn } from '../../../internal/lib/utils';
 import {
   getProjectDetail,
   inviteRepoCollaborator,
   isManagedGithubProject,
   listProjectBranches,
-  listLinkableGitHubInstallations,
   replaceProjectRepository,
   updateProject,
-  type LinkableGitHubInstallation,
   type KortixProject,
   type ProjectDetail,
   type ProjectGitConnection,
@@ -400,13 +405,18 @@ function RepositoryGroup({
   project,
   connection,
   canManage,
+  managed,
 }: {
   project: KortixProject;
   connection: ProjectGitConnection | null | undefined;
   canManage: boolean;
+  /** On Kortix-managed Git: the notice offers Migrate repository. */
+  managed: boolean;
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const tRepo = useI18nTranslations('repositoryChange');
+  const tHosting = useI18nTranslations('gitHosting');
+  const canMigrate = useViewerIsAccountAdmin(project.account_id);
   const queryClient = useQueryClient();
   const branchesQuery = useQuery({
     queryKey: qk.project.branches(project.project_id),
@@ -419,11 +429,8 @@ function RepositoryGroup({
   const [defaultBranch, setDefaultBranch] = useState(project.default_branch);
   const [manifestPath, setManifestPath] = useState(project.manifest_path);
   const [changeOpen, setChangeOpen] = useState(false);
-  const [targetRepo, setTargetRepo] = useState('');
-  const [installations, setInstallations] = useState<LinkableGitHubInstallation[]>([]);
-  const [installationId, setInstallationId] = useState('');
-  const [githubProof, setGithubProof] = useState('');
-  const [verifying, setVerifying] = useState(false);
+  const [migrateOpen, setMigrateOpen] = useState(false);
+  const [target, setTarget] = useState<GitHubAppRepository>(EMPTY_GITHUB_APP_REPOSITORY);
   const { debouncedValue: debouncedBranch, isLoading: isDebouncingBranch } = useDebounce(
     defaultBranch,
     500,
@@ -492,23 +499,17 @@ function RepositoryGroup({
   ]);
 
   const saving = isDebouncingBranch || isDebouncingManifest || isPending;
-  const targetOwner = targetRepo.trim().match(/^https:\/\/github\.com\/([^/]+)\/[^/]+\/?$/i)?.[1]?.toLowerCase();
-  const availableInstallations = installations.filter((installation) =>
-    installation.owner_login?.toLowerCase() === targetOwner,
-  );
   const changeRepository = useMutation({
     mutationFn: () => replaceProjectRepository({
       project_id: project.project_id,
-      repo_url: targetRepo.trim(),
+      repo_url: target.repoUrl.trim(),
       expected_repo_url: project.repo_url,
-      installation_id: installationId,
-      github_user_token: githubProof,
+      installation_id: target.installationId,
+      github_user_token: target.proof,
     }),
     onSuccess: () => {
       setChangeOpen(false);
-      setGithubProof('');
-      setInstallations([]);
-      setTargetRepo('');
+      setTarget(EMPTY_GITHUB_APP_REPOSITORY);
       queryClient.invalidateQueries({ queryKey: qk.project.detail(project.project_id) });
       queryClient.invalidateQueries({ queryKey: qk.project.summary(project.project_id) });
       queryClient.invalidateQueries({ queryKey: qk.projects.scope() });
@@ -517,22 +518,6 @@ function RepositoryGroup({
     },
     onError: (error: Error) => errorToast(error.message),
   });
-  const verifyGitHub = async () => {
-    setVerifying(true);
-    try {
-      const proof = await requestGitHubUserProof();
-      const result = await listLinkableGitHubInstallations({ account_id: project.account_id, github_user_token: proof });
-      setGithubProof(proof);
-      setInstallations(result.installations);
-      setInstallationId(result.installations.find((installation) =>
-        installation.owner_login?.toLowerCase() === targetOwner,
-      )?.installation_id ?? '');
-    } catch (error) {
-      errorToast(error instanceof Error ? error.message : tRepo('verifyError'));
-    } finally {
-      setVerifying(false);
-    }
-  };
   const repositoryProvider =
     connection?.provider ??
     (connection ? undefined : projectRepoFallback(project.repo_url)?.provider);
@@ -545,6 +530,20 @@ function RepositoryGroup({
         <BannerAlert variant="warning" ><BannerAlertMedia><WarningIcon /></BannerAlertMedia><BannerAlertTitle>{tI18nComplete.raw('textcb25ff313d81')}</BannerAlertTitle><BannerAlertDescription>
           {connection.last_error_message}
         </BannerAlertDescription></BannerAlert>
+      ) : null}
+
+      {managed ? (
+        <BannerAlert data-testid="managed-git-notice">
+          <BannerAlertTitle>{tHosting('managedTitle')}</BannerAlertTitle>
+          <BannerAlertDescription>{tHosting('managedDescription')}</BannerAlertDescription>
+          {canManage && canMigrate ? (
+            <BannerAlertActions>
+              <Button variant="outline" size="sm" onClick={() => setMigrateOpen(true)}>
+                {tHosting('migrateAction')}
+              </Button>
+            </BannerAlertActions>
+          ) : null}
+        </BannerAlert>
       ) : null}
 
       <SettingsRowGroup>
@@ -603,7 +602,7 @@ function RepositoryGroup({
       <Modal open={changeOpen} onOpenChange={(open) => {
         if (changeRepository.isPending) return;
         setChangeOpen(open);
-        if (!open) { setGithubProof(''); setInstallations([]); setInstallationId(''); setTargetRepo(''); }
+        if (!open) setTarget(EMPTY_GITHUB_APP_REPOSITORY);
       }}>
         <ModalContent className="flex flex-col overflow-hidden sm:max-w-md">
           <ModalHeader className="shrink-0">
@@ -615,34 +614,25 @@ function RepositoryGroup({
               <p className="text-muted-foreground">{tRepo('current')}</p>
               <p className="break-all font-mono text-xs">{project.repo_url}</p>
             </div>
-            <div className="space-y-2">
-              <label htmlFor="replacement-repo-url" className="text-sm font-medium">{tRepo('newUrl')}</label>
-              <Input id="replacement-repo-url" value={targetRepo} onChange={(event) => setTargetRepo(event.target.value)} placeholder="https://github.com/owner/repository" autoComplete="off" />
-            </div>
-            <div className="space-y-2">
-              <Button variant="outline" size="sm" onClick={verifyGitHub} disabled={verifying || changeRepository.isPending}>
-                {verifying ? tRepo('verifying') : githubProof ? tRepo('verifyAgain') : tRepo('verify')}
-              </Button>
-              {githubProof && availableInstallations.length === 0 ? <p className="text-muted-foreground text-xs">{tRepo('noInstallation')}</p> : null}
-              {availableInstallations.length > 0 ? (
-                <Select value={installationId} onValueChange={setInstallationId}>
-                  <SelectTrigger aria-label={tRepo('installation')}><SelectValue placeholder={tRepo('selectInstallation')} /></SelectTrigger>
-                  <SelectContent>{availableInstallations.map((installation) => (
-                    <SelectItem key={installation.installation_id} value={installation.installation_id}>{installation.owner_login ?? installation.installation_id}</SelectItem>
-                  ))}</SelectContent>
-                </Select>
-              ) : null}
-            </div>
+            <GitHubAppRepositoryFields
+              accountId={project.account_id}
+              value={target}
+              onChange={setTarget}
+              disabled={changeRepository.isPending}
+            />
             <p className="text-muted-foreground text-xs">{tRepo('manifestRequirement', { manifest: project.manifest_path })}</p>
           </ModalBody>
           <ModalFooter className="shrink-0 bg-sidebar py-3">
             <Button variant="outline" onClick={() => setChangeOpen(false)} disabled={changeRepository.isPending}>{tRepo('cancel')}</Button>
-            <Button onClick={() => changeRepository.mutate()} disabled={!targetOwner || targetRepo.trim() === project.repo_url || !availableInstallations.some((installation) => installation.installation_id === installationId) || !githubProof || changeRepository.isPending}>
+            <Button onClick={() => changeRepository.mutate()} disabled={!githubAppRepositoryReady(target) || target.repoUrl.trim() === project.repo_url || changeRepository.isPending}>
               {changeRepository.isPending ? tRepo('changing') : tRepo('title')}
             </Button>
           </ModalFooter>
         </ModalContent>
       </Modal>
+      {managed && canManage ? (
+        <MigrateGitDialog project={project} open={migrateOpen} onOpenChange={setMigrateOpen} />
+      ) : null}
     </section>
   );
 }
@@ -1067,6 +1057,7 @@ export function GitView({ projectId }: { projectId: string }) {
             project={project}
             connection={detail.data?.git_connection}
             canManage={canEdit}
+            managed={managed}
           />
           {/* The clone address right under the repository (Marko, 2026-09-03):
               it is the Kortix-signed address of THIS repo, so it belongs with

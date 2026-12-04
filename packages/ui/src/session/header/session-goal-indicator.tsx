@@ -53,7 +53,7 @@ export function SessionGoalIndicator() {
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           aria-label={t('sessionChip')}
           className="relative"
           data-testid="session-goal-chip"

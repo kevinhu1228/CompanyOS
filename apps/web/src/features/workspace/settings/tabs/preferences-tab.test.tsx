@@ -21,12 +21,8 @@ const html = () => renderToStaticMarkup(<PreferencesTabView copy={englishCopy} /
  * its own file. Language leads here (Jay: "in the preferences we need to show
  * the language selection for the whole app").
  */
-const EXPECTED_HEADINGS = [
-  'h2:Language &amp; shortcuts',
-  'h3:Language',
-  'h3:Reduce motion',
-  'h3:Keyboard shortcuts',
-];
+// Language and Reduce motion are rows of one card (row labels, not headings).
+const EXPECTED_HEADINGS = ['h2:Language &amp; shortcuts', 'h3:Keyboard shortcuts'];
 
 describe('PreferencesTabView', () => {
   test('language leads — it is the first section heading, right after the pane heading', () => {
@@ -36,7 +32,7 @@ describe('PreferencesTabView', () => {
   test('the pane title outranks its sections — one h2, the rest h3', () => {
     const found = headings(html());
     expect(found.filter((h) => h.startsWith('h2:'))).toEqual(['h2:Language &amp; shortcuts']);
-    expect(found.filter((h) => h.startsWith('h3:'))).toHaveLength(3);
+    expect(found.filter((h) => h.startsWith('h3:'))).toHaveLength(1);
   });
 
   test('the language control names itself and shows the current language', () => {
@@ -52,8 +48,10 @@ describe('PreferencesTabView', () => {
     }
   });
 
-  test('a separator sits between each pair of sections', () => {
-    expect([...html().matchAll(/data-slot="separator"/g)]).toHaveLength(2);
+  test('settings sit in bordered cards of rows, with no separators', () => {
+    const out = html();
+    expect([...out.matchAll(/data-slot="settings-row-group"/g)].length).toBeGreaterThanOrEqual(3);
+    expect(out).not.toContain('data-slot="separator"');
   });
 
   test('the reduce-motion switch names itself and shows its state', () => {
@@ -159,8 +157,6 @@ describe('PreferencesTabView', () => {
 
     expect(headings(out)).toEqual([
       'h2:Језик и пречице',
-      'h3:Језик',
-      'h3:Смањи покрете',
       'h3:Пречице на тастатури',
     ]);
     expect(out).toContain('Тастер модификатора');

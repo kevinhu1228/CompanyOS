@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useUiRouter, useUiViewerId } from '../../providers/ui-provider';
 import { useCallback, useState } from 'react';
 
+import { provisionGit } from '../git/git-destination';
 import { attemptKeyFor, clearAttemptKey } from './create-workspace-key';
 import {
   buildCreateRepoPayload,
@@ -67,6 +68,8 @@ export function fingerprintOf(state: NewWorkspaceFormState): string {
     state.accountId ?? 'new',
     state.name.trim(),
     state.source,
+    // Another Git destination is another workspace, never a replay of this one.
+    state.git ? JSON.stringify(provisionGit(state.git, state.gitSourceWorkspaceId ?? '')) : '',
     // A different EU data boundary choice is a different workspace: a replay
     // of the same key would keep the first create's choice.
     state.euDataBoundary ? 'eu' : '',

@@ -312,14 +312,14 @@ export const MermaidRenderer: React.FC<MermaidRendererProps> = React.memo(
           <div className="text-muted-foreground mb-2 text-sm font-medium">
             Failed to render Mermaid diagram
           </div>
-          <div className="text-muted-foreground bg-muted/50 rounded p-2 font-mono text-xs">
+          <div className="text-muted-foreground bg-muted/50 rounded-sm p-2 font-mono text-xs">
             {error}
           </div>
           <details className="mt-2">
             <summary className="text-muted-foreground hover:text-foreground cursor-pointer text-xs">
               Show diagram source
             </summary>
-            <pre className="bg-muted/50 mt-2 overflow-x-auto rounded p-2 text-xs whitespace-pre-wrap">
+            <pre className="bg-muted/50 mt-2 overflow-x-auto rounded-sm p-2 text-xs whitespace-pre-wrap">
               {chart}
             </pre>
           </details>

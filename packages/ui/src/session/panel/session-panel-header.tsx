@@ -101,17 +101,23 @@ function PanelToggleHint({
       // No ⌘I hint here: that shortcut toggles the right side as a whole, and
       // this Advanced-mode button is a narrower thing — the detail panel only.
       label={
-        <span className="flex items-center gap-1.5">
-          {isSidePanelOpen ? 'Close' : 'Open'} {tHardcodedUi.raw('i18nComplete.text320e00e73a7d')}
-        </span>
+        isSidePanelOpen
+          ? tHardcodedUi.raw('i18nComplete.closeDetailPanel')
+          : tHardcodedUi.raw('i18nComplete.openDetailPanel')
       }
     >
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-sm"
         onClick={onTogglePanel}
+        aria-label={
+          isSidePanelOpen
+            ? tHardcodedUi.raw('i18nComplete.closeDetailPanel')
+            : tHardcodedUi.raw('i18nComplete.openDetailPanel')
+        }
+        aria-pressed={isSidePanelOpen}
         className={cn(
-          'h-7 cursor-pointer transition-colors',
+          'cursor-pointer transition-colors',
           isSidePanelOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
         )}
       >

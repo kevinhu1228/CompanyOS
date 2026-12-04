@@ -18,6 +18,9 @@ import { ProjectIconField } from '@kortix/ui/workspace/projects/modal/project-ic
 import { useAuth } from '@/features/providers/auth-provider';
 import { AccountTopBar } from '@/features/workspace/account-top-bar';
 import { AdvancedFields } from '@kortix/ui/workspace/new/advanced-fields';
+import { Disclosure, DisclosureContent, DisclosureTrigger } from '@kortix/ui/disclosure';
+import { useGitAccountChoiceShown } from '@kortix/ui/workspace/new/use-git-account-choice';
+import { CaretDownIcon } from '@phosphor-icons/react';
 import {
   INITIAL_FORM_STATE,
   isSubmittable,
@@ -32,7 +35,7 @@ import {
   workspaceNameMessage,
 } from '@kortix/ui/workspace/new/workspace-name';
 import { useWorkspaceDirectory } from '@kortix/ui/workspace/sidebar/use-workspace-directory';
-import { canCreateWorkspace } from '@kortix/ui/workspace/project-selector/project-selector-model';
+import { canCreateWorkspace, ownGitSourceWorkspaceId } from '@kortix/ui/workspace/project-selector/project-selector-model';
 import { useAdminRole } from '@kortix/ui/internal/hooks/admin/use-admin-role';
 import { performSignOut } from '@/lib/auth/perform-sign-out';
 import { isAccountCreationRestricted, isBillingEnabled } from '@/lib/config';
@@ -91,8 +94,8 @@ const ICON_WIDTH = '2.8rem';
  * installations are account-scoped; the server creates the new workspace with
  * a grant for the one repository. With no such workspace Advanced offers the
  * managed source only, and GitHub connects later in Workspace settings › Git.
- * Since 2026-11-30 Advanced shows no repository choice at all where managed
- * git exists (`GIT_ACCOUNT_CHOICE_ENABLED`): every create is managed.
+ * Advanced sits collapsed under Create (KRTX-5409): a name-only create is
+ * Kortix managed, and opening it offers GitHub, GitLab and Bitbucket.
  *
  * This page issues no MUTATING request on mount. The only write is the one
  * the submit button drives, through `useCreateWorkspace`, with a stable
@@ -191,7 +194,15 @@ export function NewWorkspacePage() {
   const sourceAccountId = directory.githubSourceAccount?.account_id ?? null;
   const effectiveAccountId =
     returnedAccountId && returnedAccountId !== sourceAccountId ? null : sourceAccountId;
-  const effectiveState: NewWorkspaceFormState = { ...state, accountId: effectiveAccountId };
+  // Your own GitLab or Bitbucket connects through a workspace you own.
+  const gitSourceWorkspaceId = ownGitSourceWorkspaceId(directory.workspaces);
+  const effectiveState: NewWorkspaceFormState = { ...state, accountId: effectiveAccountId, gitSourceWorkspaceId };
+  // Advanced (the repository) sits collapsed under Create: a name-only create
+  // is a Kortix-managed repository. It stays open while it holds a choice
+  // that is not that default, or where the instance has no managed git.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const gitChoiceRequired = useGitAccountChoiceShown();
+  const advancedShown = advancedOpen || gitChoiceRequired || state.source !== 'managed' || state.git !== null;
 
   const { data: adminRole } = useAdminRole();
   const restrictedOut = !canCreateWorkspace({
@@ -436,13 +447,6 @@ export function NewWorkspacePage() {
                 {/* `effectiveAccountId`: the GitHub source account. Null hides
                     the GitHub sources (their installations are account-scoped);
                     managed needs no account. */}
-                <AdvancedFields
-                  connectComputer={connectComputer}
-                  state={state}
-                  accountId={effectiveAccountId}
-                  noGitHubSourceAccount={!directory.loading && !directory.githubSourceAccount}
-                  onChange={setState}
-                />
               </div>
 
               <Button type="submit" size="lg" disabled={!canSubmit} className="w-full">
@@ -486,6 +490,39 @@ export function NewWorkspacePage() {
                   ) : null}
                 </div>
               ) : null}
+
+              <Disclosure open={advancedShown} onOpenChange={setAdvancedOpen} className="flex flex-col">
+                <DisclosureTrigger>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground hover:text-foreground gap-1.5 self-center"
+                    data-testid="new-workspace-advanced"
+                  >
+                    {t('advanced')}
+                    <CaretDownIcon
+                      className={cn('duration-fast size-3.5 shrink-0 transition-transform', advancedShown && 'rotate-180')}
+                    />
+                  </Button>
+                </DisclosureTrigger>
+                <DisclosureContent>
+                  {/* `effectiveAccountId`: the GitHub source account. Null hides
+                      the GitHub sources (their installations are account-scoped);
+                      managed needs no account. */}
+                  <div className="flex flex-col space-y-4 pt-4">
+                    <AdvancedFields
+                      forceChoice
+                      connectComputer={connectComputer}
+                      state={state}
+                      accountId={effectiveAccountId}
+                      gitSourceWorkspaceId={gitSourceWorkspaceId}
+                      noGitHubSourceAccount={!directory.loading && !directory.githubSourceAccount}
+                      onChange={setState}
+                    />
+                  </div>
+                </DisclosureContent>
+              </Disclosure>
             </form>
           </m.div>
         )}

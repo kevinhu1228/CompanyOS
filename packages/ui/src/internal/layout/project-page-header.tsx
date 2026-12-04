@@ -44,7 +44,12 @@ export function ProjectPageHeader({
       {settingsTitle === null ? <SidebarToggle /> : null}
       <div className="kx-titlebar-tabs flex h-full min-w-0 flex-1 items-center gap-1.5">
         {breadcrumb}
-        <h1 className="text-foreground truncate text-sm font-medium">{settingsTitle ?? title}</h1>
+        <h1
+          title={settingsTitle ?? title}
+          className="text-foreground truncate text-sm font-medium"
+        >
+          {settingsTitle ?? title}
+        </h1>
         {titleAccessory}
       </div>
       {children ? <div className="flex shrink-0 items-center gap-2">{children}</div> : null}

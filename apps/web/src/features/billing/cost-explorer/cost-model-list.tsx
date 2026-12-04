@@ -71,7 +71,7 @@ export function CostModelList({ models }: CostModelListProps) {
               <IconChevronDown
                 aria-hidden="true"
                 className={cn(
-                  'size-3 shrink-0 transition-transform duration-200 ease-out',
+                  'size-3 shrink-0 transition-transform duration-moderate ease-out',
                   showAll && 'rotate-180',
                 )}
               />

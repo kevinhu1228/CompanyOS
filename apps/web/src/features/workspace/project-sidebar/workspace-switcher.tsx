@@ -322,11 +322,15 @@ export function WorkspaceSwitcher({ projectId }: { projectId: string }) {
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <SidebarMenuButton
-                aria-label={
-                  inboxCount > 0
-                    ? `${tWorkspaces('switch')}. ${tNotifications('inbox.unreadLabel', { count: inboxCount })}`
-                    : tWorkspaces('switch')
-                }
+                // The visible name leads: an aria-label that only said "Switch
+                // workspace" hid which workspace is open from screen readers.
+                aria-label={[
+                  project?.name,
+                  tWorkspaces('switch'),
+                  inboxCount > 0 ? tNotifications('inbox.unreadLabel', { count: inboxCount }) : null,
+                ]
+                  .filter(Boolean)
+                  .join('. ')}
                 className={cn(
                   'group/workspace hover:bg-sidebar-row relative flex cursor-pointer items-center gap-2 rounded-md px-1',
                   'group-data-[collapsible=icon]:!justify-center group-data-[collapsible=icon]:!gap-0 group-data-[collapsible=icon]:!px-0',
@@ -367,7 +371,10 @@ export function WorkspaceSwitcher({ projectId }: { projectId: string }) {
                         />
                       ) : null}
                     </span>
-                    <span className="text-foreground min-w-0 flex-1 truncate text-left text-sm font-medium tracking-tight group-data-[collapsible=icon]:hidden">
+                    <span
+                      title={project.name}
+                      className="text-foreground min-w-0 flex-1 truncate text-left text-sm font-medium tracking-tight group-data-[collapsible=icon]:hidden"
+                    >
                       {project.name}
                     </span>
                   </>

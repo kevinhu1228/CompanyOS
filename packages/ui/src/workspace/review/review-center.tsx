@@ -1983,6 +1983,7 @@ export function ReviewCenter({
                     if (!query) setSearchOpen(false);
                   }}
                   placeholder={tI18nComplete.raw('text49c266baaaa7')}
+                  aria-label={tI18nComplete.raw('text49c266baaaa7')}
                   variant="popover"
                   size="sm"
                 />

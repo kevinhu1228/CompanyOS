@@ -25,7 +25,7 @@ import { FormEvent, useMemo, useState } from 'react';
 
 import { EnterpriseUpsell } from '@/components/iam/enterprise-upsell';
 import { GroupAccessPanel } from '@/components/iam/group-access-panel';
-import { SETTINGS_PAGE_TITLE_CLASS, useSettingsPageTitle } from '@kortix/ui/settings-section-header';
+import { SettingsPageHeader, useSettingsPageTitle } from '@kortix/ui/settings-section-header';
 import { Badge } from '@kortix/ui/badge';
 import { Button } from '@kortix/ui/button';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
@@ -218,19 +218,13 @@ function GroupsList({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5">
-          <h1 className={SETTINGS_PAGE_TITLE_CLASS}>
-            {settingsTitle ?? tHardcodedUi.raw('i18nComplete.text39bbb719fa2b')}
-          </h1>
-          <p className="text-muted-foreground text-xs">
-            {tHardcodedUi.raw(
-              'autoComponentsIamGroupsTabJsxAttrDescriptionBundleMembersTogether2839aadc',
-            )}
-          </p>
-        </div>
-        {createAction}
-      </div>
+      <SettingsPageHeader
+        title={settingsTitle ?? tHardcodedUi.raw('i18nComplete.text39bbb719fa2b')}
+        description={tHardcodedUi.raw(
+          'autoComponentsIamGroupsTabJsxAttrDescriptionBundleMembersTogether2839aadc',
+        )}
+        action={createAction ?? undefined}
+      />
 
       {upsellOnly ? <EnterpriseUpsell feature="groups" accountId={accountId} /> : null}
 

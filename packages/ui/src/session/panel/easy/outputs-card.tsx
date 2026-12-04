@@ -332,11 +332,11 @@ export function OutputsCard({
   onOpenOutput: (output: OutputItem) => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  if (outputs.length === 0) return null;
   return (
     <PanelCard
       title={tI18nComplete.raw('texte7ce99764a2d')}
-      isEmpty={outputs.length === 0}
-      emptyText={tI18nComplete.raw('textd5f2ad00f99b')}
+      isEmpty={false}
       contentClassName={cn('flex min-h-0 flex-col pb-2', !fill && 'max-h-40 overflow-y-auto')}
       fill={fill}
       headerAction={<DownloadAllAction outputs={outputs} />}

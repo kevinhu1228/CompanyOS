@@ -76,6 +76,11 @@ export function credits(value: unknown): string {
   return amount === '—' ? amount : `${amount} credits`;
 }
 
+/** An issue's severity as `kortix validate` prints it: `error` in red, `warning` in yellow. */
+export function severityLabel(severity: 'error' | 'warning'): string {
+  return severity === 'error' ? `${C.red}error${C.reset}` : `${C.yellow}warning${C.reset}`;
+}
+
 /** Status helpers. */
 export const status = {
   info: (msg: string) => `  ${C.cyan}▸${C.reset}  ${msg}`,

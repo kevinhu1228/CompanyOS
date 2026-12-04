@@ -296,7 +296,7 @@ export function PlanRing({
           strokeDasharray={RING_SEGMENTS}
           strokeDashoffset={round(RING_SEGMENTS * (1 - fraction))}
           transform={RING_START_AT_TOP}
-          className="transition-[stroke-dashoffset] duration-500 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
+          className="transition-[stroke-dashoffset] duration-slow ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
         />
       </g>
 
@@ -324,7 +324,7 @@ export function PlanRing({
             strokeDasharray={1}
             strokeDashoffset={round(1 - fraction)}
             transform={RING_START_AT_TOP}
-            className="transition-[stroke-dashoffset] duration-500 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
+            className="transition-[stroke-dashoffset] duration-slow ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none"
           />
         )}
       </g>

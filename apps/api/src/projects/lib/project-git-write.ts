@@ -4,7 +4,7 @@ import { encryptProjectSecret } from '../secrets';
 import { db } from '../../shared/db';
 
 /** A `db.transaction` handle, the type every transaction-scoped write takes. */
-type ProjectGitWriteTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type ProjectGitWriteTx = Pick<Parameters<Parameters<typeof db.transaction>[0]>[0], 'insert'>;
 
 /**
  * The one shape of a `project_git_connections` row write.
@@ -29,11 +29,11 @@ type ProjectGitWriteTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
  */
 export async function upsertProjectGitCredential(
   tx: ProjectGitWriteTx,
-  input: { accountId: string; projectId: string; token: string; createdBy: string; now: Date },
+  input: { accountId: string; projectId: string; token: string; createdBy: string; now: Date; provider?: string },
 ): Promise<string> {
   const valueEnc = encryptProjectSecret(input.projectId, input.token);
   const [credential] = await tx.insert(projectGitCredentials).values({
-    accountId: input.accountId, projectId: input.projectId, provider: 'github',
+    accountId: input.accountId, projectId: input.projectId, provider: input.provider ?? 'github',
     authMethod: 'token', valueEnc, createdBy: input.createdBy, updatedAt: input.now,
   }).onConflictDoUpdate({
     target: [projectGitCredentials.projectId, projectGitCredentials.provider],

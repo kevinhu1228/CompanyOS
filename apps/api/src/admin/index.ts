@@ -491,8 +491,9 @@ adminApp.openapi(
 );
 
 // ── Set a project's feature flag (operator) ─────────────────────────────────
-// The operator lever for internal-only flags (`config_volume` and
-// `change_request_automerge`; `workspace_volume` graduated on 2026-11-23):
+// The operator lever for internal-only flags (`config_volume`,
+// `change_request_automerge` and `change_request_lifecycle`; `workspace_volume`
+// graduated on 2026-11-23):
 // Kortix turns them on per project on request.
 // `PATCH /v1/projects/:id/features` refuses those flags for everyone but a
 // platform operator, and this route needs no project membership. Any flag key

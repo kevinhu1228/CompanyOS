@@ -96,7 +96,7 @@
     "deleteError": "Secret could not be deleted",
     "accessError": "Access could not be changed",
     "sharedTitle": "Provider connections",
-    "sharedDescription": "Add API keys, ChatGPT accounts and Claude accounts. New ones are shared with every workspace member. You can make one private. Choose which ones each session uses.",
+    "sharedDescription": "API keys and ChatGPT or Claude accounts, shared with the workspace.",
     "legacyProjectKey": "Existing workspace key · Used when this session has no key selection",
     "keyCount": "{count, plural, one {# key} other {# keys}}",
     "providerKeysFor": "{provider} API keys",
@@ -189,7 +189,7 @@
     "claudeReconnectDescription": "Sign in with Claude again. The account keeps its name, access, and session selections.",
     "claudeAccountLabelPlaceholder": "e.g. My Claude account",
     "claudeDeleteAccountConfirmTitle": "Delete this Claude account for everyone?",
-    "sharedOnlyYouDescription": "Add API keys, ChatGPT accounts and Claude accounts. Only you can use the ones you add. A workspace manager can share one. Choose which ones each session uses.",
+    "sharedOnlyYouDescription": "API keys and ChatGPT or Claude accounts. Only you can use yours.",
     "oauthOnlyYouDescription": "Use your ChatGPT Plus or Pro plan in this workspace. Only you can use the accounts you add.",
     "claudeOauthOnlyYouDescription": "Use your Claude Pro or Max plan for Claude models in this workspace. Only you can use the accounts you add.",
     "pause": "Pause",
@@ -274,6 +274,7 @@
   },
   "common": {
     "cancel": "Cancel",
+    "clear": "Clear",
     "save": "Save",
     "saving": "Saving...",
     "success": "Success",
@@ -373,7 +374,8 @@
       "ownerTypeOrg": "Organization",
       "createPersonalAuthorize": "Kortix asks GitHub for your authorization the first time you create a repository in a personal account.",
       "importHint": "Kortix reads agents from kortix.yaml in this repository. Without one, the workspace opens on a setup prompt you copy into your coding agent."
-    }
+    },
+    "advanced": "Advanced"
   },
   "projectHome": {
     "welcome": {
@@ -448,11 +450,11 @@
         },
         "sandbox": {
           "label": "Sandbox templates",
-          "description": "The recipe for the machine a session runs on, and the record of every time Kortix prepared one."
+          "description": "The machine every session runs on."
         },
         "feature-flags": {
           "label": "Feature flags",
-          "description": "Features you can switch on before they are generally available."
+          "description": "Turn on features before release."
         },
         "profile": {
           "label": "Profile",
@@ -479,15 +481,15 @@
         },
         "chrome": {
           "label": "Kortix in Chrome",
-          "description": "Your sessions use Chrome with your logins. You see every step."
+          "description": "Sessions use Chrome with your logins."
         },
         "tokens": {
           "label": "Personal access keys",
-          "description": "API keys that act as you — for the CLI, a script, or a CI job."
+          "description": "API keys that act as you."
         },
         "credits": {
           "label": "Credits",
-          "description": "What this workspace has left to spend, and what it spent this period."
+          "description": "What this workspace has left and spent."
         },
         "plan": {
           "label": "Plan",
@@ -495,15 +497,15 @@
         },
         "mcp": {
           "label": "MCP",
-          "description": "Use Kortix from Claude, Claude Code, Cursor, Codex, or any MCP client. You sign in once. Nothing to install."
+          "description": "Use Kortix from any MCP client."
         },
         "computer": {
           "label": "My computer",
-          "description": "Let Kortix agents work with the files, terminal, and applications on your computer."
+          "description": "Let agents use files and apps on your computer."
         },
         "personal-keys": {
           "label": "Personal keys",
-          "description": "Keys that act as you in every workspace: the CLI login and older keys."
+          "description": "Keys that act as you in every workspace."
         }
       }
     },
@@ -633,9 +635,9 @@
       "conversationDensity": "Conversation density",
       "conversationDensityDescription": "How much detail the agent shows in the conversation while it works.",
       "richAnswers": "Rich answers",
-      "richAnswersDescription": "Show comparisons, tables, charts, and maps as visuals in answers. When off, the same content appears as text.",
+      "richAnswersDescription": "Show tables, charts and maps as visuals.",
       "foldFinishedWork": "Fold finished work",
-      "foldFinishedWorkDescription": "When a reply is done, its steps fold under one “Worked for” line. The answer and anything it made stay open.",
+      "foldFinishedWorkDescription": "Fold a finished reply's steps into one line.",
       "wallpaper": "Wallpaper",
       "wallpaperDescription": "The background behind your workspace.",
       "defaultWallpaper": "Default",
@@ -749,7 +751,7 @@
       "enableDescriptionPush": "Shows notifications in this browser, also with every Kortix tab closed.",
       "enableDescriptionDesktop": "Shows notifications from the desktop app while its window is open.",
       "enableDescriptionBrowser": "Shows notifications in this browser while a Kortix tab is open.",
-      "notificationTypesDescription": "These choices apply on every phone and in every browser. A phone also has its own switch for Turn finished, Turn failed, Question, and Permission request. It gets these only while both are on. The Inbox lists every notification, whatever these choices are. Email is off for most kinds until you turn it on.",
+      "notificationTypesDescription": "Applies on every phone and browser.",
       "push": "Push",
       "email": "Email",
       "channelSwitch": "{kind}: {channel}",
@@ -784,27 +786,27 @@
       "baseBranchDescription": "New sessions and change requests start from this branch.",
       "saving": "Saving…",
       "manifestFile": "Manifest file",
-      "manifestDescription": "The file in your repository that tells Kortix how to run this workspace.",
+      "manifestDescription": "Tells Kortix how to run this workspace.",
       "learnMore": "Learn more",
       "localTitle": "Work on this locally",
-      "localDescription": "Put a copy of this workspace on your own computer and edit it in your own editor.",
+      "localDescription": "Edit this workspace on your own computer.",
       "installTitle": "Install the Kortix command line",
       "installHint": "A one-time setup on macOS or Linux. Skip this if you already have it.",
       "installCommand": "Install command",
       "cloneTitle": "Copy the workspace to your computer",
-      "cloneHint": "Downloads the code into a new folder and links that folder to this workspace.",
+      "cloneHint": "Downloads the code and links the folder.",
       "cloneCommand": "Clone command",
       "setupTitle": "Finish setup inside the new folder",
-      "setupHint": "Writes the local config, then fetches this workspace's secrets so the code can run.",
+      "setupHint": "Writes the local config and fetches secrets.",
       "setupCommand": "Setup command",
       "secretsCommand": "Secrets command",
       "ownClientTitle": "Use your own Git client",
       "ownClientDescription": "Clone with plain <code>git</code> instead of the Kortix command line.",
-      "ownClientHelp": "Clone from this address with any Git client. When git asks, enter any username and a Kortix API key as the password — the Kortix command line does this for you through its credential helper; plain <code>git</code> does not.",
+      "ownClientHelp": "Clone with any Git client, using a Kortix API key as the password.",
       "cloneAddressDescription": "Clone from this address with any Git client. Kortix signs the request for you, so there is no access token to create, paste, or keep on your machine.",
       "cloneAddress": "Clone address",
       "peopleTitle": "People with access",
-      "peopleManagedDescription": "Invite someone by their GitHub username. GitHub emails them an invite to accept.",
+      "peopleManagedDescription": "Invite by GitHub username.",
       "peopleExternalDescription": "Who can read and write this workspace’s repository.",
       "externalGithubDescription": "Kortix did not create this repository, so it cannot add collaborators to it. Manage access from the repository settings on GitHub.",
       "externalProviderDescription": "This workspace’s repository is hosted on {provider}, which does not support collaborator invites from Kortix. Manage access where the repository lives.",
@@ -827,9 +829,9 @@
       "icon": "Icon",
       "iconDescription": "Shown next to the workspace name.",
       "name": "Workspace name",
-      "nameDescription": "Shown in the workspace switcher and anywhere this workspace is listed.",
+      "nameDescription": "Shown in the workspace switcher.",
       "defaultEffort": "Default reasoning effort",
-      "defaultEffortDescription": "Applied to new prompts that carry no explicit effort pick, when the session's model supports it.",
+      "defaultEffortDescription": "Used when a prompt doesn't pick one.",
       "defaultEffortAutomatic": "Automatic",
       "saving": "Saving…",
       "archived": "Workspace archived",
@@ -921,8 +923,8 @@
       },
       "loadFailed": "Failed to load sandbox templates:",
       "retry": "Retry",
-      "descriptionStart": "Every session starts from a sandbox template — a prepared machine with your repository already checked out at",
-      "descriptionEnd": "The Kortix default works for most workspaces. Add your own below, or declare them as",
+      "descriptionStart": "Sessions start from a template with your repository at",
+      "descriptionEnd": "Add one below or declare it as",
       "configReadFailed": "Couldn’t read workspace sandbox config:",
       "emptyTitle": "No templates resolved yet.",
       "emptyDescription": "Create one, or add it to your workspace's manifest.",
@@ -1048,7 +1050,7 @@
       "environment": {
         "ready": {
           "title": "This workspace’s environment is ready",
-          "body": "New sessions start on the prepared machine right away. There is nothing to do on this page."
+          "body": "New sessions start right away."
         },
         "building": {
           "title": "Preparing this workspace’s environment",
@@ -1090,8 +1092,8 @@
         "loadFailed": "Failed to load sandbox snapshots:",
         "retry": "Retry",
         "logTitle": "Build log",
-        "logDescription": "One row for every time Kortix prepared a machine for this workspace. Open a row for the details.",
-        "empty": "No builds recorded yet. The platform default builds once globally; custom templates build on first use."
+        "logDescription": "Every time Kortix prepared a machine.",
+        "empty": "No builds yet."
       }
     },
     "connectedApps": {
@@ -1224,6 +1226,10 @@
         "change_request_automerge": {
           "name": "Change request auto-merge",
           "description": "A change request from an agent that holds the permission `project.config.automerge` merges by itself instead of waiting for a review. Kortix turns it on, one workspace at a time."
+        },
+        "change_request_lifecycle": {
+          "name": "Change request lifecycle",
+          "description": "Kortix refuses a change request from an agent when its kortix.yaml does not validate or its branch conflicts with the base branch. An agent session keeps one open change request: opening it again updates it, and Kortix closes it after 7 days without activity. Kortix turns it on, one workspace at a time."
         },
         "agent_rail": {
           "name": "Agent rail",
@@ -1572,7 +1578,7 @@
     },
     "mcp": {
       "serverTitle": "Server",
-      "serverDescription": "One URL for every workspace you can open. Your client signs in with Kortix the first time it connects.",
+      "serverDescription": "One URL for every workspace you can open.",
       "urlLabel": "Server URL",
       "clientsTitle": "Clients",
       "clientsDescription": "Add Kortix to the client you use."
@@ -1582,7 +1588,7 @@
       "desktopLabel": "Desktop app",
       "download": "Download",
       "cliLabel": "Command line",
-      "otherComputerHint": "Install the Kortix desktop app on the other computer and sign in. It connects in one click."
+      "otherComputerHint": "Install the desktop app there and sign in."
     }
   },
   "triggers": {
@@ -1734,6 +1740,7 @@
       "unpinTab": "Hide tab",
       "appsEmpty": "No artifacts yet",
       "goalsEmpty": "No goals yet",
+      "loadError": "Could not load this list",
       "searchGoals": "Search goals",
       "noMatches": "No matches",
       "bot": "Bots"
@@ -2366,6 +2373,7 @@
       "outputNew": "New",
       "outputUpdated": "Updated",
       "backgroundTasks": "Background tasks",
+      "panelTitle": "Session",
       "finished": "Finished",
       "finishedCount": "{count} finished",
       "running": "Running",
@@ -3144,7 +3152,7 @@
     "costs": {
       "billedElsewhere": "{amount} credits of this cost were billed to the workspace it moved from.",
       "allWorkspaces": "All workspaces",
-      "usageDescriptionWorkspace": "Kortix charges for this workspace. Credits are one balance for all workspaces.",
+      "usageDescriptionWorkspace": "Credits this workspace used.",
       "usageDescriptionAll": "Kortix charges and credit ledger across all workspaces.",
       "planDescriptionAll": "Plan, credits and spend across all workspaces."
     }
@@ -10285,7 +10293,7 @@
     "autoComponentsIamAuditTabJsxTextRawRequeste6f7c98c": "Raw request",
     "autoComponentsIamAuditTabJsxTextOccurredAteaaebdde": "Occurred at",
     "autoComponentsIamAuditTabJsxTextEventIde196847b": "Event id",
-    "autoComponentsIamGroupsTabJsxAttrDescriptionBundleMembersTogether2839aadc": "Bundle members together and attach the whole group to workspaces with a role.",
+    "autoComponentsIamGroupsTabJsxAttrDescriptionBundleMembersTogether2839aadc": "Give a group of members one role.",
     "autoComponentsIamPermissionsHelpPopoverJsxTextAccountRoles567e9b57": "Workspace roles",
     "autoComponentsIamPermissionsHelpPopoverJsxTextWhatAPerson42f41e4a": "What a person can do with the workspace itself: its name, billing and people.",
     "autoComponentsIamPermissionsHelpPopoverJsxTextProjectRoles38d48ed3": "Access roles",
@@ -10572,7 +10580,7 @@
     "autoComponentsProjectsSandboxSnapshotCardJsxTextLatestBuildFailedf1dd9030": "Latest build failed",
     "autoComponentsProjectsSandboxSnapshotCardJsxTextFixWithAgent918e1083": "Fix with agent",
     "autoComponentsProjectsSandboxSnapshotCardJsxTextRecentBuildscde18d4a": "Recent builds",
-    "autoComponentsProjectsSandboxSnapshotCardJsxTextNoBuildsRecordedfa95bbcb": "No builds recorded yet. The platform default builds once globally; custom templates build on first use.",
+    "autoComponentsProjectsSandboxSnapshotCardJsxTextNoBuildsRecordedfa95bbcb": "No builds yet.",
     "autoComponentsProjectsSandboxTemplateFormJsxTextDefineASandbox3d0eaee1": "Define a sandbox image sessions can boot from. Pick either a public Docker image or a Dockerfile in your repo. The Kortix runtime layer (age",
     "autoComponentsProjectsSandboxTemplateFormJsxTextDefineASandbox3c0ec6b6": "Define a sandbox image sessions can boot from. Pick either a public Docker image or a Dockerfile in your repo. The Kortix runtime layer is added automatically.",
     "autoComponentsProjectsSandboxTemplateFormJsxAttrPlaceholderMLDevelopment53e1277c": "ML Development",
@@ -11011,7 +11019,7 @@
       "text04a356d4f19f": "Get a computer",
       "text04b204d5535c": "Recognized: {value0} key",
       "text04b8dcba096f": "Nebula",
-      "text04d35c3117b5": "Apps that sign users in with Kortix. Pair the client id and secret with",
+      "text04d35c3117b5": "Apps that sign users in with Kortix.",
       "text04dba7c76354": "No conditions yet — every delivery starts a run.",
       "text04dfac3671b4": "Disconnected",
       "text04e2a9728af7": "Workspaces",
@@ -11349,7 +11357,7 @@
       "text0eaf8d2c6d6c": "Workspace rules apply across every connector and are evaluated first, so for those actions whatever you set here is ignored. They are marked below.",
       "text0ebb429fa86d": "task",
       "text0ec2e7ccbd17": "Optional when managed Email is configured. Stored as an encrypted workspace secret.",
-      "text0ec4cd70d04c": "The file in your repository that tells Kortix how to run this workspace.",
+      "text0ec4cd70d04c": "Tells Kortix how to run this workspace.",
       "text0ed6af34915f": "no matches",
       "text0efeb28efa9a": "Viewed OpenAPI specification",
       "text0f01d14cacf0": "Add context",
@@ -12070,7 +12078,7 @@
       "text24c5c392057f": "Configure SAML step with the Single sign-on URL and Audience URI fields",
       "text24cfd660e786": "Inline — with image",
       "text24d3236c3ac4": "Never used",
-      "text24d906bf39fc": "Applies to keys people create here. Keys Kortix creates for a running session end with that session.",
+      "text24d906bf39fc": "Rules for keys people create here.",
       "text24dab51514a1": "{value0} added to {value1}",
       "text24db9f4eb779": "Subscription synced successfully",
       "text24f15c9196e8": "· group",
@@ -12311,7 +12319,7 @@
       "text2bf70270bfde": "Open-source CompanyOS: your agents, skills, memory, and connectors in one repo you own. Any model. Self-host or cloud.",
       "text2bfc3471571e": "Approvals",
       "text2c014f8f8986": "Cursor",
-      "text2c063e7ab5f6": "The recipe for the machine a session runs on, and the record of every time Kortix prepared one.",
+      "text2c063e7ab5f6": "The machine every session runs on.",
       "text2c07997249ab": "Failed to save",
       "text2c0f44757d70": "One rename, one API move, one lint rule turned on — the kind of change that is trivial per file and unbearable at scale. It works file by file on its own branch and lands one reviewable diff.",
       "text2c192433a710": "Items you’ve acted on that the agent is still working through will appear here.",
@@ -12509,6 +12517,8 @@
       "text32017b8ca825": "Your agents, their skills, your company memory and every connector in one platform. Any model, your keys, self-hosted or managed cloud.",
       "text3206f60e481f": "Enterprise audit access includes the full history of allowed and denied actions.",
       "text320e00e73a7d": "panel",
+      "openDetailPanel": "Open detail panel",
+      "closeDetailPanel": "Close detail panel",
       "text3213290df23e": "Provision, share, and archive.",
       "text3228c7f267a6": "- slug: stripe provider: http",
       "text3236aeec43e5": "Reasoning effort",
@@ -13620,7 +13630,7 @@
       "text51cbb7873b3d": "Mint a token & connect provisioning in Entra",
       "text51ceddda04ac": "Acme Robotics",
       "text51d7edea32d3": "Subscribe to start sessions",
-      "text51df486e7027": "Invite someone by their GitHub username. GitHub emails them an invite to accept.",
+      "text51df486e7027": "Invite by GitHub username.",
       "text51e0d22747d7": "Use a custom Slack app for this deployment.",
       "text51f5cf72f382": "Full workspace control.",
       "text51fac985e953": "Recipient",
@@ -13861,7 +13871,7 @@
       "text591967ee7f66": "approve to merge",
       "text591a018152ce": "It reads every piece of feedback that came in, groups it into themes you can act on, and takes the top one all the way to a change request.",
       "text592dbd5acab8": "workspace access grants who can open repositories per workspace membership",
-      "text593451c315cf": "Members are signed out after this many minutes of no activity. Empty means no limit.",
+      "text593451c315cf": "Idle minutes before sign-out. Empty: no limit.",
       "text593845e8cbad": "Bring members in from your identity provider.",
       "text593e3823343a": "Assign Group to App",
       "text594bdd4c19b2": "Ask before every use",
@@ -13965,7 +13975,7 @@
       "text5c58b6d31ba9": "Ready for you to look over.",
       "text5c58cd7963ca": "Copy invite link",
       "text5c5dec8246bd": "The honest alternative →",
-      "text5c61792162c9": "Give agents access to outside tools — and reach them from Slack, Teams or email.",
+      "text5c61792162c9": "Outside tools and apps for your agents.",
       "text5c63c15261bb": "Per-model overrides",
       "text5c65777abb06": "A laptop",
       "text5c65b1b1e2e6": "| * s_3c1d",
@@ -14648,7 +14658,7 @@
       "text70fc45d94c74": "The sandbox holds a handle. Kortix substitutes the real value only on requests to the approved hosts.",
       "text7102842054a4": "Desktop app",
       "text710942f28a0a": "Waking the agent",
-      "text710afdcc45d8": "Your logo, icon, favicon, and product name for everyone in this workspace.",
+      "text710afdcc45d8": "Your logo, icon and product name.",
       "text710e0dbdd422": "Bearer",
       "text7110008d300a": "In the left navigation menu, select \"Users and groups\". Only assigned users can sign in through this application.",
       "text7114f5d2fafa": "Copy the workspace to your computer",
@@ -15186,7 +15196,7 @@
       "text80cfa3e7f28d": "waiting",
       "text80d5d48b94be": "Create a new app integration dialog with SAML 2.0 selected",
       "text80dc0f75f4af": "Here’s what changed since Monday:",
-      "text80e155d7b8e5": "Put a copy of this workspace on your own computer and edit it in your own editor.",
+      "text80e155d7b8e5": "Edit this workspace on your own computer.",
       "text80f505ac6a81": "Updated PAT policy",
       "text80fc40213320": "Discovery",
       "text810b28e5110c": "Session rewind failed",
@@ -15572,7 +15582,7 @@
       "text8cb650539ec8": "Search sessions",
       "text8cb710cc3e6b": "#131",
       "text8cc3665e5926": "Start with one department, connect the tools it already uses, and turn the workflow into a git-backed workspace the client can own.",
-      "text8cc5134a8213": "Uploaded images replace the Kortix marks for every member of this workspace. The dark variant is optional — without one, the light image is used in both themes.",
+      "text8cc5134a8213": "Replaces the Kortix marks for every member. Dark is optional.",
       "text8cc5e95eab10": "I’ve created a SAML app integration",
       "text8cceadd3fb48": "review center inbox approvals awaiting waiting needs you outputs queue",
       "text8cd003e6301b": "⌘S",
@@ -16027,7 +16037,7 @@
       "text992854f5b35e": "Viewed session transcript",
       "text9937c618d525": "People with access to this workspace.",
       "text99452646e34b": "Compact",
-      "text9949095feb15": "Every workspace's access, in one place. Pick one to see who's in and manage it.",
+      "text9949095feb15": "Pick one to see who's in.",
       "text994cfce0cc98": "Debit credits?",
       "text99528001baf3": "Failed to load workspaces",
       "text9961fdd19fe8": "Confirm the groups attribute",
@@ -16755,7 +16765,7 @@
       "textae7d8dfac9ff": "Used",
       "textae8252daa297": "Into",
       "textae8891825c78": "Managed models updated",
-      "textae91ce96c73d": "Members sign in again this many minutes after their last sign-in. Empty means no limit.",
+      "textae91ce96c73d": "Minutes until members sign in again. Empty: no limit.",
       "textaea3a7e97183": "Unlocks SAML SSO, SCIM directory sync, custom roles, groups and audit read on this instance.",
       "textaea4a04a8042": "Rejected",
       "textaea92132c4cb": "38",
@@ -17700,7 +17710,7 @@
       "textc8fece67fd58": "Apply to Kortix",
       "textc9022680f888": "people",
       "textc906817c1dd2": "90d",
-      "textc910d1020fa8": "New sessions start on the prepared machine right away. There is nothing to do on this page.",
+      "textc910d1020fa8": "New sessions start right away.",
       "textc910d474dcd7": "General",
       "textc9129025bd3f": "Sort by",
       "textc916a6a191c1": "Requests with an image go here instead of the chain above.",
@@ -18088,7 +18098,7 @@
       "textd447ff3bae61": "Telegram, WhatsApp, SMS and Discord are not channels, and this page will not imply they are on a roadmap it cannot promise. There is also no build-your-own-channel API — the platform list is a closed enum. What there is instead is a signed webhook trigger, and we would rather tell you its limits than sell you the word \"extensible\".",
       "textd44f5e641157": "Leave admin console",
       "textd45336ed23b4": "We couldn't reach the runtime to ask whether a turn is running. Reloading restarts it, and if one is in flight it will be lost.",
-      "textd45f25a6299a": "Members confirm a second factor before any protected action. Super-admins and API keys are exempt.",
+      "textd45f25a6299a": "A second factor before protected actions.",
       "textd460f97920a4": "One shared credential that everyone on this workspace uses — the agent and your triggers run on it.",
       "textd465f57b1d0d": "registry · push",
       "textd4673300c1d2": "Notifications are working correctly!",
@@ -18556,7 +18566,7 @@
       "texte0b929d4a018": "An approval pauses the run, it does not fail it",
       "texte0bde186128a": "Application username",
       "texte0cda358fedf": "Nothing merges itself.",
-      "texte0d7209f4c07": "The repository this workspace runs from, and who can reach it.",
+      "texte0d7209f4c07": "The repository this workspace runs from.",
       "texte0d8e95e7401": "Claim name copied",
       "texte0de5607f48c": "Credit burn",
       "texte0e2ec6768c5": "    # ignore the agent’s own outbound messages",
@@ -20410,7 +20420,7 @@
       "texte15f213fa506": "Publish app update",
       "textcafd830fcf85": "Listed workspace agent identities",
       "text7f755292bf51": "Could not download attachment",
-      "textd8b78d762ad0": "Events older than 90 days are not listed here. Export returns them from the archive, up to 365 days back.",
+      "textd8b78d762ad0": "Shows 90 days. Export reaches 365 days back.",
       "text87f9f3ba9b60": "Private channel",
       "textcd3e16057d09": "Direct message",
       "textcbe7c5d45160": "Group DM",
@@ -21668,11 +21678,11 @@
       "text15dad401c76f": "api keys service account tokens personal access pat cli command line terminal machine identity automation ci cd bot integration key rules expiry policy",
       "textfda15274a752": "Full control: billing, people, and deleting the workspace.",
       "text02faaaef698b": "Full control of the workspace: billing, people, transferring ownership and deleting it.",
-      "texte1a2cfde722b": "Billing and people. Everything except deleting the workspace or transferring ownership.",
+      "texte1a2cfde722b": "Billing and people. Can't delete the workspace.",
       "text77148a20ce2e": "Everything an owner can do except deleting the workspace or transferring ownership.",
       "text378393bbfa9f": "Works in sessions with the agents they are granted.",
       "texte82608318c7f": "The floor role. Works in sessions with the agents they are granted, directly or through a group. No Customize.",
-      "text7788f20533ea": "Customize and everything in it: every agent, skill, connector, secret and trigger.",
+      "text7788f20533ea": "Agents, skills, connectors, secrets and triggers.",
       "text1a836dc94f41": "Define roles of your own: pick exactly what a member may view and change, then give them out from Members like the built-in ones.",
       "textb2c26ac6527b": "Give a custom role to a person or a group",
       "textfab4077701b7": "Put your own logo, icon, favicon, and product name on the app for everyone in this workspace: Kortix becomes your tool.",
@@ -22438,8 +22448,8 @@
   },
   "sessionOversight": {
     "label": "Admins can open private sessions, channels and folders",
-    "description": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. They can also manage people's own ChatGPT and Claude logins. Every open is in the audit log.",
-    "ownerOnlyDescription": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. They can also manage people's own ChatGPT and Claude logins. Only a workspace owner can change this.",
+    "description": "Owners and admins can open private work. Every open is logged.",
+    "ownerOnlyDescription": "Owners and admins can open private work. Only an owner can change this.",
     "enableTitle": "Let admins open private work?",
     "enableDescription": "Workspace owners and admins will be able to open every session, channel and person's own folder in Files, including the ones members kept private. They can also manage people's own ChatGPT and Claude logins. Members see a notice in the share dialog. Each open is recorded in the audit log, and a folder's owner sees which admins opened it.",
     "enableConfirm": "Turn on",
@@ -22453,7 +22463,7 @@
   },
   "dataBoundary": {
     "label": "EU data boundary",
-    "description": "Keeps this workspace's sandboxes and files in the EU and turns off Composio and Pipedream connectors. Models, channels, web search, dictation, and push notifications still work, through services in the United States.",
+    "description": "Keeps sandboxes and files in the EU. Turns off Composio and Pipedream.",
     "noPermissionDescription": "Keeps this workspace's data in the EU. Only workspace owners and admins can change this.",
     "modelsNoticeTitle": "The EU data boundary is on",
     "enableTitle": "Turn on the EU data boundary?",
@@ -22494,7 +22504,8 @@
       "workspace_config": {
         "name": "Workspace config",
         "in_eu": "Stored in the EU.",
-        "open": "Stored in a GitHub repository in the United States."
+        "open": "Kortix-managed Git hosts it. Migrate each workspace to your own Git repository.",
+        "depends": "Stored in your own Git repository. Where it lives depends on your Git provider."
       },
       "sandboxes": {
         "name": "Sandboxes and files",
@@ -22504,7 +22515,7 @@
       "models": {
         "name": "AI models",
         "depends": "Every model and provider still works. Where their data goes depends on the provider and how you set it up. Kortix models and Claude and ChatGPT logins run in the United States. Amazon Bedrock keeps data in the EU with an EU region and a bare or eu. model id.",
-        "open": "Kortix models and Claude and ChatGPT logins use providers in the United States."
+        "open": "Models and Claude or ChatGPT logins run in the US."
       },
       "dictation": {
         "name": "Dictation",
@@ -22519,7 +22530,7 @@
       "channels": {
         "name": "Channels",
         "depends": "Slack, Microsoft Teams, Telegram, Discord, and email still work. Their messages pass through services in the United States.",
-        "open": "Slack, Microsoft Teams, Telegram, Discord, and email run in the United States."
+        "open": "Slack, Teams, Telegram, Discord and email run in the US."
       },
       "web_search": {
         "name": "Web search",
@@ -24435,9 +24446,9 @@
   },
   "automationsPause": {
     "groupTitle": "Triggers",
-    "groupDescription": "Schedules, loops, webhooks, connector events and App events in this workspace.",
+    "groupDescription": "Schedules, webhooks and events in this workspace.",
     "label": "Pause all triggers",
-    "description": "Nothing in this workspace runs on its own: no schedule, loop, webhook, connector event or App event. Running a trigger by hand still works.",
+    "description": "Stops every automatic run. Running by hand still works.",
     "readOnlyDescription": "Only an owner or admin can pause or resume triggers.",
     "pausedSince": "Paused since {date}.",
     "pauseTitle": "Pause all triggers?",
@@ -27547,7 +27558,7 @@
   },
   "accountDpa": {
     "rowLabel": "Data processing addendum (DPA)",
-    "rowDescription": "Optional. Opens Documenso. You enter the company's details and sign there, then download the signed copy.",
+    "rowDescription": "Optional. Sign in Documenso, then download it.",
     "sign": "Sign the DPA",
     "emailDescription": "Optional. Email legal@kortix.com for a signed DPA.",
     "email": "Email legal"
@@ -27774,7 +27785,7 @@
       "keyPermissionsRetry": "Try again",
       "keyExpiryRenews": "Renews on use",
       "personalKeysEmpty": "No personal keys. kortix login makes one; keys for a script are made in a workspace's Settings › API keys.",
-      "securityDescription": "Sign-in rules, who may open whose sessions, and the rules every API key follows.",
+      "securityDescription": "Sign-in, session access and API key rules.",
       "rolesDescription": "Built-in and custom roles. Assign them from Members.",
       "builtInRoles": "Built-in roles",
       "memberGroupsEnterprise": "Groups are part of Enterprise.",
@@ -27789,7 +27800,7 @@
       "leaveFailed": "Could not leave the workspace",
       "deletedToast": "Workspace deleted. Owners can restore it for 14 days.",
       "inviteTitle": "Invite people to {name}",
-      "apiKeysDescription": "Keys for scripts, CI and integrations. A key acts as you, an agent or a bot. The rules every key follows are in Security.",
+      "apiKeysDescription": "Keys for scripts, CI and integrations.",
       "keys": {
         "title": "API keys",
         "description": "Keys for scripts, CI and integrations. A key acts as you, an agent or a bot. It works in this workspace unless you pick all your workspaces.",
@@ -27866,11 +27877,11 @@
       },
       "admin": {
         "label": "Admin",
-        "blurb": "Billing and people. Everything except deleting the workspace or transferring ownership."
+        "blurb": "Billing and people. Can't delete the workspace."
       },
       "manager": {
         "label": "Manager",
-        "blurb": "Customize and everything in it: every agent, skill, connector, secret and trigger."
+        "blurb": "Agents, skills, connectors, secrets and triggers."
       },
       "member": {
         "label": "Member",
@@ -27885,6 +27896,7 @@
       "emailsHint": "Separate addresses with a comma or a space.",
       "invalidEmail": "That is not an email address.",
       "removeEmail": "Remove {email}",
+      "remove": "Remove",
       "roleLabel": "Role",
       "ownerHint": "To make someone an owner, transfer ownership from Members.",
       "expiresLabel": "Access ends",
@@ -28049,7 +28061,7 @@
     "noFiles": "No files yet.",
     "suiteError": "Does not resolve",
     "unsupported": "Kortix cannot run this task",
-    "description": "Score your agents on a list of tasks, and see whether a change made them better or worse.",
+    "description": "Score agents on tasks and compare changes.",
     "titleInfo": "A task is an instruction, a sandbox and a test script that writes a score (the Harbor format). Suites live under `evals:` in kortix.yaml; Kortix also ships built-in datasets.",
     "runBuiltin": "Run a built-in dataset",
     "changeUp": "Up {points} points",
@@ -28131,7 +28143,7 @@
     "cost": "Cost",
     "datasetFilter": "Source",
     "datasetNotFound": "This dataset does not exist here.",
-    "datasetsDescription": "Every dataset a job can run: your suites, Kortix's built-in datasets and the Harbor registry.",
+    "datasetsDescription": "Datasets a job can run.",
     "datasetsInfo": "A dataset is a list of tasks. Your suites live under `evals:` in kortix.yaml. Built-in datasets come with Kortix. The Harbor registry holds public benchmarks such as Terminal-Bench.",
     "datasetsTitle": "Datasets",
     "defaultSandbox": "Default sandbox",
@@ -28146,7 +28158,7 @@
     "finishedOf": "{count} finished",
     "intervalHint": "95% interval over {n} scored trials. Two scores whose intervals overlap are not a clear change.",
     "intervalLabel": "plus or minus {points} points",
-    "jobsDescription": "Every eval job of this workspace, newest first. Pick two or more to compare them task by task.",
+    "jobsDescription": "Eval jobs, newest first. Pick two to compare.",
     "jobsInfo": "A job runs agents on the tasks of a dataset. Each task × agent × attempt is one trial, in its own sandbox.",
     "jobsTitle": "Jobs",
     "linkCopied": "Link copied",
@@ -29151,5 +29163,37 @@
       "app": "Live app",
       "appPort": "Running on port {port}"
     }
+  },
+  "gitHosting": {
+    "providerLabel": "Git provider",
+    "setupUnavailable": "{provider} is not set up on this Kortix instance. A platform admin adds its OAuth app first.",
+    "connectAfterCreate": "Create this workspace with Kortix managed first. Then connect {provider} and migrate in Workspace settings › Git.",
+    "connect": "Connect {provider}",
+    "connecting": "Waiting for {provider}…",
+    "connectError": "Could not open the {provider} sign-in. Allow pop-ups and try again.",
+    "connectedAs": "Connected as {account}",
+    "loadProvidersError": "Could not load Git providers.",
+    "retry": "Try again",
+    "modeExisting": "Existing repository",
+    "modeNew": "New repository",
+    "repositoryLabel": "Repository",
+    "loadRepositoriesError": "Could not load repositories. Try again.",
+    "newNameLabel": "Repository name",
+    "newNameHint": "Kortix creates an empty repository with this name.",
+    "newNameInvalid": "Use letters, numbers, dots, dashes and underscores.",
+    "managedTitle": "This workspace uses Kortix-managed Git",
+    "managedDescription": "Migrate it to your own GitHub, GitLab or Bitbucket repository. Every branch and commit moves with it.",
+    "migrateAction": "Migrate repository",
+    "migrateTitle": "Migrate repository",
+    "migrateDescription": "Kortix copies every branch and commit to your repository. New sessions then use it.",
+    "migrateRequirement": "Pick an empty repository. Stop active sessions and close open change requests first.",
+    "migratedToast": "Repository migrated",
+    "migrateError": "Could not migrate the repository. Try again.",
+    "cancel": "Cancel",
+    "newNameHintGitHub": "Kortix creates an empty repository with this name under the installation’s owner.",
+    "namespaceBitbucket": "Bitbucket workspace",
+    "namespaceBitbucketHint": "The workspace slug from bitbucket.org/<workspace>.",
+    "namespaceGitlab": "GitLab group ID",
+    "namespaceGitlabHint": "Optional. Leave it empty to create the repository under your own GitLab user."
   }
 }

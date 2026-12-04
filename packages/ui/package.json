@@ -52,6 +52,7 @@
     "./button": "./src/primitives/button.tsx",
     "./button-group": "./src/primitives/button-group.tsx",
     "./calendar": "./src/primitives/calendar.tsx",
+    "./callout": "./src/primitives/callout.tsx",
     "./card": "./src/primitives/card.tsx",
     "./chain-of-thought": "./src/primitives/chain-of-thought.tsx",
     "./changes": "./src/changes/index.ts",
@@ -707,6 +708,10 @@
       "./calendar": {
         "types": "./dist/primitives/calendar.d.ts",
         "import": "./dist/primitives/calendar.js"
+      },
+      "./callout": {
+        "types": "./dist/primitives/callout.d.ts",
+        "import": "./dist/primitives/callout.js"
       },
       "./card": {
         "types": "./dist/primitives/card.d.ts",

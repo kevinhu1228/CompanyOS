@@ -96,6 +96,16 @@ async function mount(booting = false) {
   await m.act(async () => root!.render(drawer('session-a', booting)));
 }
 
+
+/** The modal's close control, by its accessible name (`aria-label` or screen-reader text). */
+function closeButton(): HTMLButtonElement {
+  const button = [...document.querySelectorAll('button')].find(
+    (b) => b.getAttribute('aria-label') === 'Close' || b.textContent?.trim() === 'Close',
+  );
+  if (!button) throw new Error('no Close button');
+  return button as HTMLButtonElement;
+}
+
 test('720px Artifact intent renders the registered Viewer while its session is booting', async () => {
   await mount(true);
   await m.act(async () => m.open('browser', 'chat', { url: artifactUrl(artifactA), title: 'Owned A' }));
@@ -113,7 +123,7 @@ test('actual drawer target replacement drops A draft, and close or session switc
   await m.act(async () => m.open('browser', 'chat', { url: artifactUrl(artifactB) }));
   expect(document.querySelector(`[data-host-artifact="${artifactA}"]`)).toBeNull();
   expect((document.querySelector('input[aria-label="Owned draft"]') as HTMLInputElement).value).toBe('');
-  await m.act(async () => (document.querySelector('button[aria-label="Close"]') as HTMLButtonElement).click());
+  await m.act(async () => closeButton().click());
   expect(m.store.getState().mobileToolView).toBeNull();
   expect(m.store.getState().mobileToolTarget).toBeNull();
   await m.act(async () => m.open('browser', 'chat', { url: artifactUrl(artifactA) }));

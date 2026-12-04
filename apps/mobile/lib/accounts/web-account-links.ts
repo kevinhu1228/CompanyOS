@@ -8,7 +8,8 @@
 
 export type AccountHubTab = 'members' | 'git' | 'audit';
 
-/** `${frontendUrl}/workspaces?accountId=<id>&accountTab=<tab>`, id encoded. */
-export function accountHubUrl(frontendUrl: string, accountId: string, tab: AccountHubTab): string {
-  return `${frontendUrl.replace(/\/$/, '')}/workspaces?accountId=${encodeURIComponent(accountId)}&accountTab=${tab}`;
+/** Keep the current workspace in the path when known; legacy account-only links still resolve on web. */
+export function accountHubUrl(frontendUrl: string, accountId: string, tab: AccountHubTab, projectId?: string): string {
+  const path = projectId ? `/workspaces/${encodeURIComponent(projectId)}` : '/workspaces';
+  return `${frontendUrl.replace(/\/$/, '')}${path}?accountId=${encodeURIComponent(accountId)}&accountTab=${tab}`;
 }

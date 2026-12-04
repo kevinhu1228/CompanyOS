@@ -274,6 +274,7 @@
   },
   "common": {
     "cancel": "取消",
+    "clear": "清除",
     "save": "保存",
     "saving": "保存中...",
     "success": "成功",
@@ -373,7 +374,8 @@
       "ownerTypeOrg": "组织",
       "createPersonalAuthorize": "首次在个人账户中创建仓库时，Kortix 会请求你在 GitHub 上的授权。",
       "importHint": "Kortix 从此仓库的 kortix.yaml 读取代理。如果没有该文件,工作区会显示一个设置提示词,供你复制到编码代理中。"
-    }
+    },
+    "advanced": "高级"
   },
   "projectHome": {
     "welcome": {
@@ -599,7 +601,7 @@
         },
         "feature-flags": {
           "label": "功能开关",
-          "description": "可在正式发布前启用的功能。"
+          "description": "在正式发布前开启功能。"
         },
         "profile": {
           "label": "个人资料",
@@ -626,15 +628,15 @@
         },
         "chrome": {
           "label": "Chrome 中的 Kortix",
-          "description": "你的会话沿用登录状态使用 Chrome。每一步你都看得见。"
+          "description": "会话使用带有你登录状态的 Chrome。"
         },
         "tokens": {
           "label": "个人访问密钥",
-          "description": "以您的身份操作的 API 密钥 — 用于 CLI、脚本或 CI 作业。"
+          "description": "代表你的 API 密钥。"
         },
         "credits": {
           "label": "点数",
-          "description": "此工作区的剩余可用点数和本周期已用点数。"
+          "description": "此工作区的剩余额度与已用额度。"
         },
         "plan": {
           "label": "套餐",
@@ -642,15 +644,15 @@
         },
         "mcp": {
           "label": "MCP",
-          "description": "在 Claude、Claude Code、Cursor、Codex 或任何 MCP 客户端中使用 Kortix。只需登录一次，无需安装。"
+          "description": "在任意 MCP 客户端中使用 Kortix。"
         },
         "computer": {
           "label": "我的电脑",
-          "description": "让 Kortix 智能体使用你电脑上的文件、终端和应用。"
+          "description": "让代理使用你电脑上的文件和应用。"
         },
         "personal-keys": {
           "label": "个人密钥",
-          "description": "在每个工作区中以你的身份操作的密钥:CLI 登录和旧密钥。"
+          "description": "在所有工作区中代表你的密钥。"
         }
       }
     },
@@ -813,9 +815,9 @@
       "conversationDensity": "对话密度",
       "conversationDensityDescription": "选择智能体工作时在对话中显示多少细节。",
       "richAnswers": "丰富回答",
-      "richAnswersDescription": "在回答中以可视化方式显示对比、表格、图表和地图。关闭后，回答以文本显示相同内容。",
+      "richAnswersDescription": "以可视化方式显示表格、图表和地图。",
       "foldFinishedWork": "折叠已完成的工作",
-      "foldFinishedWorkDescription": "回复完成后，其步骤会折叠到一行“工作时长”下。答案和它生成的内容保持展开。",
+      "foldFinishedWorkDescription": "将已完成回复的步骤折叠为一行。",
       "wallpaper": "壁纸",
       "wallpaperDescription": "工作区背后的背景。",
       "defaultWallpaper": "默认",
@@ -929,7 +931,7 @@
       "enableDescriptionPush": "在此浏览器中显示通知，即使所有 Kortix 标签页都已关闭。",
       "enableDescriptionDesktop": "在桌面应用窗口打开期间显示通知。",
       "enableDescriptionBrowser": "在 Kortix 标签页打开期间于此浏览器中显示通知。",
-      "notificationTypesDescription": "这些设置适用于每部手机和每个浏览器。手机对「本轮已完成」「本轮失败」「问题」「权限请求」还有自己的开关，只有两者都开启时才会收到。无论这些设置如何，收件箱都会列出每条通知。大多数类型的邮件在你开启之前都处于关闭状态。",
+      "notificationTypesDescription": "适用于所有手机和浏览器。",
       "push": "推送",
       "email": "电子邮件",
       "channelSwitch": "{kind}：{channel}",
@@ -980,7 +982,7 @@
       "secretsCommand": "密钥命令",
       "ownClientTitle": "使用自己的 Git 客户端",
       "ownClientDescription": "使用普通 <code>git</code> 克隆，而不是 Kortix 命令行。",
-      "ownClientHelp": "使用任意 Git 客户端从此地址克隆。git 询问时，输入任意用户名，并将 Kortix API 密钥作为密码。Kortix 命令行会通过其凭据助手自动完成这一步，普通 <code>git</code> 不会。",
+      "ownClientHelp": "使用任意 Git 客户端克隆，以 Kortix API 密钥作为密码。",
       "cloneAddressDescription": "可使用任何 Git 客户端从此地址克隆。Kortix 会为请求签名，因此无需创建、粘贴或保存访问令牌。",
       "cloneAddress": "克隆地址",
       "peopleTitle": "有权访问的人员",
@@ -1405,6 +1407,10 @@
           "name": "变更请求自动合并",
           "description": "拥有 `project.config.automerge` 权限的智能体提交的变更请求会自动合并，无需等待审核。由 Kortix 按工作区逐个开启。"
         },
+        "change_request_lifecycle": {
+          "name": "变更请求生命周期",
+          "description": "当智能体的变更请求中 kortix.yaml 未通过校验，或其分支与基础分支冲突时，Kortix 会拒绝该请求。每个智能体会话只保留一个打开的变更请求：再次打开会更新该请求，7 天无活动后由 Kortix 关闭。由 Kortix 按工作区逐个开启。"
+        },
         "agent_rail": {
           "name": "智能体栏",
           "description": "在桌面端，侧栏列出工作区、My Kortix 和主要智能体、共享页面（审阅、所有会话、Drive、应用、目标）以及自定义。点击智能体会打开它自己的侧边栏：新建会话，紧接其下是它的设置（指令、触发器、连接器、技能、更多），然后是它的会话。"
@@ -1572,7 +1578,7 @@
     },
     "mcp": {
       "serverTitle": "服务器",
-      "serverDescription": "一个 URL 适用于您可以打开的每个工作区。您的客户端首次连接时会通过 Kortix 登录。",
+      "serverDescription": "一个 URL 适用于你能打开的所有工作区。",
       "urlLabel": "服务器 URL",
       "clientsTitle": "客户端",
       "clientsDescription": "将 Kortix 添加到您使用的客户端。"
@@ -1582,7 +1588,7 @@
       "desktopLabel": "桌面应用",
       "download": "下载",
       "cliLabel": "命令行",
-      "otherComputerHint": "在另一台电脑上安装 Kortix 桌面应用并登录。一键即可连接。"
+      "otherComputerHint": "在那台电脑上安装桌面应用并登录。"
     }
   },
   "triggers": {
@@ -1734,6 +1740,7 @@
       "unpinTab": "隐藏标签页",
       "appsEmpty": "还没有工件",
       "goalsEmpty": "还没有目标",
+      "loadError": "无法加载此列表",
       "searchGoals": "搜索目标",
       "noMatches": "没有匹配项",
       "bot": "机器人"
@@ -2366,6 +2373,7 @@
       "outputNew": "新",
       "outputUpdated": "已更新",
       "backgroundTasks": "后台任务",
+      "panelTitle": "会话",
       "finished": "已完成",
       "finishedCount": "已完成 {count} 个",
       "running": "进行中",
@@ -10966,7 +10974,7 @@
       "text04a356d4f19f": "获取一台计算机",
       "text04b204d5535c": "已识别：{value0} 密钥",
       "text04b8dcba096f": "星云",
-      "text04d35c3117b5": "使用 Kortix 登录用户的应用。将客户端 ID 和密钥与",
+      "text04d35c3117b5": "使用 Kortix 登录用户的应用。",
       "text04dba7c76354": "暂无条件——每次投递都会启动一次运行。",
       "text04dfac3671b4": "已断开连接",
       "text04e2a9728af7": "工作区",
@@ -12464,6 +12472,8 @@
       "text32017b8ca825": "你的智能体、它们的技能、公司记忆和所有连接器，尽在一个平台。支持任意模型、使用你的密钥，可自托管或使用托管云。",
       "text3206f60e481f": "Enterprise 审计访问包含所有允许和拒绝操作的完整历史记录。",
       "text320e00e73a7d": "面板",
+      "openDetailPanel": "打开详情面板",
+      "closeDetailPanel": "关闭详情面板",
       "text3213290df23e": "创建、共享并归档。",
       "text3228c7f267a6": "- 简写: stripe 提供者: http",
       "text3236aeec43e5": "推理力度",
@@ -14603,7 +14613,7 @@
       "text70fc45d94c74": "沙箱中保存的是句柄。只有向获准主机发出请求时，Kortix 才会替换为真实值。",
       "text7102842054a4": "桌面应用",
       "text710942f28a0a": "正在唤醒代理",
-      "text710afdcc45d8": "为此工作区中的所有人设置你的徽标、图标、网站图标和产品名称。",
+      "text710afdcc45d8": "你的标志、图标和产品名称。",
       "text710e0dbdd422": "Bearer",
       "text7110008d300a": "在左侧导航菜单中选择“Users and groups”。只有已分配的用户才能通过此应用登录。",
       "text7114f5d2fafa": "将工作区复制到您的计算机",
@@ -15527,7 +15537,7 @@
       "text8cb650539ec8": "搜索会话",
       "text8cb710cc3e6b": "#131",
       "text8cc3665e5926": "从一个部门开始，连接它已在使用的工具，把工作流变成客户可以拥有的、基于 git 的工作区。",
-      "text8cc5134a8213": "上传的图片会替换此工作区所有成员看到的 Kortix 标识。深色版本为可选项 — 如果没有，将在两种主题中都使用浅色图片。",
+      "text8cc5134a8213": "为所有成员替换 Kortix 标识。深色版本可选。",
       "text8cc5e95eab10": "我已创建 SAML 应用集成",
       "text8cceadd3fb48": "审核中心 收件箱 审批 待处理 等待 需要你 结果 队列",
       "text8cd003e6301b": "⌘S",
@@ -15982,7 +15992,7 @@
       "text992854f5b35e": "已查看会话记录",
       "text9937c618d525": "有权访问此工作区的人员。",
       "text99452646e34b": "紧凑",
-      "text9949095feb15": "集中查看所有工作区的访问权限。选择一个工作区即可查看成员并进行管理。",
+      "text9949095feb15": "选择一个工作区查看成员。",
       "text994cfce0cc98": "扣除积分？",
       "text99528001baf3": "加载工作区失败",
       "text9961fdd19fe8": "确认 groups 属性",
@@ -20365,7 +20375,7 @@
       "texte15f213fa506": "发布应用更新",
       "textcafd830fcf85": "已列出工作区代理身份",
       "text7f755292bf51": "无法下载附件",
-      "textd8b78d762ad0": "此处不显示超过 90 天的事件。导出会从归档中返回最长 365 天前的事件。",
+      "textd8b78d762ad0": "显示最近 90 天。导出可追溯 365 天。",
       "text87f9f3ba9b60": "私有频道",
       "textcd3e16057d09": "私信",
       "textcbe7c5d45160": "群组私信",
@@ -22449,7 +22459,8 @@
       "workspace_config": {
         "name": "工作区配置",
         "in_eu": "存储在欧盟内。",
-        "open": "存储在美国的 GitHub 仓库中。"
+        "open": "由 Kortix 管理的 Git 托管。请将每个工作区迁移到你自己的 Git 仓库。",
+        "depends": "存储在你自己的 Git 仓库中。存储位置取决于你的 Git 提供商。"
       },
       "sandboxes": {
         "name": "沙箱和文件",
@@ -27547,7 +27558,7 @@
   },
   "accountDpa": {
     "rowLabel": "数据处理协议（DPA）",
-    "rowDescription": "可选。将打开 Documenso。你在那里填写公司信息并签署，然后下载已签署的副本。",
+    "rowDescription": "可选。在 Documenso 签署后下载。",
     "sign": "签署 DPA",
     "emailDescription": "可选。如需已签署的 DPA，请发送邮件至 legal@kortix.com。",
     "email": "发邮件给 legal"
@@ -27885,6 +27896,7 @@
       "emailsHint": "用逗号或空格分隔地址。",
       "invalidEmail": "这不是邮箱地址。",
       "removeEmail": "移除 {email}",
+      "remove": "移除",
       "roleLabel": "角色",
       "ownerHint": "要让某人成为所有者,请在成员中转让所有权。",
       "expiresLabel": "访问结束",
@@ -28049,7 +28061,7 @@
     "noFiles": "还没有文件。",
     "suiteError": "无法解析",
     "unsupported": "Kortix 无法运行此任务",
-    "description": "用一组任务给你的智能体打分，看看改动让它们变好还是变差。",
+    "description": "按任务为代理评分并比较改动。",
     "titleInfo": "任务由指令、沙箱和写入分数的测试脚本组成（Harbor 格式）。套件写在 kortix.yaml 的 `evals:` 下；Kortix 也提供内置数据集。",
     "runBuiltin": "运行内置数据集",
     "changeUp": "上升 {points} 分",
@@ -28131,7 +28143,7 @@
     "cost": "费用",
     "datasetFilter": "来源",
     "datasetNotFound": "此数据集在这里不存在。",
-    "datasetsDescription": "作业可运行的所有数据集：你的套件、Kortix 内置数据集和 Harbor 注册表。",
+    "datasetsDescription": "任务可运行的数据集。",
     "datasetsInfo": "数据集是一组任务。你的套件写在 kortix.yaml 的 `evals:` 下。内置数据集随 Kortix 提供。Harbor 注册表收录 Terminal-Bench 等公开基准。",
     "datasetsTitle": "数据集",
     "defaultSandbox": "默认沙盒",
@@ -28146,7 +28158,7 @@
     "finishedOf": "已结束 {count} 个",
     "intervalHint": "基于 {n} 次已评分试验的 95% 区间。区间重叠的两个分数不构成明确变化。",
     "intervalLabel": "正负 {points} 分",
-    "jobsDescription": "此工作区的所有评测作业，最新的在前。选择两个或更多作业，可逐个任务比较。",
+    "jobsDescription": "评估任务，最新在前。选择两个进行比较。",
     "jobsInfo": "作业让智能体运行一个数据集的任务。每个 任务 × 智能体 × 尝试 组合是一次试验，在各自的沙盒中运行。",
     "jobsTitle": "作业",
     "linkCopied": "链接已复制",
@@ -29151,5 +29163,37 @@
       "app": "运行中的应用",
       "appPort": "运行在端口 {port}"
     }
+  },
+  "gitHosting": {
+    "providerLabel": "Git 提供商",
+    "setupUnavailable": "此 Kortix 实例尚未设置 {provider}。需要平台管理员先添加其 OAuth 应用。",
+    "connectAfterCreate": "请先选择由 Kortix 管理来创建此工作区。之后连接 {provider}，并在工作区设置 › Git 中迁移。",
+    "connect": "连接 {provider}",
+    "connecting": "正在等待 {provider}…",
+    "connectError": "无法打开 {provider} 登录。请允许弹出窗口后重试。",
+    "connectedAs": "已连接为 {account}",
+    "loadProvidersError": "无法加载 Git 提供商。",
+    "retry": "重试",
+    "modeExisting": "现有仓库",
+    "modeNew": "新仓库",
+    "repositoryLabel": "仓库",
+    "loadRepositoriesError": "无法加载仓库。请重试。",
+    "newNameLabel": "仓库名称",
+    "newNameHint": "Kortix 会用此名称创建一个空仓库。",
+    "newNameInvalid": "请使用字母、数字、点、短横线和下划线。",
+    "managedTitle": "此工作区使用 Kortix 管理的 Git",
+    "managedDescription": "将其迁移到你自己的 GitHub、GitLab 或 Bitbucket 仓库。所有分支和提交都会一起迁移。",
+    "migrateAction": "迁移仓库",
+    "migrateTitle": "迁移仓库",
+    "migrateDescription": "Kortix 会将所有分支和提交复制到你的仓库，之后的新会话将使用它。",
+    "migrateRequirement": "请选择一个空仓库。先停止活动会话并关闭打开的变更请求。",
+    "migratedToast": "仓库已迁移",
+    "migrateError": "无法迁移仓库。请重试。",
+    "cancel": "取消",
+    "newNameHintGitHub": "Kortix 会在该安装的所有者下用此名称创建一个空仓库。",
+    "namespaceBitbucket": "Bitbucket 工作区",
+    "namespaceBitbucketHint": "bitbucket.org/<workspace> 中的工作区标识。",
+    "namespaceGitlab": "GitLab 群组 ID",
+    "namespaceGitlabHint": "可选。留空则在你自己的 GitLab 用户下创建仓库。"
   }
 }

@@ -62,4 +62,20 @@ describe('validation issues in a response', () => {
     expect(boundedIssues(['a', 'b'])).toEqual({ issues: ['a', 'b'], issue_count: 2 });
     expect(boundedIssues(undefined)).toEqual({ issues: [], issue_count: 0 });
   });
+
+  test('errors come before warnings: 25 warnings ahead of 1 error answer the error inside the first 20', () => {
+    const warnings = Array.from({ length: 25 }, (_, i) => ({ path: `agents.a${i}`, message: 'unused', severity: 'warning' }));
+    const error = { path: 'agents.worker.model', message: 'Expected string', severity: 'error' };
+    const bounded = boundedIssues([...warnings, error]);
+    expect(bounded.issue_count).toBe(26);
+    expect(bounded.issues).toHaveLength(RESPONSE_ISSUE_LIMIT);
+    expect(bounded.issues[0]).toEqual(error);
+    // The warnings keep their own order behind it.
+    expect(bounded.issues.slice(1)).toEqual(warnings.slice(0, RESPONSE_ISSUE_LIMIT - 1));
+  });
+
+  test('issues without a severity keep their order', () => {
+    const issues = [{ path: ['b'] }, { path: ['a'], severity: 'error' }, { path: ['c'] }];
+    expect(boundedIssues(issues).issues).toEqual(issues);
+  });
 });

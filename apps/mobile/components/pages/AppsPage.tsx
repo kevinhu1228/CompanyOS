@@ -44,6 +44,7 @@ import {
   allowPreviewNavigation,
   appPreviewState,
   createPreviewSlots,
+  previewKey,
   type PreviewSlots,
 } from '@/lib/projects/app-preview';
 import { AppAccessDeniedError, appStatus, openApp } from '@/lib/projects/apps';
@@ -63,8 +64,6 @@ interface AppsPageProps {
 
 const VIEWABILITY = { itemVisiblePercentThreshold: 10 };
 
-/** One preview per release: a new deployment loads again. */
-const previewKey = (app: App) => `${app.app_id}:${app.active_deployment_id ?? 'none'}`;
 
 export function AppsPage({ page, projectId, onOpenDrawer }: AppsPageProps) {
   const { colorScheme } = useColorScheme();

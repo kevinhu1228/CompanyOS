@@ -69,7 +69,11 @@ const fakeDb: any = {
   transaction: async (callback: (tx: any) => Promise<unknown>) => callback(fakeDb),
 };
 
-mock.module('../shared/db', () => ({ db: fakeDb }));
+mock.module('../shared/db', () => ({ db: fakeDb, withDbTransaction: (fn: () => Promise<unknown>) => fn() }));
+let gitHostingChecks = 0;
+mock.module('../shared/git-hosting-dependency', () => ({
+  assertGitHostingConnectionsUnreferenced: async () => { gitHostingChecks++; throw new Error('This Git sign-in is used by a workspace repository.'); },
+}));
 mock.module('../projects/lib/git', () => ({
   withProjectGitAuth: async (project: Record<string, unknown>) => ({
     ...project,
@@ -200,6 +204,13 @@ describe('deleteConnectorFromManifest connection cleanup', () => {
       projectSessionConnectorBindings,
       connectorsTable,
     ]);
+    expect(gitHostingChecks).toBe(0);
+  });
+
+  test('a platform Git hosting connector a repository still uses is never deleted', async () => {
+    await expect(deleteConnectorFromManifest('project-1', 'git-hosting-gitlab')).rejects.toThrow('used by a workspace repository');
+    expect(gitHostingChecks).toBe(1);
+    expect(deletedTables).toEqual([]);
   });
 });
 

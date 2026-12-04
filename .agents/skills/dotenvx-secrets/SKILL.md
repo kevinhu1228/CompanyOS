@@ -232,3 +232,9 @@ Maintenance state: the database is the source of truth (`kortix.platform_setting
 ## Out of scope (not dotenvx-managed)
 
 `supabase/.env` (local Supabase CLI / GitHub OAuth) is intentionally **plaintext + gitignored** — it's auto-loaded by the Supabase CLI, which can't read dotenvx encryption. Don't try to `dotenvx`-manage it.
+
+## Git hosting OAuth setup
+
+For GitLab.com and Bitbucket Cloud client entries, scopes, callback origins,
+and configuration-only verification, read
+[Git hosting OAuth clients](references/git-hosting-oauth.md).

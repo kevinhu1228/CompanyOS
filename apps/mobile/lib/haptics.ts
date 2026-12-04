@@ -1,4 +1,6 @@
 import * as Haptics from 'expo-haptics';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { useSoundStore } from '@/stores/sound-store';
 
 // Single source of truth for whether the device should buzz, read live from
@@ -52,7 +54,28 @@ export const haptics = {
     if (!isEnabled()) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
   },
+  // A surface opening (the project drawer). iOS: a light impact, which UIKit
+  // silences when System Haptics is off. Android: the view's haptic feedback,
+  // which honors the system touch feedback setting (impactAsync's Vibrator
+  // does not).
+  open: () => {
+    if (!isEnabled()) return;
+    (Platform.OS === 'android'
+      ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Context_Click)
+      : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    ).catch(() => {});
+  },
 };
+
+/**
+ * `haptics.open()` each time `open` turns true; a render with an unchanged
+ * `open` fires nothing. A caller mounts closed (a mount with `open` true fires).
+ */
+export function useOpenHaptic(open: boolean): void {
+  useEffect(() => {
+    if (open) haptics.open();
+  }, [open]);
+}
 
 // ---------------------------------------------------------------------------
 // Global gate — patches expo-haptics so direct callers respect the setting.

@@ -26,6 +26,11 @@ test('project(id).changeRequests.update edits the title', async () => {
   expect(calls[0]).toEqual({ method: 'PATCH', url: 'http://test.local/workspaces/P1/change-requests/cr-1', body: { title: 'T' } });
 });
 
+test('project(id).changeRequests.revert POSTs the revert route', async () => {
+  await kortix.project('P1').changeRequests.revert('cr-1');
+  expect(calls[0]).toEqual({ method: 'POST', url: 'http://test.local/workspaces/P1/change-requests/cr-1/revert', body: {} });
+});
+
 test('project(id).files.archiveRequest names the archive download', async () => {
   const request = await kortix.project('P1').files.archiveRequest('main');
   expect(request.url).toBe('http://test.local/workspaces/P1/files/archive?ref=main');

@@ -61,7 +61,7 @@ export function CostSortHeader({ label, direction, align = 'left', onSort }: Cos
           // is required rather than decorative.
           <IconSort
             aria-hidden="true"
-            className="size-3 shrink-0 opacity-0 transition-opacity duration-150 ease-out group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60"
+            className="size-3 shrink-0 opacity-0 transition-opacity duration-normal ease-out group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60"
           />
         )}
       </button>

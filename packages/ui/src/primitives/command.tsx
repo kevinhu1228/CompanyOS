@@ -346,7 +346,7 @@ function CommandPopoverContent({
       className={cn(
         'bg-sidebar text-sidebar-foreground hover:text-foreground relative w-[300px] overflow-hidden rounded-lg border p-0 shadow-xs ease-out',
         'border-border',
-        'data-[state=closed]:duration-[140ms] data-[state=open]:duration-[180ms]',
+        'data-[state=closed]:duration-normal data-[state=open]:duration-moderate',
         'data-[state=open]:zoom-in-[0.97] data-[state=closed]:zoom-out-[0.97]',
         '[&_[data-slot=command-input-wrapper]]:h-9 [&_[data-slot=command-input-wrapper]]:gap-2 [&_[data-slot=command-input-wrapper]]:px-3',
         '[&_[data-slot=command-input]]:h-9 [&_[data-slot=command-input]]:text-sm',

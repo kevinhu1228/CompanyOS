@@ -121,7 +121,17 @@ import { parseNoticeBatch, parseSubagentNotice, type NoticeBatchItem, type Subag
 import { SubagentNoticeRow } from '../turn/subagent-notice-row';
 import { NoticeBatchGroup } from '../turn/notice-batch-group';
 import { PeerMessageRow } from '../turn/peer-message-row';
-import { ParkedAnswerRow, parseParkedQuestionAnswer, type ParkedQuestionAnswer } from '../turn/answered-question-step';
+import {
+  AnsweredQuestionStep,
+  isAnsweredQuestionCall,
+  isParkedAnswerShownInCall,
+  ParkedAnswerRow,
+  ParkedAnswersContext,
+  parseParkedQuestionAnswer,
+  questionKey,
+  type ParkedAnswers,
+  type ParkedQuestionAnswer,
+} from '../turn/answered-question-step';
 import { parsePeerMessagePrompt, SPACE_POST_SUMMARY, type PeerMessagePromptInfo } from '@kortix/shared';
 import { ToolPartRenderer, TurnLiveContext } from '../tool/tool-renderers';
 import {
@@ -135,6 +145,7 @@ import { imageDigestsShownByImageGen, imagePathsShownByImageGen, sessionLogImage
 import { recoveredShellFailures } from '../turn/recovered-failures';
 import { type SentAttachment } from '../composer/sent-attachment-previews';
 import { cn } from '../../lib/utils';
+import { ChainOfThought, ChainOfThoughtStep } from '../../primitives/chain-of-thought';
 import {
   type KortixSystemMessage,
   type SessionReport,
@@ -252,65 +263,15 @@ function SystemMessageIndicator({ messages }: { messages: KortixSystemMessage[] 
 // Answered question card — collapsible summary of completed Q&A
 // ============================================================================
 
+/** An answered question outside the work steps: the same chain row its tool call draws, never a card. */
 function AnsweredQuestionCard({ call }: { call: ToolCallBlock }) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const [expanded, setExpanded] = useState(false);
-  const input = (call.input ?? {}) as { questions?: unknown };
-  const metadata = toolCallMetadata(call) as { answers?: unknown };
-  const questions: Array<{ question: string; options?: { label: string }[] }> = Array.isArray(
-    input.questions,
-  )
-    ? input.questions
-    : [];
-  const answers: string[][] = Array.isArray(metadata.answers) ? metadata.answers : [];
-  if (questions.length === 0 || answers.length === 0) return null;
-
-  const answeredCount = answers.filter((a) => a.length > 0).length;
-
+  if (!isAnsweredQuestionCall(call)) return null;
   return (
-    <Disclosure
-      variant="outline"
-      className="bg-card overflow-hidden"
-      open={expanded}
-      onOpenChange={setExpanded}
-    >
-      <DisclosureTrigger variant="outline">
-        <Button
-          type="button"
-          variant="popover"
-          className="bg-card flex h-auto w-full items-center justify-start gap-1.5 rounded-none px-4 py-2 text-left"
-        >
-          <span className="text-foreground text-xs font-medium">
-            {tI18nComplete.raw('text9a72221a2747')}
-          </span>
-          <span className="text-muted-foreground text-xs tabular-nums">
-            {answeredCount} {tI18nComplete.raw('text68c780cd132a')}
-          </span>
-          <ChevronDown
-            className={cn(
-              'text-muted-foreground ml-auto shrink-0 transition-transform',
-              expanded && 'rotate-180',
-            )}
-          />
-        </Button>
-      </DisclosureTrigger>
-      <DisclosureContent variant="outline" contentClassName="border-border border-t">
-        <div className="space-y-2 px-3.5 py-2">
-          {questions.map((q, i) => {
-            const answer = answers[i] || [];
-            const answerText = answer.join(', ') || tI18nComplete.raw('text7e49c68db30e');
-            return (
-              <div key={q.question} className="space-y-0.5">
-                <div className="[&_*]:!text-muted-foreground [&_strong]:!text-muted-foreground [&_code]:!text-xs [&_li]:!my-0 [&_ol]:!my-0 [&_p]:!my-0 [&_p]:!text-xs [&_p]:!leading-relaxed [&_p]:!text-pretty [&_ul]:!my-0">
-                  <UnifiedMarkdown content={q.question} trust="agent" />
-                </div>
-                <p className="text-foreground text-sm font-medium text-pretty">{answerText}</p>
-              </div>
-            );
-          })}
-        </div>
-      </DisclosureContent>
-    </Disclosure>
+    <ChainOfThought>
+      <ChainOfThoughtStep>
+        <AnsweredQuestionStep call={call} />
+      </ChainOfThoughtStep>
+    </ChainOfThought>
   );
 }
 
@@ -1162,6 +1123,31 @@ export function promptTexts(message: SessionLogMessage): PromptText[] {
   });
 }
 
+/**
+ * Every parked question's answer in the loaded transcript, and the question
+ * calls it can attach to. The question call draws its answer in place; the
+ * answer's own row stays only when its call is not loaded (an older page).
+ */
+export function buildParkedAnswers(turns: ReadonlyArray<Pick<SessionLogTurn, 'user' | 'blocks'>>): ParkedAnswers {
+  const byQuestion = new Map<string, ParkedQuestionAnswer>();
+  const askedQuestions = new Set<string>();
+  for (const turn of turns) {
+    for (const t of promptTexts(turn.user)) {
+      if (!t.synthetic) continue;
+      const answer = parseParkedQuestionAnswer(t.text);
+      const first = answer?.questions[0];
+      if (answer && first) byQuestion.set(questionKey(first.question), answer);
+    }
+    for (const block of turn.blocks) {
+      if (block.type !== 'tool_call' || !isQuestionTool(block.name)) continue;
+      const input = block.input as { questions?: Array<{ question?: unknown }> } | null;
+      const first = Array.isArray(input?.questions) ? input.questions[0]?.question : undefined;
+      if (typeof first === 'string') askedQuestions.add(questionKey(first));
+    }
+  }
+  return { byQuestion, askedQuestions };
+}
+
 /** The user side of the turn: the worker-run report, the system pills, the
  *  bubble's visibility, and the command pill. */
 function useTurnUserContent({
@@ -1706,6 +1692,7 @@ function TurnUserBlock(
   },
 ) {
   const { userContent, noticeInWork } = props;
+  const parkedAnswers = useContext(ParkedAnswersContext);
   const { sessionReport, noticeBatch, subagentNotice, peerMessage, parkedAnswer, systemMessages, hasVisibleUserContent } = userContent;
   // P5.6: the note a partial restore left for the agent is a notice, not a person's prompt.
   if (isSessionLogRestoreNote(props.turn.user)) return <RestoreNoteMarker />;
@@ -1722,7 +1709,8 @@ function TurnUserBlock(
       ) : peerMessage ? (
         <PeerMessageRow info={peerMessage} />
       ) : parkedAnswer ? (
-        <ParkedAnswerRow answer={parkedAnswer} />
+        // The question's own call draws this answer when it is loaded.
+        !isParkedAnswerShownInCall(parkedAnswers, parkedAnswer) && <ParkedAnswerRow answer={parkedAnswer} />
       ) : (
         sessionReport && <TurnSessionReport report={sessionReport} />
       ))}
@@ -3185,7 +3173,11 @@ export const TranscriptTurnRow = memo(function TranscriptTurnRow({
   return (
     <TurnViewport
       turnId={turnId}
-      className={viewportClassName}
+      // The viewport's `content-visibility:auto` clips paint at its box. An 8px
+      // bleed (margin out, padding back in) keeps content in place and gives
+      // room to the action bar's hover fill, which is pulled left to align its
+      // glyph with the text. The rows layout has no side padding to bleed into.
+      className={cn(!rows && '-mx-2 px-2', viewportClassName)}
       continues={turnProps.turn.compaction !== null || turnProps.turn.continues !== null}
     >
       {continuedWith && !rows?.messagesOnly && (

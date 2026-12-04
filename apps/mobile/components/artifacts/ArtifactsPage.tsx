@@ -3,8 +3,9 @@
  * `/apps`: the docs, decks, sheets and pages agents and people shared, and the
  * project's Apps, in one list.
  *
- * Layout (the Files page's): `PageHeader` with the hamburger, one plain row per
- * item (kind glyph · title · how long ago it changed), and at the bottom a
+ * Layout (the Files page's): `PageHeader` with the hamburger, one row per item
+ * (a small preview of its page · title · how long ago it changed; the preview
+ * rules are in `library-thumbnail.tsx`), and at the bottom a
  * pill that names the kind shown (All · Docs · Slides · Sheets · Pages · Apps)
  * and opens the platform's own dropdown (`NativeSelect`: a SwiftUI menu on
  * iOS, a Material menu on Android). Show (All · Yours · Shared with you ·
@@ -30,14 +31,16 @@
  */
 
 import * as React from 'react';
-import { BackHandler, Platform, View } from 'react-native';
+import { BackHandler, Platform, View, type ListViewToken } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
+import { useIsFocused } from 'expo-router';
 import { type App, type Artifact, type ArtifactListScope, createAppAccessSession, listApps } from '@kortix/sdk';
 import { useArtifactFolders, useArtifacts, useFeatureFlag } from '@kortix/sdk/react';
 
 import { ArtifactActionsSheet, type ArtifactActionsSheetRef } from '@/components/artifacts/ArtifactActionsSheet';
 import { ArtifactFolderGlyph, folderChildren } from '@/components/artifacts/artifact-folders';
+import { AppThumbnail, ArtifactThumbnail } from '@/components/artifacts/library-thumbnail';
 import { PageContent } from '@/components/kortix/page-content';
 import { PageHeader } from '@/components/kortix/page-header';
 import { PageList } from '@/components/kortix/page-list';
@@ -72,6 +75,7 @@ import {
   PresentationChartIcon,
   TableIcon,
 } from '@/lib/icons';
+import { createPreviewSlots } from '@/lib/projects/app-preview';
 import { AppAccessDeniedError, openApp } from '@/lib/projects/apps';
 import { projectKeys } from '@/lib/projects/hooks';
 import { formatRelativeTime } from '@/lib/ui/format';
@@ -85,6 +89,8 @@ import { useArtifactViewerStore } from '@/stores/artifact-viewer-store';
 
 const SEARCH_DEBOUNCE_MS = 250;
 const BAR_CONTROL_HEIGHT = 40;
+/** A row is on screen once a tenth of it shows for 250 ms: a fling loads no preview. */
+const VIEWABILITY = { itemVisiblePercentThreshold: 10, minimumViewTime: 250 };
 
 type IconType = typeof FileTextIcon;
 
@@ -246,6 +252,24 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
     await Promise.all([wantsArtifacts ? artifacts.refetch() : null, wantsApps ? apps.refetch() : null]);
   }, [apps, artifacts, wantsApps, wantsArtifacts]);
 
+  // Previews run only for rows on screen, while this page is in front.
+  const focused = useIsFocused();
+  const [slots] = React.useState(createPreviewSlots);
+  const [visible, setVisible] = React.useState<ReadonlySet<string>>(() => new Set());
+  // FlatList refuses a changed `onViewableItemsChanged`: keep one function.
+  const onViewableItemsChanged = React.useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) => {
+    setVisible(new Set(viewableItems.map((item) => item.key)));
+  }).current;
+  // A preview that drew nothing keeps its glyph until a pull to refresh.
+  const [failedPreviews, setFailedPreviews] = React.useState<ReadonlySet<string>>(() => new Set());
+  const failPreview = React.useCallback((key: string) => {
+    setFailedPreviews((prev) => (prev.has(key) ? prev : new Set(prev).add(key)));
+  }, []);
+  const refresh = React.useCallback(() => {
+    setFailedPreviews(new Set());
+    return refetch();
+  }, [refetch]);
+
   const empty = artifactsEmptyState({ query: debouncedQuery, scope });
   const emptyLabel =
     items.length > 0 || isPending || isFetching
@@ -352,7 +376,7 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
           isLoading={isPending}
           errorMessage={failed && items.length === 0 ? t('library.loadError') : null}
           onRetry={() => void refetch()}
-          onRefresh={refetch}
+          onRefresh={refresh}
           emptyLabel={emptyLabel}
           header={
             childFolders.length ? (
@@ -375,12 +399,24 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
           bottomInset={bottomSearch ? bottomSearchInset : pinnedBarInset}
           data={items}
           keyExtractor={itemKey}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={VIEWABILITY}
           renderItem={(item, index) => (
             <View className="px-4">
               <SettingsGroupItem index={index} count={items.length}>
                 {item.type === 'app' ? (
                   <SettingsRow
-                    icon={AppWindowIcon}
+                    leading={
+                      <AppThumbnail
+                        app={item.app}
+                        projectId={projectId}
+                        icon={AppWindowIcon}
+                        live={focused && visible.has(itemKey(item))}
+                        failed={failedPreviews}
+                        slots={slots}
+                        onFail={failPreview}
+                      />
+                    }
                     label={item.app.name}
                     value={formatRelativeTime(item.app.updated_at)}
                     onPress={() => openOneApp(item.app)}
@@ -388,7 +424,16 @@ export function ArtifactsPage({ projectId, onOpenDrawer, onNewChat }: ArtifactsP
                   />
                 ) : (
                   <SettingsRow
-                    icon={artifactIcon(item.artifact)}
+                    leading={
+                      <ArtifactThumbnail
+                        artifact={item.artifact}
+                        icon={artifactIcon(item.artifact)}
+                        live={focused && visible.has(itemKey(item))}
+                        failed={failedPreviews}
+                        slots={slots}
+                        onFail={failPreview}
+                      />
+                    }
                     label={item.artifact.title}
                     value={formatRelativeTime(item.artifact.updated_at)}
                     onPress={() => openArtifact(item.artifact)}

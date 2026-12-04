@@ -145,6 +145,17 @@ describe('OutputRows folds scaffolding behind "more files" (W16)', () => {
   });
 });
 
+describe('OutputsCard with nothing produced', () => {
+  test('renders nothing', () => {
+    const html = renderToStaticMarkup(
+      <TooltipProvider>
+        <OutputsCard outputs={[]} onOpenOutput={() => {}} />
+      </TooltipProvider>,
+    );
+    expect(html).toBe('');
+  });
+});
+
 describe('OutputsCard "download all" header action (W15)', () => {
   test('two-or-more downloadable outputs → the header offers download-all', () => {
     const html = renderToStaticMarkup(

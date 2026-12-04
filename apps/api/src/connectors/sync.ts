@@ -714,6 +714,7 @@ async function syncProjectConnectorsFenced(
   );
   await mapWithConcurrency(selected, SYNC_CONCURRENCY, async (sourceSpec) => {
     try {
+      if (sourceSpec.slug.startsWith('git-hosting-')) return;
       let spec = sourceSpec;
       if (sourceSpec.authAuto) {
         try {
@@ -812,6 +813,7 @@ async function syncProjectConnectorsFenced(
   const removed = existing.filter(
     (e) =>
       e.providerType !== 'computer' &&
+      !e.slug.startsWith('git-hosting-') &&
       !desiredSlugs.has(e.slug) &&
       (manifest || e.providerType === 'channel'),
   );

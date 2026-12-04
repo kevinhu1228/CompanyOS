@@ -32,8 +32,8 @@
  * until they move (`dataBoundaryStatus`):
  * - Kortix hosting (API servers, database, file storage): EU once the
  *   operator sets KORTIX_HOSTING_IN_EU.
- * - Workspace config (agents, skills, kortix.yaml): on GitHub until Config
- *   Volume replaces the repository.
+ * - Workspace config (agents, skills, kortix.yaml): use your own Git repository
+ *   instead of the Kortix-managed repository.
  *
  * Turning the switch on is refused while the account still uses a non-EU
  * part that a refusal at use time would not stop: Files in a non-EU region,
@@ -45,7 +45,7 @@
  * create (projects/provision-core.ts) turns it on before the workspace has any
  * Files or sandbox, so nothing can block it.
  */
-import { connectorConnections, connectors, drives, projectSessions, sessionSandboxes } from '@kortix/db';
+import { connectorConnections, connectors, drives, projectGitConnections, projectSessions, sessionSandboxes } from '@kortix/db';
 import { and, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
 
 import { config } from '../config';
@@ -199,20 +199,17 @@ export interface DataBoundaryStatus {
   blockers: DataBoundaryBlocker[];
 }
 
-function isGithubRepo(repoUrl: string | null): boolean {
-  if (!repoUrl) return false;
-  try {
-    const host = new URL(repoUrl).hostname.toLowerCase();
-    return host === 'github.com' || host.endsWith('.github.com');
-  } catch {
-    return /(^|[@/.])github\.com[:/]/i.test(repoUrl);
-  }
-}
-
-async function accountProjects(accountId: string): Promise<Array<{ projectId: string; name: string; repoUrl: string | null }>> {
+async function accountProjects(accountId: string) {
   return db
-    .select({ projectId: projectsView.projectId, name: projectsView.name, repoUrl: projectsView.repoUrl })
+    .select({
+      projectId: projectsView.projectId,
+      name: projectsView.name,
+      repoUrl: projectsView.repoUrl,
+      managed: projectGitConnections.managed,
+      metadata: projectsView.metadata,
+    })
     .from(projectsView)
+    .leftJoin(projectGitConnections, eq(projectGitConnections.projectId, projectsView.projectId))
     .where(eq(projectsView.accountId, accountId));
 }
 
@@ -282,7 +279,13 @@ export async function dataBoundaryBlockers(accountId: string): Promise<DataBound
 export async function dataBoundaryStatus(accountId: string): Promise<DataBoundaryStatus> {
   const boundary = await accountDataBoundary(accountId);
   const projects = await accountProjects(accountId);
-  const configOnGithub = projects.some((p) => isGithubRepo(p.repoUrl));
+  const configOnManagedGit = projects.some((project) => {
+    if (project.managed !== null) return project.managed;
+    const metadata = project.metadata;
+    if (!metadata || typeof metadata !== 'object' || !('git' in metadata)) return false;
+    const git = metadata.git;
+    return typeof git === 'object' && git !== null && 'managed' in git && git.managed === true;
+  });
   const off = boundary === null;
   // Allowed while on, through services in the United States: the customer
   // chooses to use each one (see the header). Off: plain `open`.
@@ -299,10 +302,10 @@ export async function dataBoundaryStatus(accountId: string): Promise<DataBoundar
     {
       id: 'workspace_config',
       name: 'Workspace config (agents, skills, kortix.yaml)',
-      state: configOnGithub ? 'open' : 'in_eu',
-      detail: configOnGithub
-        ? 'Stored in a GitHub repository (United States). It moves to EU storage with Config Volume.'
-        : 'Stored in the EU.',
+      state: configOnManagedGit ? 'open' : 'depends',
+      detail: configOnManagedGit
+        ? 'Connect your own Git repository instead of the Kortix-managed repository.'
+        : 'Connected to your own Git repository. You control its hosting.',
     },
     {
       id: 'sandboxes',

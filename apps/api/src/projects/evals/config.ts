@@ -12,7 +12,7 @@ import { isRepoFileNotFoundError, type GitBackedProject } from '../git';
 import { configReaderAt } from '../config-source';
 import type { HarborTask } from './harbor-task';
 import { hubDatasetTasks, isHubName, parseHubPackage, resolveHubDataset, resolveHubTask, type HubPackage } from './hub';
-import { discoverTasks, filterTasks, gitTree, hubTree, loadTask, packageRef, projectTree, registryTaskRefs, resolveGitRef, builtinDatasetSource, isBuiltinDataset, type DiscoveredTask, type EvalTaskRef } from './task-source';
+import { discoverTasks, filterTasks, gitTree, hubTree, loadTask, packageRef, projectTree, registryTaskRefs, resolveGitRef, builtinDatasetSource, isBuiltinDataset, volumePathRefused, type DiscoveredTask, type EvalTaskRef } from './task-source';
 import { EvalTrialError } from './scoring';
 
 /** A request the caller must fix: 422 `eval_invalid` with these lines. */
@@ -30,7 +30,8 @@ async function readOptionalFile(project: GitBackedProject, path: string, commit:
   try {
     return await (await configReaderAt(project, commit, { gitAuth: 'none' })).readFile(path);
   } catch (err) {
-    if (isRepoFileNotFoundError(err)) return null;
+    // A path Platinum's path rule refuses is not on the config volume: absent, as git answers it.
+    if (isRepoFileNotFoundError(err) || volumePathRefused(err)) return null;
     throw err;
   }
 }

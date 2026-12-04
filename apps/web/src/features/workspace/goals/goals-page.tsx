@@ -105,6 +105,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useStoredSort<GoalSort>('kortix:goals-sort', GOAL_SORTS, 'activity');
   const tSort = useTranslations('listSort');
+  const tCommon = useTranslations('common');
   const sortLabel: Record<GoalSort, string> = {
     activity: tSort('lastActivity'),
     name: tSort('name'),
@@ -228,7 +229,7 @@ export function GoalsPage({ projectId }: { projectId: string }) {
                     variant="popover"
                     size="sm"
                   />
-                  <InputGroupSearchClear onClick={() => setSearch('')} />
+                  {search ? <InputGroupSearchClear aria-label={tCommon('clear')} onClick={() => setSearch('')} /> : null}
                 </InputGroupSearch>
               </div>
               {all.length === 0 ? (

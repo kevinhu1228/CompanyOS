@@ -192,16 +192,6 @@ function DriveHtmlPreview({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const { data, error, refetch } = useFileContent(path);
   const html = data?.content ?? null;
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (html === null) return;
-    const objectUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
-    setUrl(objectUrl);
-    return () => {
-      URL.revokeObjectURL(objectUrl);
-      setUrl((current) => (current === objectUrl ? null : current));
-    };
-  }, [html]);
   useEffect(() => {
     if (reloadKey !== undefined) void refetch();
   }, [reloadKey, refetch]);
@@ -218,7 +208,7 @@ function DriveHtmlPreview({
       </div>
     );
   }
-  if (!url) {
+  if (html === null) {
     return (
       <div className={cn('text-muted-foreground flex h-full flex-col items-center justify-center gap-3', className)}>
         <Loading className="h-5 w-5 opacity-40" />
@@ -226,9 +216,28 @@ function DriveHtmlPreview({
       </div>
     );
   }
+  return <HtmlDocumentFrame key={`${path}:${reloadKey ?? ''}`} html={html} fileName={fileName} className={className} />;
+}
+
+/**
+ * Markup the caller already holds, shown from a blob URL in the `document`
+ * frame, so its origin stays opaque. Relative assets do not resolve (there is
+ * no server behind it); a self-contained page renders whole. A Drive page and a
+ * bytes-only source's page (the project's Files) both land here.
+ */
+export function HtmlDocumentFrame({ html, fileName, className }: { html: string; fileName: string; className?: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+      setUrl((current) => (current === objectUrl ? null : current));
+    };
+  }, [html]);
+  if (!url) return null;
   return (
     <iframe
-      key={`${path}:${reloadKey ?? ''}`}
       src={url}
       title={fileName}
       className={cn(HTML_PREVIEW_IFRAME_CLASS, className)}

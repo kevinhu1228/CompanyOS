@@ -56,7 +56,7 @@ function displayBranchName(name: string): string {
 function FieldRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-3 px-3 py-2.5">
-      <Label className="text-muted-foreground w-12 shrink-0 text-xs font-medium tracking-wide uppercase">
+      <Label className="text-muted-foreground w-12 shrink-0 text-xs font-medium">
         {label}
       </Label>
       {children}

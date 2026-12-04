@@ -49,7 +49,7 @@ import {
 } from './store';
 import { decodeTaskId, encodeTaskId } from './task-id';
 import { isHubName, parseHubPackage, resolveHubDataset } from './hub';
-import { builtinDatasetSource, gitTree, isBuiltinDataset, loadTask, projectTree, rememberBuiltinTaskCount, resolveGitRef, treeFor, type EvalTaskRef, type TaskTree } from './task-source';
+import { builtinDatasetSource, gitTree, isBuiltinDataset, loadTask, projectAt, projectTree, rememberBuiltinTaskCount, resolveGitRef, treeFor, type EvalTaskRef, type TaskTree } from './task-source';
 import type { HarborTask } from './harbor-task';
 import type { PlannedTask } from './config';
 
@@ -109,16 +109,6 @@ async function manifestEvalsAt(project: GitBackedProject, commit: string, ref: s
     throw err;
   }
 }
-
-/**
- * The project a reader at `at` takes, by the store `configReaderAt` picks: a
- * config volume version, and a branch of a workspace served from its config
- * volume, read the volume with no git credential. Git resolves it.
- */
-const projectAt = async (project: ProjectRow, at: string): Promise<GitBackedProject> => {
-  const reader = await configReaderAt(project, at, { gitAuth: 'lazy' });
-  return reader.gitProject ? reader.gitProject() : project;
-};
 
 const metaString = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 const metaTags = (metadata: Record<string, unknown>): string[] => {

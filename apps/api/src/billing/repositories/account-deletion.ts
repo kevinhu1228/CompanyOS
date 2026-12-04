@@ -1,6 +1,7 @@
+import { assertGitHostingSourceDeletable } from '../../shared/git-hosting-dependency';
 import { eq, and, gt, lte, or, sql, asc } from 'drizzle-orm';
 import { accountDeletionRequests } from '@kortix/db';
-import { db } from '../../shared/db';
+import { db, withDbTransaction } from '../../shared/db';
 import { type StatusRule, transitionStatus } from '../../shared/status-transition';
 
 export async function getActiveDeletionRequest(accountId: string) {
@@ -24,6 +25,8 @@ export async function createDeletionRequest(
   scheduledFor: string,
   reason?: string,
 ) {
+  return withDbTransaction(async () => {
+  await assertGitHostingSourceDeletable({ accountId });
   const [row] = await db
     .insert(accountDeletionRequests)
     .values({
@@ -36,6 +39,7 @@ export async function createDeletionRequest(
     .returning();
 
   return row;
+  });
 }
 
 /** True while the worker runs the account's deletion (`processing`): it can no longer be cancelled. */

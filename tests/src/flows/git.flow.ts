@@ -1248,3 +1248,68 @@ flow(
     }
   },
 );
+
+flow('GH-23', {
+  domain: 'git',
+  requires: ['database'],
+  routes: [
+    'GET /v1/workspaces/:workspaceId/git/providers',
+    'POST /v1/workspaces/:workspaceId/git/providers/:provider/connect',
+    'GET /v1/workspaces/:workspaceId/git/providers/:provider/repositories',
+    'POST /v1/workspaces/:workspaceId/git/providers/:provider/repositories',
+    'POST /v1/workspaces/:workspaceId/git/migrate',
+  ],
+}, async ctx => {
+  const project = await ctx.fixtures.project();
+  const originalUrl = await withDb(ctx, async db => (await db.query<{ repo_url: string }>(
+    'SELECT repo_url FROM kortix.projects WHERE project_id = $1::uuid', [project.id],
+  )).rows[0]?.repo_url);
+  if (!originalUrl) throw new Error('Project fixture has no repository URL');
+  const params = { workspaceId: project.id };
+  const owner = ctx.client.as(ctx.P.OWNER);
+  await ctx.step('provider capabilities are typed and contain no credentials', async () => {
+    const response = await owner.get('/v1/workspaces/:workspaceId/git/providers', { params });
+    response.status(200);
+    const { providers } = response.json<{ providers: Array<{ provider: string; configured: boolean; connected: boolean; connection_id: string | null }> }>();
+    if (providers.length !== 3 || new Set(providers.map(p => p.provider)).size !== 3 ||
+        providers.some(p => typeof p.configured !== 'boolean' || typeof p.connected !== 'boolean' || p.connection_id !== null)) {
+      throw new Error('Fresh project provider capabilities do not match the public contract');
+    }
+    if (response.text().includes('\"access_token\":') || response.text().includes('\"client_secret\":')) throw new Error('Provider response exposed credentials');
+  });
+  await ctx.step('anonymous and nonmember callers cannot read private provider state', async () => {
+    (await ctx.client.as(ctx.P.ANON).get('/v1/workspaces/:workspaceId/git/providers', { params })).status(401);
+    (await ctx.client.as(ctx.P.NONMEMBER).get('/v1/workspaces/:workspaceId/git/providers', { params })).status([403, 404]);
+  });
+  await ctx.step('unconfigured provider connect and missing connection repository operations fail without upstream calls', async () => {
+    const providerParams = { ...params, provider: 'gitlab' };
+    (await owner.post('/v1/workspaces/:workspaceId/git/providers/:provider/connect', {}, { params: providerParams })).status(409);
+    (await owner.get('/v1/workspaces/:workspaceId/git/providers/:provider/repositories', {
+      params: providerParams, query: { connection_id: UNKNOWN },
+    })).status(404);
+    (await owner.post('/v1/workspaces/:workspaceId/git/providers/:provider/repositories', {
+      connection_id: UNKNOWN, name: 'must-not-be-created',
+    }, { params: providerParams })).status(404);
+  });
+  await ctx.step('migration requires authentication and rejects malformed credentials before network', async () => {
+    (await ctx.client.as(ctx.P.ANON).post('/v1/workspaces/:workspaceId/git/migrate', {}, { params })).status(401);
+    (await owner.post('/v1/workspaces/:workspaceId/git/migrate', {
+      provider: 'gitlab', repo_url: 'https://gitlab.com/example/destination.git', expected_repo_url: originalUrl,
+    }, { params })).status(400);
+    (await ctx.client.as(ctx.P.NONMEMBER).post('/v1/workspaces/:workspaceId/git/migrate', {
+      provider: 'gitlab', repo_url: 'https://gitlab.com/example/destination.git',
+      expected_repo_url: originalUrl, token: 'synthetic-not-an-upstream-token',
+    }, { params })).status([403, 404]);
+  });
+  await ctx.step('stale migration repository returns conflict without transfer or row change', async () => {
+    const response = await owner.post('/v1/workspaces/:workspaceId/git/migrate', {
+      provider: 'gitlab', repo_url: 'https://gitlab.com/example/destination.git',
+      expected_repo_url: 'https://github.com/stale/source.git', token: 'synthetic-not-an-upstream-token',
+    }, { params });
+    response.status(409);
+    const row = await withDb(ctx, async db => (await db.query<{ repo_url: string }>(
+      'SELECT repo_url FROM kortix.projects WHERE project_id = $1::uuid', [project.id],
+    )).rows[0]);
+    if (row?.repo_url !== originalUrl) throw new Error('Refused migration changed the project remote');
+  });
+});

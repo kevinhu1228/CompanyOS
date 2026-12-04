@@ -18,11 +18,10 @@
  * tradeoff every mobile drawer in this feature already accepts.
  */
 
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../../primitives/drawer';
+import { SessionMobileModal } from './session-mobile-modal';
 import { BrowserPanel } from '../../browser/browser-panel';
 import { ArtifactPanelPreview } from '../../artifacts/artifact-session';
 import { parseArtifactUrl } from '../../artifacts/frame-policy';
-import { CloseButton } from './easy/detail-view';
 import { SessionAuditPanel } from './session-audit-panel';
 import { SessionRemindersPanel } from './session-reminders-panel';
 import { SessionDesktop } from './session-desktop';
@@ -74,17 +73,12 @@ export function MobileToolDrawer({
     (view === 'terminal' || view === 'browser' || view === 'files' || view === 'desktop');
 
   return (
-    <Drawer open={view !== null} onOpenChange={(next) => !next && closeMobileTool()}>
-      <DrawerContent className="flex h-[95dvh] max-h-[95dvh] min-h-[95dvh] flex-col overflow-hidden p-0">
-        <DrawerHeader className="shrink-0 px-4 py-3 text-left">
-          <DrawerTitle className="flex items-center justify-between gap-2 text-base">
-            <span className="flex items-center gap-2.5">
-              {meta && <meta.Icon className="text-muted-foreground size-4 shrink-0" />}
-              {meta?.label}
-            </span>
-            <CloseButton onClose={closeMobileTool} variant="ghost" />
-          </DrawerTitle>
-        </DrawerHeader>
+    <SessionMobileModal
+      open={view !== null}
+      onClose={closeMobileTool}
+      title={meta?.label}
+      icon={meta && <meta.Icon />}
+    >
         <div className="min-h-0 flex-1 overflow-hidden">
           {booting && <SessionBootStatus projectId={projectId} sessionId={projectSessionId} />}
           {!booting && view === 'terminal' && (
@@ -126,7 +120,6 @@ export function MobileToolDrawer({
             </div>
           )}
         </div>
-      </DrawerContent>
-    </Drawer>
+    </SessionMobileModal>
   );
 }

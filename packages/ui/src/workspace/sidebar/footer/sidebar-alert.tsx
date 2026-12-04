@@ -122,7 +122,7 @@ export function SidebarAlert({
           >
             {icon}
             <span className="truncate">{label}</span>
-            <CaretDownIcon className="ml-auto size-3.5 shrink-0 opacity-50 transition-transform duration-200 ease-out group-data-[state=open]:rotate-180" />
+            <CaretDownIcon className="ml-auto size-3.5 shrink-0 opacity-50 transition-transform duration-moderate ease-out group-data-[state=open]:rotate-180" />
           </SidebarMenuButton>
         </DisclosureTrigger>
       </Disclosure>

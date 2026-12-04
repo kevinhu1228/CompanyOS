@@ -397,8 +397,6 @@ export function SecretIntakeForm({
                   type="text"
                   autoComplete="username"
                   spellCheck={false}
-                  // 16px below `sm` so iOS Safari does not zoom the page on focus.
-                  className="max-sm:text-base"
                   value={logins[f.name]?.username ?? ''}
                   disabled={submitting}
                   onChange={(e) => setLogin(f.name, { username: e.target.value })}
@@ -417,7 +415,7 @@ export function SecretIntakeForm({
                   // generation and a fill the person picks.
                   autoComplete="new-password"
                   spellCheck={false}
-                  className="font-mono max-sm:text-base"
+                  className="font-mono"
                   placeholder="••••••••••••"
                   value={logins[f.name]?.password ?? ''}
                   disabled={submitting}
@@ -445,8 +443,7 @@ export function SecretIntakeForm({
               type="password"
               autoComplete="new-password"
               spellCheck={false}
-              // 16px below `sm` so iOS Safari does not zoom the page on focus.
-              className="font-mono max-sm:text-base"
+              className="font-mono"
               placeholder="••••••••••••"
               value={values[f.name] ?? ''}
               disabled={submitting}

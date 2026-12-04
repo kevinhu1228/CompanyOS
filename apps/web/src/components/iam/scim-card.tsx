@@ -126,7 +126,7 @@ function ProvisioningHealthPanel({
         </Button>
       </div>
       {isLoading ? (
-        <Skeleton className="h-6 w-full rounded" />
+        <Skeleton className="h-6 w-full rounded-sm" />
       ) : (
         <p className="text-foreground flex items-center gap-1.5 text-xs">
           <Users className="text-muted-foreground size-3.5 shrink-0" />
@@ -358,7 +358,7 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
                   <div className="flex gap-2">
                     <span className="w-24 shrink-0">{tI18nComplete.raw('text9b10587f84a2')}</span>
                     <span className="text-foreground">
-                      <code className="bg-muted/60 rounded px-1 py-0.5 font-mono">userName</code>{' '}
+                      <code className="bg-muted/60 rounded-sm px-1 py-0.5 font-mono">userName</code>{' '}
                       {tI18nComplete.raw('text3ba60eb0a910')}
                     </span>
                   </div>

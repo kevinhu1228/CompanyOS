@@ -1162,6 +1162,7 @@
   "account": {
     "title": "账户",
     "preferences": "偏好设置",
+    "personalPreferences": "个人偏好设置",
     "sounds": "声音",
     "richAnswers": "丰富回答",
     "workspace": "工作区",
@@ -1349,6 +1350,8 @@
     "name": "工作区名称",
     "billing": "账单",
     "billingAndMembers": "账单和成员",
+    "access": "工作区访问",
+    "management": "管理",
     "onWeb": "在 kortix.com 上",
     "members": "成员",
     "git": "Git",

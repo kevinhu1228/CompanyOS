@@ -587,7 +587,11 @@ A merge can carry the commits of other open change requests on the same base. Ex
 
 After the merge, running sessions on that base pick up the new config, and Kortix syncs the workspace's connectors from the new `kortix.yaml`. See [Config comes from the base branch](#config-comes-from-the-base-branch).
 
-**Request changes** records the note on the change request and sends it to the session that opened it as a new prompt. A sleeping sandbox wakes.
+The session that opened each merged request gets one notice of the merge. Kortix sends it only when the person who opened the request may still prompt that session. A merge from a session token sends it only to the token's own session and to a session the token may read and prompt. A notice Kortix does not send does not change the merge.
+
+A session token reads a change request through the request's session: its own session's requests, the requests of a session it may read, and its person's requests that name no session. It does not read a request of another end user's backend session, or of a private channel its thread is not in, even when its person opened it. The same rule holds for gateway logs and the review inbox.
+
+**Request changes** records the note on the change request and sends it to the session that opened it as a new prompt. A sleeping sandbox wakes. Kortix sends the note only when you may prompt that session. From a session token, the token must also be able to read that session. Otherwise the note stays on the change request, and the answer has `delivering: false`.
 
 #### Agents that merge
 
@@ -642,10 +646,10 @@ A grant that names `project.cr.open` or `project.cr.merge` counts as `project.gi
 | `kortix cr ls [--status <s>] [--limit <n>] [--cursor <c>]` | Lists change requests, newest first. `<s>` is `open` (default), `merged`, `closed` or `all`. With `--limit` or `--cursor` it prints one page of at most `<n>` (default 50); `--json` adds `next_cursor`. An unknown flag exits `2`. |
 | `kortix cr show <cr> [--json]` | Shows one change request and the one outcome line: merged (by a person or automatically), not merged with what the author fixes, not merged yet (checked again on the next push), or waiting for a person with the cause. While a check of the request runs, it waits for the result (up to 20 s). `--json` prints the request, the merge preview and the URL. |
 | `kortix cr diff <cr>` | Prints the unified diff. |
-| `kortix cr open --head <branch> --title <t> [--base <branch>] [--description <t>] [--json]` | Opens a change request and prints the outcome line (what happens to it next). `--json` prints what `cr show --json` prints. Aliases: `--from`, `--into`, `--body`. |
+| `kortix cr open --head <branch> --title <t> [--base <branch>] [--description <t>] [--session <session_id>] [--json]` | Opens a change request and prints the outcome line (what happens to it next). `--json` prints what `cr show --json` prints. `--session` names the session that made the changes (default `$KORTIX_SESSION_ID`). It must be a session you may prompt. Aliases: `--from`, `--into`, `--body`. |
 | `kortix cr merge-preview <cr>` | Shows whether it can merge, and the conflicts. |
 | `kortix cr merge <cr> [--message <t>] [--allow-secrets]` | Merges it. `--allow-secrets` merges past the secret check; only a person may. |
-| `kortix cr request-changes <cr> --message <t>` | Sends the note to the agent that opened it. |
+| `kortix cr request-changes <cr> --message <t>` | Records the note and sends it to the agent that opened it, when you may prompt its session. |
 | `kortix cr close <cr>` | Closes it without a merge. |
 | `kortix cr reopen <cr>` | Reopens a closed one. |
 | `kortix cr version-diff --from <head> --into <base>` | Summarizes a merge before you open a change request. |
@@ -664,6 +668,7 @@ Each command takes `--workspace <id>` and `--host <name>`. `ls`, `show`, `diff`,
 | (conflict) | `409` | The merge conflicts. The body lists the files. |
 | (not open) | `409` | The change request is merged or closed. |
 | `CR_SELF_MERGE_REFUSED` | `403` | A session tried to merge its own change request without a merge grant. |
+| `CR_SESSION_CANNOT_PROMPT` | `403` | `session_id` names a session you may not prompt, such as another member's private session. Name your own session, or leave it out. |
 | `CR_SECRET_DETECTED` | `409` | A commit of the change request adds a key. `findings` lists file, line, commit and rule. See [Secrets in a change request](#secrets-in-a-change-request). |
 | `CR_SECRET_SCAN_INCOMPLETE` | `409` | The secret check could not read the change in full and the caller is not a person. `unscanned` says why. Split it, or a person merges it. |
 | `CR_SECRET_OVERRIDE_REFUSED` | `403` | An agent session, a service account, a workspace-bound key or an OAuth token sent `allow_secrets`. Only a person may. |
@@ -693,7 +698,7 @@ What a verdict does depends on the item:
 
 | Item | `approve` | `reject` | `changes` |
 | --- | --- | --- | --- |
-| Change | Merges the change request. | Closes it. | Sends the note to the agent that opened it. A note is required. |
+| Change | Merges the change request. | Closes it. | Records the note and sends it to the agent that opened it, when you may prompt its session. A note is required. |
 | Approval | Lets the call run. | Denies it. | Not available. |
 
 An item an agent submitted takes every verdict: `approve`, `reject`, `changes`, `answer` and `dismiss`.
@@ -809,6 +814,16 @@ Under **Git repo**, select **Change** and enter the new GitHub repository URL. K
 Stop active sessions, and close or merge open change requests, first. New sessions use the new repository. Existing sessions cannot restart after the change.
 
 The route is `PUT /v1/workspaces/<workspace_id>/git/repository`. It needs `project.settings.write` and `project.connector.write`.
+
+#### Move a managed repository to your own host
+
+Open **Workspace settings → Git → Migrate repository**. Choose GitHub, GitLab or Bitbucket, connect your account, then select an empty repository or create one. Stop active sessions and close open change requests before migrating. Kortix copies branches, tags and custom refs, checks the destination, then switches the workspace. GitHub-owned pull-request refs stay on GitHub and are not writable destination refs. Existing stopped sessions keep their repository history and can resume afterward.
+
+The source stays intact during migration. A retry reuses copied refs rather than overwriting different history. Deleting the workspace later also deletes its retained managed source when no other workspace references it; your own repository stays untouched.
+
+The same action appears in **Security → Data boundary** while the repository is managed. **Create workspace → Advanced** selects repository hosting before creation. On a first workspace, create with Kortix managed first, then connect GitLab or Bitbucket from its Git settings.
+
+GitHub uses the instance's GitHub App identity-proof flow. GitLab and Bitbucket require OAuth clients in `KORTIX_OAUTH_CLIENTS` under `gitlab` and `bitbucket`, each with `client_id` and `client_secret`. Register the public API origin plus `/v1/connectors/oauth2/callback` as the callback. GitLab requires `api`, `read_repository` and `write_repository`; the Bitbucket consumer requires repository read, write and administration access. Providers without configured clients show an unavailable message instead of opening a broken sign-in.
 
 #### Give people direct access
 
@@ -2868,6 +2883,7 @@ These are the codes clients branch on most. The linked section explains each fix
 | `repository_push_rejected` | `409` | The git host refused a push because of branch protection or repository rules. | [Git](/docs/developers#who-can-clone-and-push) |
 | `CR_HEAD_NOT_AHEAD` | `422` | The change request branch has no commits ahead of its base. | [Git](/docs/developers#change-requests) |
 | `CR_SELF_MERGE_REFUSED` | `403` | A session tried to merge its own change request without a `project.gitops.merge` grant. | [Git](/docs/developers#change-requests) |
+| `CR_SESSION_CANNOT_PROMPT` | `403` | A change request create named a `session_id` you may not prompt. | [Git](/docs/developers#change-requests) |
 | `CR_SECRET_DETECTED` | `409` | A commit of the change request adds a key. The merge is blocked. `findings` names file, line, commit and rule, never the value. | [Git](/docs/developers#secrets-in-a-change-request) |
 | `CR_SECRET_SCAN_INCOMPLETE` | `409` | The secret check could not read the change request in full, and only a person merges it. | [Git](/docs/developers#secrets-in-a-change-request) |
 | `CR_SECRET_OVERRIDE_REFUSED` | `403` | An agent session asked to merge past the secret check. Only a person may. | [Git](/docs/developers#secrets-in-a-change-request) |

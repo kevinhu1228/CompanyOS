@@ -748,7 +748,7 @@ const CardEyebrow = forwardRef<HTMLSpanElement, HTMLAttributes<HTMLSpanElement>>
     <span
       ref={ref}
       data-slot="card-eyebrow"
-      className={cn('text-muted-foreground text-[11px] tracking-wide uppercase', className)}
+      className={cn('text-muted-foreground text-xs', className)}
       style={{ fontVariationSettings: fontWeights.semibold }}
       {...props}
     />
@@ -781,7 +781,7 @@ function CardFeature({ icon: Icon, title, description }: CardFeatureProps) {
           {title}
         </span>
         {description && (
-          <span className="text-muted-foreground text-[12px] leading-relaxed">{description}</span>
+          <span className="text-muted-foreground text-xs leading-relaxed">{description}</span>
         )}
       </div>
     </div>

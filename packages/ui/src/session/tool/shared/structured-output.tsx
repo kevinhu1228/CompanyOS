@@ -85,11 +85,13 @@ export function StructuredOutput({ sections }: { sections: OutputSection[] }) {
             return (
               <div key={key}>
                 <button
+                  type="button"
+                  aria-expanded={showTrace}
                   onClick={() => setShowTrace((v) => !v)}
-                  className="text-muted-foreground hover:text-foreground hover:bg-muted/30 flex w-full cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors"
+                  className="text-muted-foreground hover:text-foreground hover:bg-muted flex w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-left transition-colors"
                 >
                   <ChevronRight
-                    className={cn('size-3 shrink-0 transition-transform', showTrace && 'rotate-90')}
+                    className={cn('size-3.5 shrink-0 transition-transform', showTrace && 'rotate-90')}
                   />
                   <span className="text-xs font-medium">
                     {tHardcodedUi.raw('componentsSessionToolRenderers.line1597JsxTextStackTrace')}

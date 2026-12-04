@@ -83,7 +83,7 @@ export function SidebarToggle({
         onPointerEnter={collapsed ? sidebar.peekEnter : undefined}
         onPointerLeave={collapsed ? sidebar.peekLeave : undefined}
         className={cn(
-          'hover:bg-sidebar-accent hover:text-sidebar-foreground shrink-0 cursor-pointer items-center justify-center rounded-md transition-[color,background-color,transform] duration-150 ease-out active:scale-[0.96]',
+          'hover:bg-sidebar-accent hover:text-sidebar-foreground shrink-0 cursor-pointer items-center justify-center rounded-md transition-[color,background-color,transform] duration-normal ease-out active:scale-[0.96]',
           // A `size-7` ghost box (≈26px) is far below the 44px mobile tap
           // floor (KRTX-2004); the shared hit-area pseudo-element lifts the
           // pointer target to ≈48px without changing the box in the header

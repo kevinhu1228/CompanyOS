@@ -375,6 +375,7 @@ function parseConnectorEntry(
   // break) but is blocked at the CRUD layer and hidden from the list once the
   // channel exists.
   // Kortix Vault's slugs: only its own URL, so a gate can trust them (every agent may call it).
+  if (slug.startsWith('git-hosting-')) return err(slug, 'Reserved platform Git hosting connector', filename);
   const vaultRefusal = reservedKortixAgentSlugRefusal(slug, provider, provider === 'mcp' && typeof row.url === 'string' ? row.url.trim() : null);
   if (vaultRefusal) return err(slug, vaultRefusal, filename);
   const reservedProvider = RESERVED_SLUG_PROVIDERS[slug];

@@ -167,15 +167,21 @@ export function AddEmailInboxDialog({
               projectId={projectId}
               account={{ label: draft.label, share }}
               onConnected={async (inbox) => {
+                // The inbox exists either way. A failed share says so once,
+                // instead of an error toast beside a success toast.
+                let shared = true;
                 if (draft.audience === 'members' && accountId) {
                   await grantConnectionAccess(
                     accountId,
                     projectId,
                     inbox.connection_id,
                     newAccountGrantees(draft.picked),
-                  ).catch((e: Error) => errorToast(e.message));
+                  ).catch((e: Error) => {
+                    shared = false;
+                    errorToast(e.message);
+                  });
                 }
-                successToast(t('added', { address: inbox.email }));
+                if (shared) successToast(t('added', { address: inbox.email }));
                 onAdded(inbox);
                 onOpenChange(false);
               }}

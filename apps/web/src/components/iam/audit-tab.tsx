@@ -319,18 +319,9 @@ export function AuditTab({ accountId }: { accountId: string }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <p className="text-foreground text-sm font-medium">
-            {tI18nComplete.raw('texte4d36f9a4e22')}
-          </p>
-          <p className="text-muted-foreground max-w-2xl text-xs leading-relaxed">
-            {tI18nComplete.raw('text862397da3718')}
-          </p>
-          <p className="text-muted-foreground max-w-2xl text-xs leading-relaxed">
-            {tI18nComplete.raw('textd8b78d762ad0')}
-          </p>
-        </div>
+      {/* The page header names the page; this row holds the retention rule and Export. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-muted-foreground text-sm">{tI18nComplete.raw('textd8b78d762ad0')}</p>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="secondary" size="sm" disabled={exporting} className="gap-1.5">
@@ -451,17 +442,17 @@ export function AuditTab({ accountId }: { accountId: string }) {
       ) : null}
 
       {!query.isLoading && !query.isError && events.length > 0 ? (
-        <div className="border-border overflow-hidden rounded-md border">
+        // One line per event and no box around the list: the header row and
+        // hairlines carry the structure. The detail opens under the row.
+        <div className="overflow-hidden">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
+                <TableHead className="w-16">{tI18nComplete.raw('text33b93476cf59')}</TableHead>
                 <TableHead>{tI18nComplete.raw('text4e1f49a9c8ae')}</TableHead>
-                <TableHead>{tI18nComplete.raw('textb073f6c68ef8')}</TableHead>
                 <TableHead>{tI18nComplete.raw('textafc19f1734c1')}</TableHead>
-                <TableHead>{tI18nComplete.raw('text6e7d50e84f47')}</TableHead>
-                <TableHead className="hidden text-right 2xl:table-cell">
-                  {tI18nComplete.raw('text33b93476cf59')}
-                </TableHead>
+                <TableHead className="hidden lg:table-cell">{tI18nComplete.raw('textb073f6c68ef8')}</TableHead>
+                <TableHead className="text-right">{tI18nComplete.raw('text6e7d50e84f47')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -810,78 +801,38 @@ function AuditRow({
           }
         }}
       >
-        <TableCell className="max-w-[360px] py-3 whitespace-normal">
-          <div className="flex min-w-0 items-start gap-2">
+        <TableCell
+          className="text-muted-foreground w-16 text-xs tabular-nums"
+          title={occurred.toLocaleString()}
+        >
+          {formatRelative(occurred)}
+        </TableCell>
+        <TableCell className="max-w-[320px]">
+          <div className="flex min-w-0 items-center gap-2">
             <CaretRight
               className={cn(
-                'text-muted-foreground duration-normal mt-0.5 size-3.5 shrink-0 transition-transform',
+                'text-muted-foreground duration-normal size-3.5 shrink-0 transition-transform',
                 expanded && 'rotate-90',
               )}
             />
             <span
-              className={cn('mt-1.5 size-1.5 shrink-0 rounded-full', KIND_DOT_TOKEN[action.kind])}
+              className={cn('size-1.5 shrink-0 rounded-full', KIND_DOT_TOKEN[action.kind])}
               aria-hidden
             />
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="text-foreground truncate text-sm font-medium">{action.title}</span>
-                {action.detail ? (
-                  <code className="bg-muted/50 text-muted-foreground truncate rounded-sm px-1.5 py-0.5 font-mono text-xs">
-                    {action.detail}
-                  </code>
-                ) : null}
-              </div>
-              {action.method || action.area ? (
-                <div className="mt-1 flex min-w-0 items-center gap-1.5">
-                  {action.method && action.mapped ? (
-                    <Badge variant="outline" size="xs" className="font-mono font-medium">
-                      {action.method}
-                    </Badge>
-                  ) : null}
-                  <span className="text-muted-foreground truncate text-xs">
-                    {action.mapped ? action.area : tI18nComplete.raw('text82a01c0069b6')}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-          </div>
-        </TableCell>
-        <TableCell className="max-w-[220px] whitespace-normal">
-          <p className="text-foreground truncate text-xs">{scopeLabel}</p>
-          {event.session_id ? (
-            <p className="text-muted-foreground truncate font-mono text-xs">
-              {tI18nComplete.raw('text6959b4159575')} {event.session_id.slice(0, 8)}
-            </p>
-          ) : null}
-        </TableCell>
-        <TableCell className="max-w-[220px] whitespace-normal">
-          <p className="text-foreground truncate text-xs">{actorLabel}</p>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {event.actor_type ? (
-              <Badge variant="muted" size="xs" className="capitalize">
-                {event.actor_type.replace('_', ' ')}
-              </Badge>
-            ) : null}
-            {event.authoritative_source || event.source ? (
-              <Badge variant="outline" size="xs" className="capitalize">
-                {(event.authoritative_source ?? event.source ?? '').replace('_', ' ')}
-              </Badge>
-            ) : null}
-            {via ? (
-              <Badge variant="muted" size="xs">
-                {tI18nComplete.raw('text2ed8b8066255')} {via}
-              </Badge>
+            <span className="text-foreground truncate text-sm font-medium">{action.title}</span>
+            {action.mapped && action.area ? (
+              <span className="text-muted-foreground hidden truncate text-xs xl:inline">{action.area}</span>
             ) : null}
           </div>
         </TableCell>
-        <TableCell>
+        <TableCell className="max-w-[220px]">
+          <p className="text-foreground truncate text-sm">{actorLabel}</p>
+        </TableCell>
+        <TableCell className="hidden max-w-[180px] lg:table-cell">
+          <p className="text-muted-foreground truncate text-sm">{scopeLabel}</p>
+        </TableCell>
+        <TableCell className="text-right">
           <OutcomeBadge outcome={event.outcome} status={event.http_status} />
-        </TableCell>
-        <TableCell
-          className="text-muted-foreground hidden text-right text-xs tabular-nums 2xl:table-cell"
-          title={occurred.toLocaleString()}
-        >
-          {formatRelative(occurred)}
         </TableCell>
       </TableRow>
       {expanded ? (
@@ -895,8 +846,38 @@ function AuditRow({
                   </p>
                   <p className="text-foreground text-sm font-medium">{action.title}</p>
                   <p className="text-muted-foreground text-xs">
-                    {occurred.toLocaleString()} · {actorLabel}
+                    {occurred.toLocaleString()} · {actorLabel} · {scopeLabel}
+                    {event.session_id
+                      ? ` · ${tI18nComplete.raw('text6959b4159575')} ${event.session_id.slice(0, 8)}`
+                      : ''}
                   </p>
+                  <div className="flex flex-wrap items-center gap-1 pt-1">
+                    {action.method && action.mapped ? (
+                      <Badge variant="outline" size="xs" className="font-mono font-medium">
+                        {action.method}
+                      </Badge>
+                    ) : null}
+                    {action.detail ? (
+                      <code className="bg-muted/50 text-muted-foreground rounded-sm px-1.5 py-0.5 font-mono text-xs">
+                        {action.detail}
+                      </code>
+                    ) : null}
+                    {event.actor_type ? (
+                      <Badge variant="muted" size="xs" className="capitalize">
+                        {event.actor_type.replace('_', ' ')}
+                      </Badge>
+                    ) : null}
+                    {event.authoritative_source || event.source ? (
+                      <Badge variant="outline" size="xs" className="capitalize">
+                        {(event.authoritative_source ?? event.source ?? '').replace('_', ' ')}
+                      </Badge>
+                    ) : null}
+                    {via ? (
+                      <Badge variant="muted" size="xs">
+                        {tI18nComplete.raw('text2ed8b8066255')} {via}
+                      </Badge>
+                    ) : null}
+                  </div>
                 </div>
                 <OutcomeBadge outcome={event.outcome} status={event.http_status} />
               </div>

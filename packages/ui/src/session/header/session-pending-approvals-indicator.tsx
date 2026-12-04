@@ -52,7 +52,7 @@ export function SessionPendingApprovalsIndicator({ sessionId }: { sessionId: str
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           aria-label={tI18nComplete('text33dd5a127fb6', {
             value0: pending.length,
             value1: pending.length === 1 ? '' : 's',

@@ -107,7 +107,7 @@ export function GetMemTool({ call, defaultOpen, forceOpen, locked }: ToolProps) 
                 {report.id}
               </span>
             </span>
-            <span className="text-muted-foreground inline-flex items-center text-xs tracking-wide uppercase">
+            <span className="text-muted-foreground inline-flex items-center text-xs capitalize">
               {report.type}
             </span>
             {report.created && (

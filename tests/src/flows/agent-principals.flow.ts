@@ -1056,9 +1056,13 @@ flow(
         await world.localRepoPath();
         await world.writeManifest(manifest(agents([])));
       });
-      const run = await world.mintAgentSession({ agent: 'builder', launcher: ctx.P.OWNER });
+      // Shared with the project: `merger`'s session token reads its requests,
+      // so a merge by `merger` reaches the permission checks.
+      const run = await world.mintAgentSession({ agent: 'builder', launcher: ctx.P.OWNER, visibility: 'project' });
       const drafter = await world.mintAgentSession({ agent: 'drafter', launcher: ctx.P.OWNER });
       const merger = await world.mintAgentSession({ agent: 'merger', launcher: ctx.P.OWNER });
+      // A private session: `merger` may not read its requests.
+      const hidden = await world.mintAgentSession({ agent: 'builder', launcher: ctx.P.OWNER });
       const pusher = await world.mintAgentSession({ agent: 'pusher', launcher: ctx.P.OWNER });
       const keeper = await world.mintAgentSession({ agent: 'keeper', launcher: ctx.P.OWNER });
       // The secret-grant route commits the manifest itself, so it runs while the
@@ -1196,6 +1200,17 @@ flow(
         const crId = await openCr('Make merger all');
         const before = await mainSha();
         assertDenial(await mergeAs(merger.client, crId), 'agent_scope_insufficient', 'project.agent.write');
+        if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
+        (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
+      });
+      await ctx.step('a request of a private session: `merger`, which may merge but may not read it, gets 404; main unchanged', async () => {
+        const hiddenAuth = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'http.extraHeader', GIT_CONFIG_VALUE_0: `Authorization: Bearer ${hidden.secret}` };
+        await git(['push', 'origin', `HEAD:refs/heads/${hidden.sessionId}`], { cwd: work, env: hiddenAuth });
+        const opened = await hidden.client.post(crPath, { title: 'Private change', head_ref: hidden.sessionId }, { params: { projectId: project.id } });
+        opened.status(201);
+        const crId = String(opened.json<any>().cr_id);
+        const before = await mainSha();
+        (await mergeAs(merger.client, crId)).status(404).body().has('$.error', 'Change request not found');
         if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
         (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
       });

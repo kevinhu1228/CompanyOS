@@ -52,6 +52,11 @@ export function bindCatalog() {
   const gitBackend = {
     get: P.getManagedGitBackend,
     repositories: P.listManagedGitRepositories,
+    providers: P.listGitHostingProviders,
+    connectProvider: P.connectGitHostingProvider,
+    providerRepositories: P.listGitHostingRepositories,
+    createProviderRepository: P.createGitHostingRepository,
+    migrate: P.migrateWorkspaceGit,
   };
 
   /** Public share links for a sandbox port (`/v1/p/share`) — sandbox-scoped, not project-scoped. */

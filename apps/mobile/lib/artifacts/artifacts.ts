@@ -54,6 +54,16 @@ export function artifactContentPrefix(viewUrl: string): string | null {
   return `${url.origin}${match[1]}/`;
 }
 
+/**
+ * The page a Library row's thumbnail frames: the signed `view_url`. Null when
+ * a thumbnail would draw nothing: a PDF (Android's WebView renders no PDF) or
+ * a URL that is not a content URL. The row then keeps its kind glyph.
+ */
+export function artifactPreviewUrl(artifact: Pick<Artifact, 'kind' | 'type' | 'entry' | 'view_url'>): string | null {
+  if (artifactKind(artifact) === 'pdf') return null;
+  return artifactContentPrefix(artifact.view_url) ? artifact.view_url : null;
+}
+
 export type ArtifactNavigation = 'allow' | 'open-external' | 'block';
 
 /**

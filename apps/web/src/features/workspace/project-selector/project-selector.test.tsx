@@ -59,7 +59,6 @@ function inlineCreate(overrides: Partial<InlineCreateProps> = {}): InlineCreateP
     onNameBlur: () => {},
     onSubmit: () => {},
     onRetry: () => {},
-    showMoreOptions: false,
     openingMore: false,
     onOpenMore: () => {},
     onWarmMore: () => {},
@@ -86,27 +85,27 @@ describe('ProjectSelectorView — create or join', () => {
     expect(html).not.toContain('data-testid="selector-project"');
   });
 
-  test('0 workspaces with the inline form: the name field and one submit button, no detour', () => {
+  test('0 workspaces with the inline form: the name field, one submit button and a link to Advanced even with managed git', () => {
     const html = render({ inlineCreate: inlineCreate() });
     expect(html).toContain('Create a workspace');
     expect(html).toContain('data-testid="selector-create-form"');
     expect(html).toContain('value="Amber Falcon"');
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*data-testid="selector-create"/);
-    expect(html).not.toContain('data-testid="selector-create-more"');
-    expect(html).not.toContain('href="/workspaces/new"');
+    expect(html).toContain('data-testid="selector-create-more"');
+    expect(html).toContain('href="/workspaces/new"');
     expect(html).toContain('Invited? Open the invite link from your email');
   });
 
   test('an instance without managed git keeps More options to /workspaces/new, the GitHub choice', () => {
-    const html = render({ inlineCreate: inlineCreate({ showMoreOptions: true }) });
+    const html = render({ inlineCreate: inlineCreate() });
     expect(html).toContain('data-testid="selector-create-more"');
     expect(html).toContain('href="/workspaces/new"');
   });
 
   test('More options shows a busy state while /workspaces/new opens', () => {
-    const idle = render({ inlineCreate: inlineCreate({ showMoreOptions: true }) });
+    const idle = render({ inlineCreate: inlineCreate() });
     expect(idle).not.toMatch(/data-testid="selector-create-more"[^>]*aria-busy/);
-    const opening = render({ inlineCreate: inlineCreate({ showMoreOptions: true, openingMore: true }) });
+    const opening = render({ inlineCreate: inlineCreate({ openingMore: true }) });
     expect(opening).toMatch(/aria-busy="true"[^>]*data-testid="selector-create-more"|data-testid="selector-create-more"[^>]*aria-busy="true"/);
   });
 

@@ -176,9 +176,9 @@ export function AppEventsSection({
         <ul className="divide-border divide-y overflow-hidden rounded-md border" aria-busy>
           {[0, 1, 2].map((key) => (
             <li key={key} className="flex h-10 items-center gap-3 px-3">
-              <Skeleton className="size-2 rounded-full" />
-              <Skeleton className="h-3 w-24" />
-              <Skeleton className="ml-auto h-3 w-12" />
+              <Skeleton className="size-2 rounded-full py-0" />
+              <Skeleton className="h-3 w-24 py-0" />
+              <Skeleton className="ml-auto h-3 w-12 py-0" />
             </li>
           ))}
         </ul>

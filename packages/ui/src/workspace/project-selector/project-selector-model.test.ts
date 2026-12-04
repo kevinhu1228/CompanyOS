@@ -6,6 +6,7 @@ import {
   buildWorkspaceRows,
   canCreateWorkspace,
   githubSourceAccount,
+  ownGitSourceWorkspaceId,
   decideDoor,
   failedAccountIds,
   filterWorkspaceRows,
@@ -162,6 +163,23 @@ describe('githubSourceAccount — whose GitHub connection a GitHub-source create
     expect(githubSourceAccount({ accounts, rows: [byId('pm')] })).toBeNull();
     expect(githubSourceAccount({ accounts, rows: [{ ...byId('po'), state: 'deleting' }] })).toBeNull();
     expect(githubSourceAccount({ accounts, rows: undefined })).toBeNull();
+  });
+});
+
+describe('ownGitSourceWorkspaceId — whose own Git sign-in a new workspace uses', () => {
+  const rows = buildWorkspaceRows({
+    accounts: [account('m', 'member'), account('d', 'admin'), account('o', 'owner')],
+    lists: [list('m', [project('pm', 'm')]), list('d', [project('pd', 'd')]), list('o', [project('po', 'o')])],
+  });
+  const byId = (id: string) => rows.find((row) => row.workspaceId === id)!;
+
+  test('the first open workspace the caller owns, past admin and member workspaces', () => {
+    expect(ownGitSourceWorkspaceId([byId('pm'), byId('pd'), byId('po')])).toBe('po');
+  });
+
+  test('none for an admin or member only, or an owned workspace that is not open', () => {
+    expect(ownGitSourceWorkspaceId([byId('pm'), byId('pd')])).toBeNull();
+    expect(ownGitSourceWorkspaceId([{ ...byId('po'), state: 'deleting' }])).toBeNull();
   });
 });
 

@@ -8,8 +8,7 @@
  *
  * Top to bottom: profile tile (photo; name over email, the one two-line row;
  * opens EditProfileSheet),
- * an untitled group for the current workspace (its settings, then
- * "Billing and members"), Preferences, Help, Log out, the version footer, and a
+ * one Workspace settings entry, Personal preferences, Help, Log out, the version footer, and a
  * quiet "Delete account" link. Layout rules:
  * apps/mobile/design.md → Account page and account screens.
  */
@@ -26,7 +25,6 @@ import {
   SignOutIcon as LogOut,
   SpeakerHighIcon as Volume2,
   SquaresFourIcon as SquaresFour,
-  UsersIcon as Users,
 } from '@/lib/icons';
 
 import {
@@ -54,15 +52,12 @@ import {
   SettingsRow,
 } from '@/components/kortix/settings-list';
 import type { SheetRef } from '@/components/kortix/sheet';
-import { PricingTierBadge } from '@/components/billing/PricingTierBadge';
 import { EditProfileSheet } from '@/components/settings/EditProfileSheet';
 import { ProfilePicture } from '@/components/settings/ProfilePicture';
 import { KORTIX_WEB_URL } from '@/lib/kortix-web';
 import { useAuthContext, useLanguage } from '@/contexts';
 import { useAccountDeletionStatus } from '@/hooks/useAccountDeletion';
-import { useActiveAccount } from '@/hooks/useActiveAccount';
 import { useProfileEditor } from '@/hooks/useProfileEditor';
-import { useActivePlanName } from '@/hooks/useActivePlanName';
 import { haptics } from '@/lib/haptics';
 import { openLink } from '@/lib/utils/open-link';
 import { LANGUAGE_PICKER_ENABLED } from '@/lib/utils/locale-config';
@@ -97,9 +92,6 @@ export function AccountPage({
   const profile = useProfileEditor();
   const editProfileRef = React.useRef<SheetRef>(null);
 
-  const { account: activeAccount } = useActiveAccount();
-  // Plan of the active account, shown as the plan badge next to its name.
-  const planName = useActivePlanName();
   // Rich answers: render generative UI blocks as UI, or as their markdown.
   const genuiEnabled = useGenuiStore((s) => s.enabled);
   const setGenuiEnabled = useGenuiStore((s) => s.setEnabled);
@@ -134,11 +126,6 @@ export function AccountPage({
     haptics.tap();
     onOpenProjectSettings?.();
   }, [onOpenProjectSettings]);
-
-  const openAccount = React.useCallback(() => {
-    if (!activeAccount) return;
-    go(`/accounts/${activeAccount.account_id}`);
-  }, [activeAccount, go]);
 
   const openDeleteAccount = React.useCallback(
     () => go('/(settings)/account-deletion'),
@@ -186,32 +173,17 @@ export function AccountPage({
           />
         </SettingsGroup>
 
-        {/* Current workspace: its settings (project presentation only), then
-            its plan, billing and members (`/accounts/<id>`). One workspace,
-            so the second row names what it opens, not the account. */}
-        <SettingsGroup>
-          {isProject && projectName ? (
+        {isProject && projectName ? (
+          <SettingsGroup title={projectName}>
             <SettingsRow
               leading={<Avatar chalk size={28} fallbackText={projectName} />}
-              label={projectName}
-              value={t('account.workspace', 'Workspace')}
+              label={t('workspace.settings', 'Workspace settings')}
               onPress={openProjectSettings}
             />
-          ) : null}
-          <SettingsRow
-            icon={Users}
-            label={t('workspace.billingAndMembers', 'Billing and members')}
-            onPress={openAccount}
-            right={
-              <View className="flex-row items-center gap-2">
-                {planName ? <PricingTierBadge planName={planName} /> : null}
-                <Icon as={ChevronRight} size={16} className="text-muted-foreground/70" />
-              </View>
-            }
-          />
-        </SettingsGroup>
+          </SettingsGroup>
+        ) : null}
 
-        <SettingsGroup title={t('account.preferences', 'Preferences')}>
+        <SettingsGroup title={t('account.personalPreferences', 'Personal preferences')}>
           <AppearanceRow />
           <SettingsRow icon={Volume2} label={t('account.sounds', 'Sounds')} onPress={() => go('/(settings)/sounds')} />
           <SettingsRow

@@ -48,7 +48,7 @@ export function SessionsSelectionBar({
           size="sm"
           onClick={allSelected ? onClearSelection : onSelectAll}
           disabled={busy || selectableCount === 0}
-          className="h-8 transition-[scale] duration-150 active:scale-[0.96]"
+          className="h-8 transition-[scale] duration-normal active:scale-[0.96]"
         >
           {allSelected
             ? tI18nComplete.raw('text83b12c2216ef')
@@ -82,7 +82,7 @@ export function SessionsSelectionBar({
             onClick={onDelete}
             disabled={busy || selectedCount === 0}
             aria-busy={deleting}
-            className="h-8 gap-1.5 transition-[scale] duration-150 active:scale-[0.96]"
+            className="h-8 gap-1.5 transition-[scale] duration-normal active:scale-[0.96]"
           >
             {deleting ? (
               <Loading className="size-3.5 shrink-0" />
@@ -101,7 +101,7 @@ export function SessionsSelectionBar({
             aria-label={tI18nComplete.raw('text22206bc67806')}
             onClick={onExit}
             disabled={busy}
-            className="size-8 transition-[scale] duration-150 active:scale-[0.96]"
+            className="size-8 transition-[scale] duration-normal active:scale-[0.96]"
           >
             <XIcon className="size-4 shrink-0" />
           </Button>

@@ -6,6 +6,8 @@ export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(false);
 
   useEffect(() => {
+    // A renderer without a DOM (react-test-renderer) has no media to match.
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const media = window.matchMedia(query);
     if (media.matches !== matches) {
       setMatches(media.matches);

@@ -1631,20 +1631,10 @@ html[data-desktop-platform='macos'] .kx-settings-mobile-titlebar .kx-settings-mo
   user-select: none !important;
 }
 
-/* ── Mobile input floor and app-chrome hygiene (KRTX-4719) ───────────────────
-   iOS Safari force-zooms the page when a focused control renders under 16px.
-   The UI kit ships `text-sm` (14px) on Input/Textarea and native selects at
-   every width, so one rule restores the 16px floor below the 640px
-   breakpoint; `!important` is what beats the one-class utilities without
-   touching every primitive. The composer carries its own `text-base
-   sm:text-sm` (packages/ui/src/session/composer). Desktop keeps 14px. */
-@media (max-width: 639.98px) {
-  input,
-  textarea,
-  select {
-    font-size: 1rem !important;
-  }
-}
+/* ── App-chrome hygiene (KRTX-4719) ─────────────────────────────────────────
+   Inputs keep the desktop 14px on phones too. iOS Safari's zoom on focus
+   under 16px is off at the root instead (`maximumScale` in the app viewport,
+   `app/[locale]/layout.tsx`), so no 16px floor is needed here. */
 
 /* Suppress vertical bounce and pull-to-refresh, but leave horizontal
    overscroll native so macOS swipe-between-pages can navigate history.

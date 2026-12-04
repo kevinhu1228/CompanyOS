@@ -326,8 +326,10 @@ import { ModelSwitchMarkers, RestoreNotice, hasOutOfContext, type FullTextState 
 import { useAgentRunLayout } from './agent-run-props';
 import { AgentsWorkingContext } from '../turn/activity-burst';
 import { AgentHandlesContext } from '../turn/subagent-notice-row';
+import { ParkedAnswersContext, type ParkedQuestionAnswer } from '../turn/answered-question-step';
 import {
   TranscriptTurnRow,
+  buildParkedAnswers,
   isAgentNoticeTurn,
   strandedPromptIds,
   optimisticAnswersCache,
@@ -2570,6 +2572,20 @@ export function SessionChat({
       .flatMap((child) => (child.agent_handle?.trim() ? [[child.session_id, child.agent_handle.trim()] as const] : []))
       .sort((a, b) => a[0].localeCompare(b[0])),
   );
+  // A parked question's answer draws inside its own question call. Keyed by
+  // content, so a streaming tick that changes no answer keeps the same value
+  // and no tool row re-renders for it.
+  const parkedAnswersKey = useMemo(() => {
+    const { byQuestion, askedQuestions } = buildParkedAnswers(turns);
+    return JSON.stringify([[...byQuestion], [...askedQuestions]]);
+  }, [turns]);
+  const parkedAnswers = useMemo(() => {
+    const [entries, asked] = JSON.parse(parkedAnswersKey) as [
+      [string, ParkedQuestionAnswer][],
+      string[],
+    ];
+    return { byQuestion: new Map(entries), askedQuestions: new Set(asked) };
+  }, [parkedAnswersKey]);
   const agentHandles = useMemo(
     () => new Map<string, string>(JSON.parse(agentHandlesKey) as [string, string][]),
     [agentHandlesKey],
@@ -4972,6 +4988,7 @@ export function SessionChat({
                           )}
                         <AgentsWorkingContext.Provider value={workingAgents}>
                         <AgentHandlesContext.Provider value={agentHandles}>
+                        <ParkedAnswersContext.Provider value={parkedAnswers}>
                         {turns.map((turn, turnIndex) => {
                           // Check if this turn is a compaction summary — and
                           // whether it actually PRODUCED one. A failed/aborted
@@ -5216,6 +5233,7 @@ export function SessionChat({
                             </Fragment>
                           );
                         })}
+                        </ParkedAnswersContext.Provider>
                         </AgentHandlesContext.Provider>
                         </AgentsWorkingContext.Provider>
                         {modelSwitches.atEnd.length > 0 && (

@@ -14,7 +14,13 @@ import { describe, expect, spyOn, test } from 'bun:test';
 const { V, VERSION_1, VERSION_2, fake, store, rowOf, gitProject, workspace, counted, desired, publishDeps, useVolumeReleaseFixture } = await import('./helpers/config-release-volume');
 const { projectSessions, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { buildConfigRelease } = await import('../config-releases/builder');
+const { buildConfigRelease, CONFIG_RELEASE_FORMAT_V3 } = await import('../config-releases/builder');
+const { resolveDesiredRelease } = await import('../config-releases/desired');
+const { loadAgentRosterAtCommit } = await import('../config-releases/agent-roster');
+const { __clearVolumeTreesForTests } = await import('../config-releases/volume-release');
+const { __resetCompiledAtCommitForTests } = await import('../projects/lib/compile-agent-config');
+const { servedConfigVolumeHead } = await import('../projects/lib/config-volume-head');
+const { resolveCommitSha, readMirrorCommitSha } = await import('../projects/git/commits');
 const { publishConfigRelease, readReleaseHead } = await import('../config-releases/publish');
 const publishModule = await import('../config-releases/publish');
 const { MemoryConfigReleaseLedger } = await import('../config-releases/__tests__/fakes');
@@ -80,6 +86,53 @@ describe('convergence on a volume release', () => {
     expect(run.value.descriptor.release_id).toBe(first.release_id);
     expect(run.value.descriptor.source_version).toBe(V(1));
     expect(run.value.fallbackReason).toContain(`version ${V(1)}`);
+  });
+
+  test('a config volume outage while the fallback rebuilds: no fallback, and the answer still names why the head is not used', async () => {
+    const w = await workspace('crv-ledger-outage', true, { [V(1)]: VERSION_1 });
+    const ledger = new MemoryConfigReleaseLedger();
+    const first = (await desired(w.project, ledger, { recordAssignment: true })).descriptor;
+    await ledger.recordProof({ projectId: w.projectId, releaseId: first.release_id!, sessionId: 's1' });
+    fake.volumes.get(w.cv.volume.name)!.set(V(2), new Map(Object.entries(VERSION_2)));
+    await moveConfigVolumeHead(w.projectId, V(1), V(2));
+    const second = (await desired(w.project, ledger)).descriptor;
+    for (const sessionId of ['s1', 's2', 's3']) await ledger.recordFailure({ projectId: w.projectId, releaseId: second.release_id!, sessionId, reason: 'broken' });
+    // The head's release stays cached; this replica holds nothing of V(1), and every Platinum call of its rebuild answers 503.
+    __clearVolumeTreesForTests();
+    __resetCompiledAtCommitForTests();
+    const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+    const rebuilds: string[] = [];
+    try {
+      const run = await resolveDesiredRelease(
+        { project: w.project, baseRef: 'main', sessionAgent: null, repositoryAccess: true, format: CONFIG_RELEASE_FORMAT_V3, recordAssignment: false },
+        {
+          ledger,
+          build: async (p, commit, variant) => {
+            if (commit !== V(1)) return buildConfigRelease(p, commit, variant, { store });
+            rebuilds.push(commit);
+            fake.inject(/./, 503, 'unavailable', Number.MAX_SAFE_INTEGER);
+            try {
+              return await buildConfigRelease(p, commit, variant, { store, noCache: true });
+            } finally {
+              fake.clearFaults();
+            }
+          },
+          resolveBase: resolveCommitSha,
+          readBase: readMirrorCommitSha,
+          checkBase: resolveCommitSha,
+          loadRoster: loadAgentRosterAtCommit,
+          volumeHead: servedConfigVolumeHead,
+        },
+      );
+      expect(rebuilds).toEqual([V(1)]);
+      // The quarantined head stays assigned (each box keeps its own last proven config), and the answer says why.
+      expect(run.quarantinedReleaseId).toBeNull();
+      expect(run.descriptor.release_id).toBe(second.release_id);
+      expect(run.fallbackReason).toContain(`The latest config version (${V(2)}) failed to load in 2 sessions: broken`);
+      expect(run.fallbackReason).toContain(`The last config that loaded (version ${V(1)}) could not be rebuilt`);
+    } finally {
+      sleep.mockRestore();
+    }
   });
 });
 

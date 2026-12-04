@@ -29,7 +29,10 @@ const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="2000" 
 
 const PY = `"""\nShared helpers for running LibreOffice headless.\n"""\n\nimport subprocess\n`;
 
+const HTML = `<!doctype html><html><body style="font-family:system-ui;padding:24px"><h1>Quarterly summary</h1><p>A self-contained page from a bytes-only source.</p></body></html>\n`;
+
 const FILES: Record<string, string> = {
+  'summary.html': HTML,
   'kortix.md': MD,
   'kortix.yaml': YAML,
   'brand.svg': SVG,
@@ -63,6 +66,8 @@ const stubSource = {
   upload: async () => undefined,
   save: async () => undefined,
   editablePreview: true,
+  // Like the Drive and the project's Files: no session runtime behind it.
+  bytesOnly: true,
 } as unknown as FileSource;
 
 export function DebugFilePreviewHarness() {

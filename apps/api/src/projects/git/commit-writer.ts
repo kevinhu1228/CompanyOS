@@ -1,3 +1,9 @@
+import { hasDatabase, db } from '../../shared/db';
+import { eq } from 'drizzle-orm';
+import { resolveProjectUpstream } from '../lib/git';
+import { projectsView } from '../../workspaces/rows';
+import { GitMigrationBusyError, withProjectGitWrite } from '../lib/git-migration-lock';
+import { RepositoryChangedError } from '../lib/repository-replacement';
 // Commit writer: the single path that turns a set of file writes (+ optional
 // deletions) into one pushed commit. Extracted from branches.ts so the branch
 // listing/creation module no longer carries the commit plumbing.
@@ -70,7 +76,7 @@ export function isExpectedFileRevisionRace(error: unknown): boolean {
  * merge.ts so the 8-argument `runGit` incantation lives once.
  */
 export function authGitPush(project: GitBackedProject, repoPath: string, args: string[]) {
-  return runGit(
+  const push = () => runGit(
     args,
     repoPath,
     true,
@@ -80,9 +86,23 @@ export function authGitPush(project: GitBackedProject, repoPath: string, args: s
     undefined,
     project.gitAuthHeaders,
   );
+  // Bare-Git self-host/test callers have no project database.
+  if (!hasDatabase || !/^https?:\/\//.test(project.repoUrl)) return push();
+  // Refuse while a Git migration copies, or after it moved the repository. The
+  // lock covers only the check, so a push never pins a DB connection. Checked
+  // again after the push: a cutover that committed meanwhile left the push on
+  // the retained source only, so the write fails and the caller retries.
+  const check = () => withProjectGitWrite(project.projectId, async () => {
+    const [current] = await db.select().from(projectsView).where(eq(projectsView.projectId, project.projectId));
+    if (!current || (current.repoUrl !== project.repoUrl && (await resolveProjectUpstream(current, 'write'))?.url !== project.repoUrl)) {
+      throw new RepositoryChangedError('Project repository changed; reload before writing');
+    }
+  });
+  return check().then(push).then(async output => { await check(); return output; });
 }
 
-async function readRemoteBranchTip(
+/** The remote's tip of `branch`: null when it has none, undefined when the remote did not answer. */
+export async function readRemoteBranchTip(
   project: GitBackedProject,
   repoPath: string,
   branch: string,
@@ -287,6 +307,9 @@ async function pushCommitWithRaceRecovery(
     // it before the revision-race path below, which would otherwise mistake
     // it for a concurrent edit and hide the real cause behind a conflict.
     if (isRemotePushPolicyRejection(error)) throw error;
+    // A Git migration refused or overtook the push. The pushed commit may sit on
+    // the retained source, so the remote tip below would read it as a success.
+    if (error instanceof RepositoryChangedError || error instanceof GitMigrationBusyError) throw error;
     if (expectedFileRevision) {
       const remoteTip = await readRemoteBranchTip(project, repoPath, branch, authHost);
       if (remoteTip === commitSha) {

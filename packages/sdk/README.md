@@ -396,6 +396,12 @@ await s.answerQuestion(questions[0].id, [["Yes"]]); // null dismisses it
 await s.compact(); // only when health() lists `session.compact`
 ```
 
+### Git hosting migration
+
+`listGitHostingProviders(workspaceId)` reports provider availability and connection references, never provider credentials. Use `connectGitHostingProvider`, `listGitHostingRepositories` and `createGitHostingRepository` to prepare a destination. GitHub repository creation can use `installation_id` plus a short-lived `github_user_token`; GitLab and Bitbucket use a workspace `connection_id`.
+
+`migrateWorkspaceGit({ workspace_id, provider, connection_id, repo_url, expected_repo_url })` copies managed history and returns `{ project, git_connection }`. GitHub also accepts its installation and user-proof pair. Stop active sessions and close open change requests first. A stale expected source or conflicting destination is refused. The owned repository is never deleted on rollback. Provisioning accepts optional `git` with `source_workspace_id`, `provider`, `connection_id` and exactly one of `repository: { clone_url }` or `create: { name, namespace? }`.
+
 ### Agent directory
 
 Experimental, behind the workspace flag `channels`. The agent directory lists the agents from `kortix.yaml` that a person can message, each in their own chat. An entry is not a new record. Every agent except `mode: subagent` ones is listed, and My Kortix is one when the workspace runs it. An agent's chat is the person's DM space with the agent.

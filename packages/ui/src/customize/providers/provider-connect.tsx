@@ -222,7 +222,7 @@ function ProviderRow({
       aria-current={selected || undefined}
       onClick={() => onSelect(row.id)}
       className={cn(
-        'group flex min-h-12 w-full items-center gap-3 rounded-md px-3 py-2 text-left',
+        'group flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left',
         'hover:bg-muted/60 transition-[background-color] duration-(--duration-normal) ease-out',
         'focus-visible:ring-ring/50 outline-none focus-visible:ring-2',
         selected && 'bg-muted hover:bg-muted',
@@ -266,13 +266,15 @@ function ProviderGroup({
 }) {
   if (rows.length === 0) return null;
   return (
-    <section className="flex flex-col gap-0.5" aria-label={label}>
-      <h3 className="text-muted-foreground px-3 pb-1 text-xs font-medium tabular-nums">
+    <section className="flex flex-col" aria-label={label}>
+      <h3 className="text-muted-foreground px-1 pb-1.5 text-xs font-medium tabular-nums">
         {label}
       </h3>
-      {rows.map((row) => (
-        <ProviderRow key={row.id} row={row} selected={row.id === selectedId} onSelect={onSelect} />
-      ))}
+      <div className="bg-popover divide-border divide-y overflow-hidden rounded-md border">
+        {rows.map((row) => (
+          <ProviderRow key={row.id} row={row} selected={row.id === selectedId} onSelect={onSelect} />
+        ))}
+      </div>
     </section>
   );
 }
@@ -309,7 +311,7 @@ export function ProviderConnectView({
         <InputGroupSearchClear onClick={() => onSearchChange('')} />
       </InputGroupSearch>
 
-      {note ? <p className="text-muted-foreground px-3 text-xs text-pretty">{note}</p> : null}
+      {note ? <p className="text-muted-foreground px-1 text-xs text-pretty">{note}</p> : null}
 
       {empty ? (
         <EmptyState size="sm" title={t('noMatch', { query: search.trim() })} />

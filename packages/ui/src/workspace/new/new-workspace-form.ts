@@ -1,3 +1,4 @@
+import { destinationReady, provisionGit, type GitDestination } from '../git/git-destination';
 import type { ProjectIconValue } from '../projects/modal/project-icon-field';
 import { githubSourceReady } from './github-source';
 import { validateWorkspaceName } from './workspace-name';
@@ -27,6 +28,13 @@ export interface NewWorkspaceFormState {
   /** `owner/repo`, for `github-import` only. Null for the other two sources. */
   repoFullName: string | null;
   /**
+   * Your own GitLab or Bitbucket repository instead of a Kortix-managed one
+   * (Advanced). Rides the managed provision as its `git` field. Null: managed.
+   */
+  git: GitDestination | null;
+  /** The workspace whose Git connection `git` uses (one the caller owns or administers). */
+  gitSourceWorkspaceId: string | null;
+  /**
    * "Keep this workspace's data in the EU": the create sends
    * `data_boundary: 'eu'` and the workspace starts with the EU data boundary
    * on. Managed source only: a GitHub source keeps the workspace config on
@@ -49,6 +57,8 @@ export const INITIAL_FORM_STATE: NewWorkspaceFormState = {
   accountId: null,
   installationId: null,
   repoFullName: null,
+  git: null,
+  gitSourceWorkspaceId: null,
 };
 
 export function isSubmittable(state: NewWorkspaceFormState): boolean {
@@ -60,6 +70,8 @@ export function isSubmittable(state: NewWorkspaceFormState): boolean {
   // A GitHub source names the account its installation lives in. The managed
   // source needs none: the server creates the account.
   if (state.source !== 'managed' && !state.accountId) return false;
+  // Own Git picked: never fall back to a managed repository silently.
+  if (state.git && !(state.gitSourceWorkspaceId && destinationReady(state.git))) return false;
   return true;
 }
 
@@ -88,6 +100,8 @@ export function buildProvisionPayload(state: NewWorkspaceFormState): Record<stri
   if (state.icon && 'emoji' in state.icon) payload.icon = state.icon.emoji;
   else if (state.icon && 'glyph' in state.icon) payload.icon_glyph = state.icon.glyph;
   if (state.euDataBoundary && state.source === 'managed') payload.data_boundary = 'eu';
+
+  if (state.git && state.gitSourceWorkspaceId) payload.git = provisionGit(state.git, state.gitSourceWorkspaceId);
 
   return payload;
 }

@@ -209,7 +209,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
     return (
       <Button
         variant="ghost"
-        size="icon"
+        size="icon-sm"
         aria-label={t('chipLabel', { count: activeCount })}
         className="relative"
         data-testid="session-reminders-chip"
@@ -233,7 +233,7 @@ export function SessionRemindersIndicator({ runtimeSessionId }: { runtimeSession
         <PopoverTrigger asChild>
           <Button
             variant="ghost"
-            size="icon"
+            size="icon-sm"
             aria-label={t('chipLabel', { count: activeCount })}
             className="relative"
             data-testid="session-reminders-chip"

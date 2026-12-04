@@ -57,7 +57,7 @@ export function WorkspaceSettingsSidebarNav({
   hideBack = false,
 }: {
   projectId: string;
-  /** The icon rail (`sidebar_rail`): no Back row (the rail is the way out) and no Help footer (the rail has Help). */
+  /** The icon rail (`sidebar_rail`): no Back row (the rail is the way out). */
   hideBack?: boolean;
   /**
    * The layer is on screen. Hidden, its links do not prefetch: under reduced
@@ -109,14 +109,6 @@ export function WorkspaceSettingsSidebarNav({
         </div>
       )}
 
-      {rail?.footer && !hideBack ? (
-        // Help sits under the groups, outside the scrolling list, behind a
-        // hairline: it must not read as a row of the last group. Not on the
-        // icon rail (`sidebar_rail`): the rail has its own Help button.
-        <div className="border-sidebar-border shrink-0 border-t">
-          <RailGroup group={rail.footer} active={active} prefetch={shown} onNavigate={onNavigate} />
-        </div>
-      ) : null}
     </nav>
   );
 }
@@ -489,7 +481,10 @@ function RailGroupsList({
   }, [active, shown]);
 
   return (
-    <FadedScrollArea ref={listRef} rootClassName="min-h-0 flex-1" fadeSize="8">
+    // `mask`, not the default overlay: the overlay paints `from-sidebar`,
+    // which is not the surface this nav sits on, so the edge read as a
+    // lighter band over the last rows.
+    <FadedScrollArea ref={listRef} rootClassName="min-h-0 flex-1" fadeSize="8" fadeMode="mask">
       {rail.groups.map((group) => (
         <RailGroup key={group.id} group={group} active={active} prefetch={shown} onNavigate={onNavigate} />
       ))}

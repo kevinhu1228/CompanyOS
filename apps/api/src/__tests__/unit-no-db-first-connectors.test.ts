@@ -7,6 +7,7 @@
  *
  * Allowed writers:
  *   - connectors/sync.ts       — THE connector materializer (manifest → DB)
+ *   - projects/git-hosting.ts  — the platform `git-hosting-*` connector (never in a manifest)
  *   - __tests__/* and *.test.ts — fixtures / seeds, wherever a test lives
  */
 import { describe, expect, test } from 'bun:test';
@@ -47,8 +48,10 @@ function offenders(table: string, allow: (rel: string) => boolean): string[] {
 
 describe('config-first invariant (no DB-first creation)', () => {
   test('connectors is inserted ONLY by the toml→DB materializer', () => {
-    // connectors/sync.ts is the single sanctioned writer.
-    expect(offenders('connectors', (rel) => rel === 'connectors/sync.ts')).toEqual([]);
+    // connectors/sync.ts is the single sanctioned writer. projects/git-hosting.ts
+    // writes the platform `git-hosting-*` connector, which is never a manifest
+    // entity: manifest writes refuse the slug and the materializer skips it.
+    expect(offenders('connectors', (rel) => rel === 'connectors/sync.ts' || rel === 'projects/git-hosting.ts')).toEqual([]);
   });
 
   test('connector actions/policies are inserted ONLY by the materializer', () => {

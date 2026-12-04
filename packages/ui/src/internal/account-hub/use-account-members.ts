@@ -68,3 +68,11 @@ export function useAccountMembers(
 
   return { ...query, emailByUserId, accountMetaByUserId };
 }
+
+/** The viewer is an owner or admin of the account: the account-level gate of
+ *  Git migration (apps/api/src/projects/lib/git-admin-scope.ts). */
+export function useViewerIsAccountAdmin(accountId: string | undefined): boolean {
+  const viewerId = useUiViewerId();
+  const role = useAccountMembers(accountId).accountMetaByUserId.get(viewerId ?? '')?.accountRole;
+  return role === 'owner' || role === 'admin';
+}

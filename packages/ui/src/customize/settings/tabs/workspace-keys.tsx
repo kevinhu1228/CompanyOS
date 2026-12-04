@@ -177,13 +177,10 @@ export function WorkspaceKeysSection({
     body = <EmptyState icon={KeyIcon} size="sm" title={t('emptyTitle')} description={t('emptyDescription')} action={newKeyButton('outline')} />;
   } else {
     body = (
-      // One card of flat rows, the key list's established layout.
-      <div className="bg-surface overflow-hidden rounded-lg border">
-        <div className="flex h-12 items-center justify-between gap-3 border-b pr-2 pl-4">
-          <span className="text-foreground text-sm font-medium">{t('count', { count: keys.length })}</span>
-          {heading ? null : newKeyButton('ghost')}
-        </div>
-        <ul className="divide-y" aria-label={t('title')}>
+      // One card of rows, the same card every settings section uses. The
+      // count and New key sit above it, in the section header.
+      <div className="bg-popover overflow-hidden rounded-md border">
+        <ul className="divide-border divide-y" aria-label={t('title')}>
           {keys.map((key) => {
             const status = keyStatus(key, now);
             const action = keyRowAction(key, list?.can_manage_principals === true, now);
@@ -241,8 +238,12 @@ export function WorkspaceKeysSection({
   }
 
   return (
-    <section className="mx-auto w-full max-w-2xl space-y-4">
-      {heading ? <SettingsSubsectionHeader title={t('title')} description={t('description')} action={newKeyButton('secondary')} /> : null}
+    <section className="mx-auto w-full max-w-2xl space-y-3">
+      {heading ? (
+        <SettingsSubsectionHeader title={t('title')} description={t('description')} action={newKeyButton('secondary')} />
+      ) : keys.length > 0 ? (
+        <SettingsSubsectionHeader title={t('count', { count: keys.length })} action={newKeyButton('secondary')} />
+      ) : null}
       {body}
       <CreateWorkspaceKeyDialog
         workspaceId={workspaceId}

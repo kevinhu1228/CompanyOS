@@ -284,19 +284,15 @@ export function OAuthAppsCard({ accountId, canManage }: OAuthAppsCardProps) {
     });
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-3">
       <SettingsSubsectionHeader
         title={tI18nComplete.raw('textafff11a43d8f')}
         description={
           <>
             {tI18nComplete.raw('text04d35c3117b5')}{' '}
-            <code className="text-foreground font-mono">createKortixAuth</code>{' '}
-            {tI18nComplete.raw('text75857a458999')}{' '}
-            <code className="text-foreground font-mono">@kortix/sdk/server</code>.{' '}
             <Link href="/docs/developers#sign-in-with-kortix" className="text-foreground underline underline-offset-2">
               {tI18nComplete.raw('text83b3b277abbf')}
             </Link>
-            .
           </>
         }
         action={

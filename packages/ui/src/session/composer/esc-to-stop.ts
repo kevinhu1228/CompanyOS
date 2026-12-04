@@ -45,17 +45,19 @@ export function shouldCountEscape(press: EscapePress): boolean {
 }
 
 /**
- * The composer's contenteditable. Matches the accessibility attributes set in
- * `composer/editor/composer-editor.tsx` (`editorProps.attributes`).
+ * The composer's contenteditable: the locale-free `data-composer-editor` hook
+ * set in `composer/editor/composer-editor.tsx` (`editorProps.attributes`).
+ * Never match the `aria-label`: it is translated, and a selector on the
+ * English label made Esc-to-stop dead in every other locale.
  */
-export const COMPOSER_EDITOR_SELECTOR = '[role="textbox"][aria-label="Message input"]';
+export const COMPOSER_EDITOR_SELECTOR = '[data-composer-editor]';
 
 /**
  * The two suggestion listboxes — `composer/menus/mention-menu.tsx` and
- * `composer/menus/slash-menu.tsx`. Matched by accessible name because the
- * menus portal to `document.body` (mention) or the slash dock with no other
- * stable hook; `composer/composer.tsx`'s `isSuggestionListbox` keys off the
- * same two labels.
+ * `composer/menus/slash-menu.tsx` — matched by their locale-free
+ * `data-suggestion-menu` attribute (`mention` | `slash`). The menus portal to
+ * `document.body` (mention) or the slash dock, so the attribute is the one
+ * stable hook; `composer/composer.tsx`'s `isSuggestionListbox` uses it too.
  */
-export const SUGGESTION_MENU_SELECTOR =
-  '[role="listbox"][aria-label="Mention suggestions"],[role="listbox"][aria-label="Commands and actions"]';
+export const SUGGESTION_MENU_ATTR = 'data-suggestion-menu';
+export const SUGGESTION_MENU_SELECTOR = `[role="listbox"][${SUGGESTION_MENU_ATTR}]`;

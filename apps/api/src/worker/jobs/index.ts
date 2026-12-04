@@ -31,6 +31,7 @@ import { startBillingRotation, stopBillingRotation } from './billing-rotation';
 import { startBotRunsJob, stopBotRunsJob } from './bot-runs';
 import { startCaptureWorkers, stopCaptureWorkers } from './capture';
 import { startCaptureHealthWorker, stopCaptureHealthWorker } from './capture-health';
+import { startChangeRequestExpirySweeper, stopChangeRequestExpirySweeper } from './change-request-expiry';
 import { startDiscordGateway, stopDiscordGateway } from './discord-gateway';
 import { startDriveWorkers, stopDriveWorkers } from './drive';
 import { startGatewaySpendBackfillWorker, stopGatewaySpendBackfillWorker } from './gateway-spend-backfill';
@@ -113,6 +114,9 @@ export const JOBS: readonly Job[] = [
   { ticks: { 'iam-grant-expiry': 10 * MIN }, start: startGrantExpirySweeper, stop: stopGrantExpirySweeper },
   // Connector approvals past expires_at. Never resumes a session.
   { ticks: { 'approval-expiry': 10 * MIN }, start: startApprovalExpirySweeper, stop: stopApprovalExpirySweeper },
+  // Change requests agent sessions opened, 7 days without activity (flag `change_request_lifecycle`): closed, 100 per tick.
+  // Stale limit: 10 min between ticks + up to 100 closes with their notices, with margin.
+  { ticks: { 'change-request-expiry': 30 * MIN }, start: startChangeRequestExpirySweeper, stop: stopChangeRequestExpirySweeper },
   { ticks: { 'oauth-sweep': 3 * HOUR }, start: startOAuthSweeper, stop: stopOAuthSweeper },
   // Expired shared Idempotency-Key model answers (KRTX-4612) leave the table.
   { ticks: { 'gateway-replay-sweep': 30 * MIN }, start: startReplaySweeper, stop: stopReplaySweeper },

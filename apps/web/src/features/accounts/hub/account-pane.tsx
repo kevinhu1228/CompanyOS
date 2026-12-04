@@ -32,6 +32,7 @@ import type { AccountPaneWidth } from '@kortix/ui/internal/account-hub/sections'
 const WIDTH_CLASS: Record<AccountPaneWidth, string> = {
   default: 'max-w-2xl',
   wide: 'max-w-3xl',
+  list: 'max-w-4xl',
   full: 'max-w-6xl',
   fluid: 'max-w-none',
 };
@@ -100,7 +101,7 @@ export function AccountPane({
             // A container: the members grid follows the pane's width, not the
             // viewport (the app sidebar and the settings rail sit beside it).
             '@container mx-auto w-full',
-            width === 'fluid' ? 'space-y-5' : 'space-y-10',
+            width === 'fluid' || width === 'list' ? 'space-y-5' : 'space-y-10',
             WIDTH_CLASS[width],
           )}
         >

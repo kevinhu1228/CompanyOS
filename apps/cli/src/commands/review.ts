@@ -408,7 +408,7 @@ async function reviewAct(
         process.stdout.write(
           resp.delivering
             ? `${status.ok(`Sent to the agent — it will revise ${C.bold}${id}${C.reset}`)}\n`
-            : `${status.ok(`Saved on ${C.bold}${id}${C.reset}`)} ${C.dim}(no originating session to deliver to)${C.reset}\n`,
+            : `${status.ok(`Saved on ${C.bold}${id}${C.reset}`)} ${C.dim}(not sent: no originating session you may prompt)${C.reset}\n`,
         );
         return 0;
       }

@@ -148,7 +148,7 @@ export function AppErrorCard({ error, reset }: { error: Error; reset: () => void
             <DisclosureContent variant="outline" className="overflow-hidden">
               <div className="border-border space-y-2.5 border-t px-3 py-3">
                 <div className="flex items-start gap-2">
-                  <p className="text-foreground/90 min-w-0 flex-1 text-xs leading-relaxed wrap-break-word">
+                  <p className="text-foreground min-w-0 flex-1 text-xs leading-relaxed wrap-break-word">
                     {message}
                   </p>
                   <CopyErrorButton

@@ -727,11 +727,10 @@ export const ComposerEditor = forwardRef<ComposerEditorHandle, ComposerEditorPro
         <EditorContent
           editor={editor}
           className={cn(
-            // `text-base` (16px) on mobile, NOT 15px: iOS Safari force-zooms the
-            // page on focus for any input under 16px, and the composer is the one
-            // field on the screen. `sm:text-sm` above 640px, which is the size
-            // `styles/components.css`'s slash-trigger rule already documents.
-            'kortix-composer-editor w-full text-base sm:text-sm',
+            // 14px at every width, the desktop size. iOS Safari's zoom on focus
+            // under 16px is off at the root (`maximumScale` in the app viewport),
+            // so a phone needs no bigger type.
+            'kortix-composer-editor w-full text-sm',
             disabled && 'opacity-50',
           )}
         />

@@ -89,17 +89,34 @@ home region; existing sandboxes retain their placement, including on restart.
 `KORTIX_PLATINUM_US_REGION_DEFAULT=true` turns the flag on for every project
 that has made no choice. Only dev sets it (`deploy-dev.yml`).
 
-### Config volume and change request auto-merge flags
+### Config volume and change request flags
 
 The per-project flag `config_volume` (workspace config on one versioned Platinum
-volume instead of git) is operator-only and off by default. No feature code reads it
-yet. `KORTIX_CONFIG_VOLUMES=on` turns it on for every project that has made no
-choice. `KORTIX_CONFIG_VOLUMES=off` is the kill switch: the flag resolves off
-for every project, whatever is stored. Unset leaves it to each project. Any other
-value counts as unset. No deployment sets the variable.
+volume instead of git) is operator-only and off by default. On, the API imports
+the workspace config into its volume, and a read without a version id goes to the
+volume once it holds a version (`apps/api/src/projects/config-source/index.ts`).
+New sessions read their config from it, and files and history answers name the
+store that served them (`source`). `KORTIX_CONFIG_VOLUMES=on` turns it on for
+every project that has made no choice. `KORTIX_CONFIG_VOLUMES=off` is the kill
+switch: the flag resolves off for every project, whatever is stored. Unset
+leaves it to each project. Any other value counts as unset. No deployment sets
+the variable.
 
 The per-project flag `change_request_automerge` is operator-only and off by default.
-It has no environment switch. No feature code reads it yet.
+It has no environment switch. On, a change request an agent session opens from
+its own branch merges by itself, at create and after each push through the Git
+proxy, when the agent holds `project.config.automerge`
+(`apps/api/src/projects/change-request-automerge.ts`).
+
+The per-project flag `change_request_lifecycle` is operator-only and off by default.
+It has no environment switch. On, a change request an agent session opens is
+refused at create when its `kortix.yaml` does not validate or it conflicts with
+its base branch. A session that opens again while a request it opened itself
+is open updates that request (`200`, `updated: true`). The worker job
+`change-request-expiry` closes a request a session opened itself after 7 days
+without activity; a person's request never expires
+(`apps/api/src/projects/change-request-lifecycle.ts`,
+`apps/api/src/projects/change-request-expiry.ts`).
 
 ### Stateless sandboxes
 

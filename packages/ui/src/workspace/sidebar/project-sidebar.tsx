@@ -3,6 +3,7 @@
 import { uiRoutes } from '../../lib/routes';
 import { Button } from '../../primitives/button';
 import Hint from '../../primitives/hint';
+import Loading from '../../primitives/loading';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { Kbd, KbdGroup } from '../../primitives/kbd';
 import {
@@ -234,11 +235,11 @@ export function ProjectSidebar({
   const newSessionRowBody = (
     <>
         <span className="shrink-0">
-          <NavigationArrowIcon className="rotate-90" />
+          {creatingSession ? <Loading className="size-4" /> : <NavigationArrowIcon className="rotate-90" />}
         </span>
         <span>{t('newSession')}</span>
         {!isMobile && (
-          <KbdGroup className="absolute top-1/2 right-2 -translate-y-1/2 opacity-0 group-hover/menu-button:opacity-100">
+          <KbdGroup className="absolute top-1/2 right-2 -translate-y-1/2 opacity-0 group-hover/menu-button:opacity-100 group-focus-visible/menu-button:opacity-100">
             <Kbd>{modSymbol}</Kbd>
             <Kbd>J</Kbd>
           </KbdGroup>
@@ -340,7 +341,7 @@ export function ProjectSidebar({
       {...(railed && isExpanded ? { onPointerEnter: preview.keep, onPointerLeave: preview.leave } : {})}
     >
       <SidebarHeader
-        className="kx-project-sidebar-header space-y-2"
+        className="kx-project-sidebar-header space-y-2 pr-3"
         data-peek={peek ? '' : undefined}
       >
         {/* Offcanvas everywhere: the whole panel slides, so the header keeps a
@@ -486,9 +487,9 @@ export function ProjectSidebar({
                 type="button"
                 aria-label={t('search')}
                 variant="ghost"
-                size="icon"
+                size="icon-base"
                 onClick={handleOpenSearch}
-                // The palette's only pointer-reachable entry: the ≈26px ghost
+                // The palette's only pointer-reachable entry: the ≈29px ghost
                 // box clears the 44px floor with the vertical-only extension —
                 // vertical-only because this titlebar row packs several
                 // controls side by side (KRTX-2004).
@@ -503,7 +504,7 @@ export function ProjectSidebar({
                 type="button"
                 aria-label={tCommon('close')}
                 variant="ghost"
-                size="icon"
+                size="icon-base"
                 onClick={() => setOpenMobile(false)}
                 className="shrink-0 hit-area-y-3"
               >
@@ -529,7 +530,7 @@ export function ProjectSidebar({
                   type="button"
                   aria-label={isExpanded ? t('collapse') : t('pin')}
                   variant="ghost"
-                  size="icon"
+                  size="icon-base"
                   onClick={toggleSidebar}
                   className="shrink-0"
                 >
@@ -546,9 +547,12 @@ export function ProjectSidebar({
           `px-3`, which put the nav and footer icons ~3.7px right of the
           session marks. `pl-2` here puts every icon at the same x, and its
           centre on the workspace avatar's centre in the header above
-          (header `p-2` + switcher `px-1` + half of the `size-6` tile). Left
-          side only: right padding still clears trailing badges. */}
-      <SidebarContent className="relative min-h-0 flex-1 [scrollbar-width:'none'] overflow-hidden [-ms-overflow-style:'none'] [&::-webkit-scrollbar]:hidden [&_[data-sidebar=menu-button]]:pl-2">
+          (header `p-2` + switcher `px-1` + half of the `size-6` tile).
+          `pr-2` does the same on the right: a nav row's count badge ends
+          on the session rows' `px-2` edge, where the Sessions header's
+          `+` and filter and every row's `⋯` end. The header's `pr-3`
+          centres the collapse toggle on that same column. */}
+      <SidebarContent className="relative min-h-0 flex-1 [scrollbar-width:'none'] overflow-hidden [-ms-overflow-style:'none'] [&::-webkit-scrollbar]:hidden [&_[data-sidebar=menu-button]]:pl-2 [&_[data-sidebar=menu-button]]:pr-2">
         <SidebarDrill
           projectId={projectId}
           onNavigate={handleDrilledNavigate}

@@ -10,6 +10,7 @@ export * from './projects';
 export * from './skills';
 export * from './github';
 export * from './git-backend';
+export * from './git-hosting';
 export * from './access';
 export * from './asks';
 export * from './reactions';

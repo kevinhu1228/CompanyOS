@@ -19,6 +19,7 @@ import Loading from '../primitives/loading';
 import { menuRow } from '../primitives/menu-recipe';
 import { Popover, PopoverAnchor, PopoverContent } from '../primitives/popover';
 import { UserAvatar } from '../primitives/user-avatar';
+import { isInviteEmail } from './access/principal-picker';
 
 /*
  * The share dialog's parts: a space and a session share through the same
@@ -199,6 +200,10 @@ export function ShareLinkField({ link, copyLabel, onCopy }: { link: string; copy
  * height. Focus lists everyone who can still be added; typing narrows it;
  * picking stages a chip; pasting or typing emails (comma, space or newline
  * separated) stages every member they match. Share hands the whole set over.
+ *
+ * `allowNewEmails`: a valid email that matches nobody stages as its own chip
+ * (a workspace invite reaches people who are not members yet). `controls`
+ * sits between the field and the button (an invite's role).
  */
 export function ShareAddField({
   candidates,
@@ -210,12 +215,17 @@ export function ShareAddField({
   shareLabel,
   removeLabel,
   onUnknownEmails,
+  allowNewEmails = false,
+  controls,
 }: {
   candidates: readonly ShareCandidate[];
   /** Already have access: never offered. */
   excludeIds: ReadonlySet<string>;
-  /** Resolves true when the share saved; the field then clears. */
-  onShare: (picked: ShareCandidate[]) => Promise<boolean>;
+  /**
+   * Resolves true when the share saved; the field then clears. An array keeps
+   * those chips staged (the ones that failed) and clears the rest.
+   */
+  onShare: (picked: ShareCandidate[]) => Promise<boolean | ShareCandidate[]>;
   pending: boolean;
   disabled: boolean;
   placeholder: string;
@@ -223,6 +233,8 @@ export function ShareAddField({
   removeLabel: string;
   /** Emails typed or pasted that match nobody who can be added. */
   onUnknownEmails: (emails: string[]) => void;
+  allowNewEmails?: boolean;
+  controls?: ReactNode;
 }) {
   const inputId = useId();
   const [query, setQuery] = useState('');
@@ -262,8 +274,11 @@ export function ShareAddField({
       const email = raw.trim().toLowerCase();
       if (!email) continue;
       const candidate = byEmail.get(email);
-      if (!candidate) unknown.push(email);
-      else if (!excludeIds.has(candidate.id)) found.push(candidate);
+      if (candidate) {
+        if (!excludeIds.has(candidate.id)) found.push(candidate);
+      } else if (allowNewEmails && isInviteEmail(email)) {
+        if (!excludeIds.has(email)) found.push({ id: email, kind: 'member', label: email, email });
+      } else unknown.push(email);
     }
     return { found, unknown };
   };
@@ -283,8 +298,9 @@ export function ShareAddField({
     }
     picked = picked.filter((candidate, index) => picked.findIndex((other) => other.id === candidate.id) === index);
     if (picked.length === 0) return;
-    if (await onShare(picked)) {
-      setStaged([]);
+    const result = await onShare(picked);
+    if (result) {
+      setStaged(Array.isArray(result) ? result : []);
       setQuery('');
     }
   };
@@ -413,6 +429,7 @@ export function ShareAddField({
           </PopoverContent>
         </div>
       </Popover>
+      {controls}
       <Button type="submit" size="lg" className="shrink-0" disabled={off || (!needle && staged.length === 0)}>
         {pending ? <Loading className="size-4 shrink-0" /> : null}
         {shareLabel}

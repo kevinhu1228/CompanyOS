@@ -216,6 +216,16 @@ export function githubSourceAccount(input: {
 }
 
 /**
+ * The open workspace whose own GitLab/Bitbucket sign-in a new workspace uses.
+ * Owner only: a new workspace lands in a new account, and the server shares a
+ * Git sign-in across accounts only for an owner of both
+ * (`ownGitDelegationDenial`, apps/api/src/projects/own-host-provision.ts).
+ */
+export function ownGitSourceWorkspaceId(rows: WorkspaceRow[]): string | null {
+  return rows.find((row) => isOpenableRow(row) && row.role === 'owner')?.workspaceId ?? null;
+}
+
+/**
  * Whether the caller may create a workspace at all: the server's rule. Every
  * create makes a new account, and self-host with
  * `KORTIX_RESTRICT_ACCOUNT_CREATION` refuses a new account to anyone but a

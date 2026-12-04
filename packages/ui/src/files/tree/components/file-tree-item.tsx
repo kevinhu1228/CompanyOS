@@ -11,6 +11,7 @@ import {
 } from '../../../primitives/context-menu';
 import { getFileIcon } from '../../project/components/file-icon';
 import { cn } from '../../../lib/utils';
+import Loading from '../../../primitives/loading';
 import {
   WarningIcon as AlertTriangle,
   CaretRightIcon as ChevronRight,
@@ -19,7 +20,6 @@ import {
   CopyIcon as Copy,
   ClockCounterClockwiseIcon as History,
   PencilSimpleIcon,
-  ArrowClockwiseIcon as RefreshCw,
   ScissorsIcon as Scissors,
   TrashIcon as Trash2,
 } from '@phosphor-icons/react';
@@ -345,7 +345,7 @@ export function FileTreeItem({
         {onDownload && (
           <ContextMenuItem onClick={() => onDownload(node)} disabled={isDownloadingItem}>
             {isDownloadingItem ? (
-              <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
+              <Loading className="mr-2" />
             ) : (
               <Download className="mr-2 h-4 w-4" />
             )}

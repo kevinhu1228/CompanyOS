@@ -251,7 +251,7 @@ export function ProjectIconField({
           // at all, so `hover:brightness-110` lifts the tile instead. No icon
           // tile draws a border or ring.
           className={cn(
-            'hit-area-1 size-9 shrink-0 transition-[color,background-color,filter,scale] duration-150 active:scale-[0.96]',
+            'hit-area-1 size-9 shrink-0 transition-[color,background-color,filter,scale] duration-normal active:scale-[0.96]',
             // Last, so `cn`'s tailwind-merge lets a caller's own `size-*` beat
             // the `size-9` default rather than both landing in the class list.
             triggerClassName,

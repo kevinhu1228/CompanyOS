@@ -11,7 +11,6 @@ import Loading from '@kortix/ui/loading';
 import { FieldError, FieldLabel } from '@kortix/ui/internal/auth/auth-primitives';
 import { INITIAL_FORM_STATE, isSubmittable } from '@kortix/ui/workspace/new/new-workspace-form';
 import { useCreateWorkspace } from '@kortix/ui/workspace/new/use-create-workspace';
-import { useGitAccountChoiceShown } from '@kortix/ui/workspace/new/use-git-account-choice';
 import {
   suggestWorkspaceName,
   validateWorkspaceName,
@@ -28,8 +27,8 @@ import {
  * (callback, state, label, user_code) is never touched, so a failure or a
  * cancel leaves the sign-in where it was.
  *
- * "More options" shows only on an instance without managed git
- * (`useGitAccountChoiceShown`), the same rule as the `/workspaces` chooser.
+ * "More options" always reaches Advanced on `/workspaces/new`, the same
+ * rule as the `/workspaces` chooser.
  */
 export function InlineCreateWorkspace({
   moreOptionsHref,
@@ -54,7 +53,6 @@ export function InlineCreateWorkspace({
     enterProject: (_projectId, project) => onCreated(project),
   });
   const creating = status === 'creating';
-  const showMoreOptions = useGitAccountChoiceShown();
   const state = { ...INITIAL_FORM_STATE, name };
   const nameError = workspaceNameMessage(validateWorkspaceName(name), touched, tNew);
   // Synchronous guard: two submits before the re-render that disables the
@@ -118,7 +116,7 @@ export function InlineCreateWorkspace({
           ) : null}
         </div>
       ) : null}
-      {creating || !showMoreOptions ? null : (
+      {creating ? null : (
         <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground self-center">
           <Link href={moreOptionsHref}>{tChooser('moreOptions')}</Link>
         </Button>

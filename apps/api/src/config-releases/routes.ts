@@ -337,7 +337,7 @@ export function registerConfigReleaseRoutes(): void {
       responses: {
         200: { description: 'The config archive', content: { 'application/gzip': { schema: z.any() } } },
         302: { description: 'Redirect to a signed store URL' },
-        ...errors(400, 403, 404, 409, 413),
+        ...errors(400, 403, 404, 409, 413, 503),
       },
     }),
     async (c: any) => {
@@ -370,6 +370,8 @@ export function registerConfigReleaseRoutes(): void {
                 return null;
               })
             : null;
+          // Its own agent's release, not built now (busy): the busy answer every session gets, never a refusal.
+          if (release?.tools_only && release.deferred) return c.json({ error: release.reason ?? 'The config archive is busy. Try again.' }, 503);
           if (!release?.tools_only || release.config_tree_id !== configTreeId) {
             return c.json({ error: 'repository access withheld' }, 403);
           }

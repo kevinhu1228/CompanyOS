@@ -126,12 +126,13 @@ describe('/new failure states: the retry affordance is wired to the UI', () => {
     // count below cannot tell which element carries the treatment.
     expect(region).toContain('text-muted-foreground hover:text-foreground');
 
-    // One user of the treatment left in this file: `Try again`. `Back to
+    // Two users of the treatment left in this file: `Try again` and the
+    // Advanced trigger (KRTX-5409), the same ghost weight. `Back to
     // projects` moved into the shared `AccountTopBar` with the rest of the top
     // row; since #9687 it is the shared back pill (components/ui/back-pill.tsx).
     // Log out moved into that bar's account menu.
     const treatmentMatches = page.match(/text-muted-foreground hover:text-foreground/g) ?? [];
-    expect(treatmentMatches).toHaveLength(1);
+    expect(treatmentMatches).toHaveLength(2);
     const bar = readFileSync(join(import.meta.dir, '../account-top-bar.tsx'), 'utf8');
     expect(bar).toContain('backPillClass(');
   });

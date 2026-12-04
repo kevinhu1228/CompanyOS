@@ -31,8 +31,9 @@ describe('show action toolbars', () => {
     test(`service toolbar compact=${compact}`, () => {
       const html = render(<ServicePreviewActions preview={preview} compact={compact} />);
       expect(html).toContain('Preview</button>');
-      expect(html).toContain(compact ? 'aria-label="More actions"' : 'animate-spinner-spin');
-      expect(html.includes('animate-spinner-spin')).toBe(!compact);
+      expect(html).toContain(compact ? 'aria-label="More actions"' : 'animate-spinner-orbit');
+      expect(html.includes('animate-spinner-orbit')).toBe(!compact);
+      expect(html.includes('animate-spinner-spin')).toBe(false);
       expect(html.includes('cursor-not-allowed')).toBe(false);
     });
   }

@@ -90,7 +90,7 @@ export function SessionChangesIndicator({ sessionId }: { sessionId: string }) {
     <Popover open={open} onOpenChange={setOpen}>
       <Hint side="bottom" sideOffset={4} label={label}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={label} className="relative">
+          <Button variant="ghost" size="icon-sm" aria-label={label} className="relative">
             {/* A number on a 32px ghost button is a second thing to read for
                 information the popover already states. The dot says "there is
                 something here"; `kortix-yellow` is the pending tone. */}

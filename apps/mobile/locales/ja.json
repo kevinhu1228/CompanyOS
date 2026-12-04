@@ -1162,6 +1162,7 @@
   "account": {
     "title": "アカウント",
     "preferences": "環境設定",
+    "personalPreferences": "個人設定",
     "sounds": "サウンド",
     "richAnswers": "リッチな回答",
     "workspace": "ワークスペース",
@@ -1349,6 +1350,8 @@
     "name": "ワークスペース名",
     "billing": "請求",
     "billingAndMembers": "請求とメンバー",
+    "access": "ワークスペースへのアクセス",
+    "management": "管理",
     "onWeb": "kortix.com で",
     "members": "メンバー",
     "git": "Git",

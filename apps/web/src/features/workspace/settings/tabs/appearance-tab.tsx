@@ -46,7 +46,7 @@ import {
 } from '@kortix/ui/command';
 import { Button } from '@kortix/ui/button';
 import { GradientWallpaperStill } from '@kortix/ui/gradient-wallpaper';
-import { Separator } from '@kortix/ui/separator';
+import { SettingsRow, SettingsRowGroup } from '@kortix/ui/settings-row';
 import { SettingsSubsectionHeader } from '@kortix/ui/settings-subsection-header';
 import { Switch } from '@kortix/ui/switch';
 import {
@@ -449,21 +449,35 @@ export function AppearanceTabView({
     <div className="mx-auto w-full max-w-2xl space-y-8">
       <SettingsTabHeader tab="appearance" />
 
-      {/* Theme */}
-      <section className="flex flex-col items-start justify-between gap-4 md:flex-row md:gap-10">
-        <SettingsSubsectionHeader title={copy.theme} description={copy.themeDescription} />
-        <ThemePicker
-          theme={theme}
-          themeChoice={themeChoice}
-          onThemeChange={onThemeChange}
-          copy={copy}
-        />
-      </section>
+      {/* One card of rows: a select or a switch beside each label. */}
+      <SettingsRowGroup>
+        <SettingsRow label={copy.theme} description={copy.themeDescription}>
+          <ThemePicker
+            theme={theme}
+            themeChoice={themeChoice}
+            onThemeChange={onThemeChange}
+            copy={copy}
+          />
+        </SettingsRow>
+        <SettingsRow label={copy.richAnswers} description={copy.richAnswersDescription}>
+          <Switch
+            checked={genuiEnabled}
+            onCheckedChange={onGenuiEnabledChange}
+            aria-label={copy.richAnswers}
+          />
+        </SettingsRow>
+        {/* Fold finished work: off by default, every step of a reply stays in view. */}
+        <SettingsRow label={copy.foldFinishedWork} description={copy.foldFinishedWorkDescription}>
+          <Switch
+            checked={foldFinishedWork}
+            onCheckedChange={onFoldFinishedWorkChange}
+            aria-label={copy.foldFinishedWork}
+          />
+        </SettingsRow>
+      </SettingsRowGroup>
 
-      <Separator />
-
-      {/* Conversation density */}
-      <section className="flex flex-col items-start justify-between gap-4 space-y-3 md:flex-row md:gap-10">
+      {/* Conversation density: two preview cards, too wide for a row's control slot. */}
+      <section className="space-y-3">
         <SettingsSubsectionHeader
           title={copy.conversationDensity}
           description={copy.conversationDensityDescription}
@@ -483,39 +497,6 @@ export function AppearanceTabView({
           ))}
         </div>
       </section>
-
-      <Separator />
-
-      {/* Rich answers — a switch stays beside its label at every width, so
-          this row does not stack on mobile like the pickers above. */}
-      <section className="flex items-start justify-between gap-4 md:gap-10">
-        <SettingsSubsectionHeader
-          title={copy.richAnswers}
-          description={copy.richAnswersDescription}
-        />
-        <Switch
-          checked={genuiEnabled}
-          onCheckedChange={onGenuiEnabledChange}
-          aria-label={copy.richAnswers}
-        />
-      </section>
-
-      <Separator />
-
-      {/* Fold finished work: off by default, every step of a reply stays in view. */}
-      <section className="flex items-start justify-between gap-4 md:gap-10">
-        <SettingsSubsectionHeader
-          title={copy.foldFinishedWork}
-          description={copy.foldFinishedWorkDescription}
-        />
-        <Switch
-          checked={foldFinishedWork}
-          onCheckedChange={onFoldFinishedWorkChange}
-          aria-label={copy.foldFinishedWork}
-        />
-      </section>
-
-      <Separator />
 
       {/* Wallpaper */}
       <section className="space-y-3">

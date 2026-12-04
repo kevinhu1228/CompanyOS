@@ -13,7 +13,7 @@
  * what.
  */
 
-import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, lt, ne, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { ChangeRequest } from '@kortix/api-contract';
 import { changeRequests } from '@kortix/db';
 import { db } from '../shared/db';
@@ -83,8 +83,22 @@ export interface AutoMergeRecord {
 export const AUTO_MERGE_ORIGIN_KEY = 'auto_merge_origin';
 const AUTO_MERGE_LEASE_KEY = 'auto_merge_lease';
 const AUTO_MERGE_KEY = 'auto_merge';
-/** Internal keys: served as the top-level `auto_merge` and `merge_mode`, never in `metadata`. */
-const AUTO_MERGE_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY];
+/**
+ * The metadata keys the change request rules for agent sessions own on a row
+ * (change-request-lifecycle.ts, project flag `change_request_lifecycle`).
+ *
+ * - `opened_by_session`: the session whose own credential opened the request.
+ *   Only such a request is updated in place by the session's next open and
+ *   closes after 7 days without activity. A person's request that names a
+ *   session as its origin has none: `origin_session_id` alone does not say
+ *   who opened it.
+ * - `last_activity_at`: the last activity (`lastActivityOf`).
+ */
+export const OPENED_BY_SESSION_KEY = 'opened_by_session';
+const LAST_ACTIVITY_KEY = 'last_activity_at';
+
+/** Internal keys: auto-merge's are served as the top-level `auto_merge` and `merge_mode`; none is in `metadata`. */
+const INTERNAL_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY, OPENED_BY_SESSION_KEY, LAST_ACTIVITY_KEY];
 
 /** A run holds the request's lease right now: it serves `checking`. */
 function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.now()): boolean {
@@ -93,11 +107,40 @@ function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.
   return Number.isFinite(expires) && expires > now;
 }
 
-/** `metadata` as clients read it: without the keys auto-merge owns. */
+/** `autoMergeLeaseLive` as a SQL condition at `now`. */
+export function autoMergeLeaseLiveSql(now: Date): SQL {
+  return sql`coalesce((${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')::timestamptz > ${now.toISOString()}::timestamptz, false)`;
+}
+
+/**
+ * When a request last had activity, the clock of the 7-day expiry:
+ * `last_activity_at`, or its creation when nothing happened since. An update
+ * in place by its session, an edit, a request for changes, a reopen and an
+ * auto-merge hold set it (`withLastActivity`). A read that refreshes the
+ * stored tips moves `updated_at` only: who reads a request, and when, is no
+ * activity on it.
+ */
+export function lastActivityOf(row: Pick<ChangeRequestRow, 'metadata' | 'createdAt'>): Date {
+  const raw = (row.metadata as Record<string, unknown> | null)?.[LAST_ACTIVITY_KEY];
+  const at = typeof raw === 'string' ? new Date(raw) : null;
+  return at && Number.isFinite(at.getTime()) ? at : row.createdAt;
+}
+
+/** `lastActivityOf` in SQL. */
+export function lastActivitySql(): SQL {
+  return sql`coalesce((${changeRequests.metadata} ->> ${LAST_ACTIVITY_KEY})::timestamptz, ${changeRequests.createdAt})`;
+}
+
+/** The metadata of a write that is activity: `metadata` (the row's own by default) with `last_activity_at` = `at`. */
+export function withLastActivity(at: Date, metadata: SQL = sql`coalesce(${changeRequests.metadata}, '{}'::jsonb)`): SQL {
+  return sql`(${metadata}) || ${JSON.stringify({ [LAST_ACTIVITY_KEY]: at.toISOString() })}::jsonb`;
+}
+
+/** `metadata` as clients read it: without the internal keys. */
 function publicMetadata(metadata: unknown): Record<string, unknown> {
   const all = (metadata as Record<string, unknown> | null) ?? {};
-  if (!AUTO_MERGE_KEYS.some((key) => key in all)) return all;
-  return Object.fromEntries(Object.entries(all).filter(([key]) => !AUTO_MERGE_KEYS.includes(key)));
+  if (!INTERNAL_KEYS.some((key) => key in all)) return all;
+  return Object.fromEntries(Object.entries(all).filter(([key]) => !INTERNAL_KEYS.includes(key)));
 }
 
 /** The stored record, or null for a row auto-merge never touched (or a malformed one). */
@@ -155,6 +198,10 @@ export function serializeChangeRequest(
       : autoMerge && (autoMerge.status === 'merged' || row.status === 'open')
         ? { auto_merge: autoMerge }
         : {}),
+    // Optional: a request that was never reverted answers what it answered before.
+    ...(row.revertCommitSha && row.revertedBy && row.revertedAt
+      ? { revert: { commit_sha: row.revertCommitSha, reverted_by: row.revertedBy, reverted_at: row.revertedAt.toISOString() } }
+      : {}),
   };
 }
 
@@ -256,6 +303,27 @@ export async function supersededByFor(
 }
 
 /**
+ * Of `refs`, the requests `visibleTo` (the caller's read filter) allows, in
+ * their order. As `supersededByFor`: an answer never names a request outside
+ * the caller's read view. The merge's `also_merged`, the revert's
+ * `also_reverted` and the carrier of `CR_REVERT_CARRIED` are built with it.
+ * Undefined `visibleTo`: the full view, every ref.
+ */
+export async function refsVisibleTo(
+  projectId: string,
+  refs: readonly ChangeRequestRef[],
+  visibleTo: SQL | undefined,
+): Promise<ChangeRequestRef[]> {
+  if (refs.length === 0 || !visibleTo) return [...refs];
+  const rows = await db
+    .select({ crId: changeRequests.crId })
+    .from(changeRequests)
+    .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, refs.map((ref) => ref.cr_id)), visibleTo));
+  const visible = new Set(rows.map((row) => row.crId));
+  return refs.filter((ref) => visible.has(ref.cr_id));
+}
+
+/**
  * The status writes of a change request. Each is one compare-and-set
  * (`shared/status-transition.ts`), so a merge, a close and a reopen that race
  * cannot leave a merged request `closed` or `open`:
@@ -315,11 +383,13 @@ export async function recordAutoMergeHeld(
   token: string,
   options: { keepFinalHold?: boolean } = {},
 ): Promise<ChangeRequestRow | null> {
+  const now = new Date();
   const [row] = await db
     .update(changeRequests)
     .set({
-      metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_KEY]: record })}::jsonb`,
-      updatedAt: new Date(),
+      // A hold is activity: the session pushed or opened the request (lastActivityOf).
+      metadata: withLastActivity(now, sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [AUTO_MERGE_KEY]: record })}::jsonb`),
+      updatedAt: now,
     })
     .where(
       and(
@@ -487,20 +557,30 @@ export function openChangeRequestsOfSessionBranch(
     .limit(10);
 }
 
-/** Close an open request. Lost race: it is merged or closed already. */
-export function closeChangeRequest(crId: string, closedBy: string): Promise<TransitionResult<ChangeRequestRow>> {
+/**
+ * Close an open request. Lost race: it is merged or closed already, or
+ * `guard` no longer holds. `closedBy` null: the platform closed it (the
+ * expiry job, change-request-expiry.ts).
+ */
+export function closeChangeRequest(
+  crId: string,
+  closedBy: string | null,
+  options: { guard?: SQL } = {},
+): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.close, {
     where: eq(changeRequests.crId, crId),
     set: { closedAt: now, closedBy, updatedAt: now },
+    guard: options.guard,
   });
 }
 
-/** Reopen a closed request. Lost race: it is open or merged. */
+/** Reopen a closed request. Lost race: it is open or merged. A reopen is activity (`lastActivityOf`). */
 export function reopenChangeRequest(crId: string): Promise<TransitionResult<ChangeRequestRow>> {
+  const now = new Date();
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.reopen, {
     where: eq(changeRequests.crId, crId),
-    set: { closedAt: null, closedBy: null, updatedAt: new Date() },
+    set: { closedAt: null, closedBy: null, updatedAt: now, metadata: withLastActivity(now) },
   });
 }
 
@@ -565,6 +645,70 @@ export async function markChangeRequestsLanded(input: {
   return marked;
 }
 
+/** One merge, as every request it landed records it: same base, merge commit and base before it. */
+export interface MergeKey {
+  projectId: string;
+  baseRef: string;
+  mergeCommitSha: string;
+  baseCommitSha: string;
+}
+
+function sameMerge(key: MergeKey): SQL | undefined {
+  return and(
+    eq(changeRequests.projectId, key.projectId),
+    eq(changeRequests.baseRef, key.baseRef),
+    eq(changeRequests.mergeCommitSha, key.mergeCommitSha),
+    eq(changeRequests.baseCommitSha, key.baseCommitSha),
+    eq(changeRequests.status, 'merged'),
+  );
+}
+
+/** The merged requests of one merge, lowest number first (at most 200: the most a merge marks). */
+export function changeRequestsOfMerge(key: MergeKey): Promise<ChangeRequestRow[]> {
+  return db.select().from(changeRequests).where(sameMerge(key)).orderBy(asc(changeRequests.number)).limit(LANDED_CHECK_LIMIT + 1);
+}
+
+/**
+ * Store the revert commit the service built for one merge, before it pushes
+ * the commit (`change-request-revert.ts`). Each attempt replaces the commit of
+ * the attempt before it: that push lost, so its commit is not on the base. The
+ * rows of the merge that already have a revert record are left as they are.
+ */
+export async function recordRevertPending(merge: MergeKey, commitSha: string): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({ revertPendingCommitSha: commitSha, updatedAt: new Date() })
+    .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)));
+}
+
+/**
+ * Record a revert that landed (`change-request-revert.ts`) on every merged
+ * request of that one merge: the request reverted, and the requests its merge
+ * carried (`markChangeRequestsLanded` gave them the same merge commit and
+ * base). One UPDATE; `status` stays `merged`. A row a revert already recorded
+ * keeps its record. Empty when another revert recorded the merge first. The
+ * stored revert commit (`recordRevertPending`) is cleared: once the record
+ * exists, no revert of the merge reads it again.
+ */
+export async function recordChangeRequestRevert(
+  merge: MergeKey,
+  revert: { revertCommitSha: string; revertedBy: string },
+): Promise<ChangeRequestRow[]> {
+  const now = new Date();
+  const rows = await db
+    .update(changeRequests)
+    .set({
+      revertCommitSha: revert.revertCommitSha,
+      revertedBy: revert.revertedBy,
+      revertedAt: now,
+      revertPendingCommitSha: null,
+      updatedAt: now,
+    })
+    .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)))
+    .returning();
+  return rows.sort((a, b) => a.number - b.number);
+}
+
 /**
  * Next per-project CR number. The table has a unique index on
  * (project_id, number) so a race between two opens surfaces as 23505.
@@ -586,18 +730,25 @@ export async function getNextCrNumber(projectId: string): Promise<number> {
  *  regex on the outer message never matched and a racing open paged as an
  *  unhandled 500). Classify with isUniqueViolation, which reads the chain,
  *  like the wallet's duplicate guard does.
+ *
+ *  `eachAttempt` runs each allocation and insert: inside a transaction, pass
+ *  `withDbTransaction` so each attempt is a savepoint (a collision aborts only
+ *  that attempt, not the caller's transaction).
  */
 export async function insertChangeRequest(
   values: Omit<typeof changeRequests.$inferInsert, 'number'>,
+  eachAttempt: <T>(attempt: () => Promise<T>) => Promise<T> = (attempt) => attempt(),
 ): Promise<typeof changeRequests.$inferSelect | null> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const number = await getNextCrNumber(values.projectId);
     try {
-      const [row] = await db
-        .insert(changeRequests)
-        .values({ ...values, number })
-        .returning();
-      return row;
+      return await eachAttempt(async () => {
+        const number = await getNextCrNumber(values.projectId);
+        const [row] = await db
+          .insert(changeRequests)
+          .values({ ...values, number })
+          .returning();
+        return row;
+      });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
     }
@@ -659,18 +810,23 @@ export async function recordRequestedChange(
 ): Promise<ChangeRequestRow | null> {
   const cr = await getCrById(crId, projectId);
   if (!cr) return null;
+  const now = new Date();
   // A merge of its own key, never the whole object read above: auto-merge
-  // writes its own keys (lease, record) meanwhile.
+  // writes its own keys (lease, record) meanwhile. A request for changes is
+  // activity (`lastActivityOf`).
   const [row] = await db
     .update(changeRequests)
     .set({
-      metadata: sql`jsonb_set(
-        coalesce(${changeRequests.metadata}, '{}'::jsonb),
-        '{requested_changes}',
-        (case when jsonb_typeof(${changeRequests.metadata} -> 'requested_changes') = 'array'
-              then ${changeRequests.metadata} -> 'requested_changes' else '[]'::jsonb end) || ${JSON.stringify([entry])}::jsonb
-      )`,
-      updatedAt: new Date(),
+      metadata: withLastActivity(
+        now,
+        sql`jsonb_set(
+          coalesce(${changeRequests.metadata}, '{}'::jsonb),
+          '{requested_changes}',
+          (case when jsonb_typeof(${changeRequests.metadata} -> 'requested_changes') = 'array'
+                then ${changeRequests.metadata} -> 'requested_changes' else '[]'::jsonb end) || ${JSON.stringify([entry])}::jsonb
+        )`,
+      ),
+      updatedAt: now,
     })
     // crId may be the display number ("233", "#233") that getCrById just
     // resolved — bind the write to the resolved canonical id, never the raw

@@ -127,7 +127,7 @@ function PlaceRow({ icon: Icon, label, active, onClick }: { icon: Glyph; label: 
         aria-current={active ? 'page' : undefined}
         className={cn(
           'duration-fast flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm transition-colors',
-          active ? 'bg-accent text-foreground font-medium' : 'text-foreground hover:bg-accent/60',
+          active ? 'bg-active text-foreground font-medium' : 'text-foreground hover:bg-hover',
         )}
       >
         <Icon className="text-muted-foreground size-4 shrink-0" />
@@ -197,7 +197,7 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
                 type="button"
                 title={e.name}
                 onClick={() => openFileWithList(e.path, files, files.indexOf(e.path))}
-                className="text-foreground hover:bg-accent/60 flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md pr-2 pl-6 text-left text-sm"
+                className="text-foreground hover:bg-hover flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md pr-2 pl-6 text-left text-sm"
               >
                 {getFileIcon(e.name, { className: 'text-muted-foreground size-4 shrink-0' })}
                 <span className="truncate">{e.name}</span>
@@ -246,7 +246,7 @@ function TreeRow({
       <div
         className={cn(
           'duration-fast flex h-7 min-w-0 items-center rounded-md transition-colors',
-          active ? 'bg-accent text-foreground font-medium' : 'text-foreground hover:bg-accent/60',
+          active ? 'bg-active text-foreground font-medium' : 'text-foreground hover:bg-hover',
         )}
       >
         {leaf ? (

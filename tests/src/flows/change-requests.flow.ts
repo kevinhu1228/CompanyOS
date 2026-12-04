@@ -7,7 +7,7 @@
  * all against real handlers. A bogus `head_ref` fails branch-tip resolution
  * (resolveBranchTip throws → 400). Unknown :crId → 404.
  */
-import { ChangeRequestListSchema } from "@kortix/api-contract";
+import { ChangeRequestListSchema, ChangeRequestSchema } from "@kortix/api-contract";
 import { assert } from "../core/expect";
 import { flow } from "../core/flow";
 import type { FlowContext } from "../core/types";
@@ -528,7 +528,11 @@ const CR_GUARD_ROUTES = [
 ];
 
 /** A governed project served over the Git proxy, and the git helpers both flows use. */
-async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[] }) {
+async function crGuardWorld(
+  ctx: FlowContext,
+  label: string,
+  opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[]; builderVisibility?: "private" | "project" },
+) {
   const { mkdtemp } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -537,7 +541,7 @@ async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?
   const world = await AgentPrincipalsWorld.open(ctx, { accountId: team.id, projectId: project.id });
   await world.localRepoPath();
   await world.writeManifest(crManifest(opts.connectors, opts.builderExtra));
-  const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER });
+  const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER, visibility: opts.builderVisibility });
   const curator = await world.mintAgentSession({ agent: "curator", launcher: ctx.P.OWNER });
   const server = await serveFixtureRepoLocally(ctx, world.db, project.id, label);
   const work = await mkdtemp(join(tmpdir(), `ke2e-${label.toLowerCase()}-`));
@@ -613,7 +617,9 @@ flow(
   async (ctx) => {
     if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
     const { readFile, writeFile } = await import("node:fs/promises");
-    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"] });
+    // A member reads, and so acts on, only the requests of sessions it may
+    // open: `builder`'s session is visible to the workspace.
+    const w = await crGuardWorld(ctx, "CR-15", { enterprise: true, connectors: ["desk", "crm", "ops"], builderVisibility: "project" });
     const owner = ctx.client.as(ctx.P.OWNER);
     const dropConnector = async (slug: string) => {
       const current = await readFile(w.path("kortix.yaml"), "utf8");
@@ -982,6 +988,471 @@ flow(
     } finally {
       await setFeatureAsOperator(ctx, w.project.id, "change_request_automerge", null).catch(() => undefined);
       await rm(curatorWork, { recursive: true, force: true });
+      await w.close();
+    }
+  },
+);
+
+/**
+ * CR-19 — an agent session's change request that it can fix itself is refused
+ * at create (Config Volume P1.4). With the project flag
+ * `change_request_lifecycle` on, a request an agent session opens from its own
+ * branch answers 422 `MANIFEST_INVALID` when the kortix.yaml the merge would
+ * land does not validate, and 409 `MERGE_CONFLICT` when the branch conflicts
+ * with main. No request is written. After the fix the same create answers 201.
+ * A person's create never runs these checks, and with the flag off both
+ * mistakes create a request.
+ */
+flow(
+  "CR-19",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    timeoutMs: 300_000,
+    routes: [
+      ...CR_GUARD_ROUTES,
+      "PUT /v1/admin/api/projects/:id/features",
+      "GET /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/close",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
+    const { writeFile } = await import("node:fs/promises");
+    const w = await crGuardWorld(ctx, "CR-19", { connectors: [] });
+    const cli = new CliSandbox("cr19-cli");
+    const agentEnv = { KORTIX_TOKEN: w.builder.secret, KORTIX_PROJECT_ID: w.project.id, KORTIX_API_URL: ctx.env.apiUrl };
+    const cliOpen = (title: string) => cli.run(["cr", "open", "--head", w.builder.sessionId, "--title", title], { env: agentEnv });
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const head = w.builder.sessionId;
+    const manifest = crManifest([]);
+    const invalid = manifest.replace("  kortix: {}", "  kortix:\n    model: 42");
+    type Cr = { cr_id: string; number: number; status: string };
+    type Refusal = { error: string; code: string; issues?: Array<{ path: string; message: string }>; issue_count?: number; conflicts?: string[] };
+    const open = (client: typeof w.builder.client, title: string) => client.post(crPath, { title, head_ref: head }, { params: w.params });
+    /** The change requests the builder's session opened, every status. */
+    const sessionRequests = async () => {
+      const r = await w.world.owner.get(crPath, { params: w.params, query: { origin_session_id: head } });
+      r.status(200);
+      return r.json<{ change_requests: Cr[] }>().change_requests;
+    };
+    const close = async (crId: string) => (await w.world.owner.post(`${crPath}/:crId/close`, {}, { params: { ...w.params, crId } })).status(200);
+    const commitAll = async (message: string) => {
+      await w.agentGit(["add", "-A"]);
+      await w.agentGit(["-c", "user.name=builder", "-c", "user.email=builder@example.test", "commit", "-q", "-m", message]);
+    };
+    let oldMain = "";
+    try {
+      await ctx.step("the platform operator turns change_request_lifecycle on → 200", async () => {
+        const r = await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", true);
+        if (r.enabled !== true) throw new Error(`flag ${JSON.stringify(r)}`);
+      });
+
+      await ctx.step("`builder` pushes a kortix.yaml that does not validate and opens a change request → 422 MANIFEST_INVALID with the issues and the fix; no request is written", async () => {
+        await w.fromMain();
+        oldMain = (await w.agentGit(["rev-parse", "HEAD"])).trim();
+        await writeFile(w.path("kortix.yaml"), invalid);
+        await writeFile(w.path("notes.md"), "one\n");
+        await w.pushBranch("feat: notes and a broken manifest");
+        const before = (await sessionRequests()).length;
+        const r = await open(w.builder.client, "Broken manifest");
+        r.status(422).body().has("$.code", "MANIFEST_INVALID");
+        const body = r.json<Refusal>();
+        if (!body.issues?.some((issue) => issue.path.includes("kortix")) || (body.issue_count ?? 0) < 1) throw new Error(`no issue names the agent: ${JSON.stringify(body)}`);
+        if (!body.error.includes("fix it on your branch, push, and open the change request again")) throw new Error(`no fix in: ${body.error}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` on the same branch exits 1 and prints the sentence and the issue; no request is written", async () => {
+        const before = (await sessionRequests()).length;
+        const res = await cliOpen("Broken manifest");
+        if (res.exitCode !== 1) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        if (!res.stderr.includes("HTTP 422: ") || !res.stderr.includes("fix it on your branch, push, and open the change request again")) throw new Error(`stderr: ${res.stderr}`);
+        if (!/agents\.kortix\.model: /.test(res.stderr)) throw new Error(`no issue line: ${res.stderr}`);
+        if (res.stdout.includes("Opened")) throw new Error(`stdout: ${res.stdout}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("`builder` fixes kortix.yaml, pushes and opens again → 201 open; OWNER merges it → main has notes.md", async () => {
+        await writeFile(w.path("kortix.yaml"), manifest);
+        await w.pushBranch("fix: manifest");
+        const r = await open(w.builder.client, "Notes");
+        r.status(201).body().has("$.status", "open");
+        (await w.merge(w.world.owner, r.json<Cr>().cr_id)).status(200);
+        if ((await w.mainFile("notes.md")) !== "one\n") throw new Error("main lacks notes.md");
+      });
+
+      await ctx.step("`builder` rebuilds its branch from the earlier main with its own notes.md and opens → 409 MERGE_CONFLICT naming notes.md and the fix; no request is written", async () => {
+        await w.agentGit(["reset", "-q", "--hard", oldMain]);
+        await writeFile(w.path("notes.md"), "two\n");
+        await w.pushBranch("docs: notes two");
+        const before = (await sessionRequests()).length;
+        const r = await open(w.builder.client, "Conflict");
+        r.status(409).body().has("$.code", "MERGE_CONFLICT");
+        const body = r.json<Refusal>();
+        if (JSON.stringify(body.conflicts) !== JSON.stringify(["notes.md"])) throw new Error(`conflicts ${JSON.stringify(body)}`);
+        if (!body.error.includes("resolve these files, push, and open the change request again")) throw new Error(`no fix in: ${body.error}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` on the conflicting branch exits 1 and prints the sentence, then notes.md; no request is written", async () => {
+        const before = (await sessionRequests()).length;
+        const res = await cliOpen("Conflict");
+        if (res.exitCode !== 1) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        if (!res.stderr.includes("HTTP 409: ") || !res.stderr.includes("resolve these files, push, and open the change request again")) throw new Error(`stderr: ${res.stderr}`);
+        if (!res.stderr.split("\n").some((line) => line.trim() === "notes.md")) throw new Error(`no file line: ${res.stderr}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("OWNER opens a change request from the same conflicting branch → 201 open: a person's create runs no check", async () => {
+        const r = await open(w.world.owner, "Person");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+
+      await ctx.step("`builder` merges main into its branch, resolves notes.md, pushes and opens again with the real CLI → exit 0, Opened CR, one open request", async () => {
+        await w.agentGit(["fetch", "-q", "origin", "main"]);
+        await git(["-c", "user.name=builder", "-c", "user.email=builder@example.test", "merge", "origin/main"], { cwd: w.work, expectFailure: true });
+        await writeFile(w.path("notes.md"), "one\ntwo\n");
+        await commitAll("merge main");
+        await w.agentGit(["push", "-q", "origin", `HEAD:refs/heads/${head}`]);
+        const res = await cliOpen("Resolved");
+        if (res.exitCode !== 0 || !res.stdout.includes("Opened CR #")) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        const resolved = (await sessionRequests()).filter((cr) => cr.status === "open");
+        if (resolved.length !== 1) throw new Error(`open requests ${JSON.stringify(resolved)}`);
+        await close(resolved[0]!.cr_id);
+      });
+
+      await ctx.step("the operator turns the flag off; `builder` opens with a kortix.yaml that does not validate → 201 open", async () => {
+        await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", false);
+        await w.fromMain();
+        await writeFile(w.path("kortix.yaml"), invalid);
+        await writeFile(w.path("notes-off.md"), "flag off\n");
+        await w.pushBranch("feat: broken manifest, flag off");
+        const r = await open(w.builder.client, "Flag off, broken manifest");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+
+      await ctx.step("with the flag off, `builder` opens a branch that conflicts with main → 201 open", async () => {
+        await w.agentGit(["reset", "-q", "--hard", oldMain]);
+        await writeFile(w.path("notes.md"), "three\n");
+        await w.pushBranch("docs: notes three");
+        const r = await open(w.builder.client, "Flag off, conflict");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", null).catch(() => undefined);
+      cli.dispose();
+      await w.close();
+    }
+  },
+);
+
+/**
+ * CR-20 — a merged change request reverts (Config Volume P1.6). The revert
+ * adds one commit to the base branch that takes back exactly what the merge
+ * brought in, on top of the branch as it is now: a later commit stays. The
+ * request keeps `status: "merged"` and gains its `revert` record. A revert
+ * needs the merge permission, happens once, and a revert that conflicts with
+ * later commits writes nothing.
+ */
+flow(
+  "CR-20",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    routes: [
+      "POST /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/merge",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/revert",
+      "GET /v1/workspaces/:projectId/change-requests/:crId",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the commits are pushed straight to the bare repository
+    const { execFileSync } = await import("node:child_process");
+    const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { Client: PgClient } = await import("pg");
+    const team = await ctx.fixtures.team();
+    const project = await team.project({ managedGit: true });
+    // A person who reads the workspace but holds no project.gitops.merge.
+    const member = await team.addMember("member");
+    await team.grantProjectRole(project.id, member.userId!, "member");
+    const params = { projectId: project.id };
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const db = new PgClient({ connectionString: ctx.env.databaseUrl! });
+    await db.connect();
+    const work = mkdtempSync(join(tmpdir(), "ke2e-cr20-"));
+    const git = (...a: string[]) => execFileSync("git", a, { cwd: work, stdio: "pipe" }).toString().trim();
+    const commit = (files: Record<string, string>, message: string) => {
+      for (const [file, content] of Object.entries(files)) writeFileSync(join(work, file), content);
+      git("add", "-A");
+      git("-c", "user.name=KE2E", "-c", "user.email=ke2e@kortix.invalid", "commit", "-qm", message);
+      return git("rev-parse", "HEAD");
+    };
+    let base = "main";
+    /** Main's tip on the workspace repository. */
+    const mainTip = () => {
+      git("fetch", "-q", "origin", base);
+      return git("rev-parse", `origin/${base}`);
+    };
+    /** A file on main's tip, byte for byte; null when main has no such file. */
+    const onMain = (file: string): string | null => {
+      git("fetch", "-q", "origin", base);
+      try {
+        return execFileSync("git", ["show", `origin/${base}:${file}`], { cwd: work, stdio: "pipe" }).toString();
+      } catch {
+        return null;
+      }
+    };
+    /** Start a local branch from main's tip. */
+    const fromMain = (branch: string) => {
+      git("fetch", "-q", "origin", base);
+      git("checkout", "-q", "-B", branch, `origin/${base}`);
+    };
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const open = async (head: string) => {
+      const r = await owner.post(crPath, { title: `ke2e ${head}`, head_ref: head }, { params });
+      r.status([200, 201]);
+      const created = r.json<{ change_request?: { cr_id: string; number: number }; cr_id?: string; number?: number }>();
+      return created.change_request ?? { cr_id: created.cr_id!, number: created.number! };
+    };
+    const merge = async (crId: string) => {
+      const r = await owner.post(`${crPath}/:crId/merge`, {}, { params: { ...params, crId } });
+      r.status(200).body().has("$.change_request.status", "merged");
+      return r.json<{ merge: { merge_commit_sha: string } }>().merge.merge_commit_sha;
+    };
+    const revert = (client: typeof owner, crId: string) => client.post(`${crPath}/:crId/revert`, {}, { params: { ...params, crId } });
+    const read = (crId: string) => owner.get(`${crPath}/:crId`, { params: { ...params, crId } });
+    const revertRecordOf = async (crId: string) =>
+      (await read(crId)).json<{ change_request: { revert?: unknown } }>().change_request.revert;
+    try {
+      let seedReadme = "";
+      await ctx.step("clone the workspace repository and read README.md on main", async () => {
+        const { rows } = await db.query("SELECT repo_url, default_branch FROM kortix.projects WHERE project_id = $1", [project.id]);
+        base = String(rows[0]?.default_branch || "main");
+        git("clone", "-q", "--branch", base, String(rows[0]?.repo_url), ".");
+        seedReadme = onMain("README.md") ?? "";
+        if (!seedReadme) throw new Error("main has no README.md to change");
+        if (onMain("notes.md") !== null) throw new Error("main already has notes.md");
+      });
+
+      const editedReadme = () => `${seedReadme}\nA line the revert takes back.\n`;
+      let docs = { cr_id: "", number: 0 };
+      let mergeSha = "";
+      await ctx.step("push a branch that edits README.md and adds notes.md, open a change request and merge it → 200; main has both changes", async () => {
+        fromMain("ke2e-cr20-docs");
+        commit({ "README.md": editedReadme(), "notes.md": "notes\n" }, "docs: notes");
+        git("push", "-q", "origin", "ke2e-cr20-docs");
+        docs = await open("ke2e-cr20-docs");
+        mergeSha = await merge(docs.cr_id);
+        if (onMain("README.md") !== editedReadme()) throw new Error("main lacks the README.md edit after the merge");
+        if (onMain("notes.md") !== "notes\n") throw new Error("main lacks notes.md after the merge");
+      });
+
+      let laterSha = "";
+      await ctx.step("a later, unrelated commit lands on main (later.txt)", async () => {
+        fromMain(base);
+        laterSha = commit({ "later.txt": "later\n" }, "later: unrelated");
+        git("push", "-q", "origin", base);
+        if (mainTip() !== laterSha) throw new Error("main is not at the later commit");
+      });
+
+      await ctx.step("a member without project.gitops.merge reverts the request → 403 (project.gitops.merge); main and the request unchanged", async () => {
+        (await revert(ctx.client.as(member), docs.cr_id)).status(403).body().has("$.action", "project.gitops.merge");
+        if (mainTip() !== laterSha) throw new Error("a refused revert moved main");
+        if ((await revertRecordOf(docs.cr_id)) !== undefined) throw new Error("a refused revert wrote a revert record");
+      });
+
+      let revertSha = "";
+      await ctx.step("the owner reverts → 200: one new commit on main on top of the later commit; README.md reads as before the merge, notes.md is gone, later.txt stays", async () => {
+        const r = await revert(owner, docs.cr_id);
+        r.status(200)
+          .body()
+          .has("$.change_request.status", "merged")
+          .has("$.revert.merge_commit_sha", mergeSha)
+          .has("$.revert.base_sha_before", laterSha)
+          .has("$.also_reverted", []);
+        revertSha = r.json<{ revert: { commit_sha: string } }>().revert.commit_sha;
+        r.body().has("$.revert.base_sha_after", revertSha).has("$.change_request.revert.commit_sha", revertSha);
+        if (mainTip() !== revertSha) throw new Error(`main is at ${mainTip()}, the revert answered ${revertSha}`);
+        if (git("rev-parse", `${revertSha}^@`) !== laterSha) throw new Error("the revert commit's only parent is not the later commit");
+        if (onMain("README.md") !== seedReadme) throw new Error("README.md on main is not what it was before the merge");
+        if (onMain("notes.md") !== null) throw new Error("notes.md is still on main");
+        if (onMain("later.txt") !== "later\n") throw new Error("the revert dropped the later commit's later.txt");
+      });
+
+      await ctx.step("reading the request → status merged with revert {commit_sha, reverted_by: the owner, reverted_at}", async () => {
+        (await read(docs.cr_id))
+          .status(200)
+          .body()
+          .schema(ChangeRequestSchema, "$.change_request")
+          .has("$.change_request.status", "merged")
+          .has("$.change_request.merge_commit_sha", mergeSha)
+          .has("$.change_request.revert.commit_sha", revertSha)
+          .has("$.change_request.revert.reverted_by", ctx.P.OWNER.userId)
+          .matches("$.change_request.revert.reverted_at", /^\d{4}-\d{2}-\d{2}T/);
+      });
+
+      await ctx.step("a second revert → 409 CR_ALREADY_REVERTED; main unchanged", async () => {
+        (await revert(owner, docs.cr_id)).status(409).body().has("$.code", "CR_ALREADY_REVERTED");
+        if (mainTip() !== revertSha) throw new Error("a second revert moved main");
+      });
+
+      await ctx.step("a merged request adds conflict.txt and a later commit on main edits it: its revert → 409 CR_REVERT_CONFLICT naming conflict.txt; main and the request unchanged", async () => {
+        fromMain("ke2e-cr20-conflict");
+        commit({ "conflict.txt": "first\n" }, "add conflict.txt");
+        git("push", "-q", "origin", "ke2e-cr20-conflict");
+        const added = await open("ke2e-cr20-conflict");
+        await merge(added.cr_id);
+        fromMain(base);
+        const edited = commit({ "conflict.txt": "first\nsecond\n" }, "edit conflict.txt");
+        git("push", "-q", "origin", base);
+        (await revert(owner, added.cr_id)).status(409).body().has("$.code", "CR_REVERT_CONFLICT").has("$.conflicts", ["conflict.txt"]);
+        if (mainTip() !== edited) throw new Error("a conflicting revert moved main");
+        if (onMain("conflict.txt") !== "first\nsecond\n") throw new Error("a conflicting revert changed conflict.txt");
+        if ((await revertRecordOf(added.cr_id)) !== undefined) throw new Error("a conflicting revert wrote a revert record");
+      });
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+      await db.end();
+    }
+  },
+);
+
+/**
+ * CR-21 — an agent session keeps one open change request (Config Volume
+ * P1.5). With the project flag `change_request_lifecycle` on, a session that
+ * opens a change request again from its own branch into the same base, while
+ * its request from there is open, updates that request: 200 with
+ * `updated: true`, the same id and number, the new title and description,
+ * and the new head. No second request is written. A person's create always
+ * writes a new request, also one that names the session, and the session's
+ * next open updates its own request, never the person's. With the flag off
+ * the session's create writes a new request too.
+ * Concurrent opens and the close after 7 days without activity are DB suites
+ * (`integration-change-request-session-open-http.test.ts`,
+ * `integration-change-request-expiry.test.ts`): a flow cannot move the clock.
+ */
+flow(
+  "CR-21",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    timeoutMs: 300_000,
+    routes: [
+      ...CR_GUARD_ROUTES,
+      "PUT /v1/admin/api/projects/:id/features",
+      "GET /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/close",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
+    const { writeFile } = await import("node:fs/promises");
+    const w = await crGuardWorld(ctx, "CR-21", { connectors: [] });
+    const cli = new CliSandbox("cr21-cli");
+    const agentEnv = { KORTIX_TOKEN: w.builder.secret, KORTIX_PROJECT_ID: w.project.id, KORTIX_API_URL: ctx.env.apiUrl };
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const head = w.builder.sessionId;
+    type Cr = { cr_id: string; number: number; status: string; title: string; description: string; updated?: boolean };
+    const open = (client: typeof w.builder.client, title: string, description?: string) =>
+      client.post(crPath, { title, head_ref: head, ...(description ? { description } : {}) }, { params: w.params });
+    /** The open change requests the builder's session opened. */
+    const openSessionRequests = async () => {
+      const r = await w.world.owner.get(crPath, { params: w.params, query: { origin_session_id: head } });
+      r.status(200);
+      return r.json<{ change_requests: Cr[] }>().change_requests.filter((cr) => cr.status === "open");
+    };
+    const close = async (crId: string) => (await w.world.owner.post(`${crPath}/:crId/close`, {}, { params: { ...w.params, crId } })).status(200);
+    let first = { cr_id: "", number: 0 };
+    try {
+      await ctx.step("the platform operator turns change_request_lifecycle on → 200", async () => {
+        const r = await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", true);
+        if (r.enabled !== true) throw new Error(`flag ${JSON.stringify(r)}`);
+      });
+
+      await ctx.step("`builder` pushes notes.md on its session branch and opens a change request → 201 open, without `updated`", async () => {
+        await w.fromMain();
+        await writeFile(w.path("notes.md"), "one\n");
+        await w.pushBranch("docs: notes one");
+        const r = await open(w.builder.client, "Notes, first try", "The first description.");
+        r.status(201).body().schema(ChangeRequestSchema).has("$.status", "open");
+        const body = r.json<Cr>();
+        if (body.updated !== undefined) throw new Error(`a new request answered updated: ${JSON.stringify(body.updated)}`);
+        first = { cr_id: body.cr_id, number: body.number };
+      });
+
+      await ctx.step("`builder` pushes a second commit and opens again with a new title and description → 200 with the same cr_id and number, `updated: true`, the new title, description and head; GET reads them back and the session has one open request", async () => {
+        await writeFile(w.path("notes.md"), "one\ntwo\n");
+        await w.pushBranch("docs: notes two");
+        const tip = (await w.agentGit(["rev-parse", "HEAD"])).trim();
+        const r = await open(w.builder.client, "Notes, second try", "The second description.");
+        r.status(200)
+          .body()
+          .schema(ChangeRequestSchema)
+          .has("$.cr_id", first.cr_id)
+          .has("$.number", first.number)
+          .has("$.updated", true)
+          .has("$.status", "open")
+          .has("$.title", "Notes, second try")
+          .has("$.description", "The second description.")
+          .has("$.head_commit_sha", tip);
+        (await w.readCr(first.cr_id))
+          .status(200)
+          .body()
+          .has("$.change_request.title", "Notes, second try")
+          .has("$.change_request.description", "The second description.")
+          .has("$.change_request.head_commit_sha", tip);
+        const open_ = await openSessionRequests();
+        if (open_.length !== 1 || open_[0]!.cr_id !== first.cr_id) throw new Error(`open requests ${JSON.stringify(open_)}`);
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` with a third title → exit 0, prints `Updated CR #<number>`; the one open request has the third title and keeps the second description", async () => {
+        const res = await cli.run(["cr", "open", "--head", head, "--title", "Notes, third try"], { env: agentEnv });
+        if (res.exitCode !== 0 || !res.stdout.includes(`Updated CR #${first.number}: Notes, third try`)) {
+          throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        }
+        const open_ = await openSessionRequests();
+        if (open_.length !== 1 || open_[0]!.cr_id !== first.cr_id || open_[0]!.title !== "Notes, third try" || open_[0]!.description !== "The second description.") {
+          throw new Error(`open requests ${JSON.stringify(open_)}`);
+        }
+      });
+
+      await ctx.step("OWNER opens a change request from the same branch twice, naming the session (`session_id`) → 201 and 201, two new requests: a person's create never updates one; `builder` opens again → 200 for its own request, never OWNER's", async () => {
+        const created: Cr[] = [];
+        for (const title of ["Person, first", "Person, second"]) {
+          const r = await w.world.owner.post(crPath, { title, head_ref: head, session_id: head }, { params: w.params });
+          r.status(201).body().has("$.status", "open").has("$.title", title).has("$.origin_session_id", head);
+          created.push(r.json<Cr>());
+        }
+        if (new Set([first.cr_id, ...created.map((cr) => cr.cr_id)]).size !== 3) throw new Error(`requests ${JSON.stringify(created)}`);
+        if (created.some((cr) => cr.updated !== undefined)) throw new Error(`a person's create answered updated: ${JSON.stringify(created)}`);
+        const r = await open(w.builder.client, "Notes, fourth try");
+        r.status(200).body().has("$.cr_id", first.cr_id).has("$.updated", true).has("$.title", "Notes, fourth try");
+        for (const cr of created) {
+          (await w.readCr(cr.cr_id)).status(200).body().has("$.change_request.status", "open").has("$.change_request.title", cr.title);
+          await close(cr.cr_id);
+        }
+      });
+
+      await ctx.step("the operator turns the flag off; `builder` opens again → 201, a second open request of the session", async () => {
+        await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", false);
+        const r = await open(w.builder.client, "Flag off, second request");
+        r.status(201).body().has("$.status", "open").has("$.title", "Flag off, second request");
+        const second = r.json<Cr>();
+        if (second.cr_id === first.cr_id || second.updated !== undefined) throw new Error(`flag off answered ${JSON.stringify(second)}`);
+        const open_ = await openSessionRequests();
+        if (open_.length !== 2) throw new Error(`open requests ${JSON.stringify(open_)}`);
+        for (const cr of open_) await close(cr.cr_id);
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", null).catch(() => undefined);
+      cli.dispose();
       await w.close();
     }
   },

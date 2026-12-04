@@ -16,6 +16,8 @@ export async function loadMutableConnection(c: Context, projectId: string, conne
   if (!loaded) return null;
   const connection = await loadConnectionForMutation(projectId, connectionId, loaded.row.accountId);
   if (!connection) return null;
+  // Platform Git grants are managed only by the dedicated Git hosting surface.
+  if (connection.connectorAlias.startsWith('git-hosting-')) return null;
   const [mayManageSystemConnections, agentPrincipal] = await Promise.all([
     projectCapabilityAllowed(
       c,

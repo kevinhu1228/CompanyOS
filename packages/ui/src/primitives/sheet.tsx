@@ -51,7 +51,7 @@ const SheetOverlay = React.forwardRef<HTMLDivElement, React.ComponentPropsWithou
 SheetOverlay.displayName = 'SheetOverlay';
 
 const sheetVariants = cva(
-  'fixed flex min-h-0 flex-col gap-4 overflow-hidden bg-sidebar p-4 shadow-md transition ease-in-out data-[state=open]:animate-in data-[state=closed]:animate-out h-[calc(100vh-1.4rem)]',
+  'fixed flex min-h-0 flex-col gap-4 overflow-hidden bg-sidebar p-4 shadow-md transition-transform ease-in-out data-[state=open]:animate-in data-[state=closed]:animate-out h-[calc(100vh-1.4rem)]',
   {
     variants: {
       side: {

@@ -7454,6 +7454,16 @@ export const changeRequests = kortixSchema.table(
     mergedAt: timestamp('merged_at', { withTimezone: true }),
     mergedBy: uuid('merged_by'),
     mergeCommitSha: text('merge_commit_sha'),
+    /** The commit on `base_ref` that undid this request's merge
+     *  (POST .../change-requests/:crId/revert). The status stays `merged`. */
+    revertedAt: timestamp('reverted_at', { withTimezone: true }),
+    revertedBy: uuid('reverted_by'),
+    revertCommitSha: text('revert_commit_sha'),
+    /** The revert commit the service built, stored before it pushes. When a
+     *  later revert finds this commit on `base_ref`, the push landed and the
+     *  record write after it failed: that revert records it. Cleared when the
+     *  record is written. */
+    revertPendingCommitSha: text('revert_pending_commit_sha'),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     closedBy: uuid('closed_by'),
     metadata: jsonb('metadata').default({}).$type<Record<string, unknown>>(),

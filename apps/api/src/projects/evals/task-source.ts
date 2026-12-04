@@ -18,8 +18,10 @@ import { join } from 'node:path';
 import { EVAL_LIMITS, type EvalTaskSource } from '@kortix/api-contract';
 import { RELEASE_COMMIT } from '../../config';
 import { ttlMemo } from '../../shared/ttl-memo';
-import type { GitBackedProject } from '../git';
+import { DriveStorageError } from '../../drives/volumes';
+import { RepoFileNotFoundError, type GitBackedProject } from '../git';
 import { configReaderAt, configSourceFor, type ConfigRefReader } from '../config-source';
+import type { ProjectRow } from '../lib/serializers';
 import { resolveCommitSha } from '../git/commits';
 import { runGit, runGitBuffer } from '../git/mirror';
 import { HarborTaskError, parseHarborTask, taskNameMatches, type HarborTask } from './harbor-task';
@@ -64,13 +66,41 @@ const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const under = (path: string, folder: string) => !folder || path === folder || path.startsWith(`${folder}/`);
 
 /**
+ * The project a reader of its config at `at` takes, by the store
+ * `configReaderAt` picks. A config volume version, and a branch of a workspace
+ * served from its config volume, read the volume: no git credential is
+ * resolved, so a failed credential lookup cannot stop that read. Git resolves
+ * the credential here (`withProjectGitAuth`), and its error throws here, as
+ * before the config volume.
+ */
+export async function projectAt(project: ProjectRow, at: string): Promise<GitBackedProject> {
+  const reader = await configReaderAt(project, at, { gitAuth: 'lazy' });
+  return reader.gitProject ? reader.gitProject() : project;
+}
+
+/**
+ * Platinum's path rule refused the path (`400`): a NUL byte, a path over
+ * 4,096 bytes, or a name over 255 bytes. The config volume can never hold
+ * such a path, so the version does not hold it: the read answers what it
+ * answers for any path that is not there, as git does. The request (`path`)
+ * or `kortix.yaml` (a suite's `config` or `tasks` path) named it.
+ */
+export const volumePathRefused = (error: unknown): boolean => error instanceof DriveStorageError && error.status === 400;
+
+/**
  * The project's config at `commit` (`configReaderAt`): a git commit reads git
  * at it, a config volume version id reads the volume at it, and a branch reads
  * the volume head of a workspace served from its config volume, else git.
+ * A path Platinum refuses ({@link volumePathRefused}) lists no file and reads
+ * as not found.
  */
 export function projectTree(project: GitBackedProject, commit: string): TaskTree {
   let picked: Promise<ConfigRefReader> | undefined;
   const reader = () => (picked ??= configReaderAt(project, commit, { gitAuth: 'none' }));
+  const none = (error: unknown): never[] => {
+    if (volumePathRefused(error)) return [];
+    throw error;
+  };
   return {
     prefetch: async (paths) => {
       // The volume has no batch read.
@@ -79,7 +109,8 @@ export function projectTree(project: GitBackedProject, commit: string): TaskTree
       await configSourceFor(project).prefetchFiles(paths, { at });
     },
     async list(path) {
-      return (await (await reader()).listFiles(path || null)).map((entry) => entry.path);
+      const entries = await (await reader()).listFiles(path || null).catch(none);
+      return entries.map((entry) => entry.path);
     },
     async listSized(path) {
       // One level at a time: the directory listing carries blob sizes. A blob the store has not fetched has none (0).
@@ -87,7 +118,7 @@ export function projectTree(project: GitBackedProject, commit: string): TaskTree
       const folders = [path];
       while (folders.length && out.length < 2_000) {
         const folder = folders.shift()!;
-        const entries = await (await reader()).listFolder(folder || null, { limit: 2_000 });
+        const entries = await (await reader()).listFolder(folder || null, { limit: 2_000 }).catch(none);
         for (const entry of entries) {
           if (entry.type === 'directory') folders.push(entry.path);
           else out.push({ path: entry.path, size: entry.size ?? 0 });
@@ -96,7 +127,10 @@ export function projectTree(project: GitBackedProject, commit: string): TaskTree
       return out;
     },
     async read(path) {
-      const bytes = await (await reader()).readFileBytes(path);
+      const bytes = await (await reader()).readFileBytes(path).catch((error: unknown) => {
+        if (volumePathRefused(error)) throw new RepoFileNotFoundError(path, commit, error);
+        throw error;
+      });
       return new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     },
   };

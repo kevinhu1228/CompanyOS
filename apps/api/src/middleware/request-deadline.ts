@@ -182,9 +182,15 @@ export function isExempt(c: Context): boolean {
 // outlived it — prod: an App deploy restarted the machine and 4 execs against
 // it each died at exactly 25 s while siblings answered 178 ms–17.9 s. 95 s
 // still answers before Cloudflare's 100 s proxy timeout.
+// KRTX-5409: a Git migration (`POST …/git/migrate`) copies every ref under its
+// own 70 s transfer bound (`copyMigrationRefs`), then commits the cutover. The
+// 25 s deadline would answer 503 while the cutover continues; an exemption
+// would outlive Cloudflare's 100 s proxy timeout. A retry of a finished
+// migration returns the migrated project.
 const ATTACHMENT_COMPLETE = /^\/v1\/projects\/[^/]+\/attachments\/[^/]+\/complete$/;
 const LOG_BLOB_UPLOAD = /^\/v1\/projects\/[^/]+\/sessions\/[^/]+\/log\/blobs\/[0-9a-f]{64}$/;
 const APP_EXEC = /^\/v1\/projects\/[^/]+\/apps\/[^/]+\/exec$/;
+const GIT_MIGRATE = /^\/v1\/projects\/[^/]+\/git\/migrate$/;
 const COMPLETION_DEADLINE_MS = 95_000;
 
 /** This request's wall-clock deadline, or null when it is exempt or the guard is off. */
@@ -194,7 +200,7 @@ export function requestDeadlineMs(c: Context): number | null {
   if (
     (c.req.method === 'POST' && ATTACHMENT_COMPLETE.test(path)) ||
     (c.req.method === 'PUT' && LOG_BLOB_UPLOAD.test(path)) ||
-    (c.req.method === 'POST' && APP_EXEC.test(path))
+    (c.req.method === 'POST' && (APP_EXEC.test(path) || GIT_MIGRATE.test(path)))
   )
     return Math.max(DEADLINE_MS, COMPLETION_DEADLINE_MS);
   return DEADLINE_MS;
@@ -225,6 +231,19 @@ export const DEADLINE_SERVED_VAR = 'requestDeadlineServed' as const;
 
 /** The `AbortController` of a request the deadline bounds; aborted when the deadline answers. */
 const DEADLINE_ABORT_VAR = 'requestDeadlineAbort' as const;
+
+/** When the deadline of a request it bounds answers its 503 (epoch ms). */
+const DEADLINE_AT_VAR = 'requestDeadlineAt' as const;
+
+/**
+ * When this request's deadline answers its 503 (epoch ms); null when no
+ * deadline bounds the request (exempt, or the guard off). Work that must end
+ * before the answer budgets against it (the change request create checks).
+ */
+export function requestDeadlineAt(c: Context): number | null {
+  const at = c.get(DEADLINE_AT_VAR) as number | undefined;
+  return typeof at === 'number' ? at : null;
+}
 
 /**
  * The signal that aborts the moment this request's deadline answers its 503,
@@ -302,5 +321,7 @@ export async function requestDeadline(c: Context, next: Next): Promise<void | Re
     return;
   }
   c.set(DEADLINE_ABORT_VAR, new AbortController());
+  // The timer below starts now, with this duration.
+  c.set(DEADLINE_AT_VAR, Date.now() + deadline);
   return deadline === DEADLINE_MS ? bounded(c, next) : completionBounded(c, next);
 }

@@ -147,7 +147,7 @@ export function SessionFilesPanel({
 
       {/* The currently-changed files (git status). */}
       <div className="min-h-0 flex-1 overflow-auto p-3">
-        <div className="text-muted-foreground mb-2 flex items-center gap-1.5 px-1 text-xs font-medium tracking-wide uppercase">
+        <div className="text-muted-foreground mb-2 flex items-center gap-1.5 px-1 text-xs font-medium">
           <FileDiff className="size-3.5" />
           {tHardcodedUi.raw('i18nComplete.textbbd4b6a86bc6')}
           {changedCount > 0 && <span className="text-muted-foreground">· {changedCount}</span>}

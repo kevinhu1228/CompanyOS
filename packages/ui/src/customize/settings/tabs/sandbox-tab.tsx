@@ -541,7 +541,6 @@ export function SandboxTabView({
         ) : (
           <div className="space-y-4">
             <p className="text-muted-foreground text-sm text-pretty">
-              {copy.descriptionStart} <code className="font-mono">/workspace</code>.{' '}
               {copy.descriptionEnd}{' '}
               <code className="font-mono">sandbox.templates</code>{' '}
               {tI18nComplete.raw('text582967534d0f')}{' '}

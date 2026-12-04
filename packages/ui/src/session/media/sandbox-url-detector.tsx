@@ -277,7 +277,7 @@ function SandboxUrlChip({
       </button>
 
       {/* Compact action buttons — only visible on hover */}
-      <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/chip:opacity-100">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 pointer-coarse:opacity-100">
         <CopyButton code={proxyUrl} />
         <Hint
           label={tHardcodedUi.raw(

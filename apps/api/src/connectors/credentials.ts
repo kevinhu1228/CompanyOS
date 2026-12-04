@@ -69,7 +69,9 @@ function decryptCredential(row: CredentialRow, valueEnc: string): string {
 async function resolveCredentialRow(
   row: CredentialRow,
   runtime: OAuth2CredentialRuntime = {},
+  purpose?: 'git-hosting',
 ): Promise<string | null> {
+  if (row.slug.startsWith('git-hosting-') && purpose !== 'git-hosting') throw new Error('Platform Git credentials cannot be used by connectors');
   if (row.kind !== 'oauth2_client_credentials' && row.kind !== 'oauth2_delegated') {
     return decryptCredential(row, row.valueEnc);
   }
@@ -451,6 +453,7 @@ export async function resolveConnectionCredentialValue(
   input: {
     connectorId: string;
     connectionId: string;
+    purpose?: 'git-hosting';
   },
   runtime: OAuth2CredentialRuntime = {},
 ): Promise<string | null> {
@@ -472,7 +475,7 @@ export async function resolveConnectionCredentialValue(
     )
     .limit(1);
   if (!row) return null;
-  return resolveCredentialRow(row, runtime);
+  return resolveCredentialRow(row, runtime, input.purpose);
 }
 
 export async function connectionCredentialExists(input: {

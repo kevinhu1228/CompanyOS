@@ -40,7 +40,8 @@ import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import Hint from '@kortix/ui/hint';
 import { Input } from '@kortix/ui/input';
 import { KortixLogo } from '@kortix/ui/kortix-logo';
-import { Label } from '@kortix/ui/label';
+import { SettingsRow, SettingsRowGroup } from '@kortix/ui/settings-row';
+import { SettingsSubsectionHeader } from '@kortix/ui/settings-subsection-header';
 import Loading from '@kortix/ui/loading';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, successToast } from '@kortix/ui/toast';
@@ -120,11 +121,11 @@ export function BrandingTab({ accountId, canManage }: { accountId: string; canMa
 
   return (
     <div className="space-y-10">
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <Label>{tI18nComplete.raw('textbfa93eb4d4fe')}</Label>
-          <p className="text-muted-foreground text-xs">{tI18nComplete.raw('texte10dac2ace09')}</p>
-        </div>
+      <section className="space-y-3">
+        <SettingsSubsectionHeader
+          title={tI18nComplete.raw('textbfa93eb4d4fe')}
+          description={tI18nComplete.raw('texte10dac2ace09')}
+        />
         <AppNameCard
           // Keyed on the saved value: a save (or a reset) remounts the form
           // with fresh state instead of syncing it through an effect.
@@ -136,30 +137,31 @@ export function BrandingTab({ accountId, canManage }: { accountId: string; canMa
         />
       </section>
 
-      <section className="space-y-4">
-        <div className="space-y-1">
-          <Label>{tI18nComplete.raw('text65479e3e408a')}</Label>
-          <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text8cc5134a8213')}</p>
-        </div>
-        <div className="bg-popover rounded-md border">
-          {slots.map((slot, i) => (
-            <MarkRow
-              key={slot.title}
-              accountId={accountId}
-              slot={slot}
-              branding={branding}
-              canManage={canManage}
-              onSettled={settle}
-              className={cn(i > 0 && 'border-border border-t')}
-            />
-          ))}
-        </div>
+      <section className="space-y-3">
+        <SettingsSubsectionHeader
+          title={tI18nComplete.raw('text65479e3e408a')}
+          description={tI18nComplete.raw('text8cc5134a8213')}
+        />
+        {/* One row per mark and scheme: preview tile, name, state, actions. */}
+        <SettingsRowGroup>
+          {slots.flatMap((slot) =>
+            (['light', 'dark'] as const).map((scheme) => (
+              <VariantCell
+                key={`${slot.title}:${scheme}`}
+                accountId={accountId}
+                slot={slot}
+                scheme={scheme}
+                url={branding[slot.urlKeys[scheme]]}
+                fallbackUrl={scheme === 'dark' ? branding[slot.urlKeys.light] : null}
+                canManage={canManage}
+                onSettled={settle}
+              />
+            )),
+          )}
+        </SettingsRowGroup>
       </section>
 
-      <section className="space-y-4">
-        <Label>{tI18nComplete.raw('textdaee7606b339')}</Label>
-        <ResetRow accountId={accountId} disabled={!canManage || isDefault} onSettled={settle} />
-      </section>
+      <ResetRow accountId={accountId} disabled={!canManage || isDefault} onSettled={settle} />
     </div>
   );
 }
@@ -203,74 +205,33 @@ function AppNameCard({
   }
 
   return (
-    <form onSubmit={handleSubmit} className="bg-popover rounded-md border">
-      <div className="space-y-1.5 px-4 py-5">
-        <Label htmlFor="branding-app-name">{tI18nComplete.raw('textdcd1d5223f73')}</Label>
-        <Input
-          id="branding-app-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder={tI18nComplete.raw('textab54cf5e1d9d')}
-          disabled={!canManage || mutation.isPending}
-          maxLength={MAX_APP_NAME_LENGTH}
-          className="max-w-md"
-          autoComplete="off"
-        />
-        <p className="text-muted-foreground text-xs">
-          {tI18nComplete.raw('text65da77724d4b')} {MAX_APP_NAME_LENGTH}{' '}
-          {tI18nComplete.raw('text58213fd0f931')}
-        </p>
-      </div>
-      <div className="border-border flex items-center justify-end border-t px-4 py-3">
-        <Button type="submit" size="sm" disabled={!canSubmit || mutation.isPending}>
-          {mutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
-          {tI18nComplete.raw('text1509f561f241')}
-        </Button>
-      </div>
+    <form onSubmit={handleSubmit}>
+      <SettingsRowGroup>
+        <SettingsRow
+          label={<label htmlFor="branding-app-name">{tI18nComplete.raw('textdcd1d5223f73')}</label>}
+          description={`${tI18nComplete.raw('text65da77724d4b')} ${MAX_APP_NAME_LENGTH} ${tI18nComplete.raw('text58213fd0f931')}`}
+        >
+          <Input
+            id="branding-app-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={tI18nComplete.raw('textab54cf5e1d9d')}
+            disabled={!canManage || mutation.isPending}
+            maxLength={MAX_APP_NAME_LENGTH}
+            className="w-48"
+            autoComplete="off"
+          />
+          <Button type="submit" variant="secondary" disabled={!canSubmit || mutation.isPending}>
+            {mutation.isPending ? <Loading className="shrink-0" /> : null}
+            {tI18nComplete.raw('text1509f561f241')}
+          </Button>
+        </SettingsRow>
+      </SettingsRowGroup>
     </form>
   );
 }
 
-// ─── One mark: light + dark cells ───────────────────────────────────────────
-
-function MarkRow({
-  accountId,
-  slot,
-  branding,
-  canManage,
-  onSettled,
-  className,
-}: {
-  accountId: string;
-  slot: MarkSlot;
-  branding: AccountBranding;
-  canManage: boolean;
-  onSettled: (state: AccountBrandingState) => void;
-  className?: string;
-}) {
-  return (
-    <div className={cn('space-y-3 px-4 py-4', className)}>
-      <div className="space-y-0.5">
-        <p className="text-foreground text-sm font-medium">{slot.title}</p>
-        <p className="text-muted-foreground text-xs text-pretty">{slot.description}</p>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {(['light', 'dark'] as const).map((scheme) => (
-          <VariantCell
-            key={scheme}
-            accountId={accountId}
-            slot={slot}
-            scheme={scheme}
-            url={branding[slot.urlKeys[scheme]]}
-            fallbackUrl={scheme === 'dark' ? branding[slot.urlKeys.light] : null}
-            canManage={canManage}
-            onSettled={onSettled}
-          />
-        ))}
-      </div>
-    </div>
-  );
-}
+// ─── One mark in one scheme: a row of the marks card ─────────────────────────
 
 function VariantCell({
   accountId,
@@ -330,7 +291,7 @@ function VariantCell({
   }
 
   return (
-    <div className="border-border flex items-center gap-3 rounded-md border px-3 py-2.5">
+    <div className="flex items-center gap-3 px-4 py-3">
       <Preview
         slot={slot}
         scheme={scheme}
@@ -339,7 +300,9 @@ function VariantCell({
         inherited={!url && !!fallbackUrl}
       />
       <div className="min-w-0 flex-1">
-        <p className="text-foreground text-xs font-medium capitalize">{schemeName}</p>
+        <p className="text-foreground text-sm font-medium">
+          {slot.title} <span className="text-muted-foreground font-normal">{schemeName}</span>
+        </p>
         <p className="text-muted-foreground text-xs">
           {url
             ? tI18nComplete.raw('text3cc3767e7032')
@@ -471,25 +434,21 @@ function ResetRow({
 
   return (
     <>
-      <div className="bg-popover rounded-md border px-4 py-3">
-        <div className="flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-foreground text-sm font-medium">
-              {tI18nComplete.raw('textb81c6e280de1')}
-            </p>
-            <p className="text-muted-foreground text-xs">{tI18nComplete.raw('textec8676c7cf83')}</p>
-          </div>
+      <SettingsRowGroup>
+        <SettingsRow
+          label={tI18nComplete.raw('textb81c6e280de1')}
+          description={tI18nComplete.raw('textec8676c7cf83')}
+        >
           <Button
             type="button"
-            size="sm"
             variant="outline"
             disabled={disabled || mutation.isPending}
             onClick={() => setConfirming(true)}
           >
             {tI18nComplete.raw('textdaee7606b339')}
           </Button>
-        </div>
-      </div>
+        </SettingsRow>
+      </SettingsRowGroup>
       <ConfirmDialog
         open={confirming}
         onOpenChange={setConfirming}

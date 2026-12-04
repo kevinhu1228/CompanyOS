@@ -22,7 +22,7 @@ export function claudeConnectionAction(text: string | null | undefined): 'connec
  * list (Customize → Models → Providers), where Anthropic signs in with Claude,
  * as every other subscription does. Renders on a project route only.
  */
-export function ClaudeConnectionSlot({ action, className = 'mt-2 pl-7' }: { action: 'connect' | 'reconnect'; className?: string }) {
+export function ClaudeConnectionSlot({ action, className = 'mt-2' }: { action: 'connect' | 'reconnect'; className?: string }) {
   const t = useTranslations('claudeSubscription');
   const { canConnectProvider, openConnectProvider, modal } = useModelConnectionGate();
   if (!canConnectProvider) return null;

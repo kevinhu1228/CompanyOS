@@ -184,8 +184,9 @@ function describeSystemMessage(
     };
   }
 
-  // A change request the session opened was merged: the API wrote the sentence.
-  if (type === 'cr-merged') return { label: body };
+  // A change request the session opened was merged, or closed after 7 days
+  // without activity: the API wrote the sentence.
+  if (type === 'cr-merged' || type === 'cr-expired') return { label: body };
 
   // Project status injection
   if (type === 'project-status') {

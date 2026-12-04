@@ -4,7 +4,7 @@
  * the in-memory twin of the DB one; the build is a fake keyed by commit, so
  * each test states the release IDs it expects.
  */
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { GitBackedProject } from '../projects/git/types';
 import type { ConfigRelease } from './builder';
 import { configReleaseId } from './builder';
@@ -19,6 +19,7 @@ import {
   recordDaemonConfigReport,
 } from './quarantine';
 import { MemoryConfigReleaseLedger } from './__tests__/fakes';
+import { ConfigVolumeUnavailableError } from '../projects/surface';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const S1 = '22222222-2222-4222-8222-222222222221';
@@ -62,10 +63,14 @@ const builds: string[] = [];
 const unbuildable = new Map<string, string>();
 /** Commits whose tree is over the archive cap: a release with no archive. */
 const overCap = new Set<string>();
+/** Commits whose build answers this instead: a throw, or a release of its own. */
+const buildAs = new Map<string, () => Promise<ConfigRelease>>();
 const deps = (): DesiredReleaseDeps => ({
   ledger,
   build: async (_project, commit) => {
     builds.push(commit);
+    const instead = buildAs.get(commit);
+    if (instead) return instead();
     const reason = unbuildable.get(commit);
     if (reason) return { ...releaseAt(commit), release_id: null, config_tree_id: null, archive: null, files: null, reason };
     if (overCap.has(commit)) {
@@ -110,6 +115,7 @@ beforeEach(() => {
   builds.length = 0;
   unbuildable.clear();
   overCap.clear();
+  buildAs.clear();
   __clearQuarantineMemoForTests();
 });
 
@@ -252,6 +258,95 @@ describe('project quarantine', () => {
   test('a session without repository access has its own variant key', () => {
     expect(ledgerVariant('project', true)).toBe('project');
     expect(ledgerVariant('agent:kortix', false)).toBe('agent:kortix#governance-only');
+  });
+});
+
+// The last proven release is rebuilt from its source before it is assigned. A
+// rebuild can throw or return a release that is not the proven one; each way the
+// tip is still not used, and `fallback_reason` says why, in words a user may read.
+describe('the fallback rebuild', () => {
+  const UNUSABLE = `The base branch's latest agent config (commit ${C2.slice(0, 12)}) could not be built: git archive failed`;
+  const NOT_NOW = `The last config that loaded (commit ${C1.slice(0, 12)}) could not be rebuilt now`;
+  let warn: ReturnType<typeof spyOn>;
+  beforeEach(async () => {
+    await desired();
+    await report(S1, { running: idAt(C1) });
+    tip = C2;
+    unbuildable.set(C2, 'git archive failed');
+    warn = spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  test('a config volume outage keeps the tip and says the last config could not be rebuilt now, and why', async () => {
+    buildAs.set(C1, async () => {
+      throw new ConfigVolumeUnavailableError(PROJECT, 'the config volume did not answer');
+    });
+    const result = await desired();
+    expect(result.descriptor.release_id).toBeNull();
+    expect(result.quarantinedReleaseId).toBeNull();
+    expect(result.fallbackReason).toBe(`${UNUSABLE}. ${NOT_NOW}: the config volume did not answer.`);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test('any other error reaches the warn log, and its raw message never reaches fallback_reason', async () => {
+    buildAs.set(C1, async () => {
+      throw new TypeError('synthetic: row.sourceCommit is undefined');
+    });
+    const result = await desired();
+    expect(result.descriptor.release_id).toBeNull();
+    expect(result.fallbackReason ?? '').not.toContain('synthetic');
+    expect(warn).toHaveBeenCalledWith(`[config-releases] quarantine lookup failed for ${PROJECT}: synthetic: row.sourceCommit is undefined`);
+  });
+
+  test('a thrown value that is not an Error is logged as itself, never as "undefined"', async () => {
+    buildAs.set(C1, async () => {
+      throw 'synthetic: a thrown string';
+    });
+    const result = await desired();
+    expect(result.fallbackReason ?? '').not.toContain('synthetic');
+    expect(warn).toHaveBeenCalledWith(`[config-releases] quarantine lookup failed for ${PROJECT}: synthetic: a thrown string`);
+  });
+
+  test('a deferred rebuild (the builder is busy) says the last config could not be rebuilt now, and why', async () => {
+    buildAs.set(C1, async () => ({ ...releaseAt(C1), release_id: null, config_tree_id: null, archive: null, files: null, reason: 'The config builder is busy. Try again.', deferred: true }));
+    const result = await desired();
+    expect(result.descriptor.release_id).toBeNull();
+    expect(result.fallbackReason).toBe(`${UNUSABLE}. ${NOT_NOW}: its build is deferred (The config builder is busy. Try again).`);
+  });
+
+  test('a quarantined tip with a deferred rebuild stays assigned and says why the last config is not used', async () => {
+    unbuildable.delete(C2);
+    await desired();
+    await report(S1, { running: idAt(C1), failed: idAt(C2) });
+    await report(S2, { running: idAt(C1), failed: idAt(C2) });
+    buildAs.set(C1, async () => ({ ...releaseAt(C1), release_id: null, config_tree_id: null, archive: null, files: null, reason: 'The config builder is busy. Try again.', deferred: true }));
+    const result = await desired();
+    expect(result.descriptor.release_id).toBe(idAt(C2));
+    expect(result.quarantinedReleaseId).toBeNull();
+    expect(result.fallbackReason).toBe(
+      `The base branch's latest agent config (commit ${C2.slice(0, 12)}) failed to load in 2 sessions: replacement did not serve GET /agent within 90 s. ` +
+        `${NOT_NOW}: its build is deferred (The config builder is busy. Try again).`,
+    );
+  });
+
+  test('a rebuild with a build reason says the last config could not be rebuilt now, and why', async () => {
+    buildAs.set(C1, async () => ({ ...releaseAt(C1), release_id: null, config_tree_id: null, archive: null, files: null, reason: 'a plugin is missing' }));
+    const result = await desired();
+    expect(result.descriptor.release_id).toBeNull();
+    expect(result.fallbackReason).toBe(`${UNUSABLE}. ${NOT_NOW}: a plugin is missing.`);
+  });
+
+  test('a rebuild that makes a different release assigns nothing and says so', async () => {
+    buildAs.set(C1, async () => releaseAt(C3));
+    const result = await desired();
+    expect(result.descriptor.release_id).toBeNull();
+    expect(result.fallbackReason).toBe(`${UNUSABLE}. ${NOT_NOW}: it built release ${idAt(C3)}, not ${idAt(C1)}.`);
+  });
+
+  test('a rebuild of the proven release assigns it, as before', async () => {
+    const result = await desired();
+    expect(result.descriptor.release_id).toBe(idAt(C1));
+    expect(result.fallbackReason).toBe(`${UNUSABLE}. Sessions run the last config that loaded (commit ${C1.slice(0, 12)}).`);
   });
 });
 

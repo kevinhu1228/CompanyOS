@@ -9,7 +9,6 @@ import {
 } from "../helpers/session-auth";
 
 const supabaseUrl = process.env.E2E_SUPABASE_URL || "http://localhost:13740";
-const apiBase = process.env.E2E_API_URL || "http://localhost:8008/v1";
 const databaseUrl =
   process.env.KE2E_DATABASE_URL || process.env.E2E_DATABASE_URL;
 const password = "E2eNewUserLanding123!";
@@ -59,27 +58,16 @@ test.describe("37 — A new user lands on create-or-join", () => {
         await expect(page).toHaveURL(/\/workspaces(\?|$)/);
       });
 
-      // With managed git the name is the whole create: no "More options"
-      // detour. Without it (the local profile), "More options" is the user's
-      // own way to the GitHub choice on /workspaces/new.
-      const backend = await fetch(`${apiBase}/workspaces/git/backend`, {
-        headers: { Authorization: `Bearer ${session.access_token}` },
+      await test.step("More options reaches Advanced with the entered name, even with managed git", async () => {
+        const name = "Harbor Lantern";
+        await page.locator("#selector-workspace-name").fill(name);
+        await expect(page.getByTestId("selector-create")).toBeVisible();
+        await page.getByTestId("selector-create-more").click();
+        await expect(page).toHaveURL(/\/workspaces\/new(\?|$)/, { timeout: 60_000 });
+        await expect(page).not.toHaveURL(/account=/);
+        await expect(page.locator("#workspace-name")).toHaveValue(name);
+        await expect(page.getByTestId("new-workspace-advanced")).toBeVisible();
       });
-      expect(backend.status).toBe(200);
-      const { configured } = (await backend.json()) as { configured: boolean };
-      if (configured) {
-        await test.step("Managed git: the form has no More options link", async () => {
-          await expect(page.getByTestId("selector-create")).toBeVisible();
-          await expect(page.getByTestId("selector-create-more")).toHaveCount(0);
-        });
-      } else {
-        await test.step("No managed git: More options is the user's own way to /workspaces/new", async () => {
-          await page.getByTestId("selector-create-more").click();
-          await expect(page).toHaveURL(/\/workspaces\/new(\?|$)/, { timeout: 60_000 });
-          await expect(page).not.toHaveURL(/account=/);
-          await expect(page.getByText("Git account")).toBeVisible();
-        });
-      }
     } finally {
       const rows = await queryDatabaseRows<{ account_id: string }>(
         "select distinct account_id::text from kortix.account_members where user_id = $1::uuid",

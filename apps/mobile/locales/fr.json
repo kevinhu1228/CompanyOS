@@ -1162,6 +1162,7 @@
   "account": {
     "title": "Compte",
     "preferences": "Préférences",
+    "personalPreferences": "Préférences personnelles",
     "sounds": "Sons",
     "richAnswers": "Réponses enrichies",
     "workspace": "Espace de travail",
@@ -1354,6 +1355,8 @@
     "name": "Nom de l'espace de travail",
     "billing": "Facturation",
     "billingAndMembers": "Facturation et membres",
+    "access": "Accès au workspace",
+    "management": "Gestion",
     "onWeb": "Sur kortix.com",
     "members": "Membres",
     "git": "Git",

@@ -22,7 +22,6 @@
  * Anything that changes where or how the first glyph lands — horizontal
  * padding, `tracking-*`, `leading-*` — belongs HERE, not inlined at either
  * site, so the two can never drift again. Font SIZE is deliberately not here:
- * `text-base sm:text-sm` is already duplicated at both sites and is load-
- * bearing on the editor for a separate reason (iOS focus zoom below 16px).
+ * both sites write `text-sm`.
  */
 export const COMPOSER_TEXT_METRICS = 'px-0.5';

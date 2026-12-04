@@ -416,12 +416,12 @@ describe('buildFeatureFlagCatalog', () => {
  * break (d) and take the operator lever with it.
  */
 describe('catalogHidden', () => {
-  test('two flags are hidden today: hiding one is a dated, reviewed decision', () => {
+  test('three flags are hidden today: hiding one is a dated, reviewed decision', () => {
     // `apps` graduated (2026-10-14), `session_log` (2026-10-22), `session_log_restore` (2026-11-05),
     // `workspace_volume` (2026-11-23) and `meta_agent` was removed (2026-11-02): none is a flag.
-    // The Config Volume Plan adds `config_volume` and `change_request_automerge`: operator-only
-    // until the plan graduates them.
-    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'config_volume']);
+    // The Config Volume Plan adds `config_volume`, `change_request_automerge` and
+    // `change_request_lifecycle`: operator-only until the plan graduates them.
+    expect([...HIDDEN_KEYS].sort()).toEqual(['change_request_automerge', 'change_request_lifecycle', 'config_volume']);
   });
 
   for (const key of HIDDEN_KEYS) {
@@ -568,7 +568,7 @@ describe('config_volume and KORTIX_CONFIG_VOLUMES', () => {
 });
 
 describe('change_request_automerge', () => {
-  test('is a hidden, operator-only flag, default off, that no code reads yet', () => {
+  test('is a hidden, operator-only flag, default off (auto-merge reads it: change-request-automerge.ts)', () => {
     const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'change_request_automerge')!;
     expect(def.catalogHidden).toBe(true);
     expect(def.available()).toBe(true);
@@ -597,6 +597,41 @@ describe('change_request_automerge', () => {
     expect(
       buildFeatureFlagCatalog({ experimental: { change_request_automerge: true } }).find(
         (f) => f.key === 'change_request_automerge',
+      ),
+    ).toMatchObject({ enabled: true, overridden: true, operator_only: true, default_enabled: false });
+  });
+});
+
+describe('change_request_lifecycle', () => {
+  test('is a hidden, operator-only flag, default off', () => {
+    const def = REGISTERED_FEATURE_FLAGS.find((f) => f.key === 'change_request_lifecycle')!;
+    expect(def.catalogHidden).toBe(true);
+    expect(def.available()).toBe(true);
+    expect(def.platformDefault()).toBe(false);
+    expect(def.enforcement).toBe('behavioral');
+    expect(isOperatorOnlyFeatureFlag('change_request_lifecycle')).toBe(true);
+  });
+
+  test('off: the default, and an explicit false', () => {
+    expect(resolveFeatureFlag({}, 'change_request_lifecycle')).toBe(false);
+    expect(resolveFeatureFlag(null, 'change_request_lifecycle')).toBe(false);
+    expect(resolveFeatureFlag({ experimental: { change_request_lifecycle: false } }, 'change_request_lifecycle')).toBe(false);
+    expect(resolveFeatureFlags({}).change_request_lifecycle).toBe(false);
+  });
+
+  test('on: only a stored true turns it on', () => {
+    expect(resolveFeatureFlag({ experimental: { change_request_lifecycle: true } }, 'change_request_lifecycle')).toBe(true);
+    expect(resolveFeatureFlags({ experimental: { change_request_lifecycle: true } }).change_request_lifecycle).toBe(true);
+  });
+
+  test('absent from the catalog Settings reads while off; listed read-only (operator_only) while on', () => {
+    expect(buildFeatureFlagCatalog({}).map((f) => f.key)).not.toContain('change_request_lifecycle');
+    expect(
+      buildFeatureFlagCatalog({ experimental: { change_request_lifecycle: false } }).map((f) => f.key),
+    ).not.toContain('change_request_lifecycle');
+    expect(
+      buildFeatureFlagCatalog({ experimental: { change_request_lifecycle: true } }).find(
+        (f) => f.key === 'change_request_lifecycle',
       ),
     ).toMatchObject({ enabled: true, overridden: true, operator_only: true, default_enabled: false });
   });

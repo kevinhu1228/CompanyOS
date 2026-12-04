@@ -406,7 +406,7 @@ export function LibraryView({
                     variant="popover"
                     size="sm"
                   />
-                  <InputGroupSearchClear className="size-7" onClick={() => setQ('')} />
+                  {q ? <InputGroupSearchClear className="size-7" aria-label={tCommon('clear')} onClick={() => setQ('')} /> : null}
                 </InputGroupSearch>
               </div>
             </div>
@@ -807,14 +807,14 @@ function LibrarySkeleton({ layout, columns }: { layout: LibraryLayout; columns: 
     return (
       <div className="overflow-hidden rounded-lg border">
         <div className="border-b px-3 py-2">
-          <Skeleton className="h-3 w-24 rounded-sm" />
+          <Skeleton className="h-3 w-24 rounded-sm py-0" />
         </div>
         <div className="divide-border divide-y">
           {Array.from({ length: 6 }).map((_, index) => (
             <div key={index} className="flex h-11 items-center gap-3 px-3">
-              <Skeleton className="size-4 rounded-sm" />
-              <Skeleton className="h-3.5 w-48 rounded-sm" />
-              <Skeleton className="ms-auto h-3 w-20 rounded-sm" />
+              <Skeleton className="size-4 rounded-sm py-0" />
+              <Skeleton className="h-3.5 w-48 rounded-sm py-0" />
+              <Skeleton className="ms-auto h-3 w-20 rounded-sm py-0" />
             </div>
           ))}
         </div>

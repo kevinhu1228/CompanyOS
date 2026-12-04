@@ -21,7 +21,7 @@ import { sessionPersonalUser } from '../overrides/provider-pool-draft';
  */
 export function ChatGptConnectionSlot({
   action,
-  className = 'mt-2 pl-7',
+  className = 'mt-2',
 }: {
   action: ChatGptConnectionAction;
   /** The wrapper's placement in the host row. */

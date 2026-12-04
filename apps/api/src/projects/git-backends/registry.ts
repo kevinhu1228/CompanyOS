@@ -21,11 +21,14 @@
  * `GitHostBackend` interface) with zero changes to the proxy, sandbox, or CLI.
  */
 import { codeStorageBackend } from './code-storage';
+import { gitlabBackend, bitbucketBackend } from './external';
 import { githubBackend } from './github';
 import type { GitHostBackend } from './types';
 
 const backends = new Map<string, GitHostBackend>([
   [githubBackend.id, githubBackend],
+  [gitlabBackend.id, gitlabBackend],
+  [bitbucketBackend.id, bitbucketBackend],
   [codeStorageBackend.id, codeStorageBackend],
   // ['forgejo', forgejoBackend],
   // ['artifacts', artifactsBackend],
@@ -38,8 +41,8 @@ export function hasBackend(provider: string): boolean {
 
 /**
  * Backend for a provider. Falls back to the GitHub backend for unknown
- * providers (e.g. `generic`/`gitlab` BYO connections) since `buildUpstream`'s
- * default `x-access-token` basic-auth scheme works for any HTTPS git remote.
+ * providers (e.g. `generic` connections). GitLab and Bitbucket have explicit
+ * implementations because their OAuth credentials require different usernames.
  */
 export function getBackend(provider: string): GitHostBackend {
   return backends.get(provider) ?? githubBackend;

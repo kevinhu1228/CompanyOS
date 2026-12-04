@@ -220,7 +220,9 @@ async function listVolumeFolder(
   // as `/files/content` answers it). Not an empty folder, and not a failed read.
   const refNotFound = () => c.json({ error: 'ref not found' }, 404);
   if (store.kind === 'no_volume') return refNotFound();
-  // Any other failed read (an outage included) answers an empty listing that says so.
+  // Any other failed listing read (an outage included) logs one warn line and
+  // sets `X-Kortix-Repo-Status: unavailable`. The first page then answers 200
+  // with an empty listing; a later page (`cursor`) answers 503.
   const unavailable = (error: unknown) => {
     logger.warn('[projects] repo file listing unavailable', { projectId, error: error instanceof Error ? error.message : String(error) });
     c.header('X-Kortix-Repo-Status', 'unavailable');

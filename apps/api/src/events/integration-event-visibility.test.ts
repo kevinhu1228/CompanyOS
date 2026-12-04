@@ -31,6 +31,17 @@ mock.module('../projects/lib/sessions', () => ({
   createProjectSession: async () => ({ error: { status: 409, body: { error: 'stubbed create', code: 'stubbed_create' } } }),
 }));
 
+const realAppCall = await import('../apps/app-call');
+const delivered: Record<string, unknown>[] = [];
+mock.module('../apps/app-call', () => ({
+  ...realAppCall,
+  callAppTarget: async (input: Parameters<typeof realAppCall.callAppTarget>[0]) => {
+    if (input.app !== 'event-sink') return realAppCall.callAppTarget(input);
+    delivered.push(input.payload);
+    return { ok: true, status: 200, error: null, retryable: false };
+  },
+}));
+
 const { emitOne } = await import('../projects/events/emit');
 const { appendEvents, eventBytesSpent, eventTypeCounts, eventUsage, EventQuotaError, EVENT_DATA_WITHHELD, EVENT_EMIT_DAILY_BYTES, EVENT_EMIT_DAILY_MAX, dropOldEventPartitions, ensureEventPartitions, getEvent, listEvents } = await import('./log');
 const { queueHandlerRuns } = await import('../projects/events/handler-runs');
@@ -42,12 +53,16 @@ const { fireTriggerNow } = await import('../projects/lib/trigger-fire-now');
 const { emitChangeRequestsMerged } = await import('../projects/lib/change-request-triggers');
 const { ingestAppEvents } = await import('../projects/lib/app-events');
 const { ownerAgentRefusal, ownerAppRefusal } = await import('../projects/lib/handler-agent');
+const { appEventsApp, registerAppEventRoutes } = await import('../apps/event-routes');
+const { appEventToken } = await import('../apps/events');
+registerAppEventRoutes();
 
 const ANA = crypto.randomUUID();
 const BEN = crypto.randomUUID();
 const OWNER = crypto.randomUUID();
 let seeded: SeededProject;
 let project: ProjectRow;
+let other: SeededProject;
 const ids = { shared: crypto.randomUUID(), anaPrivate: crypto.randomUUID(), restricted: crypto.randomUUID() };
 
 const reader = (userId: string) => ({ loaded: { row: project, userId }, binding: null });
@@ -65,6 +80,7 @@ function logSpec(slug: string, types: string[], extra: Record<string, unknown> =
 
 beforeAll(async () => {
   seeded = await seedProject('event-visibility');
+  other = await seedProject('other-event-workspace');
   [project] = (await db.select().from(projects).where(eq(projects.projectId, seeded.project_id))) as ProjectRow[];
   const user = (id: string) => sql`(${id}::uuid, ${`evtvis-${id.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`;
   await db.execute(sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES ${sql.join([ANA, BEN, OWNER].map(user), sql`, `)}`);
@@ -83,7 +99,7 @@ beforeAll(async () => {
 }, 30_000);
 
 afterAll(async () => {
-  if (seeded) await removeSeeded([seeded]);
+  if (seeded) await removeSeeded([seeded, other]);
 });
 
 describe('who reads an event', () => {
@@ -139,7 +155,7 @@ describe('who reads an event', () => {
     const shared = await post('team-board', teamApp);
     expect(await read(ANA, [secret.id, shared.id])).toEqual([secret.id, shared.id]);
     expect(await read(BEN, [secret.id, shared.id])).toEqual([shared.id]);
-    expect(await handlerMayRead({ project, ownerUserId: null, pinnedSessionId: null, event: secret })).toBe(false);
+    expect(await handlerMayRead({ project, ownerUserId: null, pinnedSessionId: null, event: secret })).toBe(true);
     expect(await handlerMayRead({ project, ownerUserId: null, pinnedSessionId: null, event: shared })).toBe(true);
   });
 
@@ -200,6 +216,83 @@ describe('who reads an event', () => {
 });
 
 describe('who reacts to an event', () => {
+  test('a workspace App event fires its config handler, not another workspace or a private runtime owner', async () => {
+    const [app] = await db.insert(apps).values({
+      projectId: seeded.project_id, accountId: seeded.account_id, slug: 'private-source', name: 'Private source',
+      routeKey: `src-${crypto.randomUUID().slice(0, 8)}`, accessMode: 'private', createdBy: ANA,
+    }).returning({ appId: apps.appId });
+    if (!app) throw new Error('App fixture missing');
+    const spec = logSpec('own-app-event', ['app.private-source.*'], { target: { app: 'event-sink', path: '/hook', method: 'POST' } });
+    await db.insert(projectTriggerRuntime).values([
+      { projectId: seeded.project_id, slug: spec.slug, triggerType: 'log', enabled: true, scheduleRevision: 's'.repeat(64), scheduleSpec: spec },
+      { projectId: other.project_id, slug: spec.slug, triggerType: 'log', enabled: true, scheduleRevision: 's'.repeat(64), scheduleSpec: spec },
+    ]);
+    const id = crypto.randomUUID();
+    const emittedResponse = await appEventsApp.request(`/${seeded.project_id}/apps/${app.appId}/events`, {
+      method: 'POST', headers: { authorization: `Bearer ${appEventToken(app.appId)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'entry.added', id, data: { amount: 17 } }),
+    });
+    expect(emittedResponse.status).toBe(202);
+    expect(await emittedResponse.json()).toMatchObject({ accepted: 1 });
+    const foreignResponse = await appEventsApp.request(`/${other.project_id}/apps/${app.appId}/events`, {
+      method: 'POST', headers: { authorization: `Bearer ${appEventToken(app.appId)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'entry.added', data: { amount: 99 } }),
+    });
+    expect(foreignResponse.status).toBe(404);
+    const rows = await db.select().from(projectTriggerExecutions).where(and(eq(projectTriggerExecutions.projectId, seeded.project_id), eq(projectTriggerExecutions.slug, spec.slug)));
+    expect(rows).toHaveLength(1);
+    expect(await runHandlersNow(rows)).toMatchObject([{ outcome: 'fired' }]);
+    expect(delivered.at(-1)).toMatchObject({ event: { name: 'entry.added', data: { amount: 17 } }, app: { slug: 'private-source' } });
+    expect(await db.select().from(projectTriggerExecutions).where(and(eq(projectTriggerExecutions.projectId, other.project_id), eq(projectTriggerExecutions.slug, spec.slug)))).toHaveLength(0);
+    const [foreignProject] = await db.select().from(projects).where(eq(projects.projectId, other.project_id));
+    if (!foreignProject) throw new Error('Workspace fixture missing');
+    const event = appEvent({ appSlug: 'private-source', appId: app.appId, name: 'entry.added', id: crypto.randomUUID(), data: {} });
+    const emitted = await emitOne(seeded.project_id, event);
+    if (!emitted.event.event) throw new Error('Event fixture missing');
+    expect(await handlerMayRead({ project: foreignProject, ownerUserId: null, pinnedSessionId: null, event: emitted.event.event })).toBe(false);
+    expect(await handlerMayRead({ project, ownerUserId: BEN, pinnedSessionId: null, event: emitted.event.event })).toBe(false);
+    expect(await read(BEN, [emitted.event.id])).toEqual([]);
+    expect(await handlerMayRead({ project, ownerUserId: null, pinnedSessionId: null, event: { ...emitted.event.event, source: 'test', actor: { type: 'person', id: ANA } } })).toBe(false);
+    expect(await handlerMayRead({ project, ownerUserId: null, pinnedSessionId: null, event: { ...emitted.event.event, type: 'private.member.data' } })).toBe(false);
+    const memberEvent = await emitOne(seeded.project_id, { type: 'member.private.changed', source: 'test', audience: [`user:${ANA}`] });
+    const privateSpec = logSpec('private-member-event', ['member.private.*']);
+    const [privateRun] = await queueHandlerRuns(seeded.project_id, [{ spec: { ...privateSpec, type: 'log', sessionMode: 'fresh' }, source: 'log', payload: {}, eventId: memberEvent.event.id }], new Date());
+    if (!privateRun) throw new Error('Member event run missing');
+    expect(await runHandlersNow([privateRun])).toMatchObject([{ outcome: 'skipped', reason: "its event is private and this handler's workspace may not read it" }]);
+
+  });
+
+  test('a deleted runtime handler never inherits config access to private App events or targets', async () => {
+    const [app] = await db.select({ appId: apps.appId }).from(apps)
+      .where(and(eq(apps.projectId, seeded.project_id), eq(apps.slug, 'private-source')));
+    if (!app) throw new Error('Private App fixture missing');
+    const cases = [
+      { slug: 'trigger.0123456789ab', extra: { reminder: { everySeconds: null, createdAt: new Date().toISOString() }, pinnedSessionId: ids.shared }, privateEvent: true },
+      { slug: 'trigger.0123456789ac', extra: { agent: 'kortix' }, privateEvent: false },
+      { slug: 'trigger.0123456789ad', extra: { target: { app: 'event-sink', path: '/hook', method: 'POST' } }, privateEvent: false },
+    ];
+    for (const entry of cases) {
+      const spec = logSpec(entry.slug, ['deleted.handler.*'], entry.extra);
+      await db.insert(projectTriggerRuntime).values({
+        projectId: seeded.project_id, slug: entry.slug, triggerType: 'log', enabled: true,
+        scheduleRevision: 'f'.repeat(64), ownerUserId: BEN, scheduleSpec: spec,
+      });
+      const event = await emitOne(seeded.project_id, entry.privateEvent
+        ? appEvent({ appSlug: 'private-source', appId: app.appId, name: 'entry.added', id: crypto.randomUUID(), data: { amount: 23 } })
+        : { type: 'deleted.handler.requested', source: 'test' });
+      const [run] = await queueHandlerRuns(seeded.project_id, [{
+        spec: { ...spec, type: 'log', sessionMode: 'fresh' }, source: 'log', payload: {}, eventId: event.event.id,
+      }], new Date());
+      if (!run) throw new Error('Runtime run fixture missing');
+      await db.delete(projectTriggerRuntime).where(and(
+        eq(projectTriggerRuntime.projectId, seeded.project_id), eq(projectTriggerRuntime.slug, entry.slug),
+      ));
+      const before = delivered.length;
+      expect(await runHandlersNow([run])).toMatchObject([{ outcome: 'skipped', reason: 'this runtime handler no longer exists' }]);
+      expect(delivered).toHaveLength(before);
+    }
+  });
+
   test('a handler reads as its owner; a kortix.yaml handler as any member; a handler that wakes a session reads its own events', async () => {
     const event = (await emitOne(seeded.project_id, { type: 'session.turn.completed', source: 'test', subject: ids.anaPrivate, audience: [`session:${ids.anaPrivate}`] })).event.event!;
     const hookEvent = (await emitOne(seeded.project_id, { type: 'webhook.received', source: 'trigger:x', audience: RUNS_AUDIENCE })).event.event!;
@@ -238,7 +331,7 @@ describe('who reacts to an event', () => {
     expect(replay.result!.reason).toBe("its event is private and this handler's workspace may not read it");
   });
 
-  test("a kortix.yaml App or change request handler reacts to a private App's events or a private session's merge only as any handler would: it records why not", async () => {
+  test("a config App handler reads its own private App but still refuses a private session merge", async () => {
     const declared = (slug: string, type: string, extra: Record<string, unknown>) => ({
       projectId: seeded.project_id, slug, triggerType: type, enabled: true, scheduleRevision: 'd'.repeat(64),
       scheduleSpec: { ...logSpec(slug, []), type, log: null, ...extra },
@@ -258,8 +351,8 @@ describe('who reacts to an event', () => {
       return (await runHandlersNow([mine]))[0]!;
     };
     const privateRun = await post('ana-ledger', privateApp);
-    expect(privateRun).toMatchObject({ outcome: 'skipped' });
-    expect(privateRun.reason).toBe("its event is private and this handler's workspace may not read it");
+    expect(privateRun.outcome).not.toBe('skipped');
+    expect(privateRun.reason ?? '').not.toContain('is private');
     // A project App's events reach a kortix.yaml handler: it gets past the read rule (the stubbed session start answers next).
     expect((await post('team-ledger', teamApp)).reason ?? '').not.toContain('is private');
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { Drawer, DrawerContent } from '../primitives/drawer';
+import { SessionMobileModal } from '../session/panel/session-mobile-modal';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../primitives/resizable';
 import { BrowserPanel } from '../browser/browser-panel';
 import { SessionDetailPanel } from '../session/panel/session-detail-panel';
@@ -20,6 +20,7 @@ import {
 } from '../session/panel/use-session-panel-state';
 import { useIsMobile } from '../internal/hooks';
 import { cn } from '../lib/utils';
+import { useTranslations } from '../i18n';
 import { useKortixComputerStore } from '../internal/stores/kortix-computer-store';
 import {
   SessionPanelView,
@@ -321,16 +322,19 @@ function MobileSessionLayout({ panel, children }: SessionSurfaceProps) {
   const isExpanded = useKortixComputerStore((s) => s.isExpanded);
   const toggleExpanded = useKortixComputerStore((s) => s.toggleExpanded);
 
-  // Mobile hosts BOTH surfaces in one drawer — there is no room beside the chat
-  // for a column, so the cards are the drawer's home view and a detail stacks
-  // as its own drawer on top (see `SessionDetailPanel`'s mobile branch). The
-  // two states stay independent everywhere else; here they simply share a
-  // container, so the drawer is up whenever either one is, and dismissing it
-  // has to put both down or the next open would replay a surface the user just
-  // swiped away.
+  // Mobile hosts BOTH surfaces in one modal: there is no room beside the chat
+  // for a column, so the cards are the modal's home view and a detail stacks
+  // as its own modal on top (see `SessionDetailPanel`'s mobile branch). The
+  // two states stay independent everywhere else; here they share a
+  // container, so the modal is up whenever either one is, and closing it has
+  // to put both down or the next open would replay a surface the user just
+  // closed.
+  const tPanel = useTranslations('sessionUi.panel');
   const isActionPanelOpen = useKortixComputerStore((s) => s.isActionPanelOpen);
   const setIsActionPanelOpen = useKortixComputerStore((s) => s.setIsActionPanelOpen);
   const shouldShowMobilePanel = isSidePanelOpen || isActionPanelOpen;
+  // Easy mode's cards alone (no header, no tool layer up).
+  const cardsOnly = !effectivePanelHeader && !isSidePanelOpen;
   const handleSidePanelClose = useCallback(() => {
     if (isExpanded) toggleExpanded();
     setIsSidePanelOpen(false);
@@ -343,25 +347,21 @@ function MobileSessionLayout({ panel, children }: SessionSurfaceProps) {
   return (
     <div className="flex h-full w-full flex-col overflow-hidden">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</div>
-      <Drawer
+      {/* A modal, not a drawer. Easy mode's cards alone get the Modal's own
+          header and close. With a tool layer up (Terminal, Browser, Files
+          render as layers inside it) or Advanced's own header, the body draws
+          its own header and close. */}
+      <SessionMobileModal
         open={shouldShowMobilePanel}
-        onOpenChange={(open) => {
-          if (!open) handleMobilePanelClose();
-        }}
+        onClose={handleMobilePanelClose}
+        title={tPanel('panelTitle')}
+        hideHeader={!cardsOnly}
       >
-        {/* Easy mode's tool surfaces (Terminal, Browser, Files) render as
-            layers INSIDE this one sheet rather than as their own stacked
-            drawers, so it has to be tall enough to hold them, and a grabber
-            would sit above their own headers. Advanced keeps the shorter,
-            grabbed sheet — there the tools are tabs in the panel body. */}
-        <DrawerContent
-          bar={false}
-          className={cn('flex flex-col overflow-hidden p-0', 'h-[95dvh] max-h-[95dvh]')}
-        >
-          {effectivePanelHeader}
-          <div className="min-h-0 flex-1 overflow-hidden">{effectivePanelBody}</div>
-        </DrawerContent>
-      </Drawer>
+        {effectivePanelHeader}
+        <div className={cn('min-h-0 flex-1', cardsOnly ? 'overflow-y-auto overscroll-contain' : 'overflow-hidden')}>
+          {effectivePanelBody}
+        </div>
+      </SessionMobileModal>
       {/* Dev tools (header / palette) open here — a peer of the panel
           sheet, never inside it. Closing lands back on chat. */}
       <MobileToolDrawer

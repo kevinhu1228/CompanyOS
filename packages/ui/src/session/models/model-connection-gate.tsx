@@ -15,8 +15,8 @@ import { useModelConnectionGate } from './use-model-connection-gate';
 // out from under it — height opens the space while the strip translates down,
 // same spring on both so they move as one surface. Exit runs faster than enter
 // and slides back under.
-const BAR_ENTER = { type: 'spring', duration: 0.5, bounce: 0, delay: 0.15 } as const;
-const BAR_EXIT = { type: 'spring', duration: 0.35, bounce: 0 } as const;
+const BAR_ENTER = { type: 'spring', duration: 0.3, bounce: 0 } as const;
+const BAR_EXIT = { type: 'spring', duration: 0.25, bounce: 0 } as const;
 
 /**
  * No model can run: the composer shows the same "Connect ChatGPT" and "Connect

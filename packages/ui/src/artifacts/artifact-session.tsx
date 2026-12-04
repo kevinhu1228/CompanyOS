@@ -14,11 +14,8 @@ import { ArtifactFrame } from './artifact-frame';
 import { artifactFrameKey, parseArtifactUrl } from './frame-policy';
 
 const COPY = {
-  open: 'Open',
   openArtifact: 'Open in Artifacts',
   close: 'Close',
-  doc: 'Doc',
-  page: 'Page',
   unavailable: 'This artifact is not available to you.',
 } as const;
 
@@ -82,51 +79,31 @@ function useShownArtifact(url: string): { artifact: ShownArtifact | null; failed
  * the viewer cannot open (no access, flag off) renders `fallback` instead.
  */
 export function ShowArtifactCard({ url, fallback }: { url: string; fallback: React.ReactNode }) {
-  const copy = useLocalizedUiCatalog(COPY);
   const { artifact, failed } = useShownArtifact(url);
   if (failed) return <>{fallback}</>;
-  const Icon = artifact ? TYPE_ICON[artifact.type] : FileTextIcon;
+  // The show card around this already names the artifact in its header, so
+  // this is only the page itself: one card, never a card inside a card.
   return (
     <a
       href={url}
       target="_blank"
       rel="noopener noreferrer"
+      aria-label={artifact?.title}
       data-testid="show-artifact-card"
-      className="group border-border bg-card hover:border-foreground/20 flex w-full max-w-xl flex-col overflow-hidden rounded-lg border text-left transition-colors"
+      className="bg-muted relative block aspect-[16/9] w-full overflow-hidden"
     >
-      <span className="bg-muted relative block aspect-[16/9] w-full overflow-hidden border-b">
-        {artifact ? (
-          <ArtifactFrame
-            preview
-            // Its own frame: the chat card keeps its preview while the panel shows the artifact.
-            frameKey={`${artifact.frameKey}:chat`}
-            src={artifact.src}
-            title={artifact.title}
-            className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
-          />
-        ) : null}
-      </span>
-      <span className="flex items-center gap-3 p-3">
-        <span className="bg-muted flex size-8 shrink-0 items-center justify-center rounded-md">
-          <Icon className="text-muted-foreground size-4" />
-        </span>
-        <span className="min-w-0 flex-1">
-          {/* While the detail loads, lines in the shape of the title and the type: never a blank card. */}
-          {artifact ? (
-            <span className="text-foreground block truncate text-sm font-medium">{artifact.title}</span>
-          ) : (
-            <Skeleton className="my-0.5 h-4 w-40 max-w-full" />
-          )}
-          <span className="text-muted-foreground flex items-center gap-1.5 text-xs">
-            {artifact ? (
-              <span>{artifact.type === 'doc' ? copy.doc : copy.page}</span>
-            ) : (
-              <Skeleton className="my-0.5 h-3 w-16" />
-            )}
-          </span>
-        </span>
-        <span className="text-muted-foreground group-hover:text-foreground shrink-0 text-xs font-medium transition-colors">{copy.open}</span>
-      </span>
+      {artifact ? (
+        <ArtifactFrame
+          preview
+          // Its own frame: the chat card keeps its preview while the panel shows the artifact.
+          frameKey={`${artifact.frameKey}:chat`}
+          src={artifact.src}
+          title={artifact.title}
+          className="pointer-events-none absolute top-0 left-0 h-[400%] w-[400%] origin-top-left scale-25 border-0"
+        />
+      ) : (
+        <Skeleton className="absolute inset-0 rounded-none" />
+      )}
     </a>
   );
 }

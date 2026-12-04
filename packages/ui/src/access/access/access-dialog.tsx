@@ -1861,7 +1861,7 @@ export const MODAL_CHROME: AccessChrome = {
     <ModalBody className="max-h-[60vh] space-y-4 overflow-y-auto">{children}</ModalBody>
   ),
   Footer: ({ children }: { children?: ReactNode }) => (
-    <ModalFooter className="sm:justify-between">{children}</ModalFooter>
+    <ModalFooter className="pb-5 sm:justify-between">{children}</ModalFooter>
   ),
 };
 

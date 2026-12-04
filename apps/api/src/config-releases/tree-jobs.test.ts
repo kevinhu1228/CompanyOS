@@ -158,15 +158,25 @@ describe('tree threads', () => {
     expect(order).toEqual(['a1', 'b', 'a2']);
   });
 
-  test('the timeout memo reads a bounded part of a job: a listing-sized argument costs its check no time', async () => {
+  // The check runs on every request of a project with a timed-out job. It is
+  // proven by the entries it reads, never by a clock: a wall-clock bound failed
+  // on a loaded CI runner (14 ms against 10).
+  test('the timeout memo reads a bounded part of a job: a listing-sized argument costs its check a few entry reads', async () => {
     const run = start({ jobMillis: 200 });
     const listing = Array.from({ length: 200_000 }, (_, at) => [`folder/${at}/file.ts`, '100644', at.toString(16).padStart(40, '0')]);
     await expect(run('p', 'spin', { listing })).rejects.toBeInstanceOf(TreeJobTimeoutError);
-    // The check runs on every request of a project with a timed-out job.
-    const started = performance.now();
-    const again = run('p', 'spin', { listing });
-    expect(performance.now() - started).toBeLessThan(10);
-    await expect(again).rejects.toBeInstanceOf(TreeJobTimeoutError);
+    // The same listing, each entry read counted. The memo answers before the
+    // job is sent to a thread, so the proxy is never cloned.
+    let reads = 0;
+    const counted = new Proxy(listing, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    await expect(run('p', 'spin', { listing: counted })).rejects.toBeInstanceOf(TreeJobTimeoutError);
+    expect(reads).toBeGreaterThan(0);
+    expect(reads).toBeLessThanOrEqual(32);
   });
 
   test('a job that waits past the wait bound answers busy', async () => {

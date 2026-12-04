@@ -95,6 +95,7 @@ export function MentionMenu({
     <MenuCard className="w-[min(22rem,calc(100vw-1.5rem))] rounded-lg">
       <div
         role="listbox"
+        data-suggestion-menu="mention"
         aria-label={t('mentionSuggestions')}
         aria-activedescendant={`mention-row-${selectedIndex}`}
         // Focusable for AT, but not a tab stop — keyboard interaction stays in

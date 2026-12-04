@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from '../../../primitives/dropdown-menu';
 import Hint from '../../../primitives/hint';
+import Loading from '../../../primitives/loading';
 import { cn } from '../../../lib/utils';
 import { ArrowClockwiseIcon, DotsThreeIcon, type Icon } from '@phosphor-icons/react';
 import type { ReactNode } from 'react';
@@ -64,7 +65,7 @@ export function ToolActionBar({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-40">
             <DropdownMenuItem onSelect={onRefresh}>
-              <ArrowClockwiseIcon className={cn(loading && 'animate-spinner-spin')} />
+              {loading ? <Loading /> : <ArrowClockwiseIcon />}
               {refreshLabel}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={secondaryDisabled} onSelect={onSecondary}>
@@ -86,7 +87,7 @@ export function ToolActionBar({
               aria-label={refreshLabel}
               className={refreshButtonClassName}
             >
-              <ArrowClockwiseIcon className={cn('size-4', loading && 'animate-spinner-spin')} />
+              {loading ? <Loading /> : <ArrowClockwiseIcon className="size-4" />}
             </Button>
           </Hint>
           <Hint label={secondaryLabel} side="top">

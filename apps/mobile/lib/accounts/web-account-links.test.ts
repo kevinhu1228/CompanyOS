@@ -28,3 +28,9 @@ describe('accountHubUrl', () => {
     );
   });
 });
+
+ test('keeps the selected workspace on account handoffs, including encoded ids', () => {
+  expect(accountHubUrl('https://kortix.com/', 'account-b', 'members', 'workspace b/2')).toBe(
+    'https://kortix.com/workspaces/workspace%20b%2F2?accountId=account-b&accountTab=members'
+  );
+ });

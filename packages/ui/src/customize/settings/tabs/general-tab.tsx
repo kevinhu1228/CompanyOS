@@ -547,7 +547,9 @@ function GeneralWorkspaceCard({
           aria-label={t('name')}
           value={name}
           onChange={(e) => setName(e.target.value)}
-          disabled={!canManage || isRenamePending}
+          // Not disabled while a save runs: that dropped focus mid-typing after
+          // every debounced pause. The autosave effect already waits for it.
+          disabled={!canManage}
           maxLength={120}
           // Not `variant="popover"` any more: the group it now sits in is
           // itself `bg-popover`, so a popover-tinted input would vanish into

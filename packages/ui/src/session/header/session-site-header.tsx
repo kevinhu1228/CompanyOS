@@ -246,6 +246,8 @@ export function SessionSiteHeader({
       : null;
   const canManageSharing = !!projectSession && projectSession.can_manage_sharing !== false;
   const canManageLifecycle = !!projectSession && projectSession.can_manage_lifecycle !== false;
+  // Share opens the access dialog; on a phone it is a row of the session menu.
+  const shareInMenu = Boolean(isProjectSession && projectSession && ShareSessionModal);
   // The Share button's accessible name. A member who cannot change access
   // opens the same dialog read-only, so the name says what they get there.
   const shareLabel = canManageSharing
@@ -570,7 +572,8 @@ export function SessionSiteHeader({
             // The shared bar: same height and bottom rule as the detail
             // panel's bar, so the two rules meet as one line (`panel-chrome.ts`).
             SESSION_BAR_CLASS,
-            'justify-between px-3.5 pr-4',
+            // A phone keeps 8px sides: at 354px every pixel goes to the title.
+            'justify-between px-2 md:px-3.5 md:pr-4',
             // A phone's notch inset adds to the bar instead of squeezing the
             // 28px controls against its rule. Phones have no pane beside the
             // chat, so a taller bar there breaks no line.
@@ -695,6 +698,18 @@ export function SessionSiteHeader({
                     e.preventDefault();
                   }}
                 >
+                  {/* A phone's row has no room for Share beside the title and
+                      the tools: it is the first row of this menu there. The
+                      dev tools keep their own button at the row's right end. */}
+                  {isMobileViewport && shareInMenu && (
+                    <>
+                      <DropdownMenuItem className="cursor-pointer" onSelect={() => setShareOpen(true)}>
+                        <Share />
+                        {shareLabel}
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                    </>
+                  )}
                   {sessionActionItems}
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -705,7 +720,7 @@ export function SessionSiteHeader({
 
           <div
             className={cn(
-              'pointer-events-auto flex items-center gap-1.5',
+              'pointer-events-auto flex items-center gap-1 md:gap-1.5',
               sidebarHidden && 'h-[var(--kx-titlebar-control-size)]',
             )}
           >
@@ -754,7 +769,7 @@ export function SessionSiteHeader({
             >
               <Button
                 variant="ghost"
-                size="icon"
+                size="icon-sm"
                 aria-label={rightPaneLabel}
                 aria-expanded={rightPaneOpen}
                 aria-keyshortcuts={isMobileViewport ? undefined : 'Meta+I Control+I'}
@@ -781,7 +796,7 @@ export function SessionSiteHeader({
                 <Hint key={view} side="bottom" sideOffset={4} label={label}>
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                     aria-label={label}
                     onClick={() => openSessionQuickView(view, 'header')}
                     className="text-foreground cursor-pointer transition-colors active:scale-[0.96]"
@@ -792,6 +807,7 @@ export function SessionSiteHeader({
               ))}
             </div>
 
+            {devTools.length > 0 && (
             <DropdownMenu>
               <Hint
                 side="bottom"
@@ -801,7 +817,7 @@ export function SessionSiteHeader({
                 <DropdownMenuTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon"
+                    size="icon-sm"
                     aria-label={tI18nHardcoded.raw('i18nComplete.text96f0c06bbcb7')}
                     className="text-foreground cursor-pointer transition-colors active:scale-[0.96] lg:hidden"
                   >
@@ -823,40 +839,30 @@ export function SessionSiteHeader({
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+            )}
 
             {/* The one Share entry point (it left the session menu). Shown to
                 everyone in the session: the owner changes access here,
                 everyone else reads who has it. The embed snippet lives in the
                 session menu (KRTX-4639), not in the access dialog. `xs` is h-7,
-                the row's 28px control size. Below
-                `md` (the same 768px as `isMobileViewport`) the label hides,
-                the button goes square like its size-7 siblings, and only then
-                the Hint names it. */}
+                the row's 28px control size. Below `md` (the same 768px as
+                `isMobileViewport`) it is the first row of the session menu. */}
             {/* Who can open the session; hover lists them. Renders for two or
                 more people. */}
-            {isProjectSession && projectSession && (
+            {isProjectSession && projectSession && !isMobileViewport && (
               <SessionParticipantStack participants={sessionParticipants} />
             )}
-            {isProjectSession && projectSession && ShareSessionModal && (
-              <Hint
-                side="bottom"
-                sideOffset={4}
-                label={shareLabel}
-                open={isMobileViewport ? undefined : false}
+            {shareInMenu && !isMobileViewport && (
+              <Button
+                variant="secondary"
+                size="xs"
+                aria-label={shareLabel}
+                onClick={() => setShareOpen(true)}
+                className="cursor-pointer rounded-md active:scale-[0.96]"
               >
-                <Button
-                  variant="secondary"
-                  size="xs"
-                  aria-label={shareLabel}
-                  onClick={() => setShareOpen(true)}
-                  className="cursor-pointer rounded-md active:scale-[0.96] max-md:w-7 max-md:has-[>svg]:px-0"
-                >
-                  <Share />
-                  <span className="hidden md:inline">
-                    {tI18nHardcoded.raw('i18nComplete.text29887a5ff984')}
-                  </span>
-                </Button>
-              </Hint>
+                <Share />
+                {tI18nHardcoded.raw('i18nComplete.text29887a5ff984')}
+              </Button>
             )}
 
           </div>

@@ -25,14 +25,9 @@ const headings = (html: string): string[] =>
 
 const html = () => renderToStaticMarkup(<AppearanceTabView />);
 
-const EXPECTED_HEADINGS = [
-  'h2:Appearance',
-  'h3:Theme',
-  'h3:Conversation density',
-  'h3:Rich answers',
-  'h3:Fold finished work',
-  'h3:Wallpaper',
-];
+// Theme, Rich answers and Fold finished work are rows of one card (row
+// labels, not headings); the picker sections keep their own `h3`.
+const EXPECTED_HEADINGS = ['h2:Appearance', 'h3:Conversation density', 'h3:Wallpaper'];
 
 describe('AppearanceTabView', () => {
   test('renders injected locale copy instead of fixed English labels', () => {
@@ -136,18 +131,11 @@ describe('AppearanceTabView', () => {
     for (const wp of WALLPAPERS) expect(out).toContain(wp.name);
   });
 
-  test('a separator sits between every consecutive section', () => {
+  test('Theme, Rich answers and Fold finished work share one card of rows', () => {
     const out = html();
-    const sectionStarts = EXPECTED_HEADINGS.filter((h) => h.startsWith('h3:')).map((h) =>
-      out.indexOf(`>${h.slice(3)}<`),
-    );
-    expect(sectionStarts.every((i) => i >= 0)).toBe(true);
-    const separators = [...out.matchAll(/data-slot="separator"/g)].map((m) => m.index ?? -1);
-    expect(separators).toHaveLength(sectionStarts.length - 1);
-    for (let i = 0; i < separators.length; i++) {
-      expect(separators[i]).toBeGreaterThan(sectionStarts[i]);
-      expect(separators[i]).toBeLessThan(sectionStarts[i + 1]);
-    }
+    const group = out.slice(out.indexOf('data-slot="settings-row-group"'));
+    const card = group.slice(0, group.indexOf('Conversation density'));
+    for (const label of ['Theme', 'Rich answers', 'Fold finished work']) expect(card).toContain(`>${label}<`);
   });
 
   /**

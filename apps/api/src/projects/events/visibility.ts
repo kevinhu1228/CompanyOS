@@ -17,7 +17,7 @@
  * Session decisions are the session routes' own (`loadVisibleSessionsForList`),
  * App decisions the App routes' (`filterAppsVisibleToUser`). A handler reads
  * the same way as its owner (`handlerMayRead`); a kortix.yaml handler has no
- * owner and reads what every workspace member may read.
+ * owner and reads what every workspace member may read, plus the workspace's own App events.
  */
 import { apps, chatThreads, projectSessions, projectTriggerExecutions } from '@kortix/db';
 import { and, eq, inArray, isNotNull, notInArray } from 'drizzle-orm';
@@ -28,6 +28,7 @@ import type { WorkspaceEvent } from '../../events/envelope';
 import { db } from '../../shared/db';
 import { loadVisibleSessionsForList } from '../lib/session-visibility';
 import { redactRunPayload } from '../trigger-runs';
+import { typeSegment } from './producers';
 import { privateSpaceMemberIds } from '../../shared/space-access';
 import type { ProjectRow } from '../lib/serializers';
 
@@ -97,7 +98,7 @@ async function scopedSessions(projectId: string, events: ReadonlyArray<Workspace
 async function grantedApps(projectId: string, appIds: readonly string[]) {
   if (appIds.length === 0) return [];
   return db
-    .select({ appId: apps.appId, accountId: apps.accountId, projectId: apps.projectId, accessMode: apps.accessMode, createdBy: apps.createdBy })
+    .select({ appId: apps.appId, accountId: apps.accountId, projectId: apps.projectId, slug: apps.slug, accessMode: apps.accessMode, createdBy: apps.createdBy })
     .from(apps)
     .where(and(eq(apps.projectId, projectId), inArray(apps.appId, [...new Set(appIds)])));
 }
@@ -198,8 +199,8 @@ async function workspaceSessions(projectId: string, sessionIds: readonly string[
 /**
  * May a handler react to this event? A handler reads as its owner (the person
  * who built it at run time); a kortix.yaml handler has none and reads what
- * every workspace member may. A handler that wakes a session reads that
- * session's own events.
+ * every workspace member may, plus its own Apps' events. A handler that wakes
+ * a session reads that session's own events.
  */
 export async function handlerMayRead(input: {
   project: ProjectRow;
@@ -213,6 +214,14 @@ export async function handlerMayRead(input: {
   if (input.ownerUserId) {
     return eventVisibleTo({ loaded: { row: input.project, userId: input.ownerUserId }, binding: null }, input.event);
   }
+  // Config handlers are workspace wiring: an App's own events belong to that
+  // workspace, even when members cannot open the App. Other private data does not.
+  const ownApps = await grantedApps(input.project.projectId, grants.apps);
+  if (ownApps.some((app) =>
+    input.event.type.startsWith(`app.${typeSegment(app.slug)}.`) &&
+    input.event.source === `app:${app.slug}` &&
+    input.event.actor?.type === 'agent' && input.event.actor.id === `app:${app.slug}`,
+  )) return true;
   const scopedEvent = { ...input.event, grants };
   const scoped = await scopedSessions(input.project.projectId, [scopedEvent]);
   const [open, teamApps] = await Promise.all([
@@ -222,8 +231,7 @@ export async function handlerMayRead(input: {
       ...[...scoped.runsByEvent.values()].flat().filter((id): id is string => Boolean(id)),
     ]),
     // An App every member may see (`project`, `public`, `password`), not a private or restricted one.
-    grantedApps(input.project.projectId, grants.apps).then((rows) =>
-      new Set(rows.filter((row) => appTeamScope(row.accessMode as AppAccessMode) === 'team').map((row) => row.appId))),
+    new Set(ownApps.filter((row) => appTeamScope(row.accessMode as AppAccessMode) === 'team').map((row) => row.appId)),
   ]);
   // A kortix.yaml handler was written by someone who may push the workspace's config: it holds what a capability grant asks.
   return granted(scopedEvent, (id) => open.has(id), null, scoped, (id) => teamApps.has(id), () => true);

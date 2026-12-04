@@ -40,7 +40,6 @@ import {
 } from '@kortix/ui/workspace/project-selector/project-selector-model';
 import { INITIAL_FORM_STATE, isSubmittable } from '@kortix/ui/workspace/new/new-workspace-form';
 import { useCreateWorkspace } from '@kortix/ui/workspace/new/use-create-workspace';
-import { useGitAccountChoiceShown } from '@kortix/ui/workspace/new/use-git-account-choice';
 import { WorkspaceHandoff } from '@kortix/ui/workspace/new/workspace-handoff';
 import {
   suggestWorkspaceName,
@@ -114,12 +113,6 @@ export interface InlineCreateProps {
   onNameBlur: () => void;
   onSubmit: () => void;
   onRetry: () => void;
-  /**
-   * Show "More options" (the full form at `/workspaces/new`). Only where the
-   * instance has no managed git (`useGitAccountChoiceShown`): there the full
-   * form holds the GitHub choice. With managed git it would add only an icon.
-   */
-  showMoreOptions: boolean;
   /** "More options" is navigating to `/workspaces/new`: the link shows a spinner. */
   openingMore: boolean;
   /** Open `href` (`/workspaces/new`) carrying the name on screen. */
@@ -285,9 +278,8 @@ export function ProjectSelectorView(props: ProjectSelectorViewProps) {
 /**
  * Create the first workspace on the chooser itself: the name and one primary
  * button, the width of the field. A name-only create is a managed workspace,
- * the same default `/workspaces/new` submits. "More options" links there only
- * on an instance without managed git (`showMoreOptions`), where the full form
- * holds the GitHub choice; the icon alone was not worth a second page.
+ * the same default `/workspaces/new` submits. "More options" always links to
+ * its Advanced repository choices, carrying the name already entered.
  */
 function InlineCreateForm({ createHref, form }: { createHref: string; form: InlineCreateProps }) {
   const t = useTranslations('workspaces.chooser');
@@ -354,28 +346,26 @@ function InlineCreateForm({ createHref, form }: { createHref: string; form: Inli
           ) : null}
         </div>
       ) : null}
-      {form.showMoreOptions ? (
-        <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground self-center">
-          <Link
-            href={createHref}
-            prefetch
-            data-testid="selector-create-more"
-            aria-busy={form.openingMore || undefined}
-            aria-disabled={form.openingMore || undefined}
-            onPointerEnter={() => form.onWarmMore(createHref)}
-            onFocus={() => form.onWarmMore(createHref)}
-            onClick={(event) => {
-              // A modified click opens a new tab on the static href.
-              if (isModifiedClick(event)) return;
-              event.preventDefault();
-              form.onOpenMore(createHref);
-            }}
-          >
-            {form.openingMore ? <Loading className="size-3.5 shrink-0" /> : null}
-            {t('moreOptions')}
-          </Link>
-        </Button>
-      ) : null}
+      <Button asChild variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground self-center">
+        <Link
+          href={createHref}
+          prefetch
+          data-testid="selector-create-more"
+          aria-busy={form.openingMore || undefined}
+          aria-disabled={form.openingMore || undefined}
+          onPointerEnter={() => form.onWarmMore(createHref)}
+          onFocus={() => form.onWarmMore(createHref)}
+          onClick={(event) => {
+            // A modified click opens a new tab on the static href.
+            if (isModifiedClick(event)) return;
+            event.preventDefault();
+            form.onOpenMore(createHref);
+          }}
+        >
+          {form.openingMore ? <Loading className="size-3.5 shrink-0" /> : null}
+          {t('moreOptions')}
+        </Link>
+      </Button>
     </form>
   );
 }
@@ -626,7 +616,6 @@ function useInlineCreate(allowed: boolean): InlineCreateProps {
     setName((current) => current || suggestWorkspaceName());
   }, []);
   const { create, status, error, retry, canRetry, phase } = useCreateWorkspace();
-  const showMoreOptions = useGitAccountChoiceShown();
   // "More options" navigates to `/workspaces/new`, which can take seconds on a
   // cold route. The push runs in a transition so the link shows a spinner
   // from the click until the page commits, and it carries the name on screen
@@ -657,7 +646,6 @@ function useInlineCreate(allowed: boolean): InlineCreateProps {
       if (canSubmit) void create(state);
     },
     onRetry: retry,
-    showMoreOptions,
     openingMore,
     onOpenMore: (href) => {
       if (openingMore) return;

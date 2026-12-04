@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 
+import { emptyDestination } from '../git/git-destination';
 import { INITIAL_FORM_STATE, buildProvisionPayload, isSubmittable } from './new-workspace-form';
+
+const GITLAB_EXISTING = {
+  ...emptyDestination('gitlab'),
+  connectionId: 'conn-1',
+  repository: { full_name: 'acme/api', clone_url: 'https://gitlab.com/acme/api.git' },
+};
 
 describe('INITIAL_FORM_STATE', () => {
   test('defaults to a Kortix-managed repo on main, with no icon', () => {
@@ -17,6 +24,9 @@ describe('INITIAL_FORM_STATE', () => {
       // `undefined`.
       installationId: null,
       repoFullName: null,
+      // No own Git: the managed repository.
+      git: null,
+      gitSourceWorkspaceId: null,
     });
   });
 });
@@ -43,6 +53,17 @@ describe('isSubmittable — one form, no account to pick', () => {
     };
     expect(isSubmittable(github)).toBe(false);
     expect(isSubmittable({ ...github, accountId: 'a1' })).toBe(true);
+  });
+
+  test('own Git picked: blocked until connected, a repository picked and a source workspace known — never managed instead', () => {
+    const named = { ...INITIAL_FORM_STATE, name: 'suna-web', gitSourceWorkspaceId: 'w1' };
+    expect(isSubmittable({ ...named, git: emptyDestination('gitlab') })).toBe(false);
+    expect(isSubmittable({ ...named, git: { ...GITLAB_EXISTING, repository: null } })).toBe(false);
+    expect(isSubmittable({ ...named, git: GITLAB_EXISTING, gitSourceWorkspaceId: null })).toBe(false);
+    expect(isSubmittable({ ...named, git: GITLAB_EXISTING })).toBe(true);
+    const fresh = { ...GITLAB_EXISTING, mode: 'new' as const, repository: null };
+    expect(isSubmittable({ ...named, git: { ...fresh, newName: 'bad name' } })).toBe(false);
+    expect(isSubmittable({ ...named, git: { ...fresh, newName: 'suna-web' } })).toBe(true);
   });
 });
 
@@ -77,6 +98,24 @@ describe('buildProvisionPayload', () => {
     });
     expect(payload.icon_glyph).toEqual({ name: 'Rocket', color: 'green' });
     expect('icon' in payload).toBe(false);
+  });
+
+  test('own Git rides the provision as `git`, naming the source workspace', () => {
+    const state = { ...INITIAL_FORM_STATE, name: 'x', gitSourceWorkspaceId: 'w1' };
+    expect('git' in buildProvisionPayload(state)).toBe(false);
+    expect(buildProvisionPayload({ ...state, git: GITLAB_EXISTING }).git).toEqual({
+      source_workspace_id: 'w1',
+      provider: 'gitlab',
+      connection_id: 'conn-1',
+      repository: { clone_url: 'https://gitlab.com/acme/api.git' },
+    });
+    const fresh = { ...GITLAB_EXISTING, mode: 'new' as const, repository: null, newName: ' api ' };
+    expect(buildProvisionPayload({ ...state, git: fresh }).git).toEqual({
+      source_workspace_id: 'w1',
+      provider: 'gitlab',
+      connection_id: 'conn-1',
+      create: { name: 'api' },
+    });
   });
 
   test('never sends account_id: the server picks the account for a new workspace', () => {

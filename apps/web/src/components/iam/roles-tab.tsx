@@ -112,7 +112,6 @@ interface RolePrefill {
 }
 
 export function RolesTab({ accountId, canManage, rbacEnabled }: RolesTabProps) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   if (!rbacEnabled) {
     return (
       <div className="space-y-8">
@@ -123,10 +122,6 @@ export function RolesTab({ accountId, canManage, rbacEnabled }: RolesTabProps) {
   }
   return (
     <div className="space-y-6">
-      {/* Where the "Custom-role assignments" table used to be. A role is
-          defined here and handed out from Members or Projects — say so, so
-          nobody hunts for a launcher this tab deliberately no longer has. */}
-      <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text019929eebb12')}</p>
       <RolesSection accountId={accountId} canManage={canManage} rbacEnabled={rbacEnabled} />
     </div>
   );

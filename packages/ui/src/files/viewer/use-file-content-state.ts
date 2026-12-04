@@ -130,9 +130,9 @@ export function useFileContentState({
   const isMermaidFile = language === 'mermaid';
   const hasPreviewToggle = isMarkdownFile || isMermaidFile;
   const isJsonFile = language === 'json';
-  // The rendered HTML frame is served by a session's static file server; a
-  // bytes-only source has none, so its HTML opens as source.
-  const isHtmlFile = fileCategory === 'html' && !source.bytesOnly;
+  // A session serves the page from its static file server; a bytes-only source
+  // has none, so its page renders from the markup it already read.
+  const isHtmlFile = fileCategory === 'html';
   // Markdown defaults to rendered preview (UnifiedMarkdown). Users can flip to
   // source/edit via the eye/code toggle in the header. The state is optionally
   // controlled by the caller (file-preview-modal lifts it into its own chrome).

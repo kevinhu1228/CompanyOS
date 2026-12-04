@@ -223,13 +223,19 @@ export function RepositoryPicker({
   disabled,
   onValueChange,
   onSearchChange,
+  icon = <Github className="size-4" />,
 }: {
   value: string;
-  repos: GitHubRepository[];
+  /** GitHub's shape; a GitLab or Bitbucket listing has no description. */
+  repos: Array<Pick<GitHubRepository, 'full_name' | 'name' | 'private'> & {
+    default_branch: string | null;
+    description?: string | null;
+  }>;
   loading: boolean;
   disabled: boolean;
   onValueChange: (value: string) => void;
   onSearchChange?: (value: string) => void;
+  icon?: ReactNode;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const options = useMemo(
@@ -238,7 +244,7 @@ export function RepositoryPicker({
         value: repo.full_name,
         label: repo.full_name,
         description: [repo.default_branch, repo.description].filter(Boolean).join(' · '),
-        keywords: [repo.full_name, repo.name, repo.default_branch, repo.description ?? '']
+        keywords: [repo.full_name, repo.name, repo.default_branch ?? '', repo.description ?? '']
           .join(' ')
           .toLowerCase(),
         badge: repo.private ? (
@@ -258,7 +264,7 @@ export function RepositoryPicker({
       placeholder={tI18nComplete.raw('texta134ed6423fa')}
       searchPlaceholder={tI18nComplete.raw('texta134ed6423fa')}
       emptyLabel={tI18nComplete.raw('text94a1181cd13e')}
-      icon={<Github className="size-4" />}
+      icon={icon}
       onValueChange={onValueChange}
       onSearchChange={onSearchChange}
     />

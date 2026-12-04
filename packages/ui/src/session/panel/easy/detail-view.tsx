@@ -20,7 +20,7 @@ import { useTranslations } from '../../../i18n';
 
 import { Button } from '../../../primitives/button';
 import { ButtonGroup } from '../../../primitives/button-group';
-import { Drawer, DrawerContent, DrawerHeader, DrawerTitle } from '../../../primitives/drawer';
+import { SessionMobileModal } from '../session-mobile-modal';
 import Hint from '../../../primitives/hint';
 import { useOptionalSidebar } from '../../../primitives/sidebar';
 import { SidebarGlyph as PanelLeft } from '../../../icons/sidebar-toggle';
@@ -458,63 +458,50 @@ export function DetailLayer({
     }
   }, [detail?.key]);
 
-  // Mobile: the panel is already a bottom drawer. Stack a drawer, not a slide.
-  // (Dev-tool quick views never come through here on mobile — they open the
+  // Mobile: a detail opens as its own modal over the panel's, not a slide.
+  // (Dev-tool quick views never come through here on mobile: they open the
   // standalone `MobileToolDrawer` instead; this path is for the panel's own
-  // details: outputs, steps, context rows.)
+  // details: outputs, steps, context rows, agents.)
   if (isMobile) {
     return (
       <>
         {children}
-        <Drawer open={detail !== null} onOpenChange={(next) => !next && onBack()}>
-          <DrawerContent className="flex h-[85dvh] max-h-[85dvh] flex-col overflow-hidden p-0">
-            {/* The drawer itself never closes/reopens on paging — only its
-                content crossfades, same principle as the desktop card below.
-                `initial={false}` skips the fade on the drawer's own open
-                (the drawer's slide-up already carries that arrival); `popLayout`
-                lets the fresh content take over the flow immediately instead
-                of stacking under the outgoing one mid-fade. */}
-            <AnimatePresence mode="popLayout" initial={false}>
-              <m.div
-                key={detail?.key ?? 'empty'}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={crossfadeTransition}
-                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-              >
-                {!detail?.hideHeader && (
-                  <DrawerHeader className="shrink-0 px-4 py-3 text-left">
-                    <DrawerTitle className="flex min-w-0 items-center justify-between gap-2 text-base">
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        {detail?.icon}
-                        <span className="truncate">{detail?.title}</span>
-                        {detail?.meta && (
-                          <span className="shrink-0 font-normal">{detail.meta}</span>
-                        )}
-                      </span>
-                      <ButtonGroup className="shrink-0">
-                        {detail?.actions}
-                        <CloseButton onClose={onBack} />
-                      </ButtonGroup>
-                    </DrawerTitle>
-                  </DrawerHeader>
+        <SessionMobileModal
+          open={detail !== null}
+          onClose={onBack}
+          title={detail?.title}
+          icon={detail?.icon}
+          meta={detail?.meta}
+          actions={detail?.actions}
+          hideHeader={detail?.hideHeader}
+        >
+          {/* The modal itself never closes/reopens on paging: only its body
+              crossfades, same principle as the desktop card below.
+              `initial={false}` skips the fade on the modal's own open;
+              `popLayout` lets the fresh content take over the flow at once
+              instead of stacking under the outgoing one mid-fade. */}
+          <AnimatePresence mode="popLayout" initial={false}>
+            <m.div
+              key={detail?.key ?? 'empty'}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={crossfadeTransition}
+              className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            >
+              <div
+                className={cn(
+                  'min-h-0 min-w-0 flex-1 overflow-auto',
+                  detail?.padded !== false && 'p-4',
                 )}
-                <div
-                  className={cn(
-                    'min-h-0 min-w-0 flex-1 overflow-auto',
-                    detail?.padded !== false && 'p-4',
-                  )}
-                >
-                  {detail?.body}
-                </div>
-                {/* Pinned below the drawer body — same row the desktop card
-                    shows, so paging reads as one behavior wherever you are. */}
-                {detail?.nav && <DetailNav nav={detail.nav} />}
-              </m.div>
-            </AnimatePresence>
-          </DrawerContent>
-        </Drawer>
+              >
+                {detail?.body}
+              </div>
+              {/* Pinned below the body: the same row the desktop card shows. */}
+              {detail?.nav && <DetailNav nav={detail.nav} />}
+            </m.div>
+          </AnimatePresence>
+        </SessionMobileModal>
       </>
     );
   }

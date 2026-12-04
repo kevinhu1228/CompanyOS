@@ -1,5 +1,7 @@
 'use client';
 
+import { useState } from 'react';
+
 import { useTranslations } from '../../../i18n';
 /**
  * `ContextCard` — "what the agent LOOKED AT," as rows.
@@ -34,11 +36,10 @@ import { useTranslations } from '../../../i18n';
 import { Button } from '../../../primitives/button';
 import { FaviconAvatar } from '../../../primitives/favicon-avatar';
 import { getFileIcon } from '../../../files/project/components/file-icon';
-import { ContextMeter } from './context-meter';
+import { ContextMeter, ContextMeterToggle } from './context-meter';
 import type { ContextUsage } from '../../composer/context-usage';
 import { cn } from '../../../lib/utils';
 import {
-  CaretRightIcon,
   ChatsTeardropIcon,
   FileTextIcon as FileText,
   GlobeIcon as Globe,
@@ -96,6 +97,8 @@ export function ContextCard({
   onAddContext: () => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  // Closed by default: the bar beside the label says enough at a glance.
+  const [meterOpen, setMeterOpen] = useState(false);
   const groups: ContextGroup[] = [];
 
   if (web.length) {
@@ -158,6 +161,8 @@ export function ContextCard({
   return (
     <PanelCard
       title={tI18nComplete.raw('texta6e600a10fed')}
+      // The label and the bar on one row: the bar opens the breakdown.
+      headerAction={usage ? <ContextMeterToggle usage={usage} open={meterOpen} onOpenChange={setMeterOpen} /> : undefined}
       isEmpty={groups.length === 0 && !usage}
       emptyText={tI18nComplete.raw('textc63adab9bd56')}
       emptyActions={
@@ -167,11 +172,12 @@ export function ContextCard({
         </Button>
       }
     >
-      {usage && <ContextMeter usage={usage} />}
+      {usage && <ContextMeter usage={usage} open={meterOpen} />}
       {/* What the agent brought into the conversation, under the meter: one
-          row per source, each opening what it did. The caret leads, the count
-          trails, on the same label edge as the meter's legend. */}
-      <ul className={cn('flex flex-col', usage && groups.length > 0 && 'mt-2')}>
+          row per source, each opening what it did. The source's own glyph
+          leads (a caret read as "expands here"; the row opens a detail), the
+          count trails, on the same label edge as the meter's legend. */}
+      <ul className={cn('flex flex-col', usage && meterOpen && groups.length > 0 && 'mt-2')}>
         {groups.map((g) => (
           <li key={g.id} className="flex">
             <button
@@ -179,9 +185,7 @@ export function ContextCard({
               onClick={() => onOpenDetail({ key: g.id, title: g.label, icon: g.icon, body: g.body })}
               className={cn(PANEL_ROW, 'text-muted-foreground hover:text-foreground cursor-pointer')}
             >
-              <span className={PANEL_ROW_ICON}>
-                <CaretRightIcon className="size-3.5!" />
-              </span>
+              <span className={PANEL_ROW_ICON}>{g.icon}</span>
               <span className="min-w-0 flex-1 truncate">{g.label}</span>
               {g.failed && (
                 <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT.destructive)} aria-hidden />

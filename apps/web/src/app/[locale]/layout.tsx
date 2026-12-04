@@ -54,6 +54,10 @@ export const viewport: Viewport = {
   ],
   width: 'device-width',
   initialScale: 1,
+  // iOS Safari zooms into any focused field under 16px. Inputs are 14px at
+  // every width, the desktop size, so the zoom is off here: iOS still lets a
+  // person pinch to zoom. Android Chrome also stops pinch zoom at this scale.
+  maximumScale: 1,
   viewportFit: 'cover',
   // The keyboard resizes the viewport instead of sliding over it, so the
   // composer rides above the keyboard on phones (KRTX-4719).

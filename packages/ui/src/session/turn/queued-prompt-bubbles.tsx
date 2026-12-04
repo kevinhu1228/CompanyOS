@@ -3,7 +3,6 @@
 import { newSessionHref } from '../../lib/routes';
 import { UiLink } from '../../providers/ui-provider';
 import { Button } from '../../primitives/button';
-import { ButtonGroup } from '../../primitives/button-group';
 import { InlineMeta } from '../../primitives/inline-meta';
 import { useTranslations } from '../../i18n';
 
@@ -86,18 +85,25 @@ export function QueuedPromptRecovery({ projectId, onRemove }: {
   const sidebar = useTranslations('sidebar');
   const turn = useTranslations('sessionUi.turn');
   const common = useTranslations('common');
-  const newSession = projectId ? (
-    <Button variant="ghost" size="xs" asChild>
-      <UiLink href={newSessionHref(projectId)}>{sidebar('newSession')}</UiLink>
-    </Button>
-  ) : null;
-  const remove = onRemove ? (
-    <Button type="button" variant="ghost" size="xs" onClick={onRemove}>{common('remove')}</Button>
-  ) : null;
+  // One line, the same shape as `QueuedPromptFailure`: a stacked block made the
+  // message's meta row two lines tall and floated the timestamp beside it.
   return (
-    <div data-queued-status="failed" className="flex flex-col items-end gap-1">
-      <span role="status" className="text-kortix-red text-xs">{turn('computerDisconnected')}</span>
-      {newSession && remove ? <ButtonGroup>{newSession}{remove}</ButtonGroup> : newSession ?? remove}
-    </div>
+    <InlineMeta>
+      <span data-queued-status="failed" className="flex items-center gap-1">
+        <span role="status" className="text-kortix-red">
+          {turn('computerDisconnected')}
+        </span>
+        {projectId && (
+          <Button variant="ghost" size="xs" asChild>
+            <UiLink href={newSessionHref(projectId)}>{sidebar('newSession')}</UiLink>
+          </Button>
+        )}
+        {onRemove && (
+          <Button type="button" variant="ghost" size="xs" onClick={onRemove}>
+            {common('remove')}
+          </Button>
+        )}
+      </span>
+    </InlineMeta>
   );
 }

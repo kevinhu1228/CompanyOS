@@ -31,7 +31,7 @@ import { isProjectPath, uiRoutes } from '../../lib/routes';
 import { Button } from '../../primitives/button';
 import { DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator } from '../../primitives/dropdown-menu';
 import { EntityAvatar } from '../../primitives/entity-avatar';
-import { Input } from '../../primitives/input';
+import { InputGroupSearch, InputGroupSearchIcon, InputGroupSearchInput } from '../../primitives/input-group';
 import Loading from '../../primitives/loading';
 import { Skeleton } from '../../primitives/skeleton';
 import { UiLink as Link, useUiPathname, useUiRouter } from '../../providers/ui-provider';
@@ -85,19 +85,24 @@ export function WorkspaceMenuSection({
       {/* Always mounted: this list is the whole directory, so a conditional
           search box would make workspace N+7 unreachable. */}
       <div className="p-0.5">
-        <div className="relative">
-          <MagnifyingGlassIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2" />
-          <Input
+        <InputGroupSearch>
+          <InputGroupSearchIcon>
+            <MagnifyingGlassIcon />
+          </InputGroupSearchIcon>
+          <InputGroupSearchInput
+            size="xs"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t('find')}
             aria-label={t('find')}
             // A menu runs typeahead on printable keys and moves focus off
-            // the field. Stopping propagation keeps the keystrokes here.
-            onKeyDown={(e) => e.stopPropagation()}
-            className="h-8 pr-2 pl-8 text-sm"
+            // the field, so those stay here. Arrow keys, Tab and Escape
+            // still reach the menu: ArrowDown moves into the list.
+            onKeyDown={(e) => {
+              if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete') e.stopPropagation();
+            }}
           />
-        </div>
+        </InputGroupSearch>
       </div>
 
       <InvitationsMenuGroup />
@@ -183,7 +188,9 @@ export function WorkspaceMenuSection({
                       emoji={row.project.icon}
                       size="sm"
                     />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.project.name}</span>
+                    <span title={row.project.name} className="min-w-0 flex-1 truncate text-sm font-medium">
+                      {row.project.name}
+                    </span>
                     {loading ? (
                       <Loading className="text-muted-foreground size-3.5" />
                     ) : active ? (

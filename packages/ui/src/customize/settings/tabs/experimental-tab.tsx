@@ -261,7 +261,7 @@ function ExperimentalFeatureRow({
         <p id={nameId} className="text-foreground text-sm font-medium">
           {feature.name}
         </p>
-        <p className="text-muted-foreground text-xs text-pretty">
+        <p className="text-muted-foreground line-clamp-1 text-xs" title={feature.description.replaceAll('`', '')}>
           <InlineCodeText text={feature.description} />
         </p>
         {origin ? (

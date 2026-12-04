@@ -1,3 +1,4 @@
+import { getCookie } from 'hono/cookie';
 import { type OpenAPIHono, z } from '@hono/zod-openapi';
 import { config } from '../config';
 import { nativeOAuth2ClientUrls } from './oauth2-callback-url';
@@ -37,7 +38,7 @@ export function registerNativeOAuth2CallbackRoutes(app: OpenAPIHono): void {
 }
 
 nativeOAuth2CallbackApp.get('/callback', async (c) => {
-  const result = await handleNativeOAuth2Callback(c.req.url);
+  const result = await handleNativeOAuth2Callback(c.req.url, getCookie(c, 'kortix_git_oauth'));
   if ('location' in result) return c.redirect(result.location, 302);
   return c.text(result.body, result.status);
 });

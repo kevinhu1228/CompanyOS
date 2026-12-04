@@ -28,7 +28,6 @@ import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { createTemplate, listTemplatesForProject } from '../../snapshots/templates';
 import { projectsView } from '../../workspaces/rows';
-import { withProjectGitAuth } from '../lib/git';
 import type { ProjectRow } from '../lib/serializers';
 import { extendSandboxDeadline } from '../sandbox-deadline';
 import { createSession, drainSessionLifecycleQueue, enqueueContinueSessionCommand } from '../session-lifecycle';
@@ -60,7 +59,7 @@ import {
   type EvalJobRow,
   type EvalTrialRow,
 } from './store';
-import { loadTask, loadTaskFolder, treeFor, type EvalTaskRef } from './task-source';
+import { loadTask, loadTaskFolder, projectAt, treeFor, type EvalTaskRef } from './task-source';
 import { readManifestEvals } from './config';
 import { readSessionLogPage } from '../session-log-read';
 import { FEATURE_FLAGS_ENV_NAME, featureFlagsEnvValue } from '../lib/feature-flag-env';
@@ -179,9 +178,12 @@ async function sessionProject(ctx: TrialContext, trial: EvalTrialRow): Promise<P
   return row;
 }
 
+/** The job's config version: its commit or config volume version, else the default branch. */
+const jobRef = (ctx: TrialContext): string => ctx.job.commitSha ?? ctx.project.defaultBranch;
+
 async function loadTrialTask(ctx: TrialContext, trial: EvalTrialRow): Promise<{ task: HarborTask; tree: ReturnType<typeof treeFor> }> {
-  const gitProject = await withProjectGitAuth(ctx.project);
-  const tree = treeFor(gitProject, ctx.job.commitSha ?? gitProject.defaultBranch, taskRef(trial));
+  // The config volume needs no git credential: only a read git serves resolves it (`projectAt`).
+  const tree = treeFor(await projectAt(ctx.project, jobRef(ctx)), jobRef(ctx), taskRef(trial));
   return { task: await loadTask(tree, taskRef(trial)), tree };
 }
 
@@ -286,8 +288,7 @@ async function sandboxSlugFor(ctx: TrialContext, task: HarborTask, ref: EvalTask
 /** The Dockerfile a template is made from: the task's files written in when it copies them. */
 async function templateDockerfile(ctx: TrialContext, need: TemplateNeed, ref: EvalTaskRef): Promise<string | null> {
   if (!need.context) return need.dockerfile;
-  const gitProject = await withProjectGitAuth(ctx.project);
-  const tree = treeFor(gitProject, ctx.job.commitSha ?? gitProject.defaultBranch, ref);
+  const tree = treeFor(await projectAt(ctx.project, jobRef(ctx)), jobRef(ctx), ref);
   const root = `${ref.path ? `${ref.path}/` : ''}${need.context.folder}`;
   const files = new Map<string, Uint8Array>();
   let total = 0;
@@ -307,7 +308,8 @@ async function templateDockerfile(ctx: TrialContext, need: TemplateNeed, ref: Ev
 /** Make a template on first use, when whoever started the job may. */
 async function ensureTemplate(ctx: TrialContext, need: TemplateNeed, label: string, ref: EvalTaskRef): Promise<string> {
   const { slug, image, dockerfilePath, spec } = need;
-  const gitProject = await withProjectGitAuth(ctx.project);
+  // The templates of kortix.yaml at the default branch, from the store that serves it.
+  const gitProject = await projectAt(ctx.project, ctx.project.defaultBranch);
   const existing = (await listTemplatesForProject(gitProject)).find((template) => template.slug === slug);
   if (existing) return slug;
   // A sandbox template is project infrastructure (POST /sandbox-templates needs project.sandbox.write): a job creates
@@ -384,10 +386,9 @@ const modelId = (ref: string | null): string | null => (ref ? ref.replace(/^kort
  */
 async function sandboxAgentFor(ctx: TrialContext, trial: EvalTrialRow): Promise<string> {
   const project = await sessionProject(ctx, trial);
-  const gitProject = await withProjectGitAuth(project);
   // A fresh workspace is read at its own head: the job's commit is another repository's.
-  const ref = project.projectId === ctx.project.projectId ? (ctx.job.commitSha ?? gitProject.defaultBranch) : gitProject.defaultBranch;
-  const { declared } = await readManifestEvals(gitProject, ref).catch(() => ({ declared: [] as string[] }));
+  const ref = project.projectId === ctx.project.projectId ? jobRef(ctx) : project.defaultBranch;
+  const { declared } = await readManifestEvals(await projectAt(project, ref), ref).catch(() => ({ declared: [] as string[] }));
   return declared.find((name) => name !== 'mykortix' && name !== 'my_kortix') ?? 'default';
 }
 

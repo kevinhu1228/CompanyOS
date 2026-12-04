@@ -89,11 +89,11 @@ export function ImpersonationBanner() {
     >
       <div
         className={cn(
-          'bg-background border-kortix-orange/30 pointer-events-auto flex max-w-[calc(100vw-2rem)]',
-          'items-center gap-3 rounded-[0.64rem] border py-2 pr-2 pl-3 shadow-md',
+          'bg-background border-border pointer-events-auto flex max-w-[calc(100vw-2rem)]',
+          'items-center gap-3 rounded-lg border py-2 pr-2 pl-3 shadow-md',
         )}
       >
-        <span className="bg-kortix-orange/10 text-kortix-orange flex size-7 shrink-0 items-center justify-center rounded-sm">
+        <span className="bg-kortix-orange/15 text-kortix-orange flex size-7 shrink-0 items-center justify-center rounded-sm">
           <EyeIcon className="size-4" weight="bold" />
         </span>
         <span className="min-w-0 text-sm">

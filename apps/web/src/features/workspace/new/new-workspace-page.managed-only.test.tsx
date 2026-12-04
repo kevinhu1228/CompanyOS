@@ -10,9 +10,10 @@ Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, con
 /**
  * KRTX-5336, at the creation boundary: where managed git exists, Create on
  * `/workspaces/new` makes the workspace in the Kortix-managed organization,
- * even when the page arrives naming a GitHub organization
- * (`?source=github-create`, the `/github/setup` round trip) and the caller's
- * account has that organization connected.
+ * even when the caller's account has a GitHub organization connected.
+ * KRTX-5409: Advanced offers that organization again, so a page that comes
+ * back from `/github/setup` naming it (`?source=github-create`) resumes the
+ * pick instead of silently creating a managed workspace.
  *
  * The real page, the real Advanced field, the real create hook and the real
  * SDK transport run; only `fetch` answers, with synthetic values. The request
@@ -46,10 +47,11 @@ configureKortix({
   },
 });
 
+let search = '';
 const router = { push: () => {}, replace: () => {}, back: () => {}, prefetch: () => {} };
 mock.module('next/navigation', () => ({
   useRouter: () => router,
-  useSearchParams: () => new URLSearchParams('source=github-create'),
+  useSearchParams: () => new URLSearchParams(search),
   useParams: () => ({}),
   usePathname: () => '/workspaces/new',
 }));
@@ -88,7 +90,8 @@ async function settle(): Promise<void> {
   }
 }
 
-test('Create on a page naming a GitHub organization makes a managed workspace and never names the organization', async () => {
+async function createWorkspace(): Promise<{ method: string; path: string; body: string }[]> {
+  requests.length = 0;
   let renderer: ReactTestRenderer | undefined;
   await act(async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -112,17 +115,30 @@ test('Create on a page naming a GitHub organization makes a managed workspace an
     form.props.onSubmit({ preventDefault: () => {} });
   });
   await settle();
+  await act(async () => {
+    page.unmount();
+  });
+  return [...requests];
+}
 
-  const writes = requests.filter((request) => request.method !== 'GET');
+test('Create makes a managed workspace and never names the connected organization', async () => {
+  search = '';
+  const sent = await createWorkspace();
+  const writes = sent.filter((request) => request.method !== 'GET');
   expect(writes.map((request) => `${request.method} ${request.path}`)).toEqual(['POST /v1/workspaces']);
   const body = JSON.parse(writes[0]?.body ?? '{}');
   expect(body.name).toBe('Harbor Lantern');
   expect(body).not.toHaveProperty('installation_id');
   expect(body).not.toHaveProperty('account_id');
   expect(JSON.stringify(body)).not.toContain('synthetic-org');
-  // The account's GitHub connections are never read: nothing offers them.
-  expect(requests.some((request) => request.path === '/v1/workspaces/github/installations')).toBe(false);
-  await act(async () => {
-    page.unmount();
-  });
+  // Advanced stays collapsed: the account's GitHub connections are never read.
+  expect(sent.some((request) => request.path === '/v1/workspaces/github/installations')).toBe(false);
+});
+
+test('back from /github/setup naming a GitHub source, Create resumes that pick', async () => {
+  search = 'source=github-create';
+  const sent = await createWorkspace();
+  const writes = sent.filter((request) => request.method !== 'GET');
+  expect(writes.map((request) => `${request.method} ${request.path}`)).toEqual(['POST /v1/workspaces/create-repo']);
+  expect(JSON.parse(writes[0]?.body ?? '{}')).toMatchObject({ installation_id: '84' });
 });

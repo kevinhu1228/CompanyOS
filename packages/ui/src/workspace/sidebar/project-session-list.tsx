@@ -659,18 +659,13 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
       const message = error instanceof Error ? error.message : undefined;
       return (
         <div className="space-y-1.5 px-2 py-2">
-          <p className="text-destructive/80 text-xs">{t('sessionList.loadError')}</p>
+          <p className="text-muted-foreground text-sm">{t('sessionList.loadError')}</p>
           {message && (
             <p className="text-muted-foreground truncate text-xs" title={message}>
               {message}
             </p>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 px-2 text-xs"
-            onClick={() => refetch()}
-          >
+          <Button variant="outline" size="xs" onClick={() => refetch()}>
             {t('retry')}
           </Button>
         </div>
@@ -1238,9 +1233,12 @@ function ChildRunsToggle({
         'flex shrink-0 items-center gap-0.5 rounded-sm',
         open ? 'text-sidebar-foreground' : 'text-muted-foreground hover:text-sidebar-foreground',
         'focus-visible:ring-kortix-base focus-visible:ring-[0.6px] focus-visible:outline-none',
-        // Reserve the `⋯` slot at rest. A toggle that slid out of the way on
-        // hover moved away from the pointer and put the menu under the click.
-        clearOfMenu && 'mr-6',
+        // At rest the count ends on the row's edge, the column every badge,
+        // `+`, filter and `⋯` in the sidebar shares. When the row's `⋯` shows
+        // (hover, focus, its menu open, or a touch screen where it always
+        // shows) the count steps left of it instead of sitting under it.
+        clearOfMenu &&
+          'group-hover/session-list:mr-6 group-focus-within/session-list:mr-6 group-has-data-[state=open]/session-list:mr-6 pointer-coarse:mr-6 [@media(hover:none)]:mr-6',
       )}
     >
       {/* The count alone is the toggle: it says how many and, darker while
@@ -1743,12 +1741,12 @@ function ProjectSessionRow({
           <DropdownMenuTrigger asChild>
             <Button
               variant="ghost"
-              size="icon"
+              size="icon-xs"
               type="button"
               aria-label={t('sessionList.actionsFor', { title: displayTitle })}
               className={cn(
                 SESSION_MENU_TRIGGER_CLASS,
-                'absolute top-1/2 right-1 z-10 -translate-y-1/2',
+                'absolute top-1/2 right-2 z-10 -translate-y-1/2',
                 'bg-(--session-row-surface)',
                 'pointer-events-none opacity-0',
                 'group-hover/session-list:pointer-events-auto group-hover/session-list:opacity-100',

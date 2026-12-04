@@ -192,7 +192,7 @@ function FrontmatterValueBody({ value }: { value: FrontmatterValue }) {
           onClick={() => setExpanded((v) => !v)}
           className={cn(
             'text-muted-foreground hover:text-foreground mt-1 inline-flex cursor-pointer items-center',
-            'origin-left text-xs font-medium transition-[color,transform] duration-150 ease-out active:scale-[0.96]',
+            'origin-left text-xs font-medium transition-[color,transform] duration-normal ease-out active:scale-[0.96]',
             'focus-visible:ring-ring/50 rounded-sm focus-visible:ring-2 focus-visible:outline-none',
           )}
         >

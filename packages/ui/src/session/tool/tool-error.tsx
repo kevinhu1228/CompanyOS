@@ -109,6 +109,7 @@ export function ToolError({ error, toolName }: { error: string; toolName?: strin
 					    rows have rather than reading as a bare link. */}
           <button
             type="button"
+            aria-expanded={showTrace}
             onClick={() => setShowTrace((v) => !v)}
             className="text-muted-foreground hover:text-foreground hover:bg-muted flex w-full cursor-pointer items-center gap-1.5 rounded-sm px-2 py-1.5 text-left transition-colors duration-150"
           >

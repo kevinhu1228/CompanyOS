@@ -161,6 +161,7 @@ function Row({
   active,
   icon,
   noPanel = false,
+  title,
   children,
 }: {
   href: string;
@@ -168,12 +169,14 @@ function Row({
   icon: ReactNode;
   /** Desktop with tabs: the link goes to its own tab, not into the open session's side panel (`ArtifactRow`'s rule). */
   noPanel?: boolean;
+  /** Full text for the native tooltip: the row truncates long titles. */
+  title?: string;
   children: ReactNode;
 }) {
   return (
     <SidebarMenuItem>
       <SidebarMenuButton asChild isActive={active} className="text-sidebar-foreground">
-        <HoverPrefetchLink href={href} prefetch data-no-panel={noPanel ? '' : undefined}>
+        <HoverPrefetchLink href={href} prefetch title={title} data-no-panel={noPanel ? '' : undefined}>
           <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
           <span className="min-w-0 flex-1 truncate">{children}</span>
         </HoverPrefetchLink>
@@ -199,6 +202,19 @@ function Empty({ children }: { children: ReactNode }) {
   return <li className="text-muted-foreground px-2 py-1.5 text-sm">{children}</li>;
 }
 
+/** A list that failed to load says so and offers a retry, instead of reading as empty or loading forever. */
+function LoadError({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslations('sidebar');
+  return (
+    <li className="space-y-1.5 px-2 py-1.5">
+      <p className="text-muted-foreground text-sm">{t('iconRail.loadError')}</p>
+      <Button variant="outline" size="xs" onClick={onRetry}>
+        {t('retry')}
+      </Button>
+    </li>
+  );
+}
+
 type ListProps = { projectId: string; needle: string; onCount: (count: number) => void };
 
 /** One artifact row: its type glyph and title, to its own page. */
@@ -206,7 +222,7 @@ function ArtifactItem({ artifact, artifactsHref, pathname }: { artifact: Artifac
   const to = `${artifactsHref}/${encodeURIComponent(artifact.artifact_id)}`;
   const Glyph = artifact.type === 'html' ? BrowserIcon : FileTextIcon;
   return (
-    <Row href={to} active={pathname === to} noPanel={desktopTabsMounted()} icon={<Glyph className="text-muted-foreground size-4" />}>
+    <Row href={to} active={pathname === to} noPanel={desktopTabsMounted()} title={artifact.title} icon={<Glyph className="text-muted-foreground size-4" />}>
       {artifact.title}
     </Row>
   );
@@ -234,6 +250,16 @@ function AppsList({ projectId, needle, onCount }: ListProps) {
   useCount(total, onCount);
   if (!href) return null;
   if (apps.isLoading || artifacts.isLoading) return <LoadingRows />;
+  if (apps.isError && artifacts.isError) {
+    return (
+      <LoadError
+        onRetry={() => {
+          void apps.refetch();
+          void artifacts.refetch();
+        }}
+      />
+    );
+  }
   const shownApps = needle ? listed.filter((app) => app.name.toLowerCase().includes(needle) || app.slug.includes(needle)) : listed;
   const shownDocs = needle ? docs.filter((artifact) => artifact.title.toLowerCase().includes(needle)) : docs;
   if (shownApps.length + shownDocs.length === 0) return <Empty>{needle ? t('noMatches') : t('appsEmpty')}</Empty>;
@@ -246,7 +272,13 @@ function AppsList({ projectId, needle, onCount }: ListProps) {
             key={app.app_id}
             href={`${href}?app=${encodeURIComponent(app.app_id)}`}
             active={open === app.app_id}
-            icon={<span aria-hidden className={cn('size-1.5 rounded-full', status.dot)} />}
+            title={app.name}
+            icon={
+              <>
+                <span aria-hidden className={cn('size-1.5 rounded-full', status.dot)} />
+                <span className="sr-only">{status.label}</span>
+              </>
+            }
           >
             {app.name}
           </Row>
@@ -264,6 +296,7 @@ function GoalsList({ projectId, needle, onCount }: ListProps) {
   const pathname = useUiPathname();
   const goals = useProjectGoals(projectId);
   useCount(goals.data?.length ?? 0, onCount);
+  if (!goals.data && goals.isError) return <LoadError onRetry={() => void goals.refetch()} />;
   if (!goals.data) return <LoadingRows />;
   const shown = needle ? goals.data.filter((goal) => goal.record.title.toLowerCase().includes(needle)) : goals.data;
   if (shown.length === 0) return <Empty>{needle ? t('noMatches') : t('goalsEmpty')}</Empty>;
@@ -273,7 +306,7 @@ function GoalsList({ projectId, needle, onCount }: ListProps) {
         const to = goalHref(projectId, goal);
         if (!to) return null;
         return (
-          <Row key={goal.goalId} href={to} active={!!pathname && (pathname === to || pathname.startsWith(`${to}/`))} icon={<GoalStatusIcon state={goalIconState(goal)} />}>
+          <Row key={goal.goalId} href={to} active={!!pathname && (pathname === to || pathname.startsWith(`${to}/`))} title={goal.record.title} icon={<GoalStatusIcon state={goalIconState(goal)} />}>
             {goal.record.title}
           </Row>
         );

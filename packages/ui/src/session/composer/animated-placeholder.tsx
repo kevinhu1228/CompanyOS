@@ -27,7 +27,7 @@ const ROLL_SWAP = {
   initial: { transform: 'translateY(100%)', opacity: 0 },
   animate: { transform: 'translateY(0%)', opacity: 1 },
   exit: { transform: 'translateY(-100%)', opacity: 0 },
-  transition: { type: 'spring', duration: 0.4, bounce: 0 },
+  transition: { type: 'spring', duration: 0.3, bounce: 0 },
 } as const;
 
 const FADE_SWAP = {
@@ -192,7 +192,7 @@ export function AnimatedComposerPlaceholder({
       // in — the placeholder and the cursor stop agreeing on where the line
       // starts. See composer-text-metrics.ts.
       className={cn(
-        'text-muted-foreground pointer-events-none absolute inset-x-1 top-0 overflow-hidden text-base sm:text-sm',
+        'text-muted-foreground pointer-events-none absolute inset-x-1 top-0 overflow-hidden text-sm',
         COMPOSER_TEXT_METRICS,
       )}
     >

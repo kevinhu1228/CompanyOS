@@ -5,7 +5,9 @@
  *
  * A session without repository access receives only its own agent's
  * one-agent tree (`?version=<vc_…>&agent=<its agent>`): 200. The project
- * tree, another agent's tree and a repo-scoped tree answer 403.
+ * tree, another agent's tree and a repo-scoped tree answer 403. While the
+ * build of its own tree is busy (a deferred release: no free build slot), it
+ * answers 503 busy, never 403, and 200 once the build runs.
  *
  * An outage of the config volume while the route builds that tree answers
  * `503 config_volume_unavailable` with `Retry-After: 10`, never the 403 of a
@@ -27,8 +29,8 @@ const { insertIntoView } = await import('./helpers/compat-views');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { app } = await import('../index');
 const { createAccountToken } = await import('../repositories/account-tokens');
-const { __clearConfigReleaseCachesForTests, buildConfigRelease } = await import('../config-releases/builder');
-const { __clearVolumeTreesForTests } = await import('../config-releases/volume-release');
+const { __clearConfigReleaseCachesForTests, buildConfigRelease, TreeJobBusyError } = await import('../config-releases/builder');
+const { __clearVolumeTreesForTests, __setVolumeBuildBoundsForTests } = await import('../config-releases/volume-release');
 const { __resetCompiledAtCommitForTests } = await import('../projects/lib/compile-agent-config');
 const { MemoryConfigArchiveStore } = await import('../config-releases/__tests__/fakes');
 
@@ -97,6 +99,18 @@ async function treeOf(variant: 'project' | `agent:${string}` | `repo-agent:${str
 const get = (treeId: string, query: string) =>
   app.request(`/v1/projects/${projectId}/config-archives/${treeId}?version=${V(1)}${query}`, { headers: { Authorization: `Bearer ${secret}` } });
 
+/**
+ * Waits until `gate` holds a Platinum call. It fails after `turns` event-loop
+ * turns, with a message that says so: a build that never reaches the volume
+ * fails the test instead of spinning until the runner's timeout.
+ */
+async function untilHeld(gate: { pending(): number }, turns = 1_000): Promise<void> {
+  for (let turn = 0; gate.pending() === 0; turn++) {
+    if (turn === turns) throw new Error(`no Platinum call was held after ${turns} event-loop turns: the build never reached the config volume`);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
 describe('the archive route, a session sandbox without repository access', () => {
   test("its own agent's tree: 200, the archive of that agent's files", async () => {
     const res = await get(await treeOf('agent:helper'), '&agent=helper');
@@ -120,6 +134,32 @@ describe('the archive route, a session sandbox without repository access', () =>
   test('a repo-scoped tree of its own agent: 403', async () => {
     const res = await get(await treeOf('repo-agent:helper'), '&agent=helper&scope=repo');
     expect([res.status, await res.json()]).toEqual([403, { error: 'repository access withheld' }]);
+  });
+
+  // Every volume build slot of this replica is taken: a build of the agent's files answers deferred
+  // (busy). The route answers busy, as it answers a session with repository access on a store
+  // miss, and the box retries; it never refuses the tree. Once a slot is free it serves it.
+  test("its own agent's tree while every build slot is taken: 503 busy, never 403; with a free slot, 200", async () => {
+    const tree = await treeOf('agent:helper');
+    // The project release compiles its governance now: the held build below holds only file reads.
+    await treeOf('project');
+    __clearConfigReleaseCachesForTests();
+    __clearVolumeTreesForTests();
+    __setVolumeBuildBoundsForTests({ builds: 1, maxWaiting: 0 });
+    const gate = fake.gate();
+    try {
+      const held = treeOf('project');
+      await untilHeld(gate);
+      const busy = await get(tree, '&agent=helper');
+      expect([busy.status, await busy.json()]).toEqual([503, { error: new TreeJobBusyError(projectId).message }]);
+      gate.release();
+      await held;
+      const served = await get(tree, '&agent=helper');
+      expect([served.status, served.headers.get('content-type')]).toEqual([200, 'application/gzip']);
+    } finally {
+      gate.release();
+      __setVolumeBuildBoundsForTests();
+    }
   });
 
   // Warm: this replica compiled the agent's governance already, so the outage meets the file reads.

@@ -407,7 +407,7 @@ function DeckButton({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        'bg-background pointer-events-auto rounded-full p-0 shadow-md transition-transform duration-150 ease-out active:scale-95',
+        'bg-background pointer-events-auto rounded-full p-0 shadow-md transition-transform duration-normal ease-out active:scale-95',
         size === 'lg' ? 'size-14' : 'size-11',
       )}
     >

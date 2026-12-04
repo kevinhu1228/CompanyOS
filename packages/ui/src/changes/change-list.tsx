@@ -203,7 +203,7 @@ function ChangeRow({
               <span
                 aria-hidden
                 className={cn(
-                  'absolute inset-0 m-auto size-1.5 rounded-full transition-opacity duration-150 ease-out',
+                  'absolute inset-0 m-auto size-1.5 rounded-full transition-opacity duration-normal ease-out',
                   'group-hover/trigger:opacity-0 group-focus-visible/trigger:opacity-0',
                   STATUS_DOT[kind.tone],
                 )}
@@ -212,7 +212,7 @@ function ChangeRow({
                 aria-hidden
                 className={cn(
                   'text-muted-foreground absolute inset-0 size-3.5 opacity-0',
-                  'transition-[opacity,rotate] duration-150 ease-out',
+                  'transition-[opacity,rotate] duration-normal ease-out',
                   'group-hover/trigger:opacity-100 group-focus-visible/trigger:opacity-100',
                   'group-data-[state=open]/row:rotate-90',
                 )}

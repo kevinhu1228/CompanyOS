@@ -407,11 +407,13 @@ function SessionRowImpl({
                       aria-label={tI18nComplete('text33da220b1a34', { value0: title })}
                       className={cn(
                         'absolute top-1/2 right-0.5 -translate-y-1/2 transition-opacity duration-normal',
-                        'focus:ring-0 focus-visible:ring-0 active:scale-[0.96]',
+                        'active:scale-[0.96]',
                         relativeLabel
                           ? cn(
                               'pointer-events-none opacity-0',
                               'group-hover/row:pointer-events-auto group-hover/row:opacity-100',
+                              // Tab reaches it too: a focused control must be visible.
+                              'focus-visible:pointer-events-auto focus-visible:opacity-100',
                               'data-[state=open]:pointer-events-auto data-[state=open]:opacity-100',
                               // Touch has no hover — keep the only path visible.
                               '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100',

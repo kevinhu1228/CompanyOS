@@ -100,7 +100,7 @@ export function ProjectSpacesNav({
         <ChatSectionHeading label={t('spaces.title')} actionLabel={t('spaces.addChannel')} onAction={() => setCreateOpen(true)} />
         {spaces.isError && !spaces.data ? (
           <li className="space-y-1.5 px-2 py-2">
-            <p className="text-destructive/80 text-xs">{t('spaces.loadError')}</p>
+            <p className="text-muted-foreground text-sm">{t('spaces.loadError')}</p>
             <Button variant="outline" size="xs" onClick={() => spaces.refetch()}>
               {t('retry')}
             </Button>

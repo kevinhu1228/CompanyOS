@@ -13,7 +13,7 @@ const switches = (html: string): string[] =>
 describe('Appearance: rich answers', () => {
   test('renders one Rich answers switch that reflects the preference', () => {
     const on = renderToStaticMarkup(<AppearanceTabView genuiEnabled />);
-    expect(on).toContain('>Rich answers</h3>');
+    expect(on).toContain('>Rich answers<');
     expect(switches(on)).toHaveLength(1);
     expect(switches(on)[0]).toContain('aria-label="Rich answers"');
     expect(switches(on)[0]).toContain('aria-checked="true"');

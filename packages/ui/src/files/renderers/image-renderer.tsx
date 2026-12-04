@@ -341,7 +341,7 @@ export function ImageRenderer({
             alwaysOn
               ? 'bottom-1'
               : [
-                  'top-1 opacity-0 transition-opacity duration-200 ease-out',
+                  'top-1 opacity-0 transition-opacity duration-moderate ease-out',
                   'group-hover:opacity-100 focus-within:opacity-100',
                   (showInfo || info?.pressed) && 'opacity-100',
                 ],
@@ -511,7 +511,7 @@ export function ImageRenderer({
                   'max-h-full max-w-full object-contain',
                   // Fade in on load instead of popping; opacity and transform
                   // enumerated — never `transition: all`.
-                  'transition-[opacity,transform] duration-200 ease-out',
+                  'transition-[opacity,transform] duration-moderate ease-out',
                   imgLoaded ? 'opacity-100' : 'opacity-0',
                   // A soft lift so the image reads as content over the canvas.
                   // SVGs are usually transparent artwork — a shadow under them

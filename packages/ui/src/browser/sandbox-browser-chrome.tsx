@@ -310,7 +310,7 @@ export function SandboxAddressBar({
               disabled={!hasPreview}
               aria-label={tI18nComplete.raw('text0e9161011702')}
             >
-              <GrRefresh className={cn('size-4', isLoading && 'animate-spinner-spin')} />
+              {isLoading ? <Loading /> : <GrRefresh className="size-4" />}
             </Button>
           </Hint>
         </ButtonGroup>

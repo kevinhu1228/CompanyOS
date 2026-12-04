@@ -3,7 +3,7 @@ import { normalizeActivityToolName } from '@kortix/sdk';
 import { ActivityFileChipStep, isFileChipCall } from './activity-file-chips';
 import { ActivityGroupStep } from './activity-group-step';
 import { ActivityStep, StepLabelRow } from './activity-step';
-import { AnsweredQuestionStep, isAnsweredQuestionCall } from './answered-question-step';
+import { AnsweredQuestionStep, isAnsweredQuestionCall, ParkedQuestionStep, useParkedAnswerFor } from './answered-question-step';
 import { stepLabel } from '@kortix/sdk';
 import { CompactionMarker, compactionReset } from './compaction-card';
 import { ToolRegistry } from '../tool/shared/registry';
@@ -75,7 +75,23 @@ export function StepBody({
   if (step.block.type !== 'tool_call') {
     return <StepLabelRow label={stepLabel(step.block)} running={running} bare={bareRow} />;
   }
-  const call = step.block;
+  return <ToolCallStepBody call={step.block} bareRow={bareRow} sessionId={sessionId} disableNavigation={disableNavigation} />;
+}
+
+function ToolCallStepBody({
+  call,
+  bareRow,
+  sessionId,
+  disableNavigation,
+}: {
+  call: ToolCallBlock;
+  bareRow: boolean;
+  sessionId: string;
+  disableNavigation?: boolean;
+}) {
+  // A parked question answered in a later turn shows that answer here, in its own call.
+  const parkedAnswer = useParkedAnswerFor(call);
+  if (parkedAnswer && !hostRow(call)) return <ParkedQuestionStep call={call} answer={parkedAnswer} />;
   // An answered question renders as its own chain row — "Questions · N
   // answered", opening in place — never as the generic tool card.
   if (isAnsweredQuestionCall(call) && !hostRow(call)) {
