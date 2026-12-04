@@ -524,14 +524,18 @@ export function isTransientGitMirrorError(err: unknown): err is GitOperationErro
   return TRANSIENT_MIRROR_ERROR_PATTERN.test(text);
 }
 
+/** git's own words for a ref the remote refused, or a lease it rejected. */
+const PUSH_REFUSAL_PATTERN = /\[(?:remote )?rejected\]|stale info/i;
+
 /**
- * A failed push after which nobody knows whether the remote took it: a
- * timeout, or a transport failure that got no answer. A push the remote
- * answered (it rejected it, even with its own 5xx reason) did not land.
+ * A push the remote answered with a refusal: a ref it rejected for any
+ * reason (a branch rule, its own server error) or a lease it rejected. That
+ * push did not land. Any other failure says nothing about the remote.
  */
-export function isPushOutcomeUnknown(err: unknown): boolean {
-  if (!isTransientGitMirrorError(err)) return false;
-  return !REMOTE_PUSH_TRANSIENT_REJECTION_PATTERN.test(`${err.message}\n${err.stderr}\n${err.stdout}`);
+export function isPushRefusal(err: unknown): boolean {
+  if (!isGitOperationError(err) || err.gitArgs[0] !== 'push') return false;
+  const text = `${err.message}\n${err.stderr}\n${err.stdout}`;
+  return PUSH_REFUSAL_PATTERN.test(text) || REMOTE_PUSH_POLICY_REJECTION_PATTERN.test(text);
 }
 
 /** Grant-resolution wrappers retain the original git failure via Error.cause. */

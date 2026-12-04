@@ -50,10 +50,12 @@ export interface AutoMergeRecord {
   /**
    * A stable code: `CR_AUTOMERGE_NOT_PERMITTED`, `CR_AUTOMERGE_AGENT_UNGOVERNED`,
    * `CR_AUTOMERGE_FOREIGN_PUSH`, `CR_AUTOMERGE_DAILY_LIMIT`,
-   * `CR_AUTOMERGE_FAILED`, or the merge's own refusal code. Null when merged.
+   * `CR_AUTOMERGE_FAILED`, or the merge's own refusal code. Null when merged,
+   * except `CR_LATER_HEAD_NOT_MERGED` (`laterHeadNotMergedRecord`): the
+   * request merged at an earlier head, and the head this run was for did not.
    */
   code: string | null;
-  /** The cause, in one sentence. Null when merged. */
+  /** The cause, in one sentence. Null when merged, except `CR_LATER_HEAD_NOT_MERGED`. */
   reason: string | null;
   /** The agent that opened the request; null when it could not be named. */
   agent: string | null;
@@ -61,7 +63,8 @@ export interface AutoMergeRecord {
    * The head commit a held check read. Null when merged (the row's own head
    * commit landed), and when the hold came before any head was checked: the
    * gate, a push by someone else, the daily limit, a branch tip past the head
-   * the check was for.
+   * the check was for. With `CR_LATER_HEAD_NOT_MERGED`: the later head, which
+   * is not on the base.
    */
   head_commit_sha: string | null;
   /** When the check ran. For `merged`, stamped right before the merge runs. */
@@ -145,6 +148,25 @@ function publicMetadata(metadata: unknown): Record<string, unknown> {
   const all = (metadata as Record<string, unknown> | null) ?? {};
   if (!INTERNAL_KEYS.some((key) => key in all)) return all;
   return Object.fromEntries(Object.entries(all).filter(([key]) => !INTERNAL_KEYS.includes(key)));
+}
+
+export const CR_LATER_HEAD_NOT_MERGED = 'CR_LATER_HEAD_NOT_MERGED';
+
+/**
+ * The record of an automatic run for `laterHead` that found an earlier merge
+ * of the request landed at `mergedHead`: the request is merged, and the later
+ * head is not on the base. The agent reads it on the row.
+ */
+export function laterHeadNotMergedRecord(input: { agent: string | null; mergedHead: string; laterHead: string; baseRef: string }): AutoMergeRecord {
+  return {
+    status: 'merged',
+    code: CR_LATER_HEAD_NOT_MERGED,
+    reason: `The request merged at head ${input.mergedHead.slice(0, 12)}. The later head ${input.laterHead.slice(0, 12)} is not on "${input.baseRef}": open a new request for it.`,
+    agent: input.agent,
+    head_commit_sha: input.laterHead,
+    checked_at: new Date().toISOString(),
+    retryable: false,
+  };
 }
 
 /** The stored record, or null for a row auto-merge never touched (or a malformed one). */

@@ -656,7 +656,7 @@ describe('a change_request trigger names only a request its creator may read', (
     expect(JSON.stringify(stored)).toContain((await world.row(72)).crId);
   });
 
-  test('an unknown id, a request the caller may not read, and any request when the caller lacks gitops.read get the same answer: status, code and message', async () => {
+  test('an unknown id and a request the caller may not read get the same answer; without gitops.read every id gets the same 403, whether it exists or not', async () => {
     // A person with WRITER's role minus project.gitops.read: may create triggers, may read no request.
     // An account member reaches the account's one workspace at the member tier, which reads
     // requests. An account whose workspaces are split_pending has no sole workspace: the member
@@ -698,10 +698,15 @@ describe('a change_request trigger names only a request its creator may read', (
       const unknown = await answer(writer, crypto.randomUUID());
       expect(unknown.status, unknown.body).toBe(400);
       const unreadable = await answer(writer, (await world.row(71)).crId);
-      // A request that exists (WRITER's own): without gitops.read the caller reads none.
-      const noGitopsRead = await answer(noRead, (await world.row(72)).crId);
       expect(unreadable).toEqual(unknown);
-      expect(noGitopsRead).toEqual(unknown);
+      // Without gitops.read a change_request source is refused before any id is
+      // read (it would hear merges): a request that exists (WRITER's own) and an
+      // unknown id get the same 403, so the answer says nothing about the id.
+      const noGitopsRead = await answer(noRead, (await world.row(72)).crId);
+      const noGitopsReadUnknown = await answer(noRead, crypto.randomUUID());
+      expect(noGitopsRead.status, noGitopsRead.body).toBe(403);
+      expect(noGitopsRead.body).toContain('project.gitops.read');
+      expect(noGitopsRead).toEqual(noGitopsReadUnknown);
     } finally {
       await db.execute(sql`delete from kortix.role_assignments where role_id = ${noReadRole}::uuid`);
       await db.execute(sql`delete from kortix.role_permissions where role_id = ${noReadRole}::uuid`);

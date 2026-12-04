@@ -697,7 +697,7 @@ Choose **Create**, then select **Run now** to try it once.
 </Step>
 </Steps>
 
-A webhook also needs a signing secret, stored as a workspace secret. A trigger on `change_request.merged` fires on every merge; a filter narrows it to one branch. Creating or editing one needs permission to read change requests, and a trigger whose pattern can match `handler.failed` needs permission to read triggers: a trigger never hears events its author may not read. In `kortix.yaml` it reads:
+A webhook also needs a signing secret, stored as a workspace secret. A trigger on `change_request.merged` fires on every merge; a filter narrows it to one branch. Creating one, or changing what it listens to, needs permission to read change requests, and a trigger whose pattern can match `handler.failed` needs permission to read triggers: a trigger never hears events its author may not read. This holds for `kortix.yaml` triggers and runtime triggers alike; pausing a trigger or editing its prompt needs no extra permission. In `kortix.yaml` it reads:
 
 ```yaml
 triggers:

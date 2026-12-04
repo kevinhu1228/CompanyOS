@@ -2853,7 +2853,9 @@ export const ChangeRequestSchema = z.object({
        *  own pushes through Kortix: a person decides), `CR_AUTOMERGE_DAILY_LIMIT`,
        *  `CR_AUTOMERGE_FAILED`, or the merge route's own refusal code
        *  (`CR_SECRET_DETECTED`, `MANIFEST_INVALID`, `MERGE_CONFLICT`, a
-       *  permission denial's code, …). Null when merged. */
+       *  permission denial's code, …). Null when merged, except
+       *  `CR_LATER_HEAD_NOT_MERGED`: the request merged at an earlier head,
+       *  and `head_commit_sha` names the later head, which is not on the base. */
       code: z.string().nullable(),
       /** The cause, one sentence; each client frames it. Null when merged or checking. */
       reason: z.string().nullable(),

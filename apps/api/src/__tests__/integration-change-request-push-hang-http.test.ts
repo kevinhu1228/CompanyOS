@@ -42,9 +42,11 @@ let fakeNow = 0;
  * `hang`: every push and tip read times out. `took`: the push lands on the
  * remote, then times out. `took-silent`: the push lands, then times out, and
  * the tip read after it gives no answer either. `rejects`: the remote refuses
- * the push with a branch rule.
+ * the push with a branch rule. `refuses-5xx`: the remote refuses it with its
+ * own server error. `took-unknown`: the push lands, git fails with a text no
+ * rule knows, and the tip read gives no answer.
  */
-let remote: 'answers' | 'hang' | 'took' | 'took-silent' | 'rejects' = 'answers';
+let remote: 'answers' | 'hang' | 'took' | 'took-silent' | 'rejects' | 'refuses-5xx' | 'took-unknown' = 'answers';
 let pushes = 0;
 
 const timedOut = (args: readonly string[]) =>
@@ -69,12 +71,31 @@ mock.module('../projects/git/commit-writer', () => ({
         stderr: ' ! [remote rejected] main -> main (protected branch hook declined)',
       });
     }
+    if (remote === 'refuses-5xx') {
+      throw new GitOperationError({
+        kind: 'failed',
+        message: 'git push failed',
+        gitArgs: args[2],
+        exitCode: 1,
+        stderr: ' ! [remote rejected] main -> main (internal server error)',
+      });
+    }
+    if (remote === 'took-unknown') {
+      await realAuthGitPush(...args);
+      throw new GitOperationError({
+        kind: 'failed',
+        message: 'git push failed',
+        gitArgs: args[2],
+        exitCode: 128,
+        stderr: 'send-pack: unexpected disconnect while reading sideband packet',
+      });
+    }
     if (remote === 'took' || remote === 'took-silent') await realAuthGitPush(...args);
     fakeNow += (args as unknown[])[3] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[3]);
     throw timedOut(args[2]);
   },
   readRemoteBranchTip: async (...args: Parameters<typeof realReadRemoteBranchTip>) => {
-    if (remote !== 'hang' && remote !== 'took-silent') return realReadRemoteBranchTip(...args);
+    if (remote !== 'hang' && remote !== 'took-silent' && remote !== 'took-unknown') return realReadRemoteBranchTip(...args);
     fakeNow += (args as unknown[])[4] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[4]);
     return undefined;
   },
@@ -362,7 +383,7 @@ describe('a merge that landed on the remote while the route answered 503', () =>
     expect(filesOnMain()).not.toContain('feature-6b.txt');
   });
 
-  test('an automatic merge run for a later head: merged at the head that landed, 409, never recorded as an automatic merge', async () => {
+  test('an automatic merge run for a later head: merged at the head that landed, 409; the auto-merge record says the later head did not merge', async () => {
     await openRequest(7, 'feature-7.txt');
     const landed = headOf('cr-7');
     expect(await landWhileUnavailable(7)).toBe(landed);
@@ -378,7 +399,7 @@ describe('a merge that landed on the remote while the route answered 503', () =>
       mergedBy: OTHER_MANAGER,
       expectedHeadSha: moved,
       visibleTo: undefined,
-      metadataPatch: { auto_merge: { state: 'merged', head_commit_sha: null } },
+      metadataPatch: { auto_merge: { status: 'merged', code: null, reason: null, agent: 'builder', head_commit_sha: null, checked_at: new Date().toISOString() } },
     });
     expect(result.ok).toBe(false);
     if (result.ok) return;
@@ -391,12 +412,62 @@ describe('a merge that landed on the remote while the route answered 503', () =>
     expect(row.status).toBe('merged');
     expect(row.headCommitSha).toBe(landed);
     expect(row.mergedBy).toBe(MANAGER);
-    expect(Object.keys(row.metadata ?? {})).not.toContain('auto_merge');
+    // The agent reads that its later head did not merge.
+    const record = (row.metadata as Record<string, Record<string, unknown>>).auto_merge!;
+    expect(record).toMatchObject({ status: 'merged', code: 'CR_LATER_HEAD_NOT_MERGED', agent: 'builder', head_commit_sha: moved, retryable: false });
+    expect(record.reason).toContain(landed.slice(0, 12));
+    expect(record.reason).toContain(moved.slice(0, 12));
+    expect(record.reason).toContain('not on');
+  });
+
+  test('the head branch is gone when a person retries: 200, recorded at the head that landed', async () => {
+    await openRequest(12, 'feature-12.txt');
+    const landed = headOf('cr-12');
+    expect(await landWhileUnavailable(12)).toBe(landed);
+    git(upstream.repoUrl, 'update-ref', '-d', 'refs/heads/cr-12');
+
+    const retry = await post('12/merge');
+    const body = (await retry.json()) as { merge?: { merge_commit_sha: string } };
+    expect(retry.status, JSON.stringify(body)).toBe(200);
+    expect(body.merge!.merge_commit_sha).toBe(landed);
+    const row = await rowOf(12);
+    expect(row.status).toBe('merged');
+    expect(row.headCommitSha).toBe(landed);
+  });
+});
+
+describe('a merge whose push failed with a text no rule knows', () => {
+  test('keeps the stored move: the push landed, and the next merge records it', async () => {
+    await openRequest(10, 'feature-10.txt');
+    const head = headOf('cr-10');
+    const before = mainTip();
+    const { res } = await againstHangingRemote('took-unknown', () => post('10/merge'));
+    expect(res.status, await res.text()).not.toBe(200);
+    expect(mainTip()).toBe(head);
+    expect(Object.keys((await rowOf(10)).metadata ?? {})).toContain('merge_pending');
+
+    const retry = await post('10/merge');
+    const merged = (await retry.json()) as { merge: { merge_commit_sha: string; base_sha_before: string } };
+    expect(retry.status, JSON.stringify(merged)).toBe(200);
+    expect(merged.merge.merge_commit_sha).toBe(head);
+    expect(merged.merge.base_sha_before).toBe(before);
+    expect((await rowOf(10)).status).toBe('merged');
   });
 });
 
 describe('a merge whose push the remote refused', () => {
-  test('clears the stored move: a later direct push of the head to the base is not recorded as this merge', async () => {
+  test('with its own server error: clears the stored move', async () => {
+    await openRequest(11, 'feature-11.txt');
+    const before = mainTip();
+    const { res } = await againstHangingRemote('refuses-5xx', () => post('11/merge'));
+    expect(res.status, await res.text()).not.toBe(200);
+    expect(mainTip()).toBe(before);
+    const row = await rowOf(11);
+    expect(row.status).toBe('open');
+    expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+  });
+
+  test('with a branch rule: clears the stored move; a later direct push of the head to the base is not recorded as this merge', async () => {
     await openRequest(9, 'feature-9.txt');
     const head = headOf('cr-9');
     const before = mainTip();

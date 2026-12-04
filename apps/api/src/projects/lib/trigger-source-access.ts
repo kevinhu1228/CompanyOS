@@ -35,13 +35,31 @@ export function capabilitiesSourceNeeds(spec: SourceSpec): string[] {
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
 /**
+ * True when `after` hears other events than `before`: another type, other log
+ * event patterns, source or subject, or another named change request. A PATCH
+ * checks the source only then: disabling a trigger or editing its prompt
+ * stores no new source.
+ */
+export function sourceChanged(before: SourceSpec, after: SourceSpec): boolean {
+  const key = (spec: SourceSpec) =>
+    JSON.stringify([
+      spec.type,
+      spec.type === 'log' ? [[...(spec.log?.types ?? [])].sort(), spec.log?.source ?? null, spec.log?.subject ?? null] : null,
+      spec.type === 'change_request' ? (spec.changeRequest?.crId ?? null) : null,
+    ]);
+  return key(before) !== key(after);
+}
+
+/**
  * Null when the caller may store `spec`'s source; else the 400 to answer.
  *
- * `declared`: a kortix.yaml trigger. It has no owner, and at fire time it
- * reads every capability grant (`handlerMayRead`, events/visibility.ts): its
- * writer must hold each action `capabilitiesSourceNeeds` names. Without one:
- * throws the 403 that names it. A runtime trigger has an owner, whose own
- * capabilities decide each delivery: it needs none here.
+ * Its writer must hold each action `capabilitiesSourceNeeds` names. Without
+ * one: throws the 403 that names it. Every trigger, kortix.yaml or runtime:
+ * delivery does not stand in for it. A kortix.yaml handler has no owner and
+ * reads every capability grant (`handlerMayRead`, events/visibility.ts), and a
+ * merge whose origin is a private or Space session is addressed to that
+ * session, which a runtime trigger's owner may open without
+ * `project.gitops.read`.
  *
  * A named change request must be one the caller may read, as GET reads it.
  * One it may not read (or no `project.gitops.read` at all) answers exactly as
@@ -52,12 +70,9 @@ export async function triggerSourceProblem(
   c: Context,
   loaded: Loaded,
   spec: SourceSpec,
-  opts: { declared: boolean },
 ): Promise<{ status: 400; error: string } | null> {
-  if (opts.declared) {
-    for (const action of capabilitiesSourceNeeds(spec)) {
-      await assertProjectCapability(c, loaded.userId, loaded.row.accountId, loaded.row.projectId, action);
-    }
+  for (const action of capabilitiesSourceNeeds(spec)) {
+    await assertProjectCapability(c, loaded.userId, loaded.row.accountId, loaded.row.projectId, action);
   }
   const crId = spec.type === 'change_request' ? spec.changeRequest?.crId : null;
   if (!crId) return null;

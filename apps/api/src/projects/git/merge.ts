@@ -6,7 +6,7 @@ import {
   ensureStoreObjects,
   hostFromRepoUrl,
   invalidateProjectMirror,
-  isPushOutcomeUnknown,
+  isPushRefusal,
   isRemotePushPolicyRejection,
   isTransientGitMirrorError,
   refreshMirror,
@@ -595,28 +595,19 @@ export async function moveBaseBranch(
     await pushWithinBudget(project, repoPath, pushArgs, options.pushBudgetMs ?? BASE_PUSH_BUDGET_MS);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
-    // Whatever this push's failure becomes, a push that got no answer may
-    // still land: the caller keeps what it stored for it (`pushOutcomeUnknown`).
-    const unknown = isPushOutcomeUnknown(error);
-    try {
-      await settleFailedPush(project, repoPath, baseRef, fromSha, toSha, error);
-    } catch (thrown) {
-      if (unknown && typeof thrown === 'object' && thrown !== null) outcomeUnknown.add(thrown);
-      throw thrown;
-    }
+    await settleFailedPush(project, repoPath, baseRef, fromSha, toSha, error);
   }
 }
 
-/** The errors of a base move whose push got no answer (`isPushOutcomeUnknown`). */
-const outcomeUnknown = new WeakSet<object>();
-
 /**
- * True when `error` came from a base move whose push got no answer: the push
- * may still land. False for every other failure, also a push the remote
- * answered: git knows that push did not land.
+ * True when git knows the base move behind `error` did not land: the remote
+ * refused the push or its lease (`isPushRefusal`), the base or the head moved
+ * (`HeadMovedError`: the lease names the old tip, so the push cannot land
+ * later), or the merge conflicts. Any other failure, a timeout or a text no
+ * rule knows, may hide a push the remote took.
  */
-export function pushOutcomeUnknown(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && outcomeUnknown.has(error);
+export function pushKnownNotLanded(error: unknown): boolean {
+  return error instanceof HeadMovedError || error instanceof MergeConflictError || isPushRefusal(error);
 }
 
 /**

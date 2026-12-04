@@ -28,7 +28,7 @@ import {
   projectsApp,
 } from '../lib/app';
 import { guardSession } from '../lib/http-session-access';
-import { triggerSourceProblem } from '../lib/trigger-source-access';
+import { sourceChanged, triggerSourceProblem } from '../lib/trigger-source-access';
 import { withProjectGitAuth } from '../lib/git';
 import { resolveSessionAgentName } from '../lib/session-create';
 import { requestAuditContext } from '../lib/serializers';
@@ -397,9 +397,8 @@ export function registerTriggersRoutes(): void {
         const problem = await validateEventTrigger(projectId, draft.event);
         if (problem) return c.json({ error: problem }, 400);
       }
-      // A kortix.yaml trigger reads every capability grant at fire time: its
-      // writer must hold each action an event it can match asks for.
-      const sourceProblem = await triggerSourceProblem(c, loaded, draft, { declared: true });
+      // The writer must hold each action an event the source can match asks for.
+      const sourceProblem = await triggerSourceProblem(c, loaded, draft);
       if (sourceProblem) return c.json({ error: sourceProblem.error }, sourceProblem.status);
       if (draft.type === 'app' && draft.app) {
         const problem = await handlerAppProblem(c, loaded, draft.app);
@@ -608,9 +607,6 @@ export function registerTriggersRoutes(): void {
           const current = extractTriggers(manifest).specs.find((s) => s.slug === slug);
           if (!current) return { ok: false, error: 'Not found', status: 404 };
           if (!touchesManifest) {
-            // The edit keeps the source: its writer still answers for what it reads.
-            const unchanged = await triggerSourceProblem(c, loaded, current, { declared: true });
-            if (unchanged) return { ok: false, ...unchanged };
             const mismatch = dmAgentMismatch(agentSpace, current.agent);
             if (mismatch) return { ok: false, status: 400, ...mismatch };
             effectivePinnedSessionId = current.pinnedSessionId;
@@ -637,9 +633,12 @@ export function registerTriggersRoutes(): void {
           if ('connector' in body && !('event_source' in body)) delete base.event_source;
           const draft = parseTriggerDraft({ ...base, ...body, slug: slug }, { existingSlug: slug });
           if ('error' in draft) return { ok: false, error: draft.error, status: 400 };
-          // The source after the edit, as a create checks it (POST /triggers).
-          const sourceProblem = await triggerSourceProblem(c, loaded, draft, { declared: true });
-          if (sourceProblem) return { ok: false, ...sourceProblem };
+          // A new source is checked as a create checks it (POST /triggers). An
+          // edit that keeps the source (enabled, the prompt, the agent) is not.
+          if (sourceChanged(current, draft)) {
+            const sourceProblem = await triggerSourceProblem(c, loaded, draft);
+            if (sourceProblem) return { ok: false, ...sourceProblem };
+          }
           const mismatch = dmAgentMismatch(agentSpace, draft.agent);
           if (mismatch) return { ok: false, status: 400, ...mismatch };
           // An edit that changes what the trigger starts asks about the new agent, as a create does

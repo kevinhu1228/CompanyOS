@@ -106,8 +106,7 @@ async function sourceProblem(c: Context<AppEnv>, loaded: NonNullable<Awaited<Ret
     const problem = await validateWebhookSecretConfiguration({ projectId, secretEnv: spec.secretEnv });
     if (problem) return c.json(problem, 409);
   }
-  // A runtime trigger has an owner, whose capabilities decide each delivery.
-  const problem = await triggerSourceProblem(c, loaded, spec, { declared: false });
+  const problem = await triggerSourceProblem(c, loaded, spec);
   if (problem) return c.json({ error: problem.error }, problem.status);
   return null;
 }
