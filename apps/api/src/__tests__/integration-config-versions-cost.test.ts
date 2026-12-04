@@ -274,6 +274,23 @@ describe('revert: what it reads and holds', () => {
   });
 });
 
+describe('revert: a path the head changed since', () => {
+  test('a later version wrote it at another size: 409 config_conflict naming it; nothing saved, the head unchanged', async () => {
+    const w = await workspace({
+      [V(1)]: { ...BASE, 'a.md': 'zero\n' },
+      [V(2)]: { ...BASE, 'a.md': 'one\n' },
+      [V(3)]: { ...BASE, 'a.md': 'a longer text than one\n' },
+    });
+    w.mark();
+    const r = await w.call('POST', `/config/versions/${V(2)}/revert`, {});
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ status: 'refused', http_status: 409, code: 'config_conflict', files: ['a.md'] });
+    expect(w.plans()).toEqual([]);
+    expect(w.head()).toBe(V(3));
+    expect(w.fileAtHead('a.md')).toBe('a longer text than one\n');
+  });
+});
+
 describe('detail: what it keeps', () => {
   test(`a version of ${CONFIG_VERSION_FILES_MAX + 3} files lists the first ${CONFIG_VERSION_FILES_MAX} in byte order, with files_truncated`, async () => {
     const many = Object.fromEntries(Array.from({ length: CONFIG_VERSION_FILES_MAX }, (_, i) => [`many/${String(i).padStart(4, '0')}.md`, `File ${i}.\n`]));
