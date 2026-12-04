@@ -593,11 +593,26 @@ export function changeRequestsOfMerge(key: MergeKey): Promise<ChangeRequestRow[]
 }
 
 /**
+ * Store the revert commit the service built for one merge, before it pushes
+ * the commit (`change-request-revert.ts`). Each attempt replaces the commit of
+ * the attempt before it: that push lost, so its commit is not on the base. The
+ * rows of the merge that already have a revert record are left as they are.
+ */
+export async function recordRevertPending(merge: MergeKey, commitSha: string): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({ revertPendingCommitSha: commitSha, updatedAt: new Date() })
+    .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)));
+}
+
+/**
  * Record a revert that landed (`change-request-revert.ts`) on every merged
  * request of that one merge: the request reverted, and the requests its merge
  * carried (`markChangeRequestsLanded` gave them the same merge commit and
  * base). One UPDATE; `status` stays `merged`. A row a revert already recorded
- * keeps its record. Empty when another revert recorded the merge first.
+ * keeps its record. Empty when another revert recorded the merge first. The
+ * stored revert commit (`recordRevertPending`) is cleared: once the record
+ * exists, no revert of the merge reads it again.
  */
 export async function recordChangeRequestRevert(
   merge: MergeKey,
@@ -606,7 +621,13 @@ export async function recordChangeRequestRevert(
   const now = new Date();
   const rows = await db
     .update(changeRequests)
-    .set({ revertCommitSha: revert.revertCommitSha, revertedBy: revert.revertedBy, revertedAt: now, updatedAt: now })
+    .set({
+      revertCommitSha: revert.revertCommitSha,
+      revertedBy: revert.revertedBy,
+      revertedAt: now,
+      revertPendingCommitSha: null,
+      updatedAt: now,
+    })
     .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)))
     .returning();
   return rows.sort((a, b) => a.number - b.number);

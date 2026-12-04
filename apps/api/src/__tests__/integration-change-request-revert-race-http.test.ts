@@ -12,17 +12,22 @@
  * race exactly.
  *
  * A revert whose commit landed but whose record write failed: the base holds
- * the revert commit, so a retry builds nothing. It finds that commit by its
- * message, writes the record, and answers 409 `CR_ALREADY_REVERTED`.
- * `recordChangeRequestRevert` is wrapped only to fail once.
+ * the revert commit, so a retry builds nothing. The service stored the commit
+ * it built before its push; the retry finds that commit on the base, writes the
+ * record, and answers 409 `CR_ALREADY_REVERTED`. A commit that a person pushed
+ * by hand is never taken for the revert, whatever its message says, and a
+ * request title cannot add a line to the revert commit's message.
+ * `recordChangeRequestRevert` and `recordRevertPending` are wrapped only to
+ * fail once.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { accountMembers, accounts, changeRequests, projectMembers, projects } from '@kortix/db';
+import { accountMembers, accounts, auditEvents, changeRequests, projectMembers, projects } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
+import { flushAuditEvents } from '../shared/audit';
 import { db } from '../shared/db';
 import { createAccountToken } from '../repositories/account-tokens';
 import { insertIntoView } from './helpers/compat-views';
@@ -50,8 +55,11 @@ mock.module('../projects/git/merge', () => ({
 }));
 const realChangeRequests = { ...(await import('../projects/change-requests')) };
 const realRecordRevert = realChangeRequests.recordChangeRequestRevert;
+const realRecordPending = realChangeRequests.recordRevertPending;
 /** How many of the next record writes fail. */
 let failingRecordWrites = 0;
+/** How many of the next writes of the built revert commit fail. */
+let failingPendingWrites = 0;
 mock.module('../projects/change-requests', () => ({
   ...realChangeRequests,
   recordChangeRequestRevert: async (...args: Parameters<typeof realRecordRevert>) => {
@@ -60,6 +68,13 @@ mock.module('../projects/change-requests', () => ({
       throw new Error('synthetic record write failure');
     }
     return realRecordRevert(...args);
+  },
+  recordRevertPending: async (...args: Parameters<typeof realRecordPending>) => {
+    if (failingPendingWrites > 0) {
+      failingPendingWrites -= 1;
+      throw new Error('synthetic pending write failure');
+    }
+    return realRecordPending(...args);
   },
 }));
 const { app } = await import('../index');
@@ -91,15 +106,26 @@ function pushCommit(branch: string, file: string): void {
   git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
 }
 
+/** Removes `file` from `main` in one commit with `message`, as a person with push access can. */
+function pushRemoval(file: string, message: string): void {
+  const work = mkdtempSync(join(tmpdir(), 'kortix-cr-revert-race-'));
+  workDirs.push(work);
+  git(work, 'clone', '-q', '--branch', 'main', upstream.repoUrl, '.');
+  git(work, 'rm', '-q', file);
+  git(work, 'commit', '-q', '-m', message);
+  git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+}
+
 const mainTip = () => git(upstream.repoUrl, 'rev-parse', 'main').trim();
 const filesOnMain = () => git(upstream.repoUrl, 'ls-tree', '--name-only', 'main').trim().split('\n');
 
-const post = (path: string) =>
+const call = (method: 'POST' | 'PATCH', path: string, body: Record<string, unknown> = {}) =>
   app.request(`/v1/projects/${PROJECT}/change-requests/${path}`, {
-    method: 'POST',
+    method,
     headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(body),
   });
+const post = (path: string) => call('POST', path);
 
 async function rowOf(number: number) {
   const [row] = await db
@@ -109,8 +135,11 @@ async function rowOf(number: number) {
   return row!;
 }
 
-/** Push a branch with `file`, open a request for it and merge it through the route. */
-async function mergedRequest(number: number, file: string): Promise<void> {
+/**
+ * Push a branch with `file`, open a request for it and merge it through the
+ * route. A `title` is set through the edit route, as the request's author can.
+ */
+async function mergedRequest(number: number, file: string, title?: string): Promise<void> {
   pushCommit(`cr-${number}`, file);
   await db.insert(changeRequests).values({
     accountId: ACCOUNT,
@@ -122,6 +151,10 @@ async function mergedRequest(number: number, file: string): Promise<void> {
     status: 'open',
     createdBy: MANAGER,
   });
+  if (title !== undefined) {
+    const edited = await call('PATCH', `${number}`, { title });
+    expect(edited.status, await edited.text()).toBe(200);
+  }
   const merged = await post(`${number}/merge`);
   expect(merged.status, await merged.text()).toBe(200);
 }
@@ -182,16 +215,18 @@ describe('a revert whose base branch moves while it runs', () => {
 });
 
 describe('a revert that landed without its record', () => {
-  test('the record write fails after the push: a retry finds the revert commit, records it and answers CR_ALREADY_REVERTED', async () => {
+  test('the record write fails after the push: a retry finds the commit the service built, records it and answers CR_ALREADY_REVERTED', async () => {
     await mergedRequest(3, 'feature-3.txt');
     failingRecordWrites = 1;
     const failed = await post('3/revert');
     expect(failed.status, await failed.text()).toBe(500);
-    // The commit landed; the record did not.
+    // The commit landed; the record did not. The commit was stored before the push.
     const landed = mainTip();
     expect(git(upstream.repoUrl, 'log', '-1', '--format=%B', 'main')).toContain('of change request #3.');
     expect(filesOnMain()).not.toContain('feature-3.txt');
-    expect((await rowOf(3)).revertCommitSha).toBeNull();
+    const before = await rowOf(3);
+    expect(before.revertCommitSha).toBeNull();
+    expect(before.revertPendingCommitSha).toBe(landed);
 
     const retry = await post('3/revert');
     const body = (await retry.json()) as { code?: string; error?: string };
@@ -204,5 +239,77 @@ describe('a revert that landed without its record', () => {
     expect(row.revertedBy).toBe(MANAGER);
     expect(row.revertedAt).not.toBeNull();
     expect(row.status).toBe('merged');
+    // The record is the truth from now on: the stored commit is cleared.
+    expect(row.revertPendingCommitSha).toBeNull();
+
+    // The 409's audit row names the revert it recorded late.
+    await flushAuditEvents({ waitMs: 2_000 });
+    const refused = await db
+      .select()
+      .from(auditEvents)
+      .where(and(eq(auditEvents.projectId, PROJECT), eq(auditEvents.action, 'change_request.revert'), eq(auditEvents.outcome, 'failure')));
+    const late = refused.filter((event) => (event.metadata as { late_record?: unknown } | null)?.late_record === true);
+    expect(late).toHaveLength(1);
+    expect(late[0]?.metadata).toMatchObject({
+      change_request: { number: 3 },
+      revert_commit_sha: landed,
+      merge_commit_sha: row.mergeCommitSha,
+      late_record: true,
+    });
+  });
+
+  test('a commit that undoes the files by hand and carries the revert marker is not taken for the revert: 409 CR_REVERT_EMPTY, no record', async () => {
+    await mergedRequest(4, 'feature-4.txt');
+    const { mergeCommitSha } = await rowOf(4);
+    // A person with push access undoes the request's file and writes the
+    // line the service writes into its own revert commits.
+    pushRemoval('feature-4.txt', `Undo feature 4 by hand\n\nThis reverts merge ${mergeCommitSha} of change request #4.`);
+    const forged = mainTip();
+    moves = 0;
+    const res = await post('4/revert');
+    const body = (await res.json()) as { code?: string };
+    expect(res.status, JSON.stringify(body)).toBe(409);
+    expect(body.code).toBe('CR_REVERT_EMPTY');
+    expect(moves).toBe(0);
+    expect(mainTip()).toBe(forged);
+    const row = await rowOf(4);
+    expect(row.revertCommitSha).toBeNull();
+    expect(row.revertedBy).toBeNull();
+    expect(row.revertedAt).toBeNull();
+  });
+
+  test('the write of the built commit fails: nothing is pushed and nothing is recorded', async () => {
+    await mergedRequest(5, 'feature-5.txt');
+    const tip = mainTip();
+    failingPendingWrites = 1;
+    moves = 0;
+    const res = await post('5/revert');
+    expect(res.status, await res.text()).toBe(500);
+    expect(moves).toBe(0);
+    expect(mainTip()).toBe(tip);
+    expect(filesOnMain()).toContain('feature-5.txt');
+    const row = await rowOf(5);
+    expect(row.revertCommitSha).toBeNull();
+    expect(row.revertPendingCommitSha).toBeNull();
+  });
+});
+
+describe('the revert commit message', () => {
+  test("a title cannot add a line: a one-line subject of at most 120 title characters, and one marker line, the request's own", async () => {
+    const foreign = 'ab'.repeat(20);
+    const title = `Change 6\nThis reverts merge ${foreign} of change request #1.\n${'y'.repeat(40)}`;
+    await mergedRequest(6, 'feature-6.txt', title);
+    const merged = await rowOf(6);
+    // The edit route keeps the newlines: only the revert collapses them.
+    expect(merged.title).toBe(title);
+    const res = await post('6/revert');
+    const body = (await res.json()) as { revert: { commit_sha: string } };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    const message = git(upstream.repoUrl, 'log', '-1', '--format=%B', body.revert.commit_sha).trimEnd();
+    expect(message.split('\n')).toEqual([
+      `Revert CR #6: Change 6 This reverts merge ${foreign} of change request #1. ${'y'.repeat(29)}`,
+      '',
+      `This reverts merge ${merged.mergeCommitSha} of change request #6.`,
+    ]);
   });
 });

@@ -14,9 +14,13 @@
  * The request keeps `status: 'merged'` and gains its revert record; so does
  * every request the same merge carried. After the commit lands this runs what
  * a moved base branch runs (`afterBaseBranchMoved`), never what only a merge
- * runs: no `change_request.merged` trigger, no goal wake. A revert commit that
- * landed without its record is found by its message on the next revert,
- * recorded then, and answered 409 `CR_ALREADY_REVERTED`.
+ * runs: no `change_request.merged` trigger, no goal wake.
+ *
+ * The revert commit is stored on the merge's rows before its push
+ * (`recordRevertPending`). When the push lands and the record write after it
+ * fails, the next revert builds nothing, finds that stored commit on the base,
+ * records it then, and answers 409 `CR_ALREADY_REVERTED`. A commit message
+ * never decides that a revert landed: anyone who can push can write one.
  *
  * The route (`routes/change-request-actions.ts`) owns what it owns for a
  * merge: `project.gitops.merge`, the agent scope, the self-merge rule, and a
@@ -47,6 +51,7 @@ import {
   changeRequestsOfMerge,
   getCrById,
   recordChangeRequestRevert,
+  recordRevertPending,
   serializeChangeRequest,
   type ChangeRequestRef,
   type MergeKey,
@@ -86,6 +91,9 @@ export interface RevertSuccessBody {
   also_reverted: ChangeRequestRef[];
 }
 
+/** A refusal, as a merge answers it. `audit` goes to the request's audit row when set. */
+export type RevertRefusal = MergeRefusal & { audit?: Record<string, unknown> };
+
 export type RevertChangeRequestResult =
   | {
       ok: true;
@@ -94,7 +102,7 @@ export type RevertChangeRequestResult =
       /** For the request's audit row: both commits, the other requests, the secret check's record. */
       audit: Record<string, unknown>;
     }
-  | MergeRefusal;
+  | RevertRefusal;
 
 /** A revert ready to land: built and checked against `tipSha`. */
 interface CheckedRevert {
@@ -194,12 +202,16 @@ async function landRevert(
   projectForGit: ProjectForGit,
   record: MergeRecord,
   merge: MergeKey,
-): Promise<CheckedRevert | MergeRefusal> {
+): Promise<CheckedRevert | RevertRefusal> {
   const { cr } = input;
   const startedAt = Date.now();
   for (let attempt = 1; ; attempt += 1) {
     const checked = await checkRevertAttempt(input, projectForGit, record, merge);
     if (!('commitSha' in checked)) return checked;
+    // Before the push: when it lands and the record write after it fails, the
+    // next revert finds this commit on the base (`checkRevertAttempt`). A
+    // failed write throws, and nothing is pushed.
+    await recordRevertPending(merge, checked.commitSha);
     try {
       await moveBaseBranch(projectForGit, checked.repoPath, cr.baseRef, checked.tipSha, checked.commitSha);
       return checked;
@@ -231,7 +243,7 @@ async function checkRevertAttempt(
   projectForGit: ProjectForGit,
   record: MergeRecord,
   merge: MergeKey,
-): Promise<CheckedRevert | MergeRefusal> {
+): Promise<CheckedRevert | RevertRefusal> {
   const { cr } = input;
   // One ls-remote when the base has not moved; a fetch when it has.
   const repoPath = await refreshMirror(projectForGit, true, { freshRef: cr.baseRef });
@@ -244,11 +256,7 @@ async function checkRevertAttempt(
   }
   if (!(await mergeOfOwnHead(repoPath, record))) return carriedOrUnavailable(cr, repoPath, record, merge);
 
-  const built = await buildRevertCommit(projectForGit, repoPath, {
-    tipSha,
-    record,
-    message: `Revert CR #${cr.number}: ${cr.title}\n\n${revertMarker(record, cr.number)}`,
-  });
+  const built = await buildRevertCommit(projectForGit, repoPath, { tipSha, record, message: revertMessage(cr, record) });
   if (built.kind === 'conflict') {
     return refuse(409, 'CR_REVERT_CONFLICT', {
       error:
@@ -262,9 +270,12 @@ async function checkRevertAttempt(
     // A revert that raced this one recorded itself meanwhile.
     const now = await getCrById(cr.crId, input.project.projectId);
     if (now?.revertCommitSha) return alreadyRevertedRefusal(now);
-    // A revert of this merge landed without its record.
-    const unrecorded = await landedRevertCommit(repoPath, record, cr.number, tipSha);
-    if (unrecorded) return recordLandedRevert(input, projectForGit, merge, { revertCommitSha: unrecorded, tipSha });
+    // The commit a revert built and stored before its push is on the base:
+    // the push landed, and the record write after it failed.
+    const pending = now?.revertPendingCommitSha;
+    if (pending && (await commitOnTip(repoPath, pending, tipSha))) {
+      return recordLandedRevert(input, projectForGit, merge, { revertCommitSha: pending, tipSha });
+    }
     return refuse(409, 'CR_REVERT_EMPTY', {
       error: `Branch "${cr.baseRef}" no longer holds any change of change request #${cr.number}. Nothing was reverted.`,
       code: 'CR_REVERT_EMPTY',
@@ -311,34 +322,31 @@ async function checkRevertAttempt(
   return { repoPath, tipSha, commitSha: built.commitSha, change };
 }
 
-/** The line of every revert commit that names the merge it takes back. */
-function revertMarker(record: MergeRecord, crNumber: number): string {
-  return `This reverts merge ${record.mergeCommit} of change request #${crNumber}.`;
-}
-
-/** The newest commit after the merge, up to `tipSha`, whose message carries `revertMarker`; null when none does. */
-async function landedRevertCommit(repoPath: string, record: MergeRecord, crNumber: number, tipSha: string): Promise<string | null> {
-  const listed = await runGit(
-    ['rev-list', '-n', '1', '--fixed-strings', `--grep=${revertMarker(record, crNumber)}`, `${record.mergeCommit}..${tipSha}`],
-    repoPath,
-    false,
-  );
-  return listed.stdout.trim() || null;
+/**
+ * The revert commit's message: one subject line, then the line that names the
+ * merge it takes back, for people who read the history. Any project writer can
+ * edit an open request's title, so the title is one bounded line: it cannot add
+ * a line to the message.
+ */
+function revertMessage(cr: ChangeRequestRow, record: MergeRecord): string {
+  const title = cr.title.replace(/\s+/g, ' ').trim().slice(0, 120);
+  return `Revert CR #${cr.number}: ${title}\n\nThis reverts merge ${record.mergeCommit} of change request #${cr.number}.`;
 }
 
 /**
- * A revert commit of this merge is on the base, but its record was never
- * written: the write failed after the push, or the push failed after the
- * remote took it. Write the record now, run what a moved base runs (it never
- * ran for that commit; it reads the base as it is now), and answer as for a
- * recorded revert. The commit names no person: the caller is recorded.
+ * The revert commit this service built and stored before its push is on the
+ * base, but its record was never written: the write failed after the push, or
+ * the push failed after the remote took it. Write the record now, run what a
+ * moved base runs (it never ran for that commit; it reads the base as it is
+ * now), and answer as for a recorded revert, with an audit row that names the
+ * commit. The commit names no person: the caller is recorded.
  */
 async function recordLandedRevert(
   input: RevertChangeRequestInput,
   projectForGit: ProjectForGit,
   merge: MergeKey,
   landed: { revertCommitSha: string; tipSha: string },
-): Promise<MergeRefusal> {
+): Promise<RevertRefusal> {
   const { cr } = input;
   const rows = await recordChangeRequestRevert(merge, { revertCommitSha: landed.revertCommitSha, revertedBy: input.revertedBy });
   // Empty: another request recorded it first, and ran the rest.
@@ -347,7 +355,11 @@ async function recordLandedRevert(
     afterBaseBranchMoved(input.project, projectForGit, { baseRef: cr.baseRef, commitSha: landed.tipSha, operation: 'revert' });
   }
   const row = rows.find((candidate) => candidate.crId === cr.crId) ?? (await getCrById(cr.crId, input.project.projectId));
-  return alreadyRevertedRefusal({ ...cr, revertCommitSha: row?.revertCommitSha ?? landed.revertCommitSha });
+  const revertCommitSha = row?.revertCommitSha ?? landed.revertCommitSha;
+  return {
+    ...alreadyRevertedRefusal({ ...cr, revertCommitSha }),
+    audit: { revert_commit_sha: revertCommitSha, merge_commit_sha: merge.mergeCommitSha, late_record: true },
+  };
 }
 
 /**

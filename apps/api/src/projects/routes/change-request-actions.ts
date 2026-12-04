@@ -213,6 +213,8 @@ export function registerChangeRequestActionsRoutes(): void {
       });
       if (!reverted.ok) {
         if (reverted.rethrow) throw reverted.rethrow;
+        // A revert recorded late: the refusal's row names its commit.
+        if (reverted.audit) annotateAuditEvent({ metadata: reverted.audit });
         return c.json(reverted.body, reverted.status, reverted.headers);
       }
       annotateAuditEvent({ metadata: reverted.audit });
