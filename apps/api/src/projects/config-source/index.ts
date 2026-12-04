@@ -42,13 +42,18 @@
  * The volume head is read per call, never pinned: a caller that wants one
  * view reads `head()` and passes `at`.
  *
+ * The flag comes from the project row a request read at its start. A flag
+ * flip inside one request is not seen: its save can land in the store that
+ * stopped serving. Flips are operator-only, so this is accepted.
+ *
  * The writer: `configWriterFor` is the git writer for every project. The one
  * write path is `applyConfigChange` (./apply-change.ts): it picks the store by
  * the read rule above, runs the merge's checks on either store, and saves a
  * volume version or a git commit.
- * Until plan task P4.2 moves the writers onto it, a workspace served from its
- * config volume that is written through `configWriterFor` diverges: the write
- * lands in git, and reads keep serving the volume.
+ * The API config writers save through it on a workspace served from its
+ * config volume (P4.2, `projects/lib/config-save.ts`). A write through
+ * `configWriterFor` there is refused (409 `served_from_config_volume`):
+ * it would land in git, where no read looks.
  */
 import { featureFlagDef, resolveFeatureFlag } from '../../feature-flags/registry';
 import { projectFeatureFlagEnabled } from '../../feature-flags/for-project';

@@ -463,7 +463,8 @@ export async function listConnectorMoves(projectId: string): Promise<ConnectorMo
 export type MoveResult =
   | { ok: true; status: 'sign_in'; connection_id: string; to: { slug: string; name: string; url: string } }
   | { ok: true; status: 'moved' }
-  | { ok: false; status: 400 | 404 | 409 | 502; error: string };
+  /** `body`: a config volume refusal's response body (`{ error, code, … }`), sent as it is. */
+  | { ok: false; status: 400 | 404 | 409 | 422 | 502 | 503; error: string; body?: Record<string, unknown> };
 
 /** Why this connector cannot move now, or null. Checked at the start and again at the switch. */
 async function moveBlocker(projectId: string, connectorId: string, slug: string, provider: string, to: McpApp): Promise<string | null> {
@@ -533,7 +534,14 @@ export async function moveConnector(input: {
   );
   if (signedIn) {
     const finished = await finishMarkedMove(signedIn.connectionId, input.writer);
-    if (finished && !finished.ok) return { ok: false, status: finished.status === 409 ? 409 : 502, error: finished.error };
+    if (finished && !finished.ok) {
+      // A config volume refusal keeps its status, code and body (422 a secret, 503 busy, 409 no kortix.yaml); a git failure answers 409 or 502, as before.
+      const status = finished.status;
+      if (finished.body && (status === 400 || status === 404 || status === 409 || status === 422 || status === 503)) {
+        return { ok: false, status, error: finished.error, body: finished.body };
+      }
+      return { ok: false, status: status === 409 ? 409 : 502, error: finished.error };
+    }
     return { ok: true, status: 'moved' };
   }
 

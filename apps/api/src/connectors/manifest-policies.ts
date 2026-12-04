@@ -1,5 +1,5 @@
 import { areValidConditions, isValidMatcher, MAX_POLICY_SETS_PER_CONNECTOR, MAX_RULES_PER_POLICY_SET, POLICY_SETS_UNSUPPORTED_PROVIDERS, policySetNameError } from '@kortix/manifest-schema';
-import { type DefaultMode, type ProjectPolicySpec, configReaderAt, extractProjectPolicies, projectPoliciesToManifestEntries, projectPolicySettingsToManifest, type ConnectorPolicyAction, type ConnectorPolicySpec, extractConnectors, extractAgents, grantsByAgent, loadManifestForEdit, type ConfigWriterRef } from '../projects/surface';
+import { ConfigVolumeNoManifestError, synthesizeBlankManifest, type DefaultMode, type ProjectPolicySpec, configReaderAt, extractProjectPolicies, projectPoliciesToManifestEntries, projectPolicySettingsToManifest, type ConnectorPolicyAction, type ConnectorPolicySpec, extractConnectors, extractAgents, grantsByAgent, loadManifestForEdit, type ConfigWriterRef } from '../projects/surface';
 import { type RulesMatrix, rulesMatrix } from './agent-rules-matrix';
 import { normalizeConditions } from './policy';
 import { canonicalConnectorAlias } from '../shared/connector-alias';
@@ -30,7 +30,14 @@ export async function readRulesManifest(
 ): Promise<Awaited<ReturnType<typeof loadManifestForEdit>> | null> {
   // `lazy`: picking the store reads no git; the git credential resolves inside the read.
   const reader = await configReaderAt(row, row.defaultBranch, { gitAuth: 'lazy' });
-  if (reader.store === 'volume') return loadManifestForEdit(row, reader, { rethrowReadErrors: true });
+  if (reader.store === 'volume') {
+    return loadManifestForEdit(row, reader).catch((error: unknown) => {
+      // A version with no kortix.yaml reads as no rule. This view is never saved:
+      // every writer re-reads through `loadManifestForEdit`, which refuses it.
+      if (error instanceof ConfigVolumeNoManifestError) return synthesizeBlankManifest({ name: row.name, manifestPath: row.manifestPath });
+      throw error;
+    });
+  }
   return loadManifestForEdit(row, reader).catch(() => null);
 }
 

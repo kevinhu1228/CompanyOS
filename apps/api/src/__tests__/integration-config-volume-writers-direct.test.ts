@@ -199,6 +199,36 @@ describe('skills', () => {
   });
 });
 
+describe('skills: the refusals of the volume path', () => {
+  test('flag on: create where the skill folder already holds an unregistered SKILL.md: 409 skill_exists, the file unchanged, nothing saved', async () => {
+    const EXISTING = '---\nname: side-two\ndescription: someone else\n---\n\n# side-two\n';
+    const w = await workspace('on', { volume: { 'skills/side-two/SKILL.md': EXISTING } });
+    const base = headOf(w);
+    const mark = fake.writes.length;
+    const r = await call(w, 'POST', `/v1/projects/${w.projectId}/skills`, { name: 'Side Two', description: 'synthetic' });
+    expect(r).toEqual({ status: 409, body: { error: 'A skill named "side-two" already exists', code: 'skill_exists' } });
+    expect(fileAtHead(w, 'skills/side-two/SKILL.md')).toBe(EXISTING);
+    expect(headOf(w)).toBe(base);
+    expect(fake.writes.slice(mark)).toEqual([]);
+  });
+
+  test('flag on: removal of a skill folder that holds a file kortix.yaml imports: 409, nothing saved', async () => {
+    const w = await workspace('on', {
+      volume: {
+        'kortix.yaml': `${MANIFEST}imports:\n  - skills/side-skill/agents.yaml\nskills:\n  side-skill: skills/side-skill\n`,
+        'skills/side-skill/SKILL.md': '---\nname: side-skill\ndescription: synthetic\n---\n\n# side-skill\n',
+        'skills/side-skill/agents.yaml': 'agents:\n  helper:\n    tools: "*"\n',
+      },
+    });
+    const base = headOf(w);
+    const mark = fake.writes.length;
+    const r = await call(w, 'POST', `/v1/projects/${w.projectId}/skills/remove`, { folder: 'skills/side-skill', confirm: true });
+    expect(r).toEqual({ status: 409, body: { error: 'Skill folder contains manifest configuration' } });
+    expect(headOf(w)).toBe(base);
+    expect(fake.writes.slice(mark)).toEqual([]);
+  });
+});
+
 describe('the file editor', () => {
   const edit = (w: Workspace, path: string, content: string, expected: string, ref = 'main') =>
     call(w, 'PUT', `/v1/projects/${w.projectId}/files/content`, { path, ref, content, expected_revision: expected });

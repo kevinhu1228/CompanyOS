@@ -33,8 +33,10 @@ const { db } = await import('../shared/db');
 const { encryptProjectSecret } = await import('../projects/secrets');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { ensureChannelConnectorDeclared } = await import('../connectors/channel-manifest');
-const { installKortixVault } = await import('../connectors/kortix-agent/provision');
+const { installKortixPayments, installKortixVault } = await import('../connectors/kortix-agent/provision');
+const { kortixAgentMcpUrl } = await import('../connectors/kortix-agent/host');
 const { CONFIG_CHANGE_MAX_MESSAGE_BYTES } = await import('@kortix/api-contract');
+const { SHORTENED_MARKER } = await import('../projects/lib/config-commit-message');
 const gitAuth = await import('../projects/lib/git');
 
 const fake = fakePlatinum();
@@ -226,10 +228,11 @@ describe('the App writers', () => {
     expect(yaml).not.toContain('synthetic-app-trigger-');
     expect(yaml).not.toContain('path: apps/web');
     const message = fake.messages.get(headOf(w))!;
-    // The writer sent it within the bound of one change (refused with 400 `config_change_too_large` otherwise);
-    // Platinum keeps the first 2000 code points of it (ATTRIBUTION_LIMITS.message).
+    // Cut to the smaller of the change's 4096 bytes and the attribution's 2000 code points (ATTRIBUTION_LIMITS.message):
+    // the version message keeps the marker.
     expect(message.startsWith('chore: remove App web and its triggers synthetic-app-trigger-00-')).toBe(true);
     expect([...message].length).toBeLessThanOrEqual(2000);
+    expect(message.endsWith(SHORTENED_MARKER)).toBe(true);
   });
 });
 
@@ -293,6 +296,17 @@ describe('a write with no request (a channel connector sync, an install on a fla
     expect(headOf(w)).not.toBe(base);
     expect(await authorOf(w, headOf(w))).toMatchObject({ kind: 'system', label: 'Kortix' });
     expect(yamlAtHead(w)).toContain('Kortix Vault');
+  });
+
+  test('the Kortix Payments install on its flag: saved on the volume as Kortix', async () => {
+    const w = await served();
+    const gitBefore = tipOf(w.bare);
+    const base = headOf(w);
+    await installKortixPayments(w.projectId, w.accountId);
+    expect(headOf(w)).not.toBe(base);
+    expect(await authorOf(w, headOf(w))).toMatchObject({ kind: 'system', label: 'Kortix' });
+    expect(yamlAtHead(w)).toContain(`url: ${kortixAgentMcpUrl('payments')}`);
+    expect(tipOf(w.bare)).toBe(gitBefore);
   });
 
   test('a closing workspace: skipped, nothing saved', async () => {

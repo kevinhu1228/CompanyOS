@@ -388,7 +388,9 @@ async function removeSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, fo
   if (added.length > 0) return c.json({ error: 'Removal would leave invalid project configuration', ...boundedIssues(added) }, 409);
   manifest.raw = plan.raw;
   const writes = manifestWrites(manifest);
-  if ([manifest.path, ...writes.alsoExpect.map((file) => file.path)].some((path) => path?.startsWith(`${folder}/`))) {
+  // The manifest and every file it imports: a volume read carries no blob revisions, so `alsoExpect` is empty there.
+  const configFiles = [manifest.path, ...(manifest.imports?.files ?? []).map((file) => file.path), ...writes.alsoExpect.map((file) => file.path)];
+  if (configFiles.some((path) => path?.startsWith(`${folder}/`))) {
     return c.json({ error: 'Skill folder contains manifest configuration' }, 409);
   }
   const saved = await saveConfigChange(requestConfigWriter(c, loaded.row.accountId), loaded.row, {

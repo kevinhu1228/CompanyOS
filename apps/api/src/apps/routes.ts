@@ -515,7 +515,7 @@ export function registerAppsRoutes(): void {
           external_url: ExternalUrlSchema.optional(),
         }) } } },
       },
-      responses: { 201: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409) },
+      responses: { 201: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 422, 503) },
     }),
     async (c: any) => {
       const projectId = workspaceIdParam(c);
@@ -704,7 +704,7 @@ export function registerAppsRoutes(): void {
           folder_id: z.string().uuid().nullable().optional(),
         }) } } },
       },
-      responses: { 200: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 502, 503) },
+      responses: { 200: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 422, 502, 503) },
     }),
     async (c: any) => {
       const { workspaceId: projectId, appId } = c.req.param();
@@ -789,7 +789,7 @@ export function registerAppsRoutes(): void {
       },
       responses: {
         200: json(z.object({ ok: z.boolean(), images: ImageReleaseObject, triggers_removed: z.array(z.string()) }), 'Deleted'),
-        ...errors(400, 403, 404, 409, 502),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c: any) => {

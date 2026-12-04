@@ -15,7 +15,7 @@ import { appLinks, apps } from '@kortix/db';
 import { validateAppsV2, type ManifestIssue } from '@kortix/manifest-schema';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { mutateManifestWithRetry, type ManifestCommitResult } from '../connectors/manifest-mutation';
-import { withProjectGitAuth, withoutAppTriggers, type ConfigWriterRef } from '../projects/surface';
+import { servedConfigVolumeHead, withProjectGitAuth, withoutAppTriggers, type ConfigWriterRef } from '../projects/surface';
 import { db } from '../shared/db';
 import { AppLimitError, assertAppMachineWithinLimits } from './limits';
 import { UnknownLinkedAppError, resolveAppLinks, writeAppLinks } from './links';
@@ -39,7 +39,7 @@ const isRow = (value: unknown): value is Row => typeof value === 'object' && val
 
 /** The project a manifest commit loaded, or the answer it must return. */
 type ProjectLoad =
-  | { ok: true; project: Awaited<ReturnType<typeof withProjectGitAuth>> }
+  | { ok: true; project: Parameters<typeof mutateManifestWithRetry>[0] }
   | { ok: false; error: string; status: number };
 
 /** The fields of an App update that kortix.yaml can declare. */
@@ -74,11 +74,14 @@ export function declaredAppFields(block: unknown): AppManifestFields {
 /**
  * The project row and git session a manifest commit reads kortix.yaml
  * through: 404 when the project does not exist, 400 when the file cannot be
- * read. Both commits (write and remove) answer the same refusals.
+ * read. Both commits (write and remove) answer the same refusals. A workspace
+ * served from its config volume is decided first and resolves no git
+ * credential (as `commitProjectName`).
  */
 async function loadManifestProject(projectId: string): Promise<ProjectLoad> {
   const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
+  if (await servedConfigVolumeHead(row)) return { ok: true, project: row };
   try {
     return { ok: true, project: await withProjectGitAuth(row) };
   } catch (error) {

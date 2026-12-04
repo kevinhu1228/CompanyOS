@@ -15,8 +15,33 @@
  *
  * The answers map to what each writer answers today (see
  * {@link saveConfigChange}).
+ *
+ * Who may write, flag on. The volume runs the section checks of
+ * `applyConfigChange`; today's direct git writes run none. These writers
+ * answer differently with the flag on (to be decided before any production
+ * flip):
+ * - connector delete and a policy-set rename that rewrite
+ *   `agents[].policy_sets`: 403 without `project.agent.write`;
+ * - the in-request connector move that rewrites Composio triggers: 403
+ *   without `project.trigger.update` (the OAuth finish writes as Kortix);
+ * - an agent prompt in a `prompt_file` outside `agents/`: 403 without
+ *   `project.file.write`;
+ * - the account rename: 403 without `project.settings.write` (the route
+ *   checks `account.write` only);
+ * - a person's change that adds what looks like a secret: 422
+ *   `config_secret_detected` (git saves it; no writer here passes
+ *   `allowSecrets`);
+ * - a skill removal of more than 500 paths: 400 `config_change_too_large`.
+ * The tests: `integration-config-volume-writers-rights.test.ts`, and the
+ * file editor's secret in `integration-config-volume-writers-direct.test.ts`.
+ *
+ * A save that may have landed (`CONFIG_SAVE_MAY_HAVE_LANDED`:
+ * `config_save_unknown`, `config_head_not_recorded`, …) returns before the
+ * writer updates its rows. Those mirrors then stay stale until the next
+ * sync reads the volume: `metadata.default_agent`, App rows, the project and
+ * account names, connector rows. No job repairs them sooner.
  */
-import type { ConfigChangeFile, ConfigVersion } from '@kortix/api-contract';
+import { CONFIG_CHANGE_MAX_MESSAGE_BYTES, type ConfigChangeFile, type ConfigVersion } from '@kortix/api-contract';
 import type { ManifestIssue } from '@kortix/manifest-schema';
 import { DriveStorageError } from '../../drives/volumes';
 import { PROJECT_ACTIONS } from '../../iam/actions';
@@ -30,6 +55,7 @@ import { VOLUME_VERSION_ID } from '../config-source/types';
 import { volumeReadUnavailable } from '../config-source/volume';
 import { CONFIG_SAVE_MAY_HAVE_LANDED } from '../config-volume';
 import { ManifestWriteRefusedError } from '../manifest-io';
+import { ATTRIBUTION_LIMITS } from '../config-volume/attribution';
 import { boundConfigMessage } from './config-commit-message';
 
 /** Who saves a config change, and what the request says about them. */
@@ -81,7 +107,7 @@ export interface ConfigSaveChange {
   removes: string[];
   /** The volume version the writer read. */
   base: string;
-  /** Bounded to `CONFIG_CHANGE_MAX_MESSAGE_BYTES` here, never refused for its size. */
+  /** Bounded here to `CONFIG_CHANGE_MAX_MESSAGE_BYTES` and the attribution's 2000 code points, never refused for its size. */
   message: string;
 }
 
@@ -150,7 +176,8 @@ export async function saveConfigChange(
       writer.actor,
       project,
       // A system write never passes `allowSecrets`; no writer here does.
-      { files: change.files, removes: change.removes, base: change.base, message: boundConfigMessage(change.message) },
+      // Bound by bytes (the change's limit) and by code points (the version's attribution keeps 2000), so the marker survives both.
+      { files: change.files, removes: change.removes, base: change.base, message: boundConfigMessage(change.message, CONFIG_CHANGE_MAX_MESSAGE_BYTES, ATTRIBUTION_LIMITS.message) },
       writer.system ? { system: true } : { authType: writer.authType, sessionPrincipal: writer.sessionPrincipal },
     );
   } catch (err) {
@@ -163,7 +190,13 @@ export async function saveConfigChange(
   if (outcome.status === 'applied') return { ok: true, version: outcome.version };
   if (outcome.status === 'head_moved') return conflict();
   const { status: _status, http_status: httpStatus, code, error, ...detail } = outcome;
-  if (code === 'config_conflict' || code === 'config_base_invalid' || code === 'config_base_unknown') return conflict();
+  if (code === 'config_base_invalid' || code === 'config_base_unknown') {
+    // The head or the flag changed under the request: the writer reads again. Logged, so a base error that persists
+    // (a bug, not a race) is seen, not only read as "kortix.yaml changed" by the caller.
+    logger.warn('[config-save] the save base is not a version the store serves; answered as a revision conflict', { projectId: project.projectId, code, base: change.base });
+    return conflict();
+  }
+  if (code === 'config_conflict') return conflict();
   if (httpStatus === 403) throw buildDenialError(detail.action ?? PROJECT_ACTIONS.PROJECT_FILE_WRITE, code, error);
   if (code === 'MANIFEST_INVALID') throw new ManifestWriteRefusedError(error, (detail.issues ?? []) as ManifestIssue[]);
   return failure(httpStatus, code, error, detail);

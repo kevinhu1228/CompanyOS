@@ -41,7 +41,7 @@ import { assertNoGrantEscalation } from '../../middleware/agent-grant-ceiling';
 import { isBorrowedSessionPrincipal } from '../../iam/agent-scope';
 import { db } from '../../shared/db';
 import { isValidIdentifier } from '../secrets';
-import { commitManifest, loadManifestForEdit } from '../lib/triggers';
+import { commitManifest, loadManifestForEdit, manifestReadRefusal } from '../lib/triggers';
 import { rethrowConfigVolumeUnavailable } from '../config-source';
 import { propagateProjectSecretsToActiveSandboxes } from '../lib/sandbox-env-sync';
 import { eagerlyProvisionAgentIdentities, type AgentIdentity } from '../../accounts/iam/custom-roles';
@@ -125,7 +125,7 @@ export function registerAgentScopeRoutes(): void {
       },
       responses: {
         200: json(z.any(), 'Updated agent scope'),
-        ...errors(400, 403, 404, 409, 502),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c) => {
@@ -194,6 +194,8 @@ export function registerAgentScopeRoutes(): void {
       } catch (e) {
         rethrowDatabaseError(e);
         rethrowConfigVolumeUnavailable(e);
+        const readRefused = manifestReadRefusal(e);
+        if (readRefused) return c.json(readRefused.body, readRefused.status);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
@@ -265,7 +267,7 @@ export function registerAgentScopeRoutes(): void {
         requestConfigWriter(c, loaded.row.accountId),
       );
       if ('error' in committed) {
-        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 409 | 502);
+        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 404 | 409 | 422 | 502 | 503);
       }
       // Pushed now for a person and a governed agent. A session that borrows a
       // human's authority may not force a re-push (POST /secrets/sync refuses it,
@@ -314,7 +316,7 @@ export function registerAgentScopeRoutes(): void {
       },
       responses: {
         200: json(GrantSecretToAgentResultSchema, 'Secret granted to the agent'),
-        ...errors(400, 403, 404, 409, 502),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c) => {
@@ -397,6 +399,8 @@ export function registerAgentScopeRoutes(): void {
       } catch (e) {
         rethrowDatabaseError(e);
         rethrowConfigVolumeUnavailable(e);
+        const readRefused = manifestReadRefusal(e);
+        if (readRefused) return c.json(readRefused.body, readRefused.status);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
@@ -447,7 +451,7 @@ export function registerAgentScopeRoutes(): void {
         requestConfigWriter(c, loaded.row.accountId),
       );
       if ('error' in committed) {
-        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 409 | 502);
+        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 404 | 409 | 422 | 502 | 503);
       }
       pushGrantChange(projectId);
 

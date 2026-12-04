@@ -19,7 +19,7 @@ import {
   extractConnectors,
 } from '../projects/connectors';
 import { withProjectGitAuth } from '../projects/lib/git';
-import type { ConfigWriterRef } from '../projects/surface';
+import { servedConfigVolumeHead, type ConfigWriterRef } from '../projects/surface';
 import { db, withDbTransaction } from '../shared/db';
 import { featureDisabledBody } from '../feature-flags/gate';
 import { resolveFeatureFlag } from '../feature-flags/registry';
@@ -215,11 +215,14 @@ export async function upsertConnectorInManifest(
     return { ok: false, error: disabled.error, status: 403, body: disabled };
   }
 
-  let gitProject: Awaited<ReturnType<typeof withProjectGitAuth>>;
-  try {
-    gitProject = await withProjectGitAuth(row);
-  } catch (e) {
-    return { ok: false, error: (e as Error).message || 'failed to read manifest', status: 400 };
+  // Served from its config volume: the store is decided first, and no git credential is resolved (as `commitProjectName`).
+  let gitProject: Parameters<typeof upsertConnectorInManifestWithRetry>[0] = row;
+  if (!(await servedConfigVolumeHead(row))) {
+    try {
+      gitProject = await withProjectGitAuth(row);
+    } catch (e) {
+      return { ok: false, error: (e as Error).message || 'failed to read manifest', status: 400 };
+    }
   }
 
   const result = await upsertConnectorInManifestWithRetry(gitProject, draft, options.alsoMutate, options.writer);
@@ -231,7 +234,7 @@ export async function upsertConnectorInManifest(
 }
 
 async function upsertConnectorInManifestWithRetry(
-  project: Awaited<ReturnType<typeof withProjectGitAuth>>,
+  project: Parameters<typeof mutateManifestWithRetry>[0],
   draft: ConnectorDraft,
   alsoMutate?: ConnectorWriteOptions['alsoMutate'],
   writer?: ConfigWriterRef,

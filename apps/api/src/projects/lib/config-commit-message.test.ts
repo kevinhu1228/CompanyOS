@@ -59,4 +59,15 @@ describe('a config change message within its bound', () => {
     expect(Buffer.byteLength(cut)).toBeLessThanOrEqual(40);
     expect(/[\uD800-\uDFFF]/u.test(cut.replace(/\p{Extended_Pictographic}/gu, ''))).toBe(false);
   });
+
+  test('the smaller bound wins: a message within the bytes but over the code points is cut to the code points, the marker kept', () => {
+    const cut = boundConfigMessage('y'.repeat(3000), 4096, 2000);
+    expect([...cut].length).toBe(2000);
+    expect(cut.endsWith(SHORTENED_MARKER)).toBe(true);
+    // Multi-byte characters: the byte bound is the smaller one.
+    const wide = boundConfigMessage('\u00e9'.repeat(3000), 4096, 2000);
+    expect(Buffer.byteLength(wide)).toBeLessThanOrEqual(4096);
+    expect([...wide].length).toBeLessThanOrEqual(2000);
+    expect(wide.endsWith(SHORTENED_MARKER)).toBe(true);
+  });
 });

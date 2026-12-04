@@ -61,7 +61,7 @@ import { projectsApp } from '../lib/app';
 import { hiddenResourcesForRequest } from '../lib/project-resources';
 import { AgentBehaviorConfigSchema } from '../lib/compile-agent-config';
 import { withProjectGitAuth } from '../lib/git';
-import { loadManifestForEdit } from '../lib/triggers';
+import { loadManifestForEdit, manifestReadRefusal } from '../lib/triggers';
 import { allowStaleMirrorReads } from '../git/mirror';
 import { MANIFEST_FILENAME, manifestWrites } from '../triggers';
 import { rethrowDatabaseError } from '../../shared/database-errors';
@@ -246,6 +246,8 @@ export function registerAgentConfigRoutes(): void {
       } catch (e) {
         rethrowDatabaseError(e);
         rethrowConfigVolumeUnavailable(e);
+        const readRefused = manifestReadRefusal(e);
+        if (readRefused) return c.json(readRefused.body, readRefused.status);
         if (isManifestSyntaxError(e)) {
           // Repair mode: My Kortix runs while kortix.yaml is not YAML, and its
           // config is platform-owned. Every other agent names the error.
@@ -368,6 +370,8 @@ export function registerAgentConfigRoutes(): void {
         rethrowDatabaseError(error);
         // A config volume outage answers its 503, never "kortix.yaml cannot be read".
         rethrowConfigVolumeUnavailable(error);
+        const readRefused = manifestReadRefusal(error);
+        if (readRefused) return c.json(readRefused.body, readRefused.status);
         return c.json(
           { error: (error as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
@@ -510,6 +514,8 @@ export function registerAgentConfigRoutes(): void {
       } catch (e) {
         rethrowDatabaseError(e);
         rethrowConfigVolumeUnavailable(e);
+        const readRefused = manifestReadRefusal(e);
+        if (readRefused) return c.json(readRefused.body, readRefused.status);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
