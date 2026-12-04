@@ -362,6 +362,13 @@ describe('imports path rule — validator and JSON schema agree', () => {
     ['a\\b.yaml', false],
     ['dir/*.yaml', false],
     ['dir/{a,b}.yaml', false],
+    // What git would read as a pathspec, not a path: a segment that starts with ":", a leading "-".
+    [':(top)memory', false],
+    [':memory/a.yaml', false],
+    ['team/:(glob)agents', false],
+    ['-agents.yaml', false],
+    ['team/a:b.yaml', true],
+    ['team/a-b.yaml', true],
   ];
   for (const [path, ok] of cases) {
     test(`${JSON.stringify(path)} is ${ok ? 'accepted' : 'rejected'}`, () => {

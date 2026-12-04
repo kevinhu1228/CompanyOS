@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AgentGrant } from '@kortix/db';
 import { findGrantEscalation, grantAdditions } from './agent-grant-ceiling';
+import { AgentGrantMap } from './agent-grant-map';
 
 const grant = (agent: string, over: Partial<AgentGrant> = {}): AgentGrant => ({
   agent,
@@ -101,25 +102,6 @@ describe('findGrantEscalation', () => {
     expect(await escalation([writer, wide], [writer])).toBeNull();
   });
 
-  test('removing every agent un-governs them all: refused for a writer that does not hold every grant', async () => {
-    const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
-    expect(await escalation([writer, wide], [])).toEqual({ target: 'merger', dimension: 'governance', item: 'agents' });
-    // No agent before: nothing was governed, nothing widens.
-    expect(await escalation([], [])).toBeNull();
-  });
-
-  test('a writer that holds every grant may remove every agent', async () => {
-    const full = grant('root', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
-    const result = await findGrantEscalation({
-      writer: full,
-      writerMayPerform: async () => true,
-      allPermissions: ALL,
-      before: new Map([['root', full], ['w', grant('w')]]),
-      after: new Map(),
-    });
-    expect(result).toBeNull();
-  });
-
   test('naming a subagent it cannot start unattended itself is refused (KRTX-5366)', async () => {
     expect(await escalation([grant('merger')], [grant('merger', { subagents: ['vault'] })])).toEqual({
       target: 'merger',
@@ -157,5 +139,56 @@ describe('findGrantEscalation', () => {
       after: new Map([['n', grant('n', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' })]]),
     });
     expect(result).toBeNull();
+  });
+});
+
+describe('findGrantEscalation: governance and the default agent (grant maps from the shared builder)', () => {
+  const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+  const narrow = grant('n', { permissions: ['project.read'] });
+  const governed = (grants: AgentGrant[], defaultGrant: AgentGrant | null) => new AgentGrantMap(grants.map((g) => [g.agent, g]), { governed: true, defaultGrant });
+  const ungoverned = () => new AgentGrantMap([], { governed: false, defaultGrant: null });
+  const full = grant('root', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+  const verdict = (before: AgentGrantMap, after: AgentGrantMap, by: AgentGrant = writer, may: (action: string) => boolean = (a) => holds.has(a)) =>
+    findGrantEscalation({ writer: by, writerMayPerform: async (action) => may(action), allPermissions: ALL, before, after });
+
+  test('governed before, ungoverned after (the agents map gone): refused, naming the governance rule', async () => {
+    expect(await verdict(governed([writer, wide], writer), ungoverned())).toEqual({ target: 'merger', dimension: 'governance', item: 'agents' });
+  });
+
+  test('a writer that holds every grant may leave the workspace ungoverned', async () => {
+    expect(await verdict(governed([full, wide], full), ungoverned(), full, () => true)).toBeNull();
+  });
+
+  test('every agent disabled (still governed, the default agent unchanged): not a widening', async () => {
+    expect(await verdict(governed([writer, wide], null), governed([], null))).toBeNull();
+  });
+
+  test('ungoverned before and after: nothing was governed, nothing widens', async () => {
+    expect(await verdict(ungoverned(), ungoverned())).toBeNull();
+  });
+
+  test('default_agent removed while agents remain: the default session widens to no restriction, refused', async () => {
+    expect(await verdict(governed([writer, wide], writer), governed([writer, wide], null))).toEqual({
+      target: 'default',
+      dimension: 'permissions',
+      item: 'project.delete',
+    });
+  });
+
+  test('default_agent pointed at an agent with a grant the writer does not hold: refused', async () => {
+    expect(await verdict(governed([writer, wide], writer), governed([writer, wide], wide))).toMatchObject({ target: 'default', dimension: 'permissions' });
+  });
+
+  test('default_agent pointed at an agent whose grant the writer holds: passes', async () => {
+    expect(await verdict(governed([writer, narrow], writer), governed([writer, narrow], narrow))).toBeNull();
+  });
+
+  test('a writer that holds every grant may remove default_agent or point it anywhere', async () => {
+    expect(await verdict(governed([full, wide], full), governed([full, wide], null), full, () => true)).toBeNull();
+    expect(await verdict(governed([full, narrow], narrow), governed([full, narrow], full), full, () => true)).toBeNull();
+  });
+
+  test('maps that do not come from the builder carry no governance: removing every agent there is a removal', async () => {
+    expect(await escalation([writer, wide], [])).toBeNull();
   });
 });

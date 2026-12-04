@@ -1,10 +1,11 @@
 /**
- * `ConfigChangeRequestSchema`: a change path holds no control character, and
- * a change names at most `CONFIG_CHANGE_MAX_PATHS` paths and
- * `CONFIG_CHANGE_MAX_BYTES` bytes of files in all.
+ * `ConfigChangeRequestSchema`: a change path holds no control character and
+ * nothing git reads as a pathspec, a change names at most
+ * `CONFIG_CHANGE_MAX_PATHS` paths and `CONFIG_CHANGE_MAX_BYTES` bytes of files
+ * in all, and its message holds at most `CONFIG_CHANGE_MAX_MESSAGE_BYTES`.
  */
 import { describe, expect, test } from 'bun:test';
-import { CONFIG_CHANGE_MAX_BYTES, CONFIG_CHANGE_MAX_PATHS, ConfigChangeRequestSchema } from '../config-change';
+import { CONFIG_CHANGE_MAX_BYTES, CONFIG_CHANGE_MAX_MESSAGE_BYTES, CONFIG_CHANGE_MAX_PATHS, ConfigChangeRequestSchema } from '../config-change';
 
 const change = (files: Array<{ path: string; content: string }>, removes: string[] = []) => ({ files, removes, base: 'vc_base', message: 'synthetic' });
 const ok = (value: unknown) => ConfigChangeRequestSchema.safeParse(value).success;
@@ -31,5 +32,22 @@ describe('ConfigChangeRequestSchema', () => {
     const fill = 'a'.repeat(CONFIG_CHANGE_MAX_BYTES - 2);
     expect(ok(change([{ path: 'agents/a.md', content: fill }, { path: 'agents/b.md', content: 'é' }]))).toBe(true);
     expect(ok(change([{ path: 'agents/a.md', content: fill }, { path: 'agents/b.md', content: 'éa' }]))).toBe(false);
+  });
+
+  test('a path git reads as a pathspec (a segment that starts with ":", a leading "-") is refused, in a file and in a remove', () => {
+    for (const bad of [':(top)memory/x.yaml', 'agents/:(glob)*.md', ':memory/x.yaml', '-rf.md']) {
+      expect(ok(change([{ path: bad, content: 'x' }]))).toBe(false);
+      expect(ok(change([], [bad]))).toBe(false);
+    }
+    expect(ok(change([{ path: 'agents/a:b.md', content: 'x' }], ['agents/a-b.md']))).toBe(true);
+  });
+
+  test(`a message of at most ${CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes, counted as UTF-8`, () => {
+    expect(CONFIG_CHANGE_MAX_MESSAGE_BYTES).toBe(4096);
+    const at = (message: string) => ok({ ...change([{ path: 'agents/a.md', content: 'x' }]), message });
+    expect(at('a'.repeat(CONFIG_CHANGE_MAX_MESSAGE_BYTES))).toBe(true);
+    expect(at('a'.repeat(CONFIG_CHANGE_MAX_MESSAGE_BYTES + 1))).toBe(false);
+    expect(at(`${'a'.repeat(CONFIG_CHANGE_MAX_MESSAGE_BYTES - 2)}é`)).toBe(true);
+    expect(at(`${'a'.repeat(CONFIG_CHANGE_MAX_MESSAGE_BYTES - 1)}é`)).toBe(false);
   });
 });

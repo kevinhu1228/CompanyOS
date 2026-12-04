@@ -22,10 +22,12 @@
  * who may write what.
  *
  * First, once, before any storage call: the change itself (a path that names
- * no file, holds a control character (C0, DEL, C1) or is named twice, a file
- * over the size bound: 400; more than `CONFIG_CHANGE_MAX_PATHS` paths or
- * `CONFIG_CHANGE_MAX_BYTES` bytes of files, the bounds of one config import:
- * 400 `config_change_too_large`). Then `base`: no version id of the store
+ * no file, holds a control character (C0, DEL, C1), holds what git reads as
+ * a pathspec (a segment that starts with `:`, a leading `-`) or is named
+ * twice, a file over the size bound: 400; more than `CONFIG_CHANGE_MAX_PATHS`
+ * paths or `CONFIG_CHANGE_MAX_BYTES` bytes of files, the bounds of one config
+ * import, or a message over `CONFIG_CHANGE_MAX_MESSAGE_BYTES`: 400
+ * `config_change_too_large`). Then `base`: no version id of the store
  * (`config_base_invalid`), or one the store does not know
  * (`config_base_unknown`): 400; a remove of a path `base` does not hold: 400.
  *
@@ -39,9 +41,11 @@
  * that version, after = that version plus the change. In this order (the
  * merge's checks, `change-request-merge.ts`):
  * 1. Config paths: a path that is workspace content (`memory/`,
- *    `apps/<slug>/`), or that is new and no config path (`isConfigPath`, with
- *    the manifest names and the references of before and after): 400
- *    `config_path_invalid`.
+ *    `apps/<slug>/`), or that is no config path (`isConfigPath`, with the
+ *    manifest names and the references of before and after): 400
+ *    `config_path_invalid`. Git checks every path of the change (the repo
+ *    holds app source and CI too); the volume checks a path new to it (the
+ *    import put only config paths there).
  * 2. Write rights per path, as the direct routes assert them: `agents/` needs
  *    `project.agent.write` (the agent config route); `skills/` needs
  *    `project.skill.write`, and a remove there also `project.agent.write`
@@ -55,8 +59,10 @@
  *    the action its direct route asserts (`requiredManifestActions`); a change
  *    after which an agent newly holds `project.config.automerge` needs a
  *    writer who holds it. 403 naming the action.
- * 4. Grant ceiling: a governed agent grants only what it holds, and leaves
- *    no agent ungoverned (`assertNoGrantEscalationBy`). 403
+ * 4. Grant ceiling: a governed agent grants only what it holds, to an agent
+ *    or to the `default` session (`default_agent`), and leaves no governed
+ *    manifest ungoverned (`assertNoGrantEscalationBy`). A side that does not
+ *    compile is governed, its default session denied. 403
  *    `agent_grant_escalation`.
  * 5. Secret scan of the lines each file adds over its text at `base`, once,
  *    each file on its own (the per-file check below proves the changed paths
@@ -113,8 +119,10 @@
  */
 import {
   CONFIG_CHANGE_MAX_BYTES,
+  CONFIG_CHANGE_MAX_MESSAGE_BYTES,
   CONFIG_CHANGE_MAX_PATHS,
   CONFIG_PATH_CONTROL_CHARACTER,
+  CONFIG_PATH_PATHSPEC,
   type ConfigAuthor,
   type ConfigChangeApplied,
   type ConfigChangeFile,
@@ -135,7 +143,7 @@ import { actsAsFullIdentity } from '../../iam/person-credential';
 import { logger } from '../../lib/logger';
 import { boundedIssues } from '../../openapi';
 import { grantNewlyHolds } from '../agents/automerge-grant';
-import { grantsOfManifestText } from '../agents/grants';
+import { grantsOfManifestText, unreadManifestGrants } from '../agents/grants';
 import { requiredManifestActions } from '../change-request-policy';
 import {
   CONFIG_FILE_MAX_BYTES,
@@ -262,7 +270,9 @@ async function servingVolume(project: ConfigStoreProject): Promise<ConfigVolume 
  * Paths normalized and checked, before any storage call; a refusal names
  * every bad path. A change names at most {@link CONFIG_CHANGE_MAX_PATHS} paths
  * and {@link CONFIG_CHANGE_MAX_BYTES} bytes of files (the bounds of one config
- * import request), and no path holds a control character.
+ * import request), a message of at most {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES}
+ * bytes (it is recorded for every path), and no path holds a control
+ * character or what git reads as a pathspec.
  */
 function planChange(change: ConfigChange): PlannedChange | ConfigChangeRefused {
   const normalize = (path: string): string | null => {
@@ -278,10 +288,20 @@ function planChange(change: ConfigChange): PlannedChange | ConfigChangeRefused {
   if (all.length > CONFIG_CHANGE_MAX_PATHS) {
     return refused(400, 'config_change_too_large', `A change names at most ${CONFIG_CHANGE_MAX_PATHS} paths; this one names ${all.length}.`);
   }
+  const messageBytes = Buffer.byteLength(change.message, 'utf8');
+  if (messageBytes > CONFIG_CHANGE_MAX_MESSAGE_BYTES) {
+    return refused(400, 'config_change_too_large', `The message of a change holds at most ${CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes; this one holds ${messageBytes}.`);
+  }
   const control = all.filter((path) => CONFIG_PATH_CONTROL_CHARACTER.test(path));
   if (control.length) return refused(400, 'config_path_invalid', 'A change path holds no control character.', { paths: control });
   const bad = all.filter((path) => normalize(path) === null);
   if (bad.length) return refused(400, 'config_path_invalid', 'A change path names one file, relative to the config root.', { paths: bad });
+  const pathspec = all.filter((path) => CONFIG_PATH_PATHSPEC.test(path) || CONFIG_PATH_PATHSPEC.test(normalize(path)!));
+  if (pathspec.length) {
+    return refused(400, 'config_path_invalid', 'No segment of a change path starts with ":", and no change path starts with "-": git reads such a path as a pathspec.', {
+      paths: pathspec,
+    });
+  }
   const seen = new Set<string>();
   const twice = all.map((path) => normalize(path)!).filter((path) => (seen.has(path) ? true : (seen.add(path), false)));
   if (twice.length) return refused(400, 'config_path_invalid', 'A change names each path once.', { paths: [...new Set(twice)] });
@@ -310,6 +330,8 @@ interface VersionView {
   record: CompileRecord;
   /** The files directly in `folder` (`''` = root), each with its mode (null when the store names none). */
   folder(folder: string): Promise<Map<string, number | null>>;
+  /** Check 1 applies to every changed path (git: the repo holds more than config), not only to a path new to the store. */
+  everyPathChecked: boolean;
 }
 
 /**
@@ -332,7 +354,7 @@ async function checkAt(
   const after = overlay(on.reader, on.record, planned);
   const compiled = await compileFromReader(after.reader, on.id, manifestPath);
   const denied =
-    configPathRefusal(planned, atBase, before, compiled, manifestPath) ??
+    configPathRefusal(planned, atBase, before, compiled, manifestPath, on.everyPathChecked) ??
     (await checkChange(actor, project.projectId, before, compiled, planned)) ??
     (scan ? secretRefusal(scanChange(planned, atBase), !opts.sessionPrincipal && actsAsFullIdentity(opts.authType, actor), change.allowSecrets === true) : null) ??
     validationRefusal(compiled);
@@ -395,7 +417,13 @@ async function gitVersionView(project: GitBackedProject, at: string): Promise<Ve
       return [new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), createHash('sha256').update(bytes).digest('hex')];
     },
   };
-  return { id: at, reader, record: emptyRecord(), folder: async (folder) => new Map(paths.filter((path) => parentOf(path) === folder).map((path) => [path, null])) };
+  return {
+    id: at,
+    reader,
+    record: emptyRecord(),
+    folder: async (folder) => new Map(paths.filter((path) => parentOf(path) === folder).map((path) => [path, null])),
+    everyPathChecked: true,
+  };
 }
 
 /** A listing of a name that is a file (`409 not_a_directory`): the folder holds nothing. */
@@ -406,13 +434,14 @@ async function volumeVersionView(cv: ConfigVolume, at: string): Promise<VersionV
   return {
     id: at,
     ...(await versionReaderOf(cv, at)),
+    everyPathChecked: false,
     async folder(folder) {
       const entries = await readConfigTree(cv, { at, ...(folder ? { prefix: folder } : {}), recursive: false }).catch((err: unknown) => {
         if (isNotADirectory(err)) return [];
         throw err;
       });
-      // A listing may name the file type bits too (0o100755): only the permission bits are compared and sent.
-      return new Map(entries.map((e) => [e.path, e.mode == null ? null : e.mode & 0o7777]));
+      // `readConfigTree` keeps only the permission bits of a listing's mode (0o100755 reads 0o755).
+      return new Map(entries.map((e) => [e.path, e.mode ?? null]));
     },
   };
 }
@@ -603,9 +632,11 @@ function referencesOf(compiled: CompiledVersion): { files: Set<string>; folders:
 }
 
 /**
- * Check 1 of the header: workspace content is never config, and a path new
- * to the volume must be a config path under the manifest of the head or of
- * the change. A path the volume holds is config already (the import put only
+ * Check 1 of the header: workspace content is never config, and a checked
+ * path must be a config path under the manifest of the head or of the
+ * change. With `everyPath` (git) every changed path is checked: the repo
+ * holds app source and CI too. Else (the volume) only a path new to the
+ * store: a path the volume holds is config already (the import put only
  * config paths there).
  */
 function configPathRefusal(
@@ -614,11 +645,12 @@ function configPathRefusal(
   before: CompiledVersion,
   after: CompiledVersion,
   manifestPath: string | null,
+  everyPath: boolean,
 ): ConfigChangeRefused | null {
   const [b, a] = [referencesOf(before), referencesOf(after)];
   const references = { files: new Set([...b.files, ...a.files]), folders: [...new Set([...b.folders, ...a.folders])] };
-  const isNew = (path: string) => (atBase.get(path) ?? null) === null;
-  const bad = changedPaths(planned).filter((path) => isContentPath(path) || (isNew(path) && !isConfigPath(path, { manifestPath, references })));
+  const checked = (path: string) => everyPath || (atBase.get(path) ?? null) === null;
+  const bad = changedPaths(planned).filter((path) => isContentPath(path) || (checked(path) && !isConfigPath(path, { manifestPath, references })));
   if (!bad.length) return null;
   return refused(400, 'config_path_invalid', 'A config change writes config paths only: the manifest, the config folders, and the files the manifest names.', { paths: bad });
 }
@@ -658,8 +690,8 @@ function pathActions(planned: PlannedChange, manifest: Set<string>): string[] {
 async function checkChange(actor: Actor, projectId: string, before: CompiledVersion, after: CompiledVersion, planned: PlannedChange): Promise<ConfigChangeRefused | null> {
   const beforeText = before.manifest?.content ?? null;
   const afterText = after.manifest?.content ?? null;
-  const grantsBefore = grantsOfManifestText(beforeText);
-  const grantsAfter = grantsOfManifestText(afterText);
+  const grantsBefore = grantsOf(before);
+  const grantsAfter = grantsOf(after);
   const required = [...pathActions(planned, manifestFiles(before, after)), ...requiredManifestActions(beforeText, afterText)];
   if (grantNewlyHolds(grantsBefore, grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)) required.push(PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE);
   for (const action of new Set(required)) {
@@ -671,10 +703,19 @@ async function checkChange(actor: Actor, projectId: string, before: CompiledVers
   try {
     await assertNoGrantEscalationBy(governed, projectId, grantsBefore, grantsAfter);
   } catch (err) {
-    if (err instanceof HTTPException && err.status === 403) return refused(403, 'agent_grant_escalation', err.message);
+    if (err instanceof HTTPException && err.status === 403) {
+      const body = (await err.getResponse().json().catch(() => ({}))) as { action?: unknown };
+      return refused(403, 'agent_grant_escalation', err.message, typeof body.action === 'string' ? { action: body.action } : {});
+    }
     throw err;
   }
   return null;
+}
+
+/** The agent grants of one side: its manifest's; governed with the default session denied when it does not compile (an import that does not resolve). */
+function grantsOf(compiled: CompiledVersion) {
+  const grants = grantsOfManifestText(compiled.manifest?.content ?? null);
+  return compiled.valid ? grants : unreadManifestGrants(grants);
 }
 
 /**

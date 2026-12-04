@@ -1,5 +1,6 @@
 import type { EnvironmentNetwork } from '@kortix/shared/sandbox';
 import type { AgentGrant } from '@kortix/db';
+import { AgentGrantMap } from '../../iam/agent-grant-map';
 import { isMyKortixAgentName } from '@kortix/shared';
 import { PROJECT_ACTIONS } from '../../iam/actions';
 import { agentMayPerform, canonicalizeGrantActions, canonicalizeGrantConnectors } from '../../iam/agent-scope';
@@ -137,30 +138,48 @@ function grantFromSpec(agentName: string, spec: AgentSpec): AgentGrant | null {
 
 /**
  * Every declared, enabled agent's grant, by name: what each agent's sessions
- * would receive. The non-escalation check (iam/agent-grant-ceiling.ts) diffs
- * this before and after a manifest write.
+ * would receive, with whether the manifest governs its agents and the grant
+ * of a `default`-booted session (`AgentGrantMap`). The non-escalation check
+ * (iam/agent-grant-ceiling.ts) diffs this before and after a manifest write.
  */
-export function grantsByAgent(loaded: LoadedAgents): Map<string, AgentGrant> {
-  const out = new Map<string, AgentGrant>();
+export function grantsByAgent(loaded: LoadedAgents): AgentGrantMap {
+  const out: Array<[string, AgentGrant]> = [];
   for (const spec of loaded.specs) {
     const grant = spec.enabled ? grantFromSpec(spec.name, spec) : null;
-    if (grant) out.set(spec.name, grant);
+    if (grant) out.push([spec.name, grant]);
   }
-  return out;
+  return new AgentGrantMap(out, {
+    governed: loaded.specs.length > 0 || loaded.errors.length > 0,
+    defaultGrant: grantFromLoadedAgents(DEFAULT_AGENT_SENTINEL, loaded),
+  });
 }
 
 /**
  * `grantsByAgent` of a manifest's text (the file at some ref). An absent or
- * unparseable manifest declares no grants: the runtime default-denies every
- * agent of an unparseable manifest, so reading it as empty never widens.
+ * empty manifest governs nothing. One that does not parse declares no grants
+ * and is governed with the default session denied: the runtime default-denies
+ * every agent of an unparseable manifest, so this reading never widens.
  */
-export function grantsOfManifestText(text: string | null): Map<string, AgentGrant> {
-  if (!text?.trim()) return new Map();
+export function grantsOfManifestText(text: string | null): AgentGrantMap {
+  if (!text?.trim()) return new AgentGrantMap([], { governed: false, defaultGrant: null });
   try {
     return grantsByAgent(extractAgents(parseManifestString(text)));
   } catch {
-    return new Map();
+    return unreadManifestGrants(new AgentGrantMap([], { governed: false, defaultGrant: null }));
   }
+}
+
+/**
+ * The grants of a manifest that does not read or does not compile (an
+ * import that does not resolve): the per-agent grants its text declares,
+ * governed, and the default session denied. The runtime never serves such a
+ * version with no restriction, so neither does the ceiling's reading of it.
+ */
+export function unreadManifestGrants(declared: AgentGrantMap): AgentGrantMap {
+  return new AgentGrantMap(declared, {
+    governed: true,
+    defaultGrant: { agent: DEFAULT_AGENT_SENTINEL, permissions: [], connectors: [], env: [] },
+  });
 }
 
 /** Pure resolution rule (no I/O) — see `resolveAgentGrant`. Exported for tests. */

@@ -13,6 +13,12 @@
  *   commit is the one the git writer makes; a moved head answers the git
  *   writer's `head_moved`.
  *
+ * - A path the repo holds is no config path for that: a write or remove of
+ *   app source or CI answers 400 `config_path_invalid`. A remove of a path
+ *   `base` lacks: 400 `config_path_not_found`. A path or an import git would
+ *   read as a pathspec: refused. A base that reached the remote after the
+ *   mirror's last fetch: accepted.
+ *
  * The volume store is covered by integration-config-change-apply.test.ts.
  */
 import { beforeAll, describe, expect, test } from 'bun:test';
@@ -40,7 +46,14 @@ const MANIFEST = [
   '    secrets: []',
   '',
 ].join('\n');
-const SEED = { 'kortix.yaml': MANIFEST, 'agents/worker.md': 'You are the worker.\n', 'skills/notes/SKILL.md': '# Notes\n' };
+const SEED = {
+  'kortix.yaml': MANIFEST,
+  'agents/worker.md': 'You are the worker.\n',
+  'skills/notes/SKILL.md': '# Notes\n',
+  // The repo holds more than config: app source and CI.
+  '.github/workflows/x.yml': 'on: push\n',
+  'src/app.ts': 'export {};\n',
+};
 /** Synthetic, assembled at runtime: an Anthropic-shaped key no scanner flags in this file. */
 const FAKE_PROVIDER_KEY = ['sk', 'ant', `api03-${'aB3dE5gH7jK9mN2pQ4sT6vW8yZ'.repeat(2)}`].join('-');
 
@@ -148,5 +161,55 @@ describe('a valid change on a git-served workspace', () => {
     expect(r).toEqual({ status: 'head_moved' });
     expect(await upstreamTip(w.f)).toBe(moved);
     expect(await upstreamFile(w.f, 'kortix.yaml')).toBe(MANIFEST);
+  });
+});
+
+describe('paths on a git-served workspace', () => {
+  test('a write to an existing .github/workflows file, a remove of existing app source: 400 config_path_invalid naming it, nothing pushed', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.owner, change(w, { '.github/workflows/x.yml': 'on: [push, pull_request]\n' }))).toMatchObject({
+      status: 'refused',
+      http_status: 400,
+      code: 'config_path_invalid',
+      paths: ['.github/workflows/x.yml'],
+    });
+    expect(await apply(w, w.owner, change(w, {}, { removes: ['src/app.ts'] }))).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_invalid', paths: ['src/app.ts'] });
+    await pushedNothing(w);
+  });
+
+  test('a remove of a path base does not hold: 400 config_path_not_found naming it, nothing pushed', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.owner, change(w, {}, { removes: ['agents/none.md'] }))).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_not_found', paths: ['agents/none.md'] });
+    await pushedNothing(w);
+  });
+
+  test('a change path with a segment that starts with ":": 400 config_path_invalid, nothing pushed', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.owner, change(w, { 'kortix.yaml': `imports: [':(top)memory']\n${MANIFEST}`, ':(top)memory/x.yaml': 'agents:\n  helper:\n    tools: "*"\n' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_invalid', paths: [':(top)memory/x.yaml'] });
+    await pushedNothing(w);
+  });
+
+  test('a manifest that imports ":(top)memory" (a literal folder of that name in the repo): 422 MANIFEST_INVALID with an imports issue, nothing pushed', async () => {
+    const w = await workspace();
+    await w.f.push({ ':(top)memory/decoy.yaml': 'agents:\n  decoy:\n    tools: "*"\n', 'memory/today.md': 'Workspace content.\n' }, 'literal folder');
+    const base = await upstreamTip(w.f);
+    const r = await apply(w, w.owner, change(w, { 'kortix.yaml': `imports: [':(top)memory']\n${MANIFEST}` }, { base }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 422, code: 'MANIFEST_INVALID' });
+    expect(r.status === 'refused' ? r.issues?.map((i) => i.path) : null).toEqual(['imports']);
+    expect(await upstreamTip(w.f)).toBe(base);
+  });
+});
+
+describe('the base of a git-served change', () => {
+  test('a base commit that reached the remote after the mirror\'s last fetch: one forced fetch finds it, applied', async () => {
+    const w = await workspace();
+    // The first change fetches the mirror (and is refused: no path right).
+    expect(await apply(w, w.filer, change(w, { 'agents/worker.md': 'Edited.\n' }))).toMatchObject({ status: 'refused', http_status: 403 });
+    await w.f.push({ 'agents/worker.md': 'Pushed from a laptop.\n' }, 'laptop edit');
+    const base = await upstreamTip(w.f);
+    const r = await apply(w, w.owner, change(w, { 'agents/worker.md': 'Edited on the new tip.\n' }, { base }));
+    expect(r).toMatchObject({ status: 'applied' });
+    expect(await upstreamFile(w.f, 'agents/worker.md')).toBe('Edited on the new tip.\n');
   });
 });

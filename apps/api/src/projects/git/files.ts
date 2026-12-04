@@ -904,7 +904,8 @@ function gitManifestImportReader(repoPath: string, ref: string): ManifestImportR
     /^[0-9a-f]{40}$/.test(ref) ? cachedGitRead(repoPath, ref, op, arg, load) : load();
   return {
     async list(path) {
-      const listed = await cache('import-ls-tree', path, () => runGitCapture(['ls-tree', '-r', ref, '--', path], repoPath));
+      // `--literal-pathspecs`: the import names a path, as every other reader of it reads it (the write path's checks list paths literally).
+      const listed = await cache('import-ls-tree', path, () => runGitCapture(['--literal-pathspecs', 'ls-tree', '-r', ref, '--', path], repoPath));
       if (listed.exitCode !== 0) {
         throw new Error(
           `git ls-tree ${ref} -- ${path} failed (exit ${listed.exitCode}): ${listed.stderr.trim() || 'no output'}`,

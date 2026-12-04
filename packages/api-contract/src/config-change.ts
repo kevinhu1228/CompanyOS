@@ -45,15 +45,21 @@ export type ConfigVersion = z.infer<typeof ConfigVersionSchema>;
  */
 export const CONFIG_CHANGE_MAX_PATHS = 500;
 export const CONFIG_CHANGE_MAX_BYTES = 25 * 1024 * 1024;
+/** The most bytes (UTF-8) the message of one change holds: it is written into the record of every path the change names. */
+export const CONFIG_CHANGE_MAX_MESSAGE_BYTES = 4096;
 
 /** A C0 control character (U+0000–U+001F), DEL (U+007F) or a C1 control character (U+0080–U+009F): never part of a config path. */
 export const CONFIG_PATH_CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
 
-/** A repo-relative config path: not empty, no control character. */
+/** What git reads as a pathspec, not a path: a segment that starts with `:` (pathspec magic such as `:(top)`), or a leading `-` (an option). Never part of a config path. */
+export const CONFIG_PATH_PATHSPEC = /(?:^|\/):|^-/;
+
+/** A repo-relative config path: not empty, no control character, nothing git reads as a pathspec. */
 const ConfigChangePathSchema = z
   .string()
   .min(1)
-  .refine((path) => !CONFIG_PATH_CONTROL_CHARACTER.test(path), { message: 'A config path holds no control character.' });
+  .refine((path) => !CONFIG_PATH_CONTROL_CHARACTER.test(path), { message: 'A config path holds no control character.' })
+  .refine((path) => !CONFIG_PATH_PATHSPEC.test(path), { message: 'No segment of a config path starts with ":", and the path does not start with "-".' });
 
 /** One file a change writes: its repo-relative path and its whole new text. */
 export const ConfigChangeFileSchema = z.object({
@@ -81,7 +87,10 @@ export const ConfigChangeRequestSchema = z
     removes: z.array(ConfigChangePathSchema),
     /** The version the writer read. */
     base: ConfigVersionIdSchema,
-    message: z.string(),
+    /** At most {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes (UTF-8). */
+    message: z.string().refine((message) => new TextEncoder().encode(message).byteLength <= CONFIG_CHANGE_MAX_MESSAGE_BYTES, {
+      message: `The message of a change holds at most ${CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes.`,
+    }),
     /** A person who checked a secret finding saves anyway. Ignored for anything but a person's full identity. */
     allow_secrets: z.boolean().optional(),
   })
@@ -123,7 +132,7 @@ export const ConfigChangeIssueSchema = z.object({
  * refusal; the other fields carry its detail:
  * - 400 `config_path_invalid`, `config_path_not_found`, `config_change_empty`,
  *   `config_file_too_large`, `config_base_invalid`, `config_base_unknown`: `paths` or `base`;
- *   `config_change_too_large`: over {@link CONFIG_CHANGE_MAX_PATHS} or {@link CONFIG_CHANGE_MAX_BYTES};
+ *   `config_change_too_large`: over {@link CONFIG_CHANGE_MAX_PATHS}, {@link CONFIG_CHANGE_MAX_BYTES} or {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES};
  * - 403 a denial reason (`role`, `agent_scope_insufficient`, …) with `action`,
  *   or `agent_grant_escalation`, or `config_secret_override_refused`;
  * - 409 `config_conflict`: `files`, the paths that changed since `base`;

@@ -27,6 +27,11 @@
  * - A change that removes the agents map, a path with a control character,
  *   a change over the import bounds, a file that leaves the import set, a
  *   mode change a listing does not name: each refused, nothing saved.
+ * - `default_agent` is under the grant ceiling; the governance rule reads
+ *   governed before, ungoverned after (a base that does not compile is
+ *   governed); a path in a pathspec form and a message over 4096 bytes are
+ *   refused; removing `kortix.yaml` asks the section actions; a listing's
+ *   file type bits never read as a mode change.
  *
  * The git store (flag off) is covered by
  * integration-config-change-apply-git.test.ts. No real sleep: the clock of
@@ -788,5 +793,154 @@ describe('file mode, every execute bit', () => {
     expect(r).toMatchObject({ status: 'refused', http_status: 409, code: 'config_conflict', files: ['skills/tool/SKILL.md'] });
     expect(commitOutcomes(mark)).toEqual(['head_moved']);
     expect(headOf(w)).toBe(other!);
+  });
+});
+
+/** A manifest with the worker, `wide` (a grant the governed agent does not hold) and `narrow` (one it holds), and `defaultLine` on top. */
+const roster = (defaultLine: string | null) =>
+  [
+    ...(defaultLine ? [defaultLine] : []),
+    'agents:',
+    '  worker:',
+    '    tools: "*"',
+    '    kortix_permissions: [project.agent.write, project.file.write]',
+    '    connectors: []',
+    '    secrets: []',
+    '  wide:',
+    '    tools: "*"',
+    '    kortix_permissions: [project.agent.write, project.file.write, project.skill.write]',
+    '    connectors: []',
+    '    secrets: []',
+    '  narrow:',
+    '    tools: "*"',
+    '    kortix_permissions: [project.agent.write]',
+    '    connectors: []',
+    '    secrets: []',
+    '',
+  ].join('\n');
+
+/** The owner saves `files` on V1: answers the new version. */
+async function ownerSaves(w: W, files: Record<string, string>) {
+  const r = await apply(w, w.owner, change(files));
+  if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+  return r.version.id;
+}
+
+describe('default_agent under the grant ceiling', () => {
+  test('a governed agent removes default_agent while agents remain (the default session then runs unrestricted): 403 agent_grant_escalation, nothing saved; a person: applied', async () => {
+    const w = await workspace();
+    const base = await ownerSaves(w, { 'kortix.yaml': roster('default_agent: worker') });
+    const mark = fake.writes.length;
+    const r = await apply(w, w.agent, change({ 'kortix.yaml': roster(null) }, { base }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    expect(r.status === 'refused' ? r.error : '').toContain('default_agent');
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(base);
+    expect(await apply(w, w.owner, change({ 'kortix.yaml': roster(null) }, { base }))).toMatchObject({ status: 'applied' });
+  });
+
+  test('a governed agent points default_agent at an agent with a grant it does not hold: 403, nothing saved; at one whose grant it holds: applied', async () => {
+    const w = await workspace();
+    const base = await ownerSaves(w, { 'kortix.yaml': roster('default_agent: worker') });
+    const mark = fake.writes.length;
+    const wide = await apply(w, w.agent, change({ 'kortix.yaml': roster('default_agent: wide') }, { base }));
+    expect(wide).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation', action: 'project.skill.write' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(base);
+    expect(await apply(w, w.agent, change({ 'kortix.yaml': roster('default_agent: narrow') }, { base }))).toMatchObject({ status: 'applied' });
+  });
+
+  test('a person points default_agent at the wider agent, then removes it: both applied', async () => {
+    const w = await workspace();
+    const base = await ownerSaves(w, { 'kortix.yaml': roster('default_agent: worker') });
+    const wide = await apply(w, w.owner, change({ 'kortix.yaml': roster('default_agent: wide') }, { base }));
+    if (wide.status !== 'applied') throw new Error(JSON.stringify(wide));
+    expect(await apply(w, w.owner, change({ 'kortix.yaml': roster(null) }, { base: wide.version.id }))).toMatchObject({ status: 'applied' });
+  });
+});
+
+describe('the governance rule reads governed before, ungoverned after', () => {
+  test('the refusal names the rule: action project.agent.write, a message about the agents map', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.agent, change({ 'kortix.yaml': '' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation', action: 'project.agent.write' });
+    expect(r.status === 'refused' ? r.error : '').toContain('cannot leave the workspace with no agent in its agents map');
+  });
+
+  test('a governed agent disables every agent (no default_agent, no other widening): applied', async () => {
+    const w = await workspace();
+    const base = await ownerSaves(w, { 'kortix.yaml': MANIFEST.replace('default_agent: worker\n', '') });
+    const disabled = MANIFEST.replace('default_agent: worker\n', '').replace('    tools: "*"', '    enabled: false\n    tools: "*"');
+    const r = await apply(w, w.agent, change({ 'kortix.yaml': disabled }, { base }));
+    expect(r).toMatchObject({ status: 'applied' });
+  });
+
+  test('a governed agent\'s change that breaks kortix.yaml (an agent block that does not read): 422 MANIFEST_INVALID, nothing saved', async () => {
+    const w = await workspace();
+    const mark = fake.writes.length;
+    const r = await apply(w, w.agent, change({ 'kortix.yaml': 'default_agent: worker\nagents:\n  worker: 5\n' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 422, code: 'MANIFEST_INVALID' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(V1);
+  });
+
+  test('a base with an unresolved import (governed: it does not compile): a governed agent saves a manifest with no agents: 403, nothing saved; a person: applied', async () => {
+    const w = await workspace();
+    const base = fake.land(w.volumeId, { 'kortix.yaml': 'imports: [team/agents.yaml]\n' });
+    const mark = fake.writes.length;
+    const r = await apply(w, w.agent, change({ 'team/agents.yaml': 'agents: {}\n' }, { base }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(base);
+    expect(await apply(w, w.owner, change({ 'team/agents.yaml': 'agents: {}\n' }, { base }))).toMatchObject({ status: 'applied' });
+  });
+});
+
+describe('paths and imports git would read as a pathspec', () => {
+  test('a change path with a segment that starts with ":", or a leading "-": 400 config_path_invalid naming it, nothing saved', async () => {
+    const w = await workspace();
+    const calls = fake.calls.length;
+    const r = await apply(w, w.owner, change({ 'kortix.yaml': `imports: [':(top)memory']\n${MANIFEST}`, ':(top)memory/x.yaml': HELPER }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_invalid', paths: [':(top)memory/x.yaml'] });
+    expect(await apply(w, w.owner, change({}, { removes: ['-agents.md'] }))).toMatchObject({ http_status: 400, code: 'config_path_invalid', paths: ['-agents.md'] });
+    expect(fake.calls.length).toBe(calls);
+  });
+});
+
+describe('the message of a change', () => {
+  test('4096 bytes: applied; 4097: 400 config_change_too_large naming the bound, before any storage call', async () => {
+    const w = await workspace();
+    const calls = fake.calls.length;
+    const over = await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }, { message: 'm'.repeat(4097) }));
+    expect(over).toMatchObject({ status: 'refused', http_status: 400, code: 'config_change_too_large' });
+    expect(over.status === 'refused' ? over.error : '').toContain('4096');
+    expect(fake.calls.length).toBe(calls);
+    expect(await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }, { message: 'm'.repeat(4096) }))).toMatchObject({ status: 'applied' });
+  });
+});
+
+describe('a change that removes kortix.yaml', () => {
+  test('asks the section actions, not the path right: an agent writer without file write removes it; a filer without agent write: 403 naming project.agent.write', async () => {
+    const w = await workspace();
+    const mark = fake.writes.length;
+    expect(await apply(w, w.filer, change({}, { removes: ['kortix.yaml'] }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.agent.write' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(await apply(w, w.agentWriter, change({}, { removes: ['kortix.yaml'] }))).toMatchObject({ status: 'applied' });
+  });
+});
+
+describe('file mode, the file type bits of a listing', () => {
+  test('the base lists 0o100755, another write lists the same file 0o755 with the same bytes: no mode change, the retry saves it 0o755', async () => {
+    const w = await workspace();
+    fake.modesAt.set(V1, new Map([['skills/tool/run.sh', 0o100755]]));
+    let other: string | null = null;
+    fake.beforeCommit = (volumeId) => {
+      if (!other) other = fake.land(volumeId, { 'skills/tool/run.sh': RUN_SH, 'notes/other.md': 'Another writer.\n' }, [], { 'skills/tool/run.sh': 0o755 });
+    };
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'skills/tool/run.sh': '#!/bin/sh\necho two\n' }));
+    if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+    expect(commitOutcomes(mark)).toEqual(['head_moved', 'fast']);
+    expect(fake.modesAt.get(r.version.id)?.get('skills/tool/run.sh')).toBe(0o755);
   });
 });

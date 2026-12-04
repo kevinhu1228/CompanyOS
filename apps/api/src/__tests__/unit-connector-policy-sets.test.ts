@@ -275,15 +275,13 @@ describe('grant ceiling: policy_sets', () => {
 
   test('removing an agent that runs under a set needs connector.write', async () => {
     const ro = grant({ policySets: { gmail: 'read_only' } });
-    // Another agent stays: removing the last one is a governance widening (agent-grant-ceiling.test.ts).
-    const keep = grant({ agent: 'keep' });
     const remove = (holds: string[]) =>
       findGrantEscalation({
         writer,
         writerMayPerform: async (action) => holds.includes(action),
         allPermissions: [],
-        before: new Map([['support', ro], ['keep', keep]]),
-        after: new Map([['keep', keep]]),
+        before: new Map([['support', ro]]),
+        after: new Map(),
       });
     expect(await remove(['project.agent.write'])).toEqual({ target: 'support', dimension: 'policy_sets', item: 'gmail' });
     expect(await remove(['project.connector.write'])).toBeNull();
@@ -293,8 +291,8 @@ describe('grant ceiling: policy_sets', () => {
         writer,
         writerMayPerform: async () => false,
         allPermissions: [],
-        before: new Map([['plain', grant({ agent: 'plain' })], ['keep', keep]]),
-        after: new Map([['keep', keep]]),
+        before: new Map([['plain', grant({ agent: 'plain' })]]),
+        after: new Map(),
       }),
     ).toBeNull();
   });
