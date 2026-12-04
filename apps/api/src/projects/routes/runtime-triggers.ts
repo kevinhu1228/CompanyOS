@@ -34,12 +34,12 @@ import { getRequestOnBehalfOf } from '../../middleware/on-behalf-of';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { readJsonObject } from '../../shared/http-body';
 import type { AppEnv } from '../../types';
-import { getCrById } from '../change-requests';
 import { validateEventTrigger } from '../trigger-events/catalog';
 import { reconcileEventSubscriptionsFromCatalog } from '../trigger-events/subscriptions';
 import { initialTriggerScheduleSlot } from '../trigger-schedule';
 import type { GitTriggerSpec } from '../triggers';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
+import { readableCr } from '../lib/change-request-read';
 import { resolveAndAuthorizeAgent } from '../lib/agent-access';
 import { projectsApp } from '../lib/app';
 import {
@@ -57,7 +57,6 @@ import {
 import { authorizeHandlerAgent, handlerAppProblem } from '../lib/handler-agent';
 import { setSessionReminderEnabled } from '../lib/session-reminders';
 import { loadTriggersForResponse } from '../lib/trigger-draft';
-import type { ProjectRow } from '../lib/serializers';
 import { deleteTriggerWatchers, triggerWatcherOf, upsertTriggerWatcher } from '../lib/trigger-watchers';
 import { validateWebhookSecretConfiguration } from '../lib/webhook-secret-policy';
 import {
@@ -90,7 +89,7 @@ async function holds(c: Context<AppEnv>, loaded: NonNullable<Awaited<ReturnType<
 }
 
 /** The source checks `POST /triggers` makes, for a runtime spec. Null when it may be stored. */
-async function sourceProblem(c: Context<AppEnv>, loaded: { row: ProjectRow; userId: string }, spec: GitTriggerSpec) {
+async function sourceProblem(c: Context<AppEnv>, loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>, spec: GitTriggerSpec) {
   const projectId = loaded.row.projectId;
   const metadata = loaded.row.metadata;
   if (spec.type === 'event') {
@@ -108,7 +107,12 @@ async function sourceProblem(c: Context<AppEnv>, loaded: { row: ProjectRow; user
     if (problem) return c.json(problem, 409);
   }
   if (spec.type === 'change_request' && spec.changeRequest?.crId) {
-    const cr = await getCrById(spec.changeRequest.crId, projectId);
+    // Only a request the caller may read, as GET reads it. One it may not read
+    // (or no gitops.read at all) answers exactly as an unknown id.
+    const cr = await readableCr(c, loaded, spec.changeRequest.crId).catch((error: unknown) => {
+      if (error instanceof HTTPException && error.status === 403) return null;
+      throw error;
+    });
     if (!cr) return c.json({ error: `Change request "${spec.changeRequest.crId}" was not found in this project.` }, 400);
     // Store the canonical id: a `#12` or `12` the caller sent must match the merge's cr_id.
     spec.changeRequest = { ...spec.changeRequest, crId: cr.crId };

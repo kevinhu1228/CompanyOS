@@ -803,7 +803,9 @@ export function registerChangeRequestsRoutes(): void {
             // The request's id, however the caller addressed it (id or number).
             idempotencyKey: `change-request:${cr.crId}:${at}`,
             sessionId,
-            text: `Please revise change request #${cr.number} ("${cr.title}") based on this feedback:\n\n${feedback}`,
+            // Fixed text and the caller's own feedback. The title is not the caller's
+            // words (an agent or another person may have written it), so it stays out.
+            text: `Please revise change request #${cr.number} based on this feedback:\n\n${feedback}`,
             userId: loaded.userId,
           },
           { wait: false },
