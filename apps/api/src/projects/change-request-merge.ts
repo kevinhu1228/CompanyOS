@@ -557,10 +557,14 @@ export function afterBaseBranchMoved(
   move: { baseRef: string; commitSha: string; operation: 'merge' | 'revert' },
 ): void {
   const projectId = project.projectId;
-  const [log, source, context] =
+  const [log, context] =
     move.operation === 'revert'
-      ? (['[cr-revert]', 'cr-revert', 'change-request-revert'] as const)
-      : (['[cr-merge]', 'cr-merge', 'change-request-merge'] as const);
+      ? (['[cr-revert]', 'change-request-revert'] as const)
+      : (['[cr-merge]', 'change-request-merge'] as const);
+  // A revert's builds keep the merge's source: `source` is a value of the
+  // public `ProjectSnapshotBuild.source` union (@kortix/sdk), which has no
+  // revert member, and both land through a change request.
+  const source = 'cr-merge';
   const warn = (what: string) => (error: unknown) =>
     logger.warn(`${log} ${what} failed`, { projectId, error: error instanceof Error ? error.message : String(error) });
   // The base tip moved server-side (no proxy push saw it): queue the project
