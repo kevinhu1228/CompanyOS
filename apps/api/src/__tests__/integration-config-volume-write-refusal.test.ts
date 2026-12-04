@@ -1,17 +1,18 @@
 /**
  * Integration test (real Postgres, the real app, Platinum faked at `fetch`,
  * git from local bare repositories): a workspace served from its config
- * volume (flag `config_volume` on and a volume head) refuses every config
- * write to its default branch in git, with 409 `served_from_config_volume`,
- * until plan task P4 writes to the volume. Every reader serves the volume, so
- * a write that landed in git would change nothing the workspace runs: a
- * deleted trigger would keep firing.
+ * volume (flag `config_volume` on and a volume head) refuses a config write
+ * to its default branch in git, with 409 `served_from_config_volume`, for
+ * every writer that does not save to the volume yet. Every reader serves the
+ * volume, so a write that landed in git would change nothing the workspace
+ * runs: a deleted trigger would keep firing.
  *
- * The refusal sits where every config write passes. This file covers the
- * commit writer (`commitMultipleFilesToBranch`): trigger delete and disable,
- * the agent-scope edit, the connector delete, and the files a skill removal
- * deletes. The merge and the git proxy have their own files:
- * `integration-config-volume-merge-refusal.test.ts` and
+ * The refusal sits where every config write passes: the commit writer
+ * (`commitMultipleFilesToBranch`). Since P4.2 every writer but the trigger
+ * writer saves to the volume (`integration-config-volume-writers-*.test.ts`);
+ * this file covers trigger delete and disable, and a skill removal that
+ * reads the volume, never git. The merge and the git proxy have their own
+ * files: `integration-config-volume-merge-refusal.test.ts` and
  * `integration-config-volume-push-refusal.test.ts`.
  *
  * With the flag off every write lands as before.
@@ -43,12 +44,10 @@ afterAll(() => {
   remove();
 });
 
-/** The config writes the commit writer carries, each through its route. */
+/** The config writes that still go to git, each through its route (the trigger writer moves after P1). */
 const WRITES: Array<{ name: string; run: (w: Workspace) => ReturnType<typeof call> }> = [
   { name: 'trigger delete', run: (w) => call(w, 'DELETE', `/v1/projects/${w.projectId}/triggers/side-hook`) },
   { name: 'trigger disable', run: (w) => call(w, 'PATCH', `/v1/projects/${w.projectId}/triggers/side-cron`, { enabled: false }) },
-  { name: 'agent-scope edit', run: (w) => call(w, 'PUT', `/v1/projects/${w.projectId}/agents/worker/scope`, { env: [] }) },
-  { name: 'connector delete', run: (w) => call(w, 'DELETE', `/v1/connectors/projects/${w.projectId}/connectors/side-conn`) },
 ];
 
 describe('the commit writer: config writes to the default branch', () => {
@@ -71,9 +70,9 @@ describe('the commit writer: config writes to the default branch', () => {
   /**
    * Git gained a skill after the import (a write before the flag turned on),
    * its registry in an imported file. The served manifest, the volume's,
-   * imports nothing, so the file the removal rewrites, `config/skills.yaml`,
-   * is no config path by its rules: the paths the removal deletes carry the
-   * refusal alone.
+   * imports nothing and registers no such skill: the removal reads the
+   * volume, answers that the folder is no project skill, and git is
+   * unchanged. With the flag off it removes the files from git.
    */
   const SKILL_IN_IMPORT = {
     'kortix.yaml': `${MANIFEST}imports:\n  - config/skills.yaml\n`,
@@ -83,12 +82,11 @@ describe('the commit writer: config writes to the default branch', () => {
   const removeSkill = (w: Workspace) =>
     call(w, 'POST', `/v1/projects/${w.projectId}/skills/remove`, { folder: 'skills/side-skill', confirm: true });
 
-  test(`skill removal: the deleted skill files alone answer 409 ${SERVED} and git is unchanged; flag off removes them`, async () => {
+  test('skill removal of a skill only git holds: flag on reads the volume, 400 and git is unchanged; flag off removes the files', async () => {
     const on = await workspace('on', { main: SKILL_IN_IMPORT });
     const before = tipOf(on.bare);
     const refused = await removeSkill(on);
-    expect(refused).toMatchObject({ status: 409, body: { code: SERVED } });
-    expect(String(refused.body.error)).toContain('(skills/side-skill/SKILL.md)');
+    expect(refused.status).toBe(400);
     expect(tipOf(on.bare)).toBe(before);
 
     const off = await workspace('off', { main: SKILL_IN_IMPORT });

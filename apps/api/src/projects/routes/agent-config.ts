@@ -1,6 +1,8 @@
 import { ManifestWriteRefusedError } from '../manifest-io';
 import { grantNewlyHolds } from '../agents/automerge-grant';
 import { configCommitMessage } from '../lib/config-commit-message';
+import { isVolumeVersion, saveConfigChange } from '../lib/config-save';
+import { requestConfigWriter } from '../../middleware/config-writer';
 // Agent-config CRUD — the dashboard "agent builder" surface.
 //
 // One kortix.yaml block per agent holds its behavior keys and grants, plus the
@@ -334,7 +336,7 @@ export function registerAgentConfigRoutes(): void {
       },
       responses: {
         200: json(DefaultAgentResponseSchema, 'Updated project default agent'),
-        ...errors(400, 403, 404, 409, 502),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c) => {
@@ -376,40 +378,52 @@ export function registerAgentConfigRoutes(): void {
       if (!applied.ok) {
         return c.json({ error: applied.error, code: 'invalid_config', ...boundedIssues(applied.issues) }, 400);
       }
+      // A governed agent points the `default` session only at an agent whose
+      // grant it holds: every `default` session runs with that grant
+      // (iam/agent-grant-ceiling.ts). Checked before anything is written.
+      await assertNoGrantEscalation(c, projectId, grantsByAgent(extractAgents(manifest)), grantsByAgent(extractAgents({ ...manifest, raw: applied.raw })));
 
       manifest.raw = applied.raw;
       const manifestPath = manifest.path || loaded.row.manifestPath || MANIFEST_FILENAME;
       const writes = manifestWrites(manifest, manifestPath);
-      try {
-        const gitProject = await withProjectGitAuth(loaded.row);
-        await commitMultipleFilesToBranch(gitProject, {
-          files: writes.files,
-          deletes: writes.deletes,
-          alsoExpect: writes.alsoExpect,
-          message: configCommitMessage(`chore: set default agent to ${agentName}`),
-          branch: loaded.row.defaultBranch,
-          expectedFileRevision:
-            manifest.revision === undefined
-              ? undefined
-              : {
-                  path: manifestPath,
-                  sha: manifest.revision,
-                  candidatePaths: manifest.candidatePaths,
-                },
-        });
-      } catch (error) {
-        if (error instanceof ManifestWriteRefusedError) throw error;
-        if (error instanceof GitFileRevisionConflictError) {
-          return c.json({ error: error.message }, 409);
+      if (isVolumeVersion(manifest.commit)) {
+        // Read from the config volume: saved there, on the version read.
+        const saved = await saveConfigChange(requestConfigWriter(c, loaded.row.accountId), loaded.row, {
+          files: writes.files, removes: writes.deletes, base: manifest.commit, message: `chore: set default agent to ${agentName}`,
+        }, manifestPath);
+        if (!saved.ok) return c.json(saved.body, saved.status);
+      } else {
+        try {
+          const gitProject = await withProjectGitAuth(loaded.row);
+          await commitMultipleFilesToBranch(gitProject, {
+            files: writes.files,
+            deletes: writes.deletes,
+            alsoExpect: writes.alsoExpect,
+            message: configCommitMessage(`chore: set default agent to ${agentName}`),
+            branch: loaded.row.defaultBranch,
+            expectedFileRevision:
+              manifest.revision === undefined
+                ? undefined
+                : {
+                    path: manifestPath,
+                    sha: manifest.revision,
+                    candidatePaths: manifest.candidatePaths,
+                  },
+          });
+        } catch (error) {
+          if (error instanceof ManifestWriteRefusedError) throw error;
+          if (error instanceof GitFileRevisionConflictError) {
+            return c.json({ error: error.message }, 409);
+          }
+          if (isRemotePushPolicyRejection(error)) {
+            return c.json(pushPolicyRejectedBody(loaded.row.defaultBranch), 409);
+          }
+          rethrowDatabaseError(error);
+          return c.json(
+            { error: `Failed to commit default agent: ${(error as Error).message || String(error)}` },
+            502,
+          );
         }
-        if (isRemotePushPolicyRejection(error)) {
-          return c.json(pushPolicyRejectedBody(loaded.row.defaultBranch), 409);
-        }
-        rethrowDatabaseError(error);
-        return c.json(
-          { error: `Failed to commit default agent: ${(error as Error).message || String(error)}` },
-          502,
-        );
       }
 
       // FIX-J: SQL-side atomic merge of ONLY `default_agent`. A git-commit round-trip
@@ -439,7 +453,7 @@ export function registerAgentConfigRoutes(): void {
       },
       responses: {
         200: json(z.any(), 'Updated agent config'),
-        ...errors(400, 403, 404, 409, 502),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     async (c) => {
@@ -609,36 +623,44 @@ export function registerAgentConfigRoutes(): void {
         ? `chore: update agent ${agentName} + prompt`
         : `chore: update agent ${agentName} governance`;
 
-      try {
-        const gitProject = await withProjectGitAuth(loaded.row);
-        await commitMultipleFilesToBranch(gitProject, {
-          files,
-          deletes: writes.deletes,
-          alsoExpect: writes.alsoExpect,
-          message: configCommitMessage(message),
-          branch: loaded.row.defaultBranch,
-          expectedFileRevision:
-            manifest.revision === undefined
-              ? undefined
-              : {
-                  path: manifestPath,
-                  sha: manifest.revision,
-                  candidatePaths: manifest.candidatePaths,
-                },
-        });
-      } catch (err) {
-        if (err instanceof ManifestWriteRefusedError) throw err;
-        if (err instanceof GitFileRevisionConflictError) {
-          return c.json({ error: err.message }, 409);
+      if (isVolumeVersion(manifest.commit)) {
+        // Read from the config volume: saved there, on the version read.
+        const saved = await saveConfigChange(requestConfigWriter(c, loaded.row.accountId), loaded.row, {
+          files, removes: writes.deletes, base: manifest.commit, message,
+        }, manifestPath);
+        if (!saved.ok) return c.json(saved.body, saved.status);
+      } else {
+        try {
+          const gitProject = await withProjectGitAuth(loaded.row);
+          await commitMultipleFilesToBranch(gitProject, {
+            files,
+            deletes: writes.deletes,
+            alsoExpect: writes.alsoExpect,
+            message: configCommitMessage(message),
+            branch: loaded.row.defaultBranch,
+            expectedFileRevision:
+              manifest.revision === undefined
+                ? undefined
+                : {
+                    path: manifestPath,
+                    sha: manifest.revision,
+                    candidatePaths: manifest.candidatePaths,
+                  },
+          });
+        } catch (err) {
+          if (err instanceof ManifestWriteRefusedError) throw err;
+          if (err instanceof GitFileRevisionConflictError) {
+            return c.json({ error: err.message }, 409);
+          }
+          if (isRemotePushPolicyRejection(err)) {
+            return c.json(pushPolicyRejectedBody(loaded.row.defaultBranch), 409);
+          }
+          rethrowDatabaseError(err);
+          return c.json(
+            { error: `Failed to commit agent config: ${(err as Error).message || String(err)}` },
+            502,
+          );
         }
-        if (isRemotePushPolicyRejection(err)) {
-          return c.json(pushPolicyRejectedBody(loaded.row.defaultBranch), 409);
-        }
-        rethrowDatabaseError(err);
-        return c.json(
-          { error: `Failed to commit agent config: ${(err as Error).message || String(err)}` },
-          502,
-        );
       }
 
       return c.json({
@@ -682,7 +704,8 @@ async function prepareAgentConfigV3(
   const currentBlock = current.block;
   let promptText: string | null;
   try {
-    promptText = await readPromptFileV3(row, row.defaultBranch, currentBlock);
+    // The prompt the edit compares with is the one at the version the manifest was read at.
+    promptText = await readPromptFileV3(row, isVolumeVersion(manifest.commit) ? manifest.commit : row.defaultBranch, currentBlock);
   } catch (err) {
     return { ok: false, status: 502, body: { error: `Failed to read the agent's prompt file: ${(err as Error).message || String(err)}` } };
   }

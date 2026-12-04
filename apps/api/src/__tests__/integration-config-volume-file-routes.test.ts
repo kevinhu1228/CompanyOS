@@ -17,7 +17,11 @@
  *   flag on before the volume has a head.
  * - A Platinum author kind the API does not know answers `system`.
  * - A path that is not on the volume answers as a missing path.
- * - `PUT files/content` answers 409 `served_from_config_volume`.
+ * - `PUT files/content` of a path that is no config path answers 409
+ *   `served_from_config_volume`; a config file sent with git's revision
+ *   answers today's 409 revision conflict (it saves on the volume since
+ *   P4.2: integration-config-volume-writers-direct.test.ts). Git is never
+ *   written.
  * - Flag off: every route answers from git as before, a write commits, and a
  *   volume version id still reads the volume.
  * - Access and isolation: a member scoped out of an agent never sees its file
@@ -450,13 +454,19 @@ describe('file routes on a workspace served from its config volume', () => {
     }
   });
 
-  test('a write answers 409 served_from_config_volume and commits nothing', async () => {
-    const res = await call('/files/content', {
+  test('a write commits nothing to git: a path that is no config path answers 409 served_from_config_volume; a config file sent with git\'s revision answers 409 the revision conflict', async () => {
+    const notConfig = await call('/files/content', {
+      method: 'PUT',
+      body: JSON.stringify({ path: 'memory/notes.md', ref: 'main', content: 'Changed.\n', expected_revision: blobId('remember\n') }),
+    });
+    expect(notConfig.status).toBe(409);
+    expect(((await notConfig.json()) as { code: string }).code).toBe('served_from_config_volume');
+    const stale = await call('/files/content', {
       method: 'PUT',
       body: JSON.stringify({ path: 'agents/writer.md', ref: 'main', content: 'Changed.\n', expected_revision: blobId('From git.\n') }),
     });
-    expect(res.status).toBe(409);
-    expect(((await res.json()) as { code: string }).code).toBe('served_from_config_volume');
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'File "agents/writer.md" changed since it was read' });
     expect(execFileSync('git', ['rev-parse', 'main'], { cwd: upstream.repoUrl }).toString().trim()).toBe(gitSha);
   });
 

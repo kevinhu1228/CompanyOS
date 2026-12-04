@@ -33,6 +33,7 @@ import { readJsonObject } from '../../shared/http-body';
 import { workspaceIdsForAccounts } from '../../shared/resolve-account';
 import { accountIdParam } from '../../shared/route-params';
 import { accountsView, projectsView, updateAccountRowsReturning } from '../../workspaces/rows';
+import { requestConfigWriter } from '../../middleware/config-writer';
 
 // Routes are registered via this function (called by the orchestrator in the
 // original route-registration order).
@@ -313,7 +314,7 @@ export function registerAccountRoutes(): void {
       },
       responses: {
         200: json(AccountSummarySchema, 'The updated account'),
-        ...errors(400, 401, 403, 404, 409),
+        ...errors(400, 401, 403, 404, 409, 422, 503),
       },
     }),
     async (c) => {
@@ -332,8 +333,8 @@ export function registerAccountRoutes(): void {
       // Workspace name = account name = project name: the account's only
       // project is renamed first (its name lives in kortix.yaml), so a refused
       // commit renames neither row.
-      const project = await renameSoleProjectOfAccount(accountId, name);
-      if (!project.ok) return c.json({ error: project.error, code: project.code }, project.status);
+      const project = await renameSoleProjectOfAccount(accountId, name, requestConfigWriter(c, accountId));
+      if (!project.ok) return c.json({ ...project.body, error: project.error, code: project.code }, project.status);
 
       const [row] = await updateAccountRowsReturning(eq(accountsView.accountId, accountId), {
         name,

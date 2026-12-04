@@ -9,9 +9,9 @@
  * specs. A template sync whose manifest read fails keeps the workspace's
  * default sandbox.
  *
- * Git-only: the skill writes. A served workspace refuses them (409
- * `served_from_config_volume`) before any read; with the flag off they commit
- * to git.
+ * The skill writes: a served workspace saves them on its volume (P4.2)
+ * without a git process; a skill only git holds is no project skill there.
+ * With the flag off they commit to git.
  *
  * The fixtures are `helpers/config-volume-readers.ts`. The flag-on cases run
  * first, before any git read, so each one proves that the API started no git
@@ -20,7 +20,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 
 const { V1, readerFixtures, sideOf } = await import('./helpers/config-volume-readers');
-const { SERVED } = await import('./helpers/config-volume-write-refusal');
 const { fakePlatinum } = await import('./helpers/fake-config-volume');
 const { eq } = await import('drizzle-orm');
 const { connectors, projects } = await import('@kortix/db');
@@ -129,13 +128,11 @@ describe('flag on and a volume head: the volume, and no git process', () => {
     expect(fx.gitCalls()).toBe(0);
   });
 
-  test(`git-only: adding or removing a skill answers 409 ${SERVED} before any read, and git is unchanged`, async () => {
+  test('adding a skill saves on the volume (201); removing a skill only git holds answers 400; no git process, git unchanged', async () => {
     const tip = fx.tipOf(w.bare);
     const add = await fx.request(w, 'POST', `/v1/projects/${w.projectId}/skills`, { name: 'synthetic-added', description: 'Synthetic.' });
     const remove = await fx.request(w, 'POST', `/v1/projects/${w.projectId}/skills/remove`, { folder: 'skills/gitside-skill', confirm: true });
-    for (const got of [add, remove]) {
-      expect({ status: got.status, code: JSON.parse(got.text).code }).toEqual({ status: 409, code: SERVED });
-    }
+    expect([add.status, remove.status]).toEqual([201, 400]);
     expect(fx.gitCalls()).toBe(0);
     expect(fx.tipOf(w.bare)).toBe(tip);
   });

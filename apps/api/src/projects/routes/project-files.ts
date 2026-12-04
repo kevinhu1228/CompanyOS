@@ -57,6 +57,10 @@ import { ConfigPathInvalidError, ConfigVersionInvalidError, configVolumeUnavaila
 import { VOLUME_VERSION_ID } from '../config-source/volume';
 import { RepoFileNotFoundError, rankFileNameMatches } from '../git/files';
 import { CONFIG_VOLUME_SERVED_CODE } from '../manifest-io';
+import { refusedServedConfigPaths, volumeServedWriteRule } from '../lib/config-volume-head';
+import { revisionConflictMessage, saveConfigChange } from '../lib/config-save';
+import { configReaderAt } from '../config-source';
+import { requestConfigWriter } from '../../middleware/config-writer';
 import {
   VersionWalkTooDeepError,
   VolumeArchiveBusyError,
@@ -262,6 +266,47 @@ async function listVolumeFolder(
   return c.json(visible.slice(0, RECURSIVE_LIST_LIMIT), 200);
 }
 
+/** 409 `served_from_config_volume`: a file write the config volume does not take yet (not a config path, not the default branch). */
+function servedFileRefusal(c: Context) {
+  return c.json(
+    { error: 'This workspace is served from its config volume. Saving files here is not available yet.', code: CONFIG_VOLUME_SERVED_CODE },
+    409,
+  );
+}
+
+/**
+ * A file editor save on a workspace served from its config volume: a config
+ * path of the default branch is saved on the volume head (`saveConfigChange`)
+ * when the file there still has `expectedRevision` (its git blob sha, as the
+ * read answers it); else today's 409 revision conflict. Any other path keeps
+ * 409 `served_from_config_volume`. `commit_sha` is the new version id.
+ */
+async function saveFileOnVolume(
+  c: Context<AppEnv>,
+  loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
+  head: string,
+  path: string,
+  content: string,
+  expectedRevision: string,
+) {
+  const rule = await volumeServedWriteRule(loaded.row, loaded.row.defaultBranch);
+  if (refusedServedConfigPaths(rule, [path]).length === 0) return servedFileRefusal(c);
+  let bytes: Uint8Array;
+  try {
+    bytes = await (await configReaderAt(loaded.row, head)).readFileBytes(path);
+  } catch (error) {
+    if (error instanceof RepoFileNotFoundError) return c.json({ error: revisionConflictMessage(path) }, 409);
+    throw volumeReadUnavailable(loaded.row.projectId, error) ?? error;
+  }
+  const revision = createHash('sha1').update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
+  if (revision !== expectedRevision) return c.json({ error: revisionConflictMessage(path) }, 409);
+  const saved = await saveConfigChange(requestConfigWriter(c, loaded.row.accountId), loaded.row, {
+    files: [{ path, content }], removes: [], base: head, message: `Edit ${path}`,
+  }, path);
+  if (!saved.ok) return c.json(saved.body, saved.status);
+  return c.json({ commit_sha: saved.version.id }, 200);
+}
+
 export function registerProjectFilesRoutes(): void {
   projectsApp.openapi(
     createRoute({
@@ -278,7 +323,7 @@ export function registerProjectFilesRoutes(): void {
           expected_revision: z.string().regex(/^[0-9a-f]{40}$/),
         }) } } },
       },
-      responses: { 200: json(z.object({ commit_sha: z.string() }), 'Committed'), ...errors(400, 403, 404, 409) },
+      responses: { 200: json(z.object({ commit_sha: z.string().openapi({ description: 'The new commit, or on a workspace served from its config volume the new config version id (`vc_…`).' }) }), 'Committed'), ...errors(400, 403, 404, 409, 422, 503) },
     }),
     async (c) => {
       const projectId = workspaceIdParam(c);
@@ -293,13 +338,11 @@ export function registerProjectFilesRoutes(): void {
       }
       const path = normalizeTreePath(body.path);
       if (!path) return c.json({ error: 'Invalid file path' }, 400);
-      // Served from its config volume: a git commit would land where no read looks.
-      if (await servedConfigVolume(loaded.row)) {
-        return c.json(
-          { error: 'This workspace is served from its config volume. Saving files here is not available yet.', code: CONFIG_VOLUME_SERVED_CODE },
-          409,
-        );
-      }
+      // Served from its config volume: a git commit would land where no read
+      // looks. A config file of the default branch is saved on the volume
+      // below; any other write is not available yet.
+      const servedVolume = await servedConfigVolume(loaded.row);
+      if (servedVolume && body.ref !== loaded.row.defaultBranch) return servedFileRefusal(c);
       if (!(await (await projectReadView(c, loaded)).refsVisible(body.ref))) return c.json({ error: 'Not found' }, 404);
       // Server-side commits bypass the git proxy: preserve the session's branch boundary here.
       const callerSessionId = callerKortixSessionId(c);
@@ -315,6 +358,7 @@ export function registerProjectFilesRoutes(): void {
       // gets a kortix.yaml that is not YAML (the git proxy checks pushes).
       const syntaxError = body.ref === loaded.row.defaultBranch ? manifestSyntaxErrorOf(path, body.content, loaded.row.manifestPath) : null;
       if (syntaxError) return c.json({ error: syntaxError, code: 'manifest_invalid' }, 409);
+      if (servedVolume) return saveFileOnVolume(c, loaded, servedVolume.head!, path, body.content, body.expected_revision);
       try {
         const gitProject = await withProjectGitAuth(loaded.row);
         if (!(await remoteBranchExists(gitProject, body.ref))) return c.json({ error: 'Branch not found' }, 404);

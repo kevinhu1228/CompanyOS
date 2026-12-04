@@ -23,6 +23,7 @@ import { renameAccountOfSoleProject } from '../lib/workspace-name';
 import { normalizeProjectIcon } from '../lib/project-icon';
 import { normalizeProjectGlyph } from '../lib/project-glyph';
 import { workspaceIdParam } from '../../shared/route-params';
+import { requestConfigWriter } from '../../middleware/config-writer';
 import type { AppEnv } from '../../types';
 import { metadataMerge, projectsView, updateProjectRows, updateProjectRowsReturning, type ProjectRowInsert, type ProjectRowSet } from '../../workspaces/rows';
 
@@ -290,8 +291,8 @@ export async function patchProjectRecord(c: Context<AppEnv>): Promise<Response> 
 
   // kortix.yaml owns project.name: commit the rename first; a refused commit renames nothing.
   if (name && name !== loaded.row.name) {
-    const declared = await commitProjectName(loaded.row, name);
-    if (!declared.ok) return c.json({ error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status as 400 | 409);
+    const declared = await commitProjectName(loaded.row, name, requestConfigWriter(c, loaded.row.accountId));
+    if (!declared.ok) return c.json({ ...declared.body, error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status as 400 | 409);
     metadataExpr = metadataExpr
       ? sql`${metadataExpr} || ${JSON.stringify({ [MANIFEST_PROJECT_NAME_KEY]: name })}::jsonb`
       : metadataMerge({ [MANIFEST_PROJECT_NAME_KEY]: name });

@@ -3,7 +3,7 @@ import { db } from '../shared/db';
 import { projectsView } from '../workspaces/rows';
 import { syncProjectConnectors, type SyncResult } from './sync';
 import { commitManifest, loadManifestForEdit } from '../projects/lib/triggers';
-import { rethrowConfigVolumeUnavailable } from '../projects/surface';
+import { rethrowConfigVolumeUnavailable, type ConfigWriterRef } from '../projects/surface';
 
 export type ManifestMutationResult =
   | { ok: true; commitMessage: string | null }
@@ -57,6 +57,8 @@ export async function mutateManifestWithRetry(
   project: ManifestProject,
   operation: string,
   mutate: (manifest: EditableManifest) => ManifestMutationResult | Promise<ManifestMutationResult>,
+  /** Who writes: a manifest read from the config volume is saved there as this writer (`commitManifest`). */
+  writer?: ConfigWriterRef,
 ): Promise<ManifestCommitResult> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     if (attempt > 0) await manifestRetry.sleep(Math.floor(50 * attempt * (1 + Math.random())));
@@ -77,10 +79,16 @@ export async function mutateManifestWithRetry(
     if (!change.ok) return change;
     if (change.commitMessage === null) return { ok: true };
 
-    const committed = await commitManifest(project, manifest, change.commitMessage);
+    const committed = await commitManifest(project, manifest, change.commitMessage, writer);
     const result: ManifestCommitResult =
       'error' in committed
-        ? { ok: false, error: committed.error, status: committed.status }
+        ? {
+            ok: false,
+            error: committed.error,
+            status: committed.status,
+            ...(committed.code ? { code: committed.code } : {}),
+            ...(committed.body ? { body: committed.body } : {}),
+          }
         : { ok: true };
     if (!isRevisionConflict(result)) return result;
     if (attempt === MAX_ATTEMPTS - 1) {
@@ -112,10 +120,12 @@ export async function mutateProjectConnectorManifest(
   mutate: (manifest: EditableManifest) => ManifestMutationResult,
   /** The one connector the edit touches: only it is synced. Omit to sync all. */
   onlySlug?: string,
+  /** Who writes (`mutateManifestWithRetry`). */
+  writer?: ConfigWriterRef,
 ): Promise<CrudResult> {
   const row = await loadRow(projectId);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
-  const result = await mutateManifestWithRetry(row, operation, mutate);
+  const result = await mutateManifestWithRetry(row, operation, mutate, writer);
   if (!result.ok) return result;
   const sync = await syncProjectConnectors(projectId, accountId, onlySlug ? { onlySlugs: new Set([onlySlug]) } : {});
   return { ok: true, sync };

@@ -8,6 +8,7 @@ import { loadProjectForUser, projectCapabilityAllowed } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { loadMutableConnection } from '../lib/connection-mutation';
 import { workspaceIdParam } from '../../shared/route-params';
+import { requestConfigWriter } from '../../middleware/config-writer';
 
 const ConnectorMoveSchema = z.object({
   slug: z.string(),
@@ -112,6 +113,7 @@ export function registerConnectorMoveRoutes(): void {
         slug: c.req.param('slug'),
         userId: loaded.userId,
         connectionId: parsed.data.connection_id,
+        writer: requestConfigWriter(c, loaded.row.accountId),
       });
       if (!result.ok) return c.json({ error: result.error }, result.status);
       const { ok: _ok, ...body } = result;

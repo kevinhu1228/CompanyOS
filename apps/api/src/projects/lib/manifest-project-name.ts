@@ -5,7 +5,9 @@
  * still carries the name it was generated with never undoes a rename made
  * before this rule existed: the first sync only records the marker.
  */
-import { mutateManifestWithRetry, type ManifestCommitResult } from '../../connectors/manifest-mutation';
+import { mutateManifestWithRetry, type EditableManifest, type ManifestCommitResult, type ManifestMutationResult } from '../../connectors/manifest-mutation';
+import type { ConfigWriterRef } from './config-save';
+import { servedConfigVolumeHead } from './config-volume-head';
 import { withProjectGitAuth } from './git';
 
 type ProjectRow = Parameters<typeof withProjectGitAuth>[0];
@@ -14,20 +16,23 @@ const isRow = (value: unknown): value is Row => typeof value === 'object' && val
 
 export const MANIFEST_PROJECT_NAME_KEY = 'manifest_project_name';
 
-export async function commitProjectName(row: ProjectRow, name: string): Promise<ManifestCommitResult> {
+export async function commitProjectName(row: ProjectRow, name: string, writer?: ConfigWriterRef): Promise<ManifestCommitResult> {
+  const rename = (manifest: EditableManifest): ManifestMutationResult => {
+    const block: Row = isRow(manifest.raw.project) ? { ...manifest.raw.project } : {};
+    if (block.name === name) return { ok: true, commitMessage: null };
+    block.name = name;
+    manifest.raw.project = block;
+    return { ok: true, commitMessage: `chore: rename project to ${name}` };
+  };
+  // Served from its config volume: the rename is saved there and needs no git credential.
+  if (writer && (await servedConfigVolumeHead(row))) return mutateManifestWithRetry(row, 'the project was being renamed', rename, writer);
   let project: Awaited<ReturnType<typeof withProjectGitAuth>>;
   try {
     project = await withProjectGitAuth(row);
   } catch (error) {
     return { ok: false, error: (error as Error).message || 'failed to read kortix.yaml', status: 409 };
   }
-  return mutateManifestWithRetry(project, 'the project was being renamed', (manifest) => {
-    const block: Row = isRow(manifest.raw.project) ? { ...manifest.raw.project } : {};
-    if (block.name === name) return { ok: true, commitMessage: null };
-    block.name = name;
-    manifest.raw.project = block;
-    return { ok: true, commitMessage: `chore: rename project to ${name}` };
-  });
+  return mutateManifestWithRetry(project, 'the project was being renamed', rename, writer);
 }
 
 /**

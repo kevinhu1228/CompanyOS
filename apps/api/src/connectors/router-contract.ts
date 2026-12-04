@@ -16,6 +16,7 @@ import type { ConnectorAuthDiscovery } from './auth-discovery';
 import type { ConnectorAuth } from './call';
 import type { GatewayDeps } from './gateway';
 import type { PolicyArgCondition } from '@kortix/manifest-schema';
+import type { ConfigWriterRef } from '../projects/surface';
 export interface ConnectorPrincipal {
   userId: string;
   accountId: string;
@@ -239,13 +240,15 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     draft: Record<string, unknown>,
     actorUserId?: string,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   discoverConnectorAuth?(
     projectId: string,
     draft: Record<string, unknown>,
   ): Promise<ConnectorAuthDiscovery>;
   /** Remove a connector from kortix.yaml + drop its rows. */
-  deleteConnector?(projectId: string, slug: string): Promise<CrudOutcome>;
+  deleteConnector?(projectId: string, slug: string, writer?: ConfigWriterRef): Promise<CrudOutcome>;
   /** Set a connector's server-side static or OAuth2 credential. */
   setConnectorCredential?(
     projectId: string,
@@ -257,6 +260,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     projectId: string,
     slug: string,
     secretIdentifier: string | null,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** `userId` is accepted for back-compat but unused — a connector has exactly
    *  one (shared) credential since `per_user` was removed 2026-07-05. */
@@ -269,6 +274,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     slug: string,
     mode: 'shared',
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** @deprecated Retired. Its route is an inert 200 no-op and never calls this. */
   setAuthorizationStrategy?(
@@ -276,6 +283,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     slug: string,
     authorizationStrategy: 'project' | 'user',
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Toggle a connector's `sensitive` flag (gate reads too) in kortix.yaml + re-sync. */
   setSensitive?(
@@ -283,6 +292,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     slug: string,
     sensitive: boolean,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Rename a connector (display label) in kortix.yaml + re-sync. */
   setConnectorName?(
@@ -290,6 +301,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     slug: string,
     name: string,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Read a connector's [[connectors.policies]] (per-tool/per-pattern permissions). */
   getConnectorPolicies?(
@@ -317,6 +330,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     description: string | null | undefined,
     /** Replace the set's rules in the same commit (a template). */
     policies?: Array<{ match: string; action: PolicyAction }>,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome & { created?: boolean }>;
   /** Rename a policy set and every agent reference to it, in one commit. */
   renameConnectorPolicySet?(
@@ -325,6 +340,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     slug: string,
     from: string,
     to: string,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Every declared agent × every connector: granted and its rule set (`agent-rules-matrix.ts`). */
   getRulesMatrix?(projectId: string): Promise<RulesMatrix | null>;
@@ -337,6 +354,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     slug: string,
     name: string,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Read a connector's definition (provider + connection fields) from kortix.yaml for editing. */
   getConnectorConfig?(
@@ -379,6 +398,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     slug: string,
     policies: Array<{ match: string; action: string }>,
     policySet?: string | null,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
   /** Pipedream 1-click: mint a connect token (for the frontend SDK overlay) + link.
    *  null = not pipedream. `userId` is accepted for back-compat but unused —
@@ -603,6 +624,8 @@ export interface ConnectorRouterDeps extends ConnectorRouterAuth {
     accountId: string,
     policies: ProjectPolicyView[],
     defaultMode: DefaultMode,
+    /** Who writes: a manifest read from the config volume is saved there as this writer. */
+    writer?: ConfigWriterRef,
   ): Promise<CrudOutcome>;
 }
 

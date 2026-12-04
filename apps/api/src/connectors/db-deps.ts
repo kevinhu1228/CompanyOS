@@ -163,12 +163,12 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     invalidateProjectMirror(projectId);
     return syncProjectConnectors(projectId, accountId, { force: true });
   },
-  createConnector: async (projectId, accountId, draft) =>
+  createConnector: async (projectId, accountId, draft, _actorUserId, writer) =>
     (await createComputerConnector(projectId, accountId, draft)) ??
-    upsertConnectorInManifest(projectId, accountId, draft as unknown as ConnectorDraft),
-  deleteConnector: async (projectId, slug) =>
+    upsertConnectorInManifest(projectId, accountId, draft as unknown as ConnectorDraft, { writer }),
+  deleteConnector: async (projectId, slug, writer) =>
     (await deleteComputerConnectorProfile(projectId, slug)) ??
-    deleteConnectorFromManifest(projectId, slug),
+    deleteConnectorFromManifest(projectId, slug, writer),
   setConnectorCredential: (projectId, slug, input) =>
     setConnectorCredentialShared(projectId, slug, input),
   setConnectorSecretBinding,
@@ -186,21 +186,21 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     await deleteCredential(row.connectorId, null);
     return { ok: true as const };
   },
-  setCredentialMode: (projectId, accountId, slug, mode) =>
-    setConnectorCredentialModeInManifest(projectId, accountId, slug, mode),
+  setCredentialMode: (projectId, accountId, slug, mode, writer) =>
+    setConnectorCredentialModeInManifest(projectId, accountId, slug, mode, writer),
   // @deprecated The route above it is an inert no-op; kept wired so the manifest
   // writer stays reachable if an operator ever needs it out of band.
-  setAuthorizationStrategy: (projectId, accountId, slug, authorizationStrategy) =>
-    setConnectorAuthorizationStrategyInManifest(projectId, accountId, slug, authorizationStrategy),
-  setSensitive: async (projectId, accountId, slug, sensitive) =>
+  setAuthorizationStrategy: (projectId, accountId, slug, authorizationStrategy, writer) =>
+    setConnectorAuthorizationStrategyInManifest(projectId, accountId, slug, authorizationStrategy, writer),
+  setSensitive: async (projectId, accountId, slug, sensitive, writer) =>
     (await setComputerConnectorSensitive(projectId, accountId, slug, sensitive)) ??
-    setConnectorSensitiveInManifest(projectId, accountId, slug, sensitive),
-  setConnectorName: async (projectId, accountId, slug, name) =>
+    setConnectorSensitiveInManifest(projectId, accountId, slug, sensitive, writer),
+  setConnectorName: async (projectId, accountId, slug, name, writer) =>
     (await setComputerConnectorName(projectId, accountId, slug, name)) ??
-    setConnectorNameInManifest(projectId, accountId, slug, name),
+    setConnectorNameInManifest(projectId, accountId, slug, name, writer),
   getConnectorPolicies,
   getConnectorConfig,
-  setConnectorPolicies: async (projectId, accountId, slug, policies, policySet) =>
+  setConnectorPolicies: async (projectId, accountId, slug, policies, policySet, writer) =>
     policySet
       ? ((await policySetsUnsupportedFor(projectId, slug)) ??
         setConnectorPoliciesInManifest(
@@ -209,6 +209,7 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
           slug,
           policies as Parameters<typeof setConnectorPoliciesInManifest>[3],
           policySet,
+          writer,
         ))
       : ((await setComputerConnectorPolicies(projectId, accountId, slug, policies)) ??
         setConnectorPoliciesInManifest(
@@ -216,17 +217,19 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
           accountId,
           slug,
           policies as Parameters<typeof setConnectorPoliciesInManifest>[3],
+          null,
+          writer,
         )),
   listConnectorPolicySets,
-  upsertConnectorPolicySet: async (projectId, accountId, slug, name, description, policies) =>
+  upsertConnectorPolicySet: async (projectId, accountId, slug, name, description, policies, writer) =>
     (await policySetsUnsupportedFor(projectId, slug)) ??
-    upsertConnectorPolicySetInManifest(projectId, accountId, slug, name, description, policies),
-  renameConnectorPolicySet: async (projectId, accountId, slug, from, to) =>
+    upsertConnectorPolicySetInManifest(projectId, accountId, slug, name, description, policies, writer),
+  renameConnectorPolicySet: async (projectId, accountId, slug, from, to, writer) =>
     (await policySetsUnsupportedFor(projectId, slug)) ??
-    renameConnectorPolicySetInManifest(projectId, accountId, slug, from, to),
-  deleteConnectorPolicySet: async (projectId, accountId, slug, name) =>
+    renameConnectorPolicySetInManifest(projectId, accountId, slug, from, to, writer),
+  deleteConnectorPolicySet: async (projectId, accountId, slug, name, writer) =>
     (await policySetsUnsupportedFor(projectId, slug)) ??
-    deleteConnectorPolicySetInManifest(projectId, accountId, slug, name),
+    deleteConnectorPolicySetInManifest(projectId, accountId, slug, name, writer),
   pipedreamConnect: pipedreamConfigured()
     ? async (projectId, slug, _userId, redirects) => {
         const conn = await loadPipedreamConnector(projectId, slug);
@@ -904,8 +907,8 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
   getProjectPolicies: getProjectPoliciesFromManifest,
   getRulesMatrix: rulesMatrixFromManifest,
   getConnectorAgentReach: connectorAgentReach,
-  setProjectPolicies: (projectId, accountId, policies, defaultMode) =>
-    setProjectPoliciesInManifest(projectId, accountId, policies, defaultMode),
+  setProjectPolicies: (projectId, accountId, policies, defaultMode, writer) =>
+    setProjectPoliciesInManifest(projectId, accountId, policies, defaultMode, writer),
 };
 
 /**

@@ -7,6 +7,10 @@ import { isRemotePushPolicyRejection, isTransientGitMirrorError } from '../git/m
 import { MANIFEST_FILENAME, type GitTriggerSpec, type ParsedManifest, manifestWrites, synthesizeBlankManifest, triggerSpecToOnRunEntry, triggerSpecToFlatEntry } from '../triggers';
 import { configReaderAt, type ConfigRefReader } from '../config-source';
 import { withProjectGitAuth } from './git';
+import { isVolumeVersion, saveConfigChange, type ConfigWriterRef } from './config-save';
+
+/** A manifest write that did not land: its status, and on a config volume refusal its code and response body. */
+export type ManifestCommitFailure = { error: string; status: number; code?: string; body?: Record<string, unknown> };
 import type { ProjectRow } from './serializers';
 
 /**
@@ -81,7 +85,10 @@ export async function loadManifestForEdit(
   const at = reader ?? (await configReaderAt(project, project.defaultBranch, { gitAuth: 'eager' }));
   const existing = await at.readServedManifest({ forceRefresh: true, ...(opts?.rethrowReadErrors ? { rethrowReadErrors: true } : {}) });
   if (existing) return existing;
-  return synthesizeBlankManifest({ name: project.name, manifestPath: project.manifestPath });
+  const blank = synthesizeBlankManifest({ name: project.name, manifestPath: project.manifestPath });
+  // A volume version with no manifest: the write of this blank one saves on that version.
+  if (at.store === 'volume' && at.version) blank.commit = at.version;
+  return blank;
 }
 
 /** Insert or replace a trigger by slug inside the manifest's triggers array. */
@@ -236,7 +243,14 @@ export async function commitManifest(
   project: ManifestProject,
   manifest: ParsedManifest,
   message: string,
-): Promise<{ ok: true } | { error: string; status: number }> {
+  /**
+   * Who writes. A manifest read from the config volume (`manifest.commit` is
+   * a version id) is saved there, as this writer, with that version as base
+   * (projects/lib/config-save.ts). Without one, the write goes to git, which
+   * refuses a served workspace (409 `served_from_config_volume`).
+   */
+  writer?: ConfigWriterRef,
+): Promise<{ ok: true } | ManifestCommitFailure> {
   // Write back to the SAME file we read (kortix.yaml, kortix.yml, or a custom
   // path) — never a hardcoded name, or the edit would land in a second file
   // the runtime doesn't read.
@@ -248,6 +262,11 @@ export async function commitManifest(
   const writes = manifestWrites(manifest, manifestFile);
   const [first, ...rest] = writes.files;
   if (!first) return { ok: true };
+  if (writer && isVolumeVersion(manifest.commit)) {
+    const saved = await saveConfigChange(writer, project, { files: writes.files, removes: writes.deletes, base: manifest.commit, message }, manifestFile);
+    if (saved.ok) return { ok: true };
+    return saved.conflict ? { error: saved.error, status: saved.status } : { error: saved.error, status: saved.status, code: saved.code, body: saved.body };
+  }
   return commitRepoFile(
     project,
     first.path,

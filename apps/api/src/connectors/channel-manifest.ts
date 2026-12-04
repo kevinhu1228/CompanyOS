@@ -19,6 +19,7 @@ import { channelDefaultSlug, channelLabel } from './channels';
 import { withChannelDeclaration, withoutChannelDeclaration } from './channel-rules';
 import { mutateManifestWithRetry } from './manifest-mutation';
 import { projectsView } from '../workspaces/rows';
+import { systemConfigWriter } from '../projects/surface';
 
 type Entry = Record<string, unknown>;
 
@@ -54,6 +55,8 @@ export async function ensureChannelConnectorDeclared(
           commitMessage: `chore: register ${platform} channel connector (${slug})`,
         };
       },
+      // A sync writes this with no request: Kortix writes it.
+      systemConfigWriter(row.accountId),
     );
     return result.ok && changed;
   } catch {
@@ -87,6 +90,8 @@ export async function removeChannelConnectorDeclared(
           commitMessage: `chore: deregister ${platform} channel connector (${slug})`,
         };
       },
+      // A sync writes this with no request: Kortix writes it.
+      systemConfigWriter(row.accountId),
     );
     return result.ok && changed;
   } catch {

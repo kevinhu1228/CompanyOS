@@ -48,6 +48,7 @@ import { eagerlyProvisionAgentIdentities, type AgentIdentity } from '../../accou
 import { listAgentServiceAccounts } from '../../repositories/service-accounts';
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { workspaceIdParam } from '../../shared/route-params';
+import { requestConfigWriter } from '../../middleware/config-writer';
 
 // `'all'` = every item the launcher can see; a list = an explicit allowlist;
 // `[]` = none. Mirrors the AgentSpec GrantSet.
@@ -261,9 +262,10 @@ export function registerAgentScopeRoutes(): void {
         loaded.row,
         manifest,
         `chore: scope agent ${agentName} (secrets/connectors/apps/policy sets)`,
+        requestConfigWriter(c, loaded.row.accountId),
       );
       if ('error' in committed) {
-        return c.json({ error: committed.error }, committed.status as 400 | 409 | 502);
+        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 409 | 502);
       }
       // Pushed now for a person and a governed agent. A session that borrows a
       // human's authority may not force a re-push (POST /secrets/sync refuses it,
@@ -442,9 +444,10 @@ export function registerAgentScopeRoutes(): void {
         loaded.row,
         manifest,
         `chore(agents): grant ${identifier} to ${agentName}`,
+        requestConfigWriter(c, loaded.row.accountId),
       );
       if ('error' in committed) {
-        return c.json({ error: committed.error }, committed.status as 400 | 409 | 502);
+        return c.json(committed.body ?? { error: committed.error }, committed.status as 400 | 409 | 502);
       }
       pushGrantChange(projectId);
 

@@ -70,6 +70,7 @@ import {
 } from '../platform/providers/deprecated';
 import { captureProductEvent } from '../shared/product-analytics';
 import { analyticsSource } from '../middleware/analytics-source';
+import { requestConfigWriter } from '../middleware/config-writer';
 import { workspaceIdParam } from '../shared/route-params';
 import { transitionAppRuntime } from './runtime-status';
 
@@ -558,8 +559,8 @@ export function registerAppsRoutes(): void {
         ...manifestFieldsOf({ cpu: body.cpu, memory_gb: body.memory_gb, disk_gb: body.disk_gb, always_on: body.always_on }),
         ...(body.uses.length ? { uses: body.uses } : {}),
         ...(externalUrl ? { display: { listed: true } } : {}),
-      });
-      if (!declared.ok) return c.json({ error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status);
+      }, requestConfigWriter(c, loaded.row.accountId));
+      if (!declared.ok) return c.json({ ...declared.body, error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status);
       let row: typeof apps.$inferSelect;
       try {
         const alwaysOn = body.always_on ?? config.KORTIX_APPS_DEFAULT_ALWAYS_ON;
@@ -745,8 +746,8 @@ export function registerAppsRoutes(): void {
       }
       // kortix.yaml owns these fields: commit them to apps.<slug> first; a
       // refused commit writes nothing, so the row never disagrees with the file.
-      const declared = await commitAppFields(projectId, current.slug, manifestFieldsOf(body));
-      if (!declared.ok) return c.json({ error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status);
+      const declared = await commitAppFields(projectId, current.slug, manifestFieldsOf(body), requestConfigWriter(c, loaded.row.accountId));
+      if (!declared.ok) return c.json({ ...declared.body, error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status);
       // Filing an App in a folder is grouping only: alone it is not an update
       // (the gallery sorts by updated_at), as for an artifact.
       const touched = body.folder_id === undefined
@@ -815,8 +816,8 @@ export function registerAppsRoutes(): void {
       }
       // kortix.yaml owns the App's block: remove it (and references to it, and
       // its triggers) first, or the next `kortix apps deploy` would recreate it.
-      const undeclared = await commitAppRemoval(projectId, row.slug, { mayRemoveTriggers });
-      if (!undeclared.ok) return c.json({ error: undeclared.error, code: undeclared.code ?? 'manifest_write_failed' }, undeclared.status);
+      const undeclared = await commitAppRemoval(projectId, row.slug, { mayRemoveTriggers }, requestConfigWriter(c, loaded.row.accountId));
+      if (!undeclared.ok) return c.json({ ...undeclared.body, error: undeclared.error, code: undeclared.code ?? 'manifest_write_failed' }, undeclared.status);
       const triggersRemoved = [...new Set([...undeclared.removedTriggers, ...runtimeTriggers])].sort();
       // Delete first, tear down second. A deleted App stops routing and leaves
       // the idle reaper at once; if this request dies mid-teardown, project
