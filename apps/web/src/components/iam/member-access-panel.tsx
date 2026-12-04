@@ -27,7 +27,6 @@ import { useTranslations } from '@/i18n/use-translations';
 import {
   CheckIcon as Check,
   EyeIcon as Eye,
-  FolderOpenIcon as FolderOpen,
   DotsThreeIcon as MoreHorizontal,
   ArrowSquareOutIcon as OpenIcon,
   PencilSimpleIcon as PencilSimple,
@@ -65,7 +64,7 @@ import {
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, successToast } from '@kortix/ui/toast';
 import { UserAvatar } from '@kortix/ui/user-avatar';
-import { EmptyState } from '@kortix/ui/empty-state';
+import { SettingsEmpty } from '@kortix/ui/settings-row';
 import { HubLink } from '@kortix/ui/internal/account-hub/account-hub-location';
 import { hubTarget } from '@kortix/ui/internal/stores/account-panel-store';
 import { ErrorState } from '@kortix/ui/error-state';
@@ -673,18 +672,13 @@ function MemberProjectAccessSection({
           }
         />
       ) : sorted.length === 0 ? (
-        <EmptyState
-          icon={FolderOpen}
-          size="sm"
-          title={tI18nComplete.raw('text5b9616df2058')}
-          description={
-            isAdminLike
-              ? accountRole === 'owner'
-                ? tI18nComplete.raw('textcf42cb2f1ca3')
-                : tI18nComplete.raw('textd7e2d4bc4c80')
-              : tI18nComplete.raw('text25cc3dcfa2a5')
-          }
-        />
+        <SettingsEmpty className="sm:mx-0">
+          {isAdminLike
+            ? accountRole === 'owner'
+              ? tI18nComplete.raw('textcf42cb2f1ca3')
+              : tI18nComplete.raw('textd7e2d4bc4c80')
+            : tI18nComplete.raw('text5b9616df2058')}
+        </SettingsEmpty>
       ) : (
         <section className="space-y-1">
           <TableTitle title={tI18nComplete.raw('text04e2a9728af7')} count={sorted.length} />
@@ -827,19 +821,16 @@ export function MemberGroupsSection({
   if (isLoading) return <Skeleton className="h-[58px] w-full rounded-md" />;
   if (memberGroups.length === 0) {
     return (
-      <EmptyState
-        icon={Users}
-        size="sm"
-        title={tI18nComplete.raw('text9a70da1bb740')}
-        description={
-          rbacEnabled ? tI18nComplete.raw('text5c101a14dc57') : tSettings('memberGroupsEnterprise')
-        }
+      <SettingsEmpty
+        className="sm:mx-0"
         action={
           <Button asChild variant="outline" size="sm">
             <HubLink to={hubTarget(accountId, { tab: 'groups' })}>{tSettings('openGroups')}</HubLink>
           </Button>
         }
-      />
+      >
+        {rbacEnabled ? tI18nComplete.raw('text9a70da1bb740') : tSettings('memberGroupsEnterprise')}
+      </SettingsEmpty>
     );
   }
   return (

@@ -13,7 +13,8 @@ import { rejectSandboxTokens } from '../../middleware/reject-sandbox-tokens';
 import { auth, errors, json, makeOpenApiApp } from '../../openapi';
 import { assertProjectCapability, loadProjectForUser } from '../../projects/lib/access';
 import { CSV_ROW_CAP, toCsv } from '../../shared/cost-csv';
-import { getCostSummary, listCostByProject } from '../../shared/cost-rollups';
+import { type CostSummary, getCostSummary, listCostByProject } from '../../shared/cost-rollups';
+import { resolveSessionOwnerIdentities } from '../../projects/surface';
 import { withCostReadGuard } from '../../shared/cost-read-guard';
 import {
   type CostSort,
@@ -409,12 +410,46 @@ const CostModelRowSchema = z
   })
   .openapi('CostModelRow');
 
+const CostModelDayPointSchema = z
+  .object({
+    day: z.string(),
+    provider: z.string(),
+    model: z.string(),
+    cost: z.number(),
+  })
+  .openapi('CostModelDayPoint');
+
+const CostMemberRowSchema = z
+  .object({
+    user_id: z.string().nullable().openapi({ description: 'Null for spend no person started (a trigger, an API key, a system task).' }),
+    name: z.string().nullable(),
+    cost: z.number(),
+  })
+  .openapi('CostMemberRow');
+
+const CostMemberDayPointSchema = z
+  .object({
+    day: z.string(),
+    user_id: z.string().nullable(),
+    cost: z.number(),
+  })
+  .openapi('CostMemberDayPoint');
+
 const CostSummarySchema = z
   .object({
     totals: CostSummaryTotalsSchema,
     previous: z.object({ total_cost: z.number() }).openapi('CostSummaryPrevious'),
     series: z.array(CostSeriesPointSchema),
     models: z.array(CostModelRowSchema),
+    model_series: z
+      .array(CostModelDayPointSchema)
+      .openapi({ description: 'Daily LLM spend of each model in `models`. Days without spend are omitted.' }),
+    members: z
+      .array(CostMemberRowSchema)
+      .openapi({ description: 'The ten members with the most LLM and compute spend in the window, most first.' }),
+    member_series: z
+      .array(CostMemberDayPointSchema)
+      .openapi({ description: 'Daily LLM and compute spend of each member in `members`. Days without spend are omitted.' }),
   })
   .openapi('CostSummary');
 
@@ -693,6 +728,10 @@ usageApp.openapi(
         .object({
           account_id: z.string().optional(),
           project_id: z.string().optional(),
+          member_id: z
+            .string()
+            .optional()
+            .openapi({ description: 'One member (user id): only LLM and compute spend they started. Storage is left out.' }),
           from: z.string().optional(),
           to: z.string().optional(),
           sort: z.enum(PROJECT_COST_SORTS).optional(),
@@ -719,6 +758,7 @@ usageApp.openapi(
     let accountId: string;
     let projectId: string | undefined;
     let window: CostWindow;
+    let memberId: string | undefined;
     let sort: CostSort;
     let limit: number;
     let offset: number;
@@ -735,6 +775,7 @@ usageApp.openapi(
       // with `project_id`, checked exactly as /session-costs checks it.
       ({ accountId, projectId } = await resolveSessionCostScope(c, c.req.query('project_id') || undefined));
       window = parseCostWindow({ from: c.req.query('from'), to: c.req.query('to') });
+      memberId = parseMemberId(c.req.query('member_id'));
       sort = parseCostSort(c.req.query('sort'), PROJECT_COST_SORTS, 'total_desc');
       ({ limit, offset } = parseCostPagination({
         limit: c.req.query('limit'),
@@ -763,7 +804,7 @@ usageApp.openapi(
     // only limit/offset differ, because a CSV export wants up to
     // CSV_ROW_CAP rows in one shot, not one paginated page of it.
     const page = await withCostReadGuard(() =>
-      listCostByProject({ accountId, projectId, visibleProjectIds, window, sort, limit: csv ? CSV_ROW_CAP : limit, offset: csv ? 0 : offset }),
+      listCostByProject({ accountId, projectId, visibleProjectIds, memberId, window, sort, limit: csv ? CSV_ROW_CAP : limit, offset: csv ? 0 : offset }),
     );
 
     if (csv) {
@@ -820,6 +861,10 @@ usageApp.openapi(
           account_id: z.string().optional(),
           project_id: z.string().optional(),
           session_id: z.string().optional(),
+          member_id: z
+            .string()
+            .optional()
+            .openapi({ description: 'One member (user id): only LLM and compute spend they started. Storage is left out.' }),
           from: z.string().optional(),
           to: z.string().optional(),
         })
@@ -846,9 +891,11 @@ usageApp.openapi(
         }
       }
       const window = parseCostWindow({ from: c.req.query('from'), to: c.req.query('to') });
-      return c.json(
-        await withCostReadGuard(() => getCostSummary({ accountId, projectId, sessionId, window })),
+      const memberId = parseMemberId(c.req.query('member_id'));
+      const summary = await withCostReadGuard(() =>
+        getCostSummary({ accountId, projectId, sessionId, memberId, window }),
       );
+      return c.json(await withMemberNames(summary, accountId));
     } catch (error) {
       if (error instanceof InvalidCostQueryError) {
         throw new HTTPException(400, { message: error.message });
@@ -857,5 +904,26 @@ usageApp.openapi(
     }
   },
 );
+
+/** `member_id`, when given, must be a user id (a uuid). */
+function parseMemberId(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  if (!isUuid(value)) throw new InvalidCostQueryError('member_id must be a user id');
+  return value;
+}
+
+/** Names the summary's members: display name, else email, else null. */
+async function withMemberNames(summary: CostSummary, accountId: string): Promise<CostSummary> {
+  const ids = summary.members.flatMap((row) => (row.user_id ? [row.user_id] : []));
+  if (ids.length === 0) return summary;
+  const identities = await resolveSessionOwnerIdentities(ids, accountId);
+  return {
+    ...summary,
+    members: summary.members.map((row) => {
+      const identity = row.user_id ? identities.get(row.user_id) : undefined;
+      return { ...row, name: identity?.name ?? identity?.email ?? null };
+    }),
+  };
+}
 
 export { usageApp };

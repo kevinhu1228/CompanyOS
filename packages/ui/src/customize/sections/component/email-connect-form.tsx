@@ -13,7 +13,8 @@
  * project's credits, so the preselected choice is the viewer alone, or their
  * work domain. "Anyone" stays one click away.
  */
-import { CheckIcon, CopyIcon, EnvelopeSimpleIcon } from '@phosphor-icons/react';
+import { CheckIcon, EnvelopeSimpleIcon } from '@phosphor-icons/react';
+import { Copy } from '../../../icons/copy';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useTranslations } from '../../../i18n';
@@ -510,7 +511,7 @@ function RecordRow({ record }: { record: EmailDomain['records'][number] }) {
           {valid ? t('recordValid') : t('recordMissing')}
         </span>
         <Button size="icon-sm" variant="ghost" aria-label={t('recordCopy')} onClick={() => void copy(record.value)}>
-          {copied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+          {copied ? <CheckIcon className="size-3.5" /> : <Copy className="size-3.5" />}
         </Button>
       </div>
     </li>

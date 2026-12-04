@@ -69,8 +69,10 @@ const SKELETON_ROWS = 9;
 // One box for the whole boundary: the switch row, then each list as a
 // section under its own header. The box's hairlines separate the sections and
 // the rows; a header is ink, never a fill or a second outline.
-const BOX = 'bg-popover divide-border border-border divide-y overflow-hidden rounded-md border';
-const LIST = 'divide-border divide-y';
+// The settings card (`SettingsRowGroup`): soft 60% edge and separators, hung
+// `sm:-mx-4` so each row's `px-4` text sits on the headings' keyline.
+const BOX = 'bg-popover divide-border/40 border-border/60 divide-y overflow-hidden rounded-lg border sm:-mx-4';
+const LIST = 'divide-border/40 divide-y';
 const ROW = 'flex min-h-14 items-center gap-3 px-4 py-2';
 const HEADER = 'flex items-center gap-3 px-4 pt-3 pb-1.5';
 const LEADING = 'flex w-5 shrink-0 justify-center';

@@ -1,7 +1,6 @@
 'use client';
 
 import { Button } from '../../../primitives/button';
-import { Disclosure, DisclosureContent, DisclosureTrigger } from '../../../primitives/disclosure';
 import {
   CommandEmpty,
   CommandFooter,
@@ -13,7 +12,7 @@ import {
   CommandPopoverContent,
   CommandPopoverTrigger,
 } from '../../../primitives/command';
-import { Alert as BannerAlert, AlertActions as BannerAlertActions, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
+import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertMedia as BannerAlertMedia } from '../../../primitives/alert';
 import { Input } from '../../../primitives/input';
 import Loading from '../../../primitives/loading';
 import { Modal, ModalBody, ModalContent, ModalDescription, ModalFooter, ModalHeader, ModalTitle } from '../../../primitives/modal';
@@ -24,7 +23,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../../primitives/select';
-import { SettingsRow, SettingsRowGroup } from '../../../primitives/settings-row';
+import { Badge } from '../../../primitives/badge';
+import { SETTINGS_ROW_GROUP_CLASS, SettingsRow, SettingsRowGroup } from '../../../primitives/settings-row';
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
 import { Skeleton } from '../../../primitives/skeleton';
 import { TRIGGER_CARET_CLASS, TRIGGER_ICON_SIZE, triggerVariants } from '../../../primitives/trigger-variants';
@@ -172,32 +172,33 @@ function CommandLine({
   kind?: 'command' | 'address';
 }) {
   return (
-    <div className="bg-muted group/command-line -mx-2 flex min-w-0 items-center gap-2 rounded-sm px-3 py-1.5 transition-colors">
+    // `-mx-3 px-3`: the fill bleeds out by its own padding, so the command's
+    // first character sits on the step title's edge. The copy button is always
+    // shown: a hover-only control does not exist on a touch screen.
+    <div aria-label={label} className="bg-muted -mx-3 flex min-w-0 items-center gap-2 rounded-md py-1 pr-1 pl-3">
       <code className="text-foreground scrollbar-hide min-w-0 flex-1 overflow-x-auto font-mono text-xs whitespace-nowrap">
         {value}
       </code>
-      <span className="shrink-0 opacity-0 transition-opacity duration-moderate group-hover/command-line:opacity-100">
-        <CopyButton code={value} size="sm" />
-      </span>
+      <CopyButton code={value} size="sm" />
     </div>
   );
 }
 
-const TONE_DOT: Record<ConnectionTone, string> = {
-  connected: 'bg-kortix-green',
-  attention: 'bg-kortix-orange',
-  unknown: 'bg-muted-foreground/40',
+const TONE_BADGE: Record<ConnectionTone, 'success' | 'warning' | 'muted'> = {
+  connected: 'success',
+  attention: 'warning',
+  unknown: 'muted',
 };
 
-/** Status as a dot plus a word. A `Badge` would announce itself louder than the
- *  repository name it describes; a dot is read as a state, not as a label. */
+/** Status as a `Badge`: green when connected, orange when it needs attention,
+ *  muted while connecting or unlinked. The same badge the GitHub connections
+ *  list uses, so one state reads the same everywhere on the page. */
 function StatusValue({ status }: { status: string | null | undefined }) {
   const { tone, label } = connectionStatusLabel(status);
   return (
-    <span className="flex items-center gap-2 text-sm">
-      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full', TONE_DOT[tone])} />
-      <span className="text-foreground">{label}</span>
-    </span>
+    <Badge variant={TONE_BADGE[tone]} size="sm">
+      {label}
+    </Badge>
   );
 }
 
@@ -532,17 +533,13 @@ function RepositoryGroup({
         </BannerAlertDescription></BannerAlert>
       ) : null}
 
+      {/* The state only. Both ways out (migrate, connect another repository)
+          are explained rows under "Change repository" below, so the alert
+          carries no button of its own. */}
       {managed ? (
         <BannerAlert data-testid="managed-git-notice">
           <BannerAlertTitle>{tHosting('managedTitle')}</BannerAlertTitle>
           <BannerAlertDescription>{tHosting('managedDescription')}</BannerAlertDescription>
-          {canManage && canMigrate ? (
-            <BannerAlertActions>
-              <Button variant="outline" size="sm" onClick={() => setMigrateOpen(true)}>
-                {tHosting('migrateAction')}
-              </Button>
-            </BannerAlertActions>
-          ) : null}
         </BannerAlert>
       ) : null}
 
@@ -557,7 +554,6 @@ function RepositoryGroup({
           description={providerSentence(repositoryProvider)}
         >
           <RepositoryValue connection={connection} repoUrl={project.repo_url} />
-          {canManage ? <Button variant="outline" size="sm" onClick={() => setChangeOpen(true)}>{tRepo('change')}</Button> : null}
         </SettingsRow>
 
         <SettingsRow label={tI18nComplete.raw('text920e413c7d41')}>
@@ -599,6 +595,29 @@ function RepositoryGroup({
         {/* The manifest's open issues, under the row that names the file. */}
         <ManifestIssuesRow projectId={project.project_id} canWrite={canManage} />
       </SettingsRowGroup>
+
+      {/* The two ways to run from another repository, each named and
+          explained: migrate moves the code, connect points at code that is
+          already elsewhere. */}
+      {canManage ? (
+        <section className="space-y-3 pt-5">
+          <SettingsSubsectionHeader title={tHosting('changeTitle')} description={tHosting('changeDescription')} />
+          <SettingsRowGroup>
+            {managed && canMigrate ? (
+              <SettingsRow label={tHosting('migrateRowTitle')} description={tHosting('migrateRowDescription')}>
+                <Button variant="secondary" onClick={() => setMigrateOpen(true)}>
+                  {tHosting('migrateAction')}
+                </Button>
+              </SettingsRow>
+            ) : null}
+            <SettingsRow label={tHosting('connectRowTitle')} description={tHosting('connectRowDescription')}>
+              <Button variant="secondary" onClick={() => setChangeOpen(true)}>
+                {tHosting('connectAction')}
+              </Button>
+            </SettingsRow>
+          </SettingsRowGroup>
+        </section>
+      ) : null}
       <Modal open={changeOpen} onOpenChange={(open) => {
         if (changeRepository.isPending) return;
         setChangeOpen(open);
@@ -659,16 +678,14 @@ function Step({
   children: ReactNode;
 }) {
   return (
-    <li className="flex gap-3 px-4 py-3.5">
-      <span className="bg-muted text-muted-foreground flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums">
-        {index}
-      </span>
-      <div className="min-w-0 flex-1 space-y-2.5">
-        <div className="space-y-0.5">
+    <li className="flex gap-3 px-4 py-3">
+      <span className="text-muted-foreground w-3 shrink-0 text-sm leading-5 tabular-nums">{index}</span>
+      <div className="min-w-0 flex-1 space-y-2">
+        <div>
           <p className="text-foreground text-sm font-medium">{title}</p>
-          <p className="text-muted-foreground text-xs text-pretty">{hint}</p>
+          <p className="text-muted-foreground text-xs leading-normal text-pretty">{hint}</p>
         </div>
-        <div className="space-y-0.5">{children}</div>
+        <div className="space-y-1">{children}</div>
       </div>
     </li>
   );
@@ -696,13 +713,13 @@ function LocalSetup({ projectId }: { projectId: string }) {
         description={tI18nComplete.raw('text80e155d7b8e5')}
         action={<DocsLink href={DOCS_CLI} />}
       />
-      {/* Carries `SettingsRowGroup`'s exact classes on an `<ol>` rather than
+      {/* Carries `SettingsRowGroup`'s exact classes (`SETTINGS_ROW_GROUP_CLASS`) on an `<ol>` rather than
           using the component, which renders a `div`. These are numbered steps,
           so the ordered-list semantics are the point — a screen reader should
           announce "list, 3 items", and `<li>` needs a real list parent.
           Everything visual matches the groups above it, so the pane still reads
           as one system. */}
-      <ol className="bg-popover divide-border divide-y overflow-hidden rounded-md border">
+      <ol className={SETTINGS_ROW_GROUP_CLASS}>
         <Step index={1} title={tI18nComplete.raw('text81fbecb138f6')} hint={tGit('installHint')}>
           <CommandLine value={installCommand} label={tI18nComplete.raw('text1ae97542051d')} />
         </Step>
@@ -737,60 +754,31 @@ export function OwnGitClient({ project }: { project: ProjectWithOrigin }) {
   const tGit = useI18nTranslations('settings.git');
   // Whole sentences, so every locale keeps its own word order and spacing.
   const code = (chunks: ReactNode) => <code className="font-mono">{chunks}</code>;
-  const [open, setOpen] = useState(false);
 
+  // The same shape as every other section on the page: a heading on the
+  // keyline, then one card. The address is always shown, not folded behind a
+  // disclosure: it is one line, and hiding it cost a click to read it.
   return (
     <section className="space-y-3">
-      {/* `variant="outline"` already supplies `w-full rounded-md border` — only
-          the surface fill and the corner clip are added here. `overflow-hidden`
-          is what lets the trigger square off its bottom corners while open
-          without a hairline poking past the rounded container. */}
-      <Disclosure
-        variant="outline"
-        className="bg-popover overflow-hidden"
-        open={open}
-        onOpenChange={setOpen}
-      >
-        <DisclosureTrigger variant="outline">
-          {/* `h-auto` and `whitespace-normal` both override `Button` defaults
-              that are wrong for a two-line trigger: `size="default"` pins `h-9`
-              (which a title + description overflows) and the base class carries
-              `whitespace-nowrap` (which stops the description wrapping at all).
-              `items-start` keeps the caret on the title's line rather than
-              floating to the vertical centre of a wrapped block. */}
-          <Button
-            variant="popover"
-            className="hover:bg-muted/50 flex h-auto w-full items-start justify-between gap-3 rounded-none px-4 py-3 text-left whitespace-normal"
-          >
-            <span className="min-w-0 flex-1 space-y-0.5">
-              <span className="text-foreground block text-sm font-medium">
-                {tI18nComplete.raw('textd29222de0472')}
-              </span>
-              <span className="text-muted-foreground block text-xs font-normal text-pretty">
-                {tGit.rich('ownClientDescription', { code })}
-              </span>
-            </span>
-            <CaretDownIcon
-              className={cn(
-                'text-muted-foreground mt-0.5 size-4 shrink-0 transition-transform duration-moderate',
-                open && 'rotate-180',
-              )}
-            />
-          </Button>
-        </DisclosureTrigger>
-        <DisclosureContent variant="outline" contentClassName="border-border border-t">
-          <div className="space-y-2 px-4 py-3.5">
-            <p className="text-muted-foreground text-xs text-pretty">
+      <SettingsSubsectionHeader
+        title={tI18nComplete.raw('textd29222de0472')}
+        description={tGit.rich('ownClientDescription', { code })}
+      />
+      <SettingsRowGroup>
+        <div className="space-y-2 px-4 py-3">
+          <div>
+            <p className="text-foreground text-sm font-medium">{tGit('cloneAddress')}</p>
+            <p className="text-muted-foreground text-xs leading-normal text-pretty">
               {tGit.rich('ownClientHelp', { code })}
             </p>
-            <CommandLine
-              value={gitCloneUrl(project)}
-              label={tI18nComplete.raw('textac830bd3c755')}
-              kind="address"
-            />
           </div>
-        </DisclosureContent>
-      </Disclosure>
+          <CommandLine
+            value={gitCloneUrl(project)}
+            label={tI18nComplete.raw('textac830bd3c755')}
+            kind="address"
+          />
+        </div>
+      </SettingsRowGroup>
     </section>
   );
 }
@@ -882,21 +870,23 @@ function ExternallyManagedRepoAccess({
       : null;
 
   return (
-    <div className="bg-popover rounded-md border px-4 py-3">
-      <p className="text-muted-foreground text-xs text-pretty">
-        {provider === 'github'
-          ? tI18nComplete.raw('text6e5a03445559')
-          : tI18nComplete('textdfa16aeaca13', { value0: providerLabel(provider) })}
-      </p>
-      {webUrl ? (
-        <Button asChild variant="outline" size="sm" className="mt-3 gap-1.5">
-          <a href={`${webUrl}/settings/access`} target="_blank" rel="noopener noreferrer">
-            <ExternalLink className="size-3.5 shrink-0" />
-            {tI18nComplete.raw('text03298bf58cdb')}
-          </a>
-        </Button>
-      ) : null}
-    </div>
+    <SettingsRowGroup>
+      <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
+        <p className="text-muted-foreground min-w-0 flex-1 text-xs leading-normal text-pretty">
+          {provider === 'github'
+            ? tI18nComplete.raw('text6e5a03445559')
+            : tI18nComplete('textdfa16aeaca13', { value0: providerLabel(provider) })}
+        </p>
+        {webUrl ? (
+          <Button asChild variant="secondary" className="shrink-0 gap-1.5 self-start sm:self-auto">
+            <a href={`${webUrl}/settings/access`} target="_blank" rel="noopener noreferrer">
+              <ExternalLink />
+              {tI18nComplete.raw('text03298bf58cdb')}
+            </a>
+          </Button>
+        ) : null}
+      </div>
+    </SettingsRowGroup>
   );
 }
 
@@ -924,63 +914,54 @@ function RepoCollaboratorInvite({ projectId }: { projectId: string }) {
   };
 
   return (
-    <>
-      {/* `p-3` and `rounded-sm` controls inside a `rounded-md` panel: concentric
-          radius, and no third level of inset. The `Field`/`FieldGroup` wrappers
-          this form used to carry are gone — they exist to structure a label and
-          a description, and there is neither here; each control names itself
-          with `aria-label` and a placeholder. */}
-      <div className="bg-popover rounded-md border p-3">
-        <form
-          onSubmit={submit}
-          className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_8rem_auto] sm:items-center"
-        >
-          <div className="relative min-w-0">
-            <GithubIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
-            <Input
-              id="repo-collaborator-username"
-              aria-label={tI18nComplete.raw('text64477e38cfb5')}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder={tI18nComplete.raw('text64477e38cfb5')}
-              // NOT `variant="popover"`. That variant is `bg-popover`, the same
-              // fill as the panel around it, so the input dissolved into its own
-              // container. The default `bg-input` is what makes it read as
-              // something you can type in. Same call `general-tab.tsx` made.
-              size="xs"
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              className="rounded-sm pl-8"
-            />
-          </div>
-
-          <Select value={permission} onValueChange={(v) => setPermission(v as 'read' | 'write')}>
-            <SelectTrigger
-              id="repo-collaborator-permission"
-              aria-label={tI18nComplete.raw('text86da9c960cf9')}
-              className="h-8 w-full rounded-sm"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              <SelectItem value="write">{tI18nComplete.raw('text5abe9e1fbc5b')}</SelectItem>
-              <SelectItem value="read">{tI18nComplete.raw('text151dc282a69e')}</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Button
-            type="submit"
+    // One row of the shared settings card: the form sits on the keyline like
+    // every other row, with no panel of its own inside the card. Input,
+    // select and button share the default control height (h-9).
+    <SettingsRowGroup>
+      <form
+        onSubmit={submit}
+        className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_9rem_auto] sm:items-center"
+      >
+        <div className="relative min-w-0">
+          <GithubIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+          <Input
+            id="repo-collaborator-username"
+            aria-label={tI18nComplete.raw('text64477e38cfb5')}
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder={tI18nComplete.raw('text64477e38cfb5')}
             size="sm"
-            className="w-full shrink-0 rounded-sm transition-transform active:scale-[0.96] sm:w-auto"
-            disabled={!username.trim() || inviteMutation.isPending}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="pl-8"
+          />
+        </div>
+
+        <Select value={permission} onValueChange={(v) => setPermission(v as 'read' | 'write')}>
+          <SelectTrigger
+            id="repo-collaborator-permission"
+            aria-label={tI18nComplete.raw('text86da9c960cf9')}
+            className="w-full"
           >
-            {inviteMutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
-            {tI18nComplete.raw('text1fd9ae1607aa')}
-          </Button>
-        </form>
-      </div>
-    </>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent align="end">
+            <SelectItem value="write">{tI18nComplete.raw('text5abe9e1fbc5b')}</SelectItem>
+            <SelectItem value="read">{tI18nComplete.raw('text151dc282a69e')}</SelectItem>
+          </SelectContent>
+        </Select>
+
+        <Button
+          type="submit"
+          className="w-full shrink-0 sm:w-auto"
+          disabled={!username.trim() || inviteMutation.isPending}
+        >
+          {inviteMutation.isPending ? <Loading className="size-3.5 shrink-0" /> : null}
+          {tI18nComplete.raw('text1fd9ae1607aa')}
+        </Button>
+      </form>
+    </SettingsRowGroup>
   );
 }
 
@@ -1059,13 +1040,8 @@ export function GitView({ projectId }: { projectId: string }) {
             canManage={canEdit}
             managed={managed}
           />
-          {/* The clone address right under the repository (Marko, 2026-09-03):
-              it is the Kortix-signed address of THIS repo, so it belongs with
-              the repo, not at the foot after who-can-access. */}
-          <OwnGitClient project={project as ProjectWithOrigin} />
-          {/* Who can reach the repo comes before how to work on it locally
-              (Marko, 2026-09-03): access is the decision, the local setup is
-              the how-to. */}
+          {/* Who can reach the repo comes before how to work on it locally:
+              access is the decision, the local setup is the how-to. */}
           <RepoAccessSection
             projectId={projectId}
             connection={detail.data?.git_connection}
@@ -1073,6 +1049,9 @@ export function GitView({ projectId }: { projectId: string }) {
             canManageMembers={canManageMembers}
           />
           <LocalSetup projectId={projectId} />
+          {/* Plain `git` is the alternative to the Kortix command line, so it
+              follows the supported path instead of interrupting it. */}
+          <OwnGitClient project={project as ProjectWithOrigin} />
         </>
       ) : null}
     </div>

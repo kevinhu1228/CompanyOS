@@ -1,74 +1,74 @@
 'use client';
 
+import { useTranslations } from '@/i18n/use-translations';
 import {
-  CaretRightIcon as CaretRight,
-  FunnelIcon as Funnel,
-  MagnifyingGlassIcon as Search,
-  XIcon as X,
+  BuildingsIcon,
+  CalendarBlankIcon,
+  ChatCircleIcon,
+  CheckCircleIcon,
+  ClockIcon,
+  CubeIcon,
+  DesktopIcon,
+  FolderSimpleIcon,
+  FunnelIcon,
+  GearIcon,
+  type Icon,
+  KeyIcon,
+  LightningIcon,
+  MagnifyingGlassIcon,
+  PlugIcon,
+  ProhibitIcon,
+  SquaresFourIcon,
+  UsersThreeIcon,
+  XCircleIcon,
+  XIcon,
 } from '@phosphor-icons/react';
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
-import { useTranslations } from '@/i18n/use-translations';
-import { type Dispatch, type ReactNode, type SetStateAction, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { type ReactNode, useMemo, useState } from 'react';
+import type { DateRange } from 'react-day-picker';
 
-import { CopyOverlay, HighlightedCode, CopyButton } from '@kortix/ui/markdown';
+import { getSupabaseAccessTokenWithRetry } from '@/lib/auth-token';
+import { getEnv } from '@/lib/env-config';
+import { type IamAuditEvent, type ListAuditFilter, listAuditEvents } from '@/lib/iam-client';
+import { downloadAccountAudit, listProjectsForAccount } from '@kortix/sdk';
+import { contract, qk } from '@kortix/sdk/react';
+import { cn, uiRoutes } from '@kortix/ui';
+import { formatRelative } from '@kortix/ui/access/access/index';
 import { Badge } from '@kortix/ui/badge';
 import { Button } from '@kortix/ui/button';
+import { Calendar } from '@kortix/ui/calendar';
+import { nextRangeDraft } from '@kortix/ui/date-range-picker';
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@kortix/ui/dropdown-menu';
-import { Input } from '@kortix/ui/input';
-import Loading from '@kortix/ui/loading';
-import { Popover, PopoverContent, PopoverTrigger } from '@kortix/ui/popover';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@kortix/ui/select';
-import { Skeleton } from '@kortix/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@kortix/ui/table';
-import { Tabs, TabsList, TabsTrigger } from '@kortix/ui/tabs';
-import { errorToast, successToast } from '@kortix/ui/toast';
-import { EmptyState } from '@kortix/ui/empty-state';
+import { SettingsEmpty } from '@kortix/ui/settings-row';
+import { EntityAvatar } from '@kortix/ui/entity-avatar';
 import { ErrorState } from '@kortix/ui/error-state';
-import {
-  EMPTY_PRINCIPAL_SELECTION,
-  PROJECT_SELECT_ALL,
-  type PrincipalSelection,
-  ProjectSelect,
-  formatRelative,
-  singlePrincipal,
-} from '@kortix/ui/access/access/index';
-import { PrincipalPicker } from '@kortix/ui/access';
-import { localizeUiCatalog, translateUiCatalogText } from '@kortix/ui/i18n';
+import { localizeUiCatalog } from '@kortix/ui/i18n';
 import { PRODUCT_CATALOG_TRANSLATION_KEYS } from '@kortix/ui/i18n/ui-catalog/product-catalog-translation-keys.generated';
-import { getSupabaseAccessTokenWithRetry } from '@/lib/auth-token';
-import { getEnv } from '@/lib/env-config';
-import { type IamAuditEvent, type ListAuditFilter, listAuditEvents } from '@/lib/iam-client';
-import { CREDENTIAL_KINDS, CREDENTIAL_LABEL_KEYS, credentialVia } from '@kortix/ui/session/panel/audit/audit-credential-label';
-import { AuditSessionPicker } from './audit-session-picker';
-import { cn } from '@kortix/ui';
+import { Input } from '@kortix/ui/input';
 import { useAccountMembers } from '@kortix/ui/internal/account-hub/use-account-members';
-import { downloadAccountAudit, listProjectsForAccount } from '@kortix/sdk';
-import { contract, qk } from '@kortix/sdk/react';
-import {
-  type AuditActionDescription,
-  type HumanizedAuditAction,
-  describeAuditAction,
-  formatResourcePill,
-} from './audit-display-helpers';
+import { AgentMark } from '@kortix/ui/internal/components/agent-mark';
 import { Download } from '@kortix/ui/internal/icons/download';
+import Loading from '@kortix/ui/loading';
+import { CopyButton, CopyOverlay, HighlightedCode } from '@kortix/ui/markdown';
+import { Modal, ModalBody, ModalContent, ModalHeader, ModalTitle } from '@kortix/ui/modal';
+import { SettingsPageHeader } from '@kortix/ui/settings-section-header';
+import { Skeleton } from '@kortix/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@kortix/ui/table';
+import { errorToast, successToast } from '@kortix/ui/toast';
+import { UserAvatar } from '@kortix/ui/user-avatar';
+import { describeAuditAction, formatResourcePill } from './audit-display-helpers';
 
 type ActorType = NonNullable<IamAuditEvent['actor_type']>;
 type Outcome = NonNullable<IamAuditEvent['outcome']>;
@@ -105,8 +105,8 @@ const EMPTY_FILTER: AuditFilterState = {
 
 /** The filter state as the audit wire type: a blank UI field drops out, a set
  *  one maps to its wire key. The one projection for both callers — the list
- *  query adds its `cursor`/`limit` and the paginated export its `format`/`
- *  cursor` on top; each used to carry its own copy of these twelve mappings. */
+ *  query adds its `cursor`/`limit` and the paginated export its `format`/
+ *  `cursor` on top. */
 export function auditFilterWire(filter: AuditFilterState): ListAuditFilter {
   return {
     action: filter.action || undefined,
@@ -124,26 +124,9 @@ export function auditFilterWire(filter: AuditFilterState): ListAuditFilter {
   };
 }
 
-// `id` is the tab value. The label is translated (`localizeUiCatalog`), so a
-// tab keyed by its label matched nothing outside English (KRTX-2399).
-const QUICK_FILTERS: Array<{
-  id: string;
-  label: string;
-  action?: string;
-  actorType?: ActorType;
-  outcome?: Outcome;
-  resourceType?: string;
-}> = [
-  { id: 'all', label: 'All activity' },
-  { id: 'people', label: 'People', actorType: 'human' },
-  { id: 'agents', label: 'Agents', actorType: 'agent' },
-  { id: 'sessions', label: 'Sessions', resourceType: 'project_session' },
-  { id: 'connectors', label: 'Connectors', action: 'connector.' },
-  { id: 'failures', label: 'Failures', outcome: 'failure' },
-];
-
+/** The Action filter: one row per resource the log records. The label is
+ *  translated, so the radio value is the wire `resource_type`, never the label. */
 const RESOURCE_TYPES = [
-  { label: 'Any resource', value: '' },
   { label: 'Workspace', value: 'project' },
   { label: 'Session', value: 'project_session' },
   { label: 'Connector action', value: 'connector_action' },
@@ -156,97 +139,92 @@ const RESOURCE_TYPES = [
   { label: 'Trigger', value: 'trigger' },
 ];
 
-const PHASES = ['pending', 'queued', 'running', 'completed', 'succeeded', 'failed', 'denied'];
-
-const KIND_DOT_TOKEN: Record<HumanizedAuditAction['kind'], string> = {
-  create: 'bg-kortix-green',
-  update: 'bg-kortix-yellow',
-  delete: 'bg-kortix-red',
-  grant: 'bg-kortix-green',
-  revoke: 'bg-kortix-red',
-  attach: 'bg-kortix-blue',
-  detach: 'bg-muted-foreground/40',
-  read: 'bg-muted-foreground/30',
-  export: 'bg-kortix-blue',
-  other: 'bg-muted-foreground/30',
+const RESOURCE_ICON: Record<string, Icon> = {
+  project: FolderSimpleIcon,
+  project_session: ChatCircleIcon,
+  connector_action: PlugIcon,
+  connector_approval: PlugIcon,
+  computer_tunnel: DesktopIcon,
+  project_secret: KeyIcon,
+  group: UsersThreeIcon,
+  account: BuildingsIcon,
+  service_account: KeyIcon,
+  trigger: LightningIcon,
 };
 
-function toLocalInput(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+function resourceIcon(resourceType: string | null): Icon {
+  if (!resourceType) return CubeIcon;
+  const exact = RESOURCE_ICON[resourceType];
+  if (exact) return exact;
+  const prefix = Object.keys(RESOURCE_ICON).find((key) => resourceType.startsWith(key));
+  return prefix ? RESOURCE_ICON[prefix] : CubeIcon;
 }
 
-function fromLocalInput(local: string): string {
-  if (!local) return '';
-  const date = new Date(local);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString();
+type DatePreset = 'all' | 'today' | 'week' | 'month' | 'older' | 'custom';
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A picked calendar range as wire bounds: from the start of the first local
+ *  day to the start of the day after the last, so the last day is included. */
+export function customRange(from: Date, to: Date): { since: string; until: string } {
+  const since = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+  const until = new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1);
+  return { since: since.toISOString(), until: until.toISOString() };
 }
 
-function isQuickFilterActive(filter: AuditFilterState, preset: (typeof QUICK_FILTERS)[number]) {
-  return (
-    filter.action === (preset.action ?? '') &&
-    filter.actorType === (preset.actorType ?? '') &&
-    filter.outcome === (preset.outcome ?? '') &&
-    filter.resourceType === (preset.resourceType ?? '')
-  );
+function dateRange(preset: DatePreset): { since: string; until: string } {
+  const now = Date.now();
+  switch (preset) {
+    case 'today': {
+      const start = new Date();
+      start.setHours(0, 0, 0, 0);
+      return { since: start.toISOString(), until: '' };
+    }
+    case 'week':
+      return { since: new Date(now - 7 * DAY_MS).toISOString(), until: '' };
+    case 'month':
+      return { since: new Date(now - 30 * DAY_MS).toISOString(), until: '' };
+    case 'older':
+      return { since: '', until: new Date(now - 30 * DAY_MS).toISOString() };
+    // A custom range carries its own bounds: see `customRange`.
+    default:
+      return { since: '', until: '' };
+  }
 }
 
-function applyQuickFilter(
-  filter: AuditFilterState,
-  preset: (typeof QUICK_FILTERS)[number],
-): AuditFilterState {
-  return {
-    ...filter,
-    action: preset.action ?? '',
-    actorType: preset.actorType ?? '',
-    outcome: preset.outcome ?? '',
-    resourceType: preset.resourceType ?? '',
-  };
-}
-
-export function AuditTab({ accountId }: { accountId: string }) {
+export function AuditTab({
+  accountId,
+  title,
+  description,
+}: {
+  accountId: string;
+  title: ReactNode;
+  description?: ReactNode;
+}) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const quickFilters = useMemo(
-    () => localizeUiCatalog(QUICK_FILTERS, tI18nComplete, PRODUCT_CATALOG_TRANSLATION_KEYS),
-    [tI18nComplete],
-  );
+  const tEvents = useTranslations('workspaceEvents');
   const [filter, setFilter] = useState<AuditFilterState>(EMPTY_FILTER);
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
   const [qInput, setQInput] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
-  // Same key + fetcher `ProjectSelect` uses, so the filter control and the
-  // Scope column's name lookup share one round-trip instead of two.
+  // Same key + fetcher the workspace pickers use, so the Subject column's
+  // name lookup shares their round-trip.
   const projectsQuery = useQuery({
     queryKey: qk.projects.list(accountId),
     queryFn: () => listProjectsForAccount(accountId),
     ...contract('inventory'),
   });
-  const { emailByUserId } = useAccountMembers(accountId);
+  const membersQuery = useAccountMembers(accountId);
+  const { emailByUserId, avatarByUserId } = membersQuery;
   const projectNameById = useMemo(
     () => new Map((projectsQuery.data ?? []).map((project) => [project.project_id, project.name])),
     [projectsQuery.data],
   );
 
-  const filterCount = [
-    filter.actor,
-    filter.actorType,
-    filter.projectId,
-    filter.sessionId,
-    filter.credentialKind,
-    filter.phase,
-    filter.outcome,
-    filter.resourceType,
-    filter.q,
-    filter.since,
-    filter.until,
-    filter.action,
-  ].filter(Boolean).length;
-  const hasFilter = filterCount > 0;
-  const activeQuickFilter = QUICK_FILTERS.find((preset) =>
-    isQuickFilterActive(filter, preset),
-  )?.id;
+  const hasFilter =
+    datePreset !== 'all' ||
+    Object.entries(filter).some(([key, value]) => key !== 'since' && key !== 'until' && !!value);
 
   const query = useInfiniteQuery({
     queryKey: ['audit', accountId, filter],
@@ -260,6 +238,9 @@ export function AuditTab({ accountId }: { accountId: string }) {
     () => (query.data?.pages ?? []).flatMap((page) => page.events),
     [query.data],
   );
+  const selected = selectedId
+    ? (events.find((event) => event.event_id === selectedId) ?? null)
+    : null;
 
   async function exportEvents(format: 'csv' | 'jsonl') {
     setExporting(true);
@@ -314,51 +295,67 @@ export function AuditTab({ accountId }: { accountId: string }) {
 
   function clearFilters() {
     setFilter(EMPTY_FILTER);
+    setDatePreset('all');
     setQInput('');
   }
 
+  function actorFor(event: IamAuditEvent): ActorView {
+    switch (event.actor_type) {
+      case 'agent':
+        return { kind: 'agent', label: tI18nComplete.raw('text11b39c93777e') };
+      case 'service_account':
+        return { kind: 'service', label: tI18nComplete.raw('textce5e9df4a78f') };
+      case 'system':
+        return { kind: 'system', label: tI18nComplete.raw('text6725e7bbcd28') };
+      case 'anonymous':
+        return { kind: 'system', label: tI18nComplete.raw('texte7a8aa2df7e5') };
+      default: {
+        const userId = event.actor_user_id ?? undefined;
+        const email = userId ? emailByUserId.get(userId) : undefined;
+        const avatarUrl = userId ? (avatarByUserId.get(userId) ?? null) : null;
+        if (email) return { kind: 'person', label: email, email, userId, avatarUrl };
+        if (userId) return { kind: 'person', label: userId.slice(0, 8), email: '', userId, avatarUrl };
+        return { kind: 'system', label: tI18nComplete.raw('text6725e7bbcd28') };
+      }
+    }
+  }
+
+  function subjectFor(event: IamAuditEvent): string {
+    const projectName = event.project_id ? projectNameById.get(event.project_id) : undefined;
+    if (event.resource_type === 'project' && projectName) return projectName;
+    return (
+      formatResourcePill(event.resource_type, event.resource_id) ??
+      projectName ??
+      tI18nComplete.raw('text7e1b0d5641f2')
+    );
+  }
+
+  const exportMenu = (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="secondary" disabled={exporting}>
+          {exporting ? <Loading /> : <Download />}
+          {tI18nComplete.raw('text3664895579f0')}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-40">
+        <DropdownMenuItem onSelect={() => exportEvents('csv')}>
+          {tI18nComplete.raw('texta4023b89022f')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => exportEvents('jsonl')}>
+          {tI18nComplete.raw('text3e01503c5c75')}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
   return (
-    <div className="space-y-4">
-      {/* The page header names the page; this row holds the retention rule and Export. */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted-foreground text-sm">{tI18nComplete.raw('textd8b78d762ad0')}</p>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="secondary" size="sm" disabled={exporting} className="gap-1.5">
-              {exporting ? <Loading className="size-4" /> : <Download className="size-4" />}
-              {tI18nComplete.raw('text3664895579f0')}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-40">
-            <DropdownMenuItem onSelect={() => exportEvents('csv')}>
-              {tI18nComplete.raw('texta4023b89022f')}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => exportEvents('jsonl')}>
-              {tI18nComplete.raw('text3e01503c5c75')}
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+    <div className="space-y-6">
+      <SettingsPageHeader title={title} description={description} action={exportMenu} />
 
-      <Tabs
-        value={activeQuickFilter}
-        onValueChange={(value) => {
-          const preset = QUICK_FILTERS.find((item) => item.id === value);
-          if (preset) setFilter((current) => applyQuickFilter(current, preset));
-        }}
-      >
-        <TabsList type="underline" className="h-auto w-full flex-wrap justify-start">
-          {quickFilters.map((preset) => (
-            <TabsTrigger key={preset.id} value={preset.id} className="w-fit flex-none pb-3">
-              {preset.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <MagnifyingGlassIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
           <Input
             value={qInput}
             onChange={(event) => setQInput(event.target.value)}
@@ -369,43 +366,25 @@ export function AuditTab({ accountId }: { accountId: string }) {
               }
             }}
             onBlur={() => setFilter((current) => ({ ...current, q: qInput.trim() }))}
-            placeholder={tI18nComplete.raw('text03f856a9d7ec')}
+            placeholder={tI18nComplete.raw('textfc856a631771')}
             aria-label={tI18nComplete.raw('textfc856a631771')}
-            className="h-9 pl-8"
+            className="pl-8"
           />
         </div>
-
-        <ProjectSelect
-          accountId={accountId}
-          value={filter.projectId || PROJECT_SELECT_ALL}
-          allOptionLabel={tI18nComplete.raw('text4b87271b6b81')}
-          placeholder={tI18nComplete.raw('text985959785319')}
-          className="h-9 w-[210px]"
-          onChange={(value) =>
-            setFilter((current) => ({
-              ...current,
-              projectId: value === PROJECT_SELECT_ALL ? '' : value,
-              sessionId: '',
-            }))
-          }
-        />
-
-        <AuditSessionPicker
-          projectId={filter.projectId}
-          value={filter.sessionId}
-          onChange={(sessionId) => setFilter((current) => ({ ...current, sessionId }))}
-        />
-
-        <AdvancedFilters
-          accountId={accountId}
+        <FilterMenu
           filter={filter}
-          onChange={setFilter}
-          count={filterCount}
+          datePreset={datePreset}
+          members={membersQuery.data ?? []}
+          projects={projectsQuery.data ?? []}
+          onFilter={setFilter}
+          onDate={(preset, bounds) => {
+            setDatePreset(preset);
+            setFilter((current) => ({ ...current, ...(bounds ?? dateRange(preset)) }));
+          }}
+          active={hasFilter}
         />
-
         {hasFilter ? (
-          <Button variant="ghost" size="sm" className="h-9 gap-1.5" onClick={clearFilters}>
-            <X className="size-4" />
+          <Button variant="ghost" onClick={clearFilters}>
             {tI18nComplete.raw('text83b12c2216ef')}
           </Button>
         ) : null}
@@ -426,567 +405,665 @@ export function AuditTab({ accountId }: { accountId: string }) {
 
       {query.isLoading ? (
         <div className="space-y-2">
-          {Array.from({ length: 6 }).map((_, index) => (
-            <Skeleton key={index} className="h-14 w-full rounded-md" />
+          {Array.from({ length: 8 }).map((_, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: fixed-length placeholder
+            <Skeleton key={index} className="h-8 w-full rounded-md" />
           ))}
         </div>
       ) : null}
 
       {!query.isLoading && !query.isError && events.length === 0 ? (
-        <EmptyState
-          icon={Search}
-          size="sm"
-          title={tI18nComplete.raw('text046aea06df37')}
-          description={tI18nComplete.raw('text380efe8cc760')}
-        />
+        <SettingsEmpty>{tI18nComplete.raw('text046aea06df37')}</SettingsEmpty>
       ) : null}
 
       {!query.isLoading && !query.isError && events.length > 0 ? (
-        // One line per event and no box around the list: the header row and
-        // hairlines carry the structure. The detail opens under the row.
-        <div className="overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="w-16">{tI18nComplete.raw('text33b93476cf59')}</TableHead>
-                <TableHead>{tI18nComplete.raw('text4e1f49a9c8ae')}</TableHead>
-                <TableHead>{tI18nComplete.raw('textafc19f1734c1')}</TableHead>
-                <TableHead className="hidden lg:table-cell">{tI18nComplete.raw('textb073f6c68ef8')}</TableHead>
-                <TableHead className="text-right">{tI18nComplete.raw('text6e7d50e84f47')}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {events.map((event) => (
-                <AuditRow
-                  key={event.event_id}
-                  event={event}
-                  actorEmail={
-                    event.actor_user_id ? (emailByUserId.get(event.actor_user_id) ?? null) : null
-                  }
-                  projectName={
-                    event.project_id ? (projectNameById.get(event.project_id) ?? null) : null
-                  }
-                />
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
+        <div className="flex flex-col-reverse gap-4 lg:flex-row lg:items-start">
+          <div className="min-w-0 flex-1 space-y-4">
+            {/* No outer border and no header fill: the rows sit on the page
+                between hairlines. The table stays inside the column, so every
+                hairline starts and ends on the search field's edges. */}
+            <Table
+              className="table-fixed [&_td:first-child]:pl-3 [&_td:last-child]:pr-3 [&_th:first-child]:pl-3 [&_th:last-child]:pr-3"
+              containerClassName="rounded-none border-0 bg-transparent"
+            >
+              <TableHeader className="bg-transparent">
+                <TableRow className="border-border/60 hover:bg-transparent">
+                  <TableHead className="w-24">{tI18nComplete.raw('textcf9c7aa24a26')}</TableHead>
+                  <TableHead className="w-[28%]">{tEvents('factActor')}</TableHead>
+                  <TableHead>{tI18nComplete.raw('text64cff1319d2f')}</TableHead>
+                  <TableHead className={cn('w-[28%]', selected && 'hidden xl:table-cell')}>
+                    {tI18nComplete.raw('text68971283841a')}
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {events.map((event) => {
+                  const action = describeAuditAction(event.action, tI18nComplete);
+                  const SubjectIcon = resourceIcon(event.resource_type);
+                  const isSelected = event.event_id === selectedId;
+                  const occurred = new Date(event.occurred_at);
+                  const toggle = () => setSelectedId(isSelected ? null : event.event_id);
+                  return (
+                    <TableRow
+                      key={event.event_id}
+                      tabIndex={0}
+                      aria-selected={isSelected}
+                      data-state={isSelected ? 'selected' : undefined}
+                      className={cn(
+                        'border-border/40 cursor-pointer',
+                        isSelected && 'bg-muted hover:bg-muted',
+                      )}
+                      onClick={toggle}
+                      onKeyDown={(keyboardEvent) => {
+                        if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') {
+                          keyboardEvent.preventDefault();
+                          toggle();
+                        }
+                      }}
+                    >
+                      <TableCell
+                        className="text-muted-foreground text-sm tabular-nums"
+                        title={occurred.toLocaleString()}
+                      >
+                        {formatRelative(occurred)}
+                      </TableCell>
+                      <TableCell>
+                        <ActorChip actor={actorFor(event)} />
+                      </TableCell>
+                      <TableCell>
+                        <p
+                          className={cn(
+                            'text-foreground truncate text-sm font-medium',
+                            event.outcome === 'failure' || event.outcome === 'denied'
+                              ? 'text-destructive'
+                              : null,
+                          )}
+                          title={action.title}
+                        >
+                          {action.title}
+                        </p>
+                      </TableCell>
+                      <TableCell className={cn(selected && 'hidden xl:table-cell')}>
+                        <span className="text-muted-foreground flex min-w-0 items-center gap-1.5 text-sm">
+                          <SubjectIcon className="size-4 shrink-0" />
+                          <span className="truncate">{subjectFor(event)}</span>
+                        </span>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
 
-      {query.hasNextPage ? (
-        <div className="flex justify-center">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => query.fetchNextPage()}
-            disabled={query.isFetchingNextPage}
-            className="gap-1.5"
-          >
-            {query.isFetchingNextPage ? <Loading className="size-3.5" /> : null}
-            {tI18nComplete.raw('textac8991ef0101')}
-          </Button>
+            {query.hasNextPage ? (
+              <div className="flex justify-center">
+                <Button
+                  variant="outline"
+                  onClick={() => query.fetchNextPage()}
+                  disabled={query.isFetchingNextPage}
+                >
+                  {query.isFetchingNextPage ? <Loading /> : null}
+                  {tI18nComplete.raw('textac8991ef0101')}
+                </Button>
+              </div>
+            ) : null}
+          </div>
+
+          {selected ? (
+            <EventCard
+              event={selected}
+              actor={actorFor(selected)}
+              subject={subjectFor(selected)}
+              onClose={() => setSelectedId(null)}
+            />
+          ) : null}
         </div>
       ) : null}
     </div>
   );
 }
 
-function AdvancedFilters({
-  accountId,
-  filter,
-  onChange,
-  count,
-}: {
-  accountId: string;
-  filter: AuditFilterState;
-  onChange: Dispatch<SetStateAction<AuditFilterState>>;
-  count: number;
-}) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  // `filter.actor` is a user id on the wire; the picker speaks
-  // `PrincipalSelection`, so the field is derived from the filter rather than
-  // held twice — clearing the filter clears the picker with no extra wiring.
-  const actorSelection: PrincipalSelection = filter.actor
-    ? { ...EMPTY_PRINCIPAL_SELECTION, memberIds: [filter.actor] }
-    : EMPTY_PRINCIPAL_SELECTION;
+type ActorView =
+  | { kind: 'person'; label: string; email: string; userId?: string; avatarUrl?: string | null }
+  | { kind: 'agent' | 'service' | 'system'; label: string };
 
+function ActorAvatar({ actor }: { actor: ActorView }) {
+  if (actor.kind === 'person')
+    return (
+      <UserAvatar
+        email={actor.email || actor.label}
+        avatarUrl={actor.avatarUrl}
+        colorKey={actor.userId}
+        size="xs"
+      />
+    );
+  if (actor.kind === 'agent') return <AgentMark slug="agent" hint={false} />;
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button variant="outline" size="sm" className="h-9 gap-1.5">
-          <Funnel className="size-4" />
-          {tI18nComplete.raw('text546ebb8eb993')}
-          {count > 0 ? (
-            <Badge variant="muted" size="xs" className="ml-0.5 tabular-nums">
-              {count}
-            </Badge>
-          ) : null}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-[min(44rem,calc(100vw-2rem))] space-y-4 p-4">
-        <div>
-          <p className="text-foreground text-sm font-medium">
-            {tI18nComplete.raw('text3b9995d82ed9')}
-          </p>
-          <p className="text-muted-foreground mt-0.5 text-xs">
-            {tI18nComplete.raw('text4fc200eed435')}
-          </p>
-        </div>
-        {/* "Who" leads, full width: the picker is a searchable list, not a
-            one-line Select, so it would blow out a grid row's height. */}
-        <FilterField
-          label={tI18nComplete.raw('text6007db63e18e')}
-          plain
-          action={
-            filter.actor ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-xs"
-                onClick={() => onChange((current) => ({ ...current, actor: '' }))}
-              >
-                {tI18nComplete.raw('textda2e5dc515b1')}
-              </Button>
-            ) : null
-          }
-        >
-          <PrincipalPicker
-            scope={{ kind: 'account', accountId }}
-            selection="single"
-            kinds={['member']}
-            value={actorSelection}
-            autoFocus={false}
-            emptyLabel={tI18nComplete.raw('text0f8c1078fa99')}
-            onChange={(next) => {
-              const picked = singlePrincipal(next);
-              onChange((current) => ({
-                ...current,
-                actor: picked?.kind === 'member' ? picked.id : '',
-              }));
-            }}
-          />
-        </FilterField>
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <FilterField label={tI18nComplete.raw('text104a6fe5d2a6')}>
-            <Select
-              value={filter.actorType || 'all'}
-              onValueChange={(value) =>
-                onChange((current) => ({
-                  ...current,
-                  actorType: value === 'all' ? '' : (value as ActorType),
-                }))
-              }
-            >
-              <SelectTrigger size="sm" className="h-9 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tI18nComplete.raw('texteb9e6d4103b1')}</SelectItem>
-                <SelectItem value="human">{tI18nComplete.raw('text6007db63e18e')}</SelectItem>
-                <SelectItem value="agent">{tI18nComplete.raw('text11b39c93777e')}</SelectItem>
-                <SelectItem value="service_account">
-                  {tI18nComplete.raw('textce5e9df4a78f')}
-                </SelectItem>
-                <SelectItem value="system">{tI18nComplete.raw('text6725e7bbcd28')}</SelectItem>
-                <SelectItem value="anonymous">{tI18nComplete.raw('texte7a8aa2df7e5')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('text2ed8b8066255')}>
-            <Select
-              value={filter.credentialKind || 'all'}
-              onValueChange={(value) =>
-                onChange((current) => ({
-                  ...current,
-                  credentialKind: value === 'all' ? '' : value,
-                }))
-              }
-            >
-              <SelectTrigger size="sm" className="h-9 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tI18nComplete.raw('text36fe0f55b7f5')}</SelectItem>
-                {CREDENTIAL_KINDS.map((kind) => (
-                  <SelectItem key={kind} value={kind}>
-                    {tI18nComplete.raw(CREDENTIAL_LABEL_KEYS[kind])}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('text4e80abb5b146')}>
-            <Select
-              value={filter.outcome || 'all'}
-              onValueChange={(value) =>
-                onChange((current) => ({
-                  ...current,
-                  outcome: value === 'all' ? '' : (value as Outcome),
-                }))
-              }
-            >
-              <SelectTrigger size="sm" className="h-9 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tI18nComplete.raw('textae47e08e55f1')}</SelectItem>
-                <SelectItem value="success">{tI18nComplete.raw('textc88a0b907419')}</SelectItem>
-                <SelectItem value="pending">{tI18nComplete.raw('text331551b0de41')}</SelectItem>
-                <SelectItem value="denied">{tI18nComplete.raw('textda404deb110f')}</SelectItem>
-                <SelectItem value="failure">{tI18nComplete.raw('text7031edbcf9c4')}</SelectItem>
-              </SelectContent>
-            </Select>
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('text46342ec1eec9')}>
-            <Select
-              value={filter.phase || 'all'}
-              onValueChange={(value) =>
-                onChange((current) => ({
-                  ...current,
-                  phase: value === 'all' ? '' : value,
-                }))
-              }
-            >
-              <SelectTrigger size="sm" className="h-9 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">{tI18nComplete.raw('text0154297a0f48')}</SelectItem>
-                {PHASES.map((phase) => (
-                  <SelectItem key={phase} value={phase}>
-                    {translateUiCatalogText(
-                      phase.charAt(0).toUpperCase() + phase.slice(1),
-                      tI18nComplete,
-                      PRODUCT_CATALOG_TRANSLATION_KEYS,
-                    )}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('texteb7a842ff958')}>
-            <Select
-              value={filter.resourceType || 'all'}
-              onValueChange={(value) =>
-                onChange((current) => ({
-                  ...current,
-                  resourceType: value === 'all' ? '' : value,
-                }))
-              }
-            >
-              <SelectTrigger size="sm" className="h-9 w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {localizeUiCatalog(
-                  RESOURCE_TYPES,
-                  tI18nComplete,
-                  PRODUCT_CATALOG_TRANSLATION_KEYS,
-                ).map((resource) => (
-                  <SelectItem key={resource.value || 'all'} value={resource.value || 'all'}>
-                    {resource.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('text218197693424')}>
-            <Input
-              type="datetime-local"
-              value={filter.since ? toLocalInput(filter.since) : ''}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  since: fromLocalInput(event.target.value),
-                }))
-              }
-              className="h-9 w-full"
-            />
-          </FilterField>
-
-          <FilterField label={tI18nComplete.raw('textf4b06ef6d3c8')}>
-            <Input
-              type="datetime-local"
-              value={filter.until ? toLocalInput(filter.until) : ''}
-              onChange={(event) =>
-                onChange((current) => ({
-                  ...current,
-                  until: fromLocalInput(event.target.value),
-                }))
-              }
-              className="h-9 w-full"
-            />
-          </FilterField>
-        </div>
-      </PopoverContent>
-    </Popover>
+    <EntityAvatar
+      label={actor.label}
+      icon={actor.kind === 'service' ? KeyIcon : GearIcon}
+      size="xs"
+    />
   );
 }
 
-function FilterField({
-  label,
-  children,
-  action,
-  // A `<label>` may not wrap a composite widget with its own search input and
-  // row buttons — the Person picker renders in a plain `<div>` instead.
-  plain = false,
-  className,
-}: {
-  label: string;
-  children: ReactNode;
-  action?: ReactNode;
-  plain?: boolean;
-  className?: string;
-}) {
-  const Wrapper = plain ? 'div' : 'label';
+function ActorChip({ actor }: { actor: ActorView }) {
   return (
-    <Wrapper className={cn('block space-y-1.5', className)}>
-      <span
-        className={cn(
-          'text-muted-foreground block text-xs font-medium',
-          action && 'flex min-h-6 items-center justify-between gap-2',
-        )}
-      >
-        {label}
-        {action}
+    <span className="flex min-w-0 items-center gap-2">
+      <ActorAvatar actor={actor} />
+      <span className="text-foreground truncate text-sm" title={actor.label}>
+        {actor.label}
       </span>
-      {children}
-    </Wrapper>
+    </span>
   );
 }
 
-function AuditRow({
-  event,
-  actorEmail,
-  projectName,
+function FilterMenu({
+  filter,
+  datePreset,
+  members,
+  projects,
+  onFilter,
+  onDate,
+  active,
 }: {
-  event: IamAuditEvent;
-  actorEmail: string | null;
-  projectName: string | null;
+  filter: AuditFilterState;
+  datePreset: DatePreset;
+  members: Array<{ user_id: string; email: string | null; avatar_url?: string | null }>;
+  projects: Array<{ project_id: string; name: string }>;
+  onFilter: (update: (current: AuditFilterState) => AuditFilterState) => void;
+  onDate: (preset: DatePreset, bounds?: { since: string; until: string }) => void;
+  active: boolean;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const [expanded, setExpanded] = useState(false);
-  const occurred = new Date(event.occurred_at);
-  const action = describeAuditAction(event.action, tI18nComplete);
-  const resource = formatResourcePill(event.resource_type, event.resource_id);
-  const actorLabel =
-    actorEmail ??
-    event.actor_user_id ??
-    (event.actor_type === 'system'
-      ? 'System'
-      : event.actor_type === 'anonymous'
-        ? tI18nComplete.raw('texte7a8aa2df7e5')
-        : 'Unknown');
-  const via = credentialVia(event, (key) => tI18nComplete.raw(key) as string);
-  const scopeLabel =
-    projectName ?? (event.project_id ? `Project ${event.project_id.slice(0, 8)}` : 'Account');
+  const tEvents = useTranslations('workspaceEvents');
+  const all = tI18nComplete.raw('texta52ace420f21');
+  const resourceTypes = useMemo(
+    () => localizeUiCatalog(RESOURCE_TYPES, tI18nComplete, PRODUCT_CATALOG_TRANSLATION_KEYS),
+    [tI18nComplete],
+  );
+
+  const actorValue = filter.actor
+    ? `user:${filter.actor}`
+    : filter.actorType
+      ? `type:${filter.actorType}`
+      : 'all';
+  const actorTypes: Array<{
+    value: ActorType;
+    label: string;
+    kind: 'agent' | 'service' | 'system';
+  }> = [
+    { value: 'agent', label: tI18nComplete.raw('text279b44d2ab4b'), kind: 'agent' },
+    { value: 'service_account', label: tI18nComplete.raw('text98aae8972102'), kind: 'service' },
+    { value: 'system', label: tI18nComplete.raw('text6725e7bbcd28'), kind: 'system' },
+  ];
+  const actorSummary = filter.actor
+    ? (members.find((member) => member.user_id === filter.actor)?.email ?? filter.actor.slice(0, 8))
+    : (actorTypes.find((type) => type.value === filter.actorType)?.label ?? all);
+
+  // Each status keeps its own colour, the same family as the event's
+  // outcome badge: green done, yellow waiting, orange refused, red failed.
+  const outcomes: Array<{ value: Outcome; label: string; icon: Icon; tone: string }> = [
+    {
+      value: 'success',
+      label: tI18nComplete.raw('textc88a0b907419'),
+      icon: CheckCircleIcon,
+      tone: 'text-kortix-green',
+    },
+    {
+      value: 'pending',
+      label: tI18nComplete.raw('text331551b0de41'),
+      icon: ClockIcon,
+      tone: 'text-kortix-yellow',
+    },
+    {
+      value: 'denied',
+      label: tI18nComplete.raw('textda404deb110f'),
+      icon: ProhibitIcon,
+      tone: 'text-kortix-orange',
+    },
+    {
+      value: 'failure',
+      label: tI18nComplete.raw('text7031edbcf9c4'),
+      icon: XCircleIcon,
+      tone: 'text-destructive',
+    },
+  ];
+
+  const dates: Array<{ value: DatePreset; label: string }> = [
+    { value: 'today', label: tI18nComplete.raw('text2b065c7c9ce4') },
+    { value: 'week', label: tI18nComplete.raw('text0603deca4fcb') },
+    { value: 'month', label: tI18nComplete.raw('textf8f03fb441b8') },
+    { value: 'older', label: tI18nComplete.raw('text03281c889c28') },
+  ];
+
+  // The calendar's half-picked range: the first click opens it, the second
+  // closes the modal and applies the filter.
+  const [open, setOpen] = useState(false);
+  const [rangeOpen, setRangeOpen] = useState(false);
+  // Two months side by side, ending on this one: the last day is today.
+  const [lastMonth] = useState(() => new Date(Date.now() - 30 * DAY_MS));
+  const [draft, setDraft] = useState<DateRange | undefined>(undefined);
+  const customSelection: DateRange | undefined =
+    datePreset === 'custom' && filter.since && filter.until
+      ? {
+          from: new Date(filter.since),
+          to: new Date(new Date(filter.until).getTime() - DAY_MS),
+        }
+      : undefined;
+  const dateSummary =
+    datePreset === 'custom' && customSelection?.from && customSelection.to
+      ? formatDayRange(customSelection.from, customSelection.to)
+      : (dates.find((date) => date.value === datePreset)?.label ?? all);
 
   return (
     <>
-      <TableRow
-        className="cursor-pointer"
-        tabIndex={0}
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        onKeyDown={(keyboardEvent) => {
-          if (keyboardEvent.key === 'Enter' || keyboardEvent.key === ' ') {
-            keyboardEvent.preventDefault();
-            setExpanded((value) => !value);
-          }
+      <DropdownMenu open={open} onOpenChange={setOpen}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant={active ? 'secondary' : 'outline'}
+            size="icon-md"
+            aria-label={tI18nComplete.raw('text638e249f4a15')}
+          >
+            <FunnelIcon />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <UsersThreeIcon />
+              <MenuRow label={tEvents('factActor')} value={actorSummary} />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 w-60 overflow-y-auto">
+              <DropdownMenuRadioGroup
+                value={actorValue}
+                onValueChange={(value) =>
+                  onFilter((current) => ({
+                    ...current,
+                    actor: value.startsWith('user:') ? value.slice(5) : '',
+                    actorType: value.startsWith('type:') ? (value.slice(5) as ActorType) : '',
+                  }))
+                }
+              >
+                <DropdownMenuRadioItem value="all">
+                  <SquaresFourIcon />
+                  {all}
+                </DropdownMenuRadioItem>
+                {actorTypes.map((type) => (
+                  <DropdownMenuRadioItem key={type.value} value={`type:${type.value}`}>
+                    <ActorAvatar actor={{ kind: type.kind, label: type.label }} />
+                    {type.label}
+                  </DropdownMenuRadioItem>
+                ))}
+                {members.length > 0 ? <DropdownMenuSeparator /> : null}
+                {members.map((member) => {
+                  const label = member.email ?? member.user_id.slice(0, 8);
+                  return (
+                    <DropdownMenuRadioItem key={member.user_id} value={`user:${member.user_id}`}>
+                      <ActorAvatar
+                      actor={{
+                        kind: 'person',
+                        label,
+                        email: member.email ?? '',
+                        userId: member.user_id,
+                        avatarUrl: member.avatar_url,
+                      }}
+                    />
+                      <span className="truncate">{label}</span>
+                    </DropdownMenuRadioItem>
+                  );
+                })}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <LightningIcon />
+              <MenuRow
+                label={tI18nComplete.raw('text64cff1319d2f')}
+                value={
+                  resourceTypes.find((type) => type.value === filter.resourceType)?.label ?? all
+                }
+              />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+              <DropdownMenuRadioGroup
+                value={filter.resourceType || 'all'}
+                onValueChange={(value) =>
+                  onFilter((current) => ({
+                    ...current,
+                    resourceType: value === 'all' ? '' : value,
+                  }))
+                }
+              >
+                <DropdownMenuRadioItem value="all">
+                  <SquaresFourIcon />
+                  {all}
+                </DropdownMenuRadioItem>
+                {resourceTypes.map((type) => {
+                  const TypeIcon = resourceIcon(type.value);
+                  return (
+                    <DropdownMenuRadioItem key={type.value} value={type.value}>
+                      <TypeIcon />
+                      {type.label}
+                    </DropdownMenuRadioItem>
+                  );
+                })}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+
+          {projects.length > 1 ? (
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <FolderSimpleIcon />
+                <MenuRow
+                  label={tI18nComplete.raw('text985959785319')}
+                  value={
+                    projects.find((project) => project.project_id === filter.projectId)?.name ?? all
+                  }
+                />
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-80 w-56 overflow-y-auto">
+                <DropdownMenuRadioGroup
+                  value={filter.projectId || 'all'}
+                  onValueChange={(value) =>
+                    onFilter((current) => ({
+                      ...current,
+                      projectId: value === 'all' ? '' : value,
+                      sessionId: '',
+                    }))
+                  }
+                >
+                  <DropdownMenuRadioItem value="all">
+                    <SquaresFourIcon />
+                    {all}
+                  </DropdownMenuRadioItem>
+                  {projects.map((project) => (
+                    <DropdownMenuRadioItem key={project.project_id} value={project.project_id}>
+                      <FolderSimpleIcon />
+                      <span className="truncate">{project.name}</span>
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          ) : null}
+
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <CheckCircleIcon />
+              <MenuRow
+                label={tI18nComplete.raw('text6e7d50e84f47')}
+                value={outcomes.find((outcome) => outcome.value === filter.outcome)?.label ?? all}
+              />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-48">
+              <DropdownMenuRadioGroup
+                value={filter.outcome || 'all'}
+                onValueChange={(value) =>
+                  onFilter((current) => ({
+                    ...current,
+                    outcome: value === 'all' ? '' : (value as Outcome),
+                  }))
+                }
+              >
+                <DropdownMenuRadioItem value="all">
+                  <SquaresFourIcon />
+                  {all}
+                </DropdownMenuRadioItem>
+                {outcomes.map((outcome) => (
+                  <DropdownMenuRadioItem key={outcome.value} value={outcome.value}>
+                    <outcome.icon weight="fill" className={outcome.tone} />
+                    {outcome.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+
+          <DropdownMenuSub>
+            <DropdownMenuSubTrigger>
+              <CalendarBlankIcon />
+              <MenuRow label={tI18nComplete.raw('text99c40ab40592')} value={dateSummary} />
+            </DropdownMenuSubTrigger>
+            <DropdownMenuSubContent className="w-auto">
+              <DropdownMenuRadioGroup
+                value={datePreset}
+                onValueChange={(value) => onDate(value as DatePreset)}
+              >
+                <DropdownMenuRadioItem value="all">
+                  <SquaresFourIcon />
+                  {all}
+                </DropdownMenuRadioItem>
+                {dates.map((date) => (
+                  <DropdownMenuRadioItem key={date.value} value={date.value}>
+                    <ClockIcon />
+                    {date.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onSelect={() => {
+                  setOpen(false);
+                  setRangeOpen(true);
+                }}
+              >
+                <CalendarBlankIcon />
+                <MenuRow
+                  label={tEvents('customRange')}
+                  value={datePreset === 'custom' ? dateSummary : ''}
+                />
+              </DropdownMenuItem>
+            </DropdownMenuSubContent>
+          </DropdownMenuSub>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* A custom range: pick the first day, then the last. The calendar is the
+        whole body, edge to edge. */}
+      <Modal
+        open={rangeOpen}
+        onOpenChange={(next) => {
+          setRangeOpen(next);
+          if (!next) setDraft(undefined);
         }}
       >
-        <TableCell
-          className="text-muted-foreground w-16 text-xs tabular-nums"
-          title={occurred.toLocaleString()}
-        >
-          {formatRelative(occurred)}
-        </TableCell>
-        <TableCell className="max-w-[320px]">
-          <div className="flex min-w-0 items-center gap-2">
-            <CaretRight
-              className={cn(
-                'text-muted-foreground duration-normal size-3.5 shrink-0 transition-transform',
-                expanded && 'rotate-90',
-              )}
+        <ModalContent className="gap-0 sm:max-w-fit lg:max-w-fit">
+          <ModalHeader className="pb-3">
+            <ModalTitle>{tEvents('customRange')}</ModalTitle>
+          </ModalHeader>
+          <ModalBody className="p-0 pt-0">
+            <Calendar
+              mode="range"
+              numberOfMonths={2}
+              selected={draft ?? customSelection}
+              defaultMonth={customSelection?.from ?? lastMonth}
+              disabled={{ after: new Date() }}
+              onSelect={(_range, day) => {
+                const step = nextRangeDraft(draft, day);
+                if (step.kind === 'pending') {
+                  setDraft(step.draft);
+                  return;
+                }
+                setDraft(undefined);
+                onDate('custom', customRange(step.from, step.to));
+                setRangeOpen(false);
+              }}
             />
-            <span
-              className={cn('size-1.5 shrink-0 rounded-full', KIND_DOT_TOKEN[action.kind])}
-              aria-hidden
-            />
-            <span className="text-foreground truncate text-sm font-medium">{action.title}</span>
-            {action.mapped && action.area ? (
-              <span className="text-muted-foreground hidden truncate text-xs xl:inline">{action.area}</span>
-            ) : null}
-          </div>
-        </TableCell>
-        <TableCell className="max-w-[220px]">
-          <p className="text-foreground truncate text-sm">{actorLabel}</p>
-        </TableCell>
-        <TableCell className="hidden max-w-[180px] lg:table-cell">
-          <p className="text-muted-foreground truncate text-sm">{scopeLabel}</p>
-        </TableCell>
-        <TableCell className="text-right">
-          <OutcomeBadge outcome={event.outcome} status={event.http_status} />
-        </TableCell>
-      </TableRow>
-      {expanded ? (
-        <TableRow className="hover:bg-transparent">
-          <TableCell colSpan={5} className="bg-muted/10 p-0 whitespace-normal">
-            <div className="space-y-4 p-4 md:p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 space-y-1">
-                  <p className="text-muted-foreground text-xs font-medium">
-                    {tI18nComplete.raw('text097e77abc2d0')}
-                  </p>
-                  <p className="text-foreground text-sm font-medium">{action.title}</p>
-                  <p className="text-muted-foreground text-xs">
-                    {occurred.toLocaleString()} · {actorLabel} · {scopeLabel}
-                    {event.session_id
-                      ? ` · ${tI18nComplete.raw('text6959b4159575')} ${event.session_id.slice(0, 8)}`
-                      : ''}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1 pt-1">
-                    {action.method && action.mapped ? (
-                      <Badge variant="outline" size="xs" className="font-mono font-medium">
-                        {action.method}
-                      </Badge>
-                    ) : null}
-                    {action.detail ? (
-                      <code className="bg-muted/50 text-muted-foreground rounded-sm px-1.5 py-0.5 font-mono text-xs">
-                        {action.detail}
-                      </code>
-                    ) : null}
-                    {event.actor_type ? (
-                      <Badge variant="muted" size="xs" className="capitalize">
-                        {event.actor_type.replace('_', ' ')}
-                      </Badge>
-                    ) : null}
-                    {event.authoritative_source || event.source ? (
-                      <Badge variant="outline" size="xs" className="capitalize">
-                        {(event.authoritative_source ?? event.source ?? '').replace('_', ' ')}
-                      </Badge>
-                    ) : null}
-                    {via ? (
-                      <Badge variant="muted" size="xs">
-                        {tI18nComplete.raw('text2ed8b8066255')} {via}
-                      </Badge>
-                    ) : null}
-                  </div>
-                </div>
-                <OutcomeBadge outcome={event.outcome} status={event.http_status} />
-              </div>
-
-              <div className="grid gap-3 lg:grid-cols-2">
-                <RequestPanel action={action} rawAction={event.action} />
-                <ResourcePanel
-                  resource={resource}
-                  resourceId={event.resource_id}
-                  projectName={projectName}
-                  sessionId={event.session_id}
-                />
-              </div>
-
-              <div className="border-border bg-background grid overflow-hidden rounded-md border sm:grid-cols-2 lg:grid-cols-4">
-                <Detail label={tI18nComplete.raw('text3045abafb173')} value={event.event_id} />
-                <Detail
-                  label={tI18nComplete.raw('textc831393117f0')}
-                  value={event.session_sequence != null ? String(event.session_sequence) : null}
-                />
-                <Detail label={tI18nComplete.raw('text46342ec1eec9')} value={event.phase ?? null} />
-                <Detail
-                  label={tI18nComplete.raw('textdc8d7c5c602b')}
-                  value={event.source_ledger ?? null}
-                />
-                <Detail label={tI18nComplete.raw('textd561f528baf7')} value={event.request_id} />
-                <Detail label={tI18nComplete.raw('textc4cbbc62b684')} value={event.trace_id} />
-                <Detail
-                  label={tI18nComplete.raw('textc267c186e80d')}
-                  value={event.correlation_id}
-                />
-                <Detail
-                  label={tI18nComplete.raw('texta679a097d834')}
-                  value={event.causation_id ?? null}
-                />
-                <Detail label={tI18nComplete.raw('texte511470b21a9')} value={event.project_id} />
-                <Detail label={tI18nComplete.raw('textcb9ac5c561da')} value={event.session_id} />
-                <Detail
-                  label={tI18nComplete.raw('text92fbc8484002')}
-                  value={event.runtime_session_id ?? null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('textef54a62ae880')}
-                  value={event.turn_id ?? null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('text11d5959da5d3')}
-                  value={event.message_id ?? null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('textfce8323af972')}
-                  value={event.tool_call_id ?? null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('texte8c80b20c2f7')}
-                  value={event.execution_id ?? null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('text4fc52a3c4c55')}
-                  value={event.duration_ms != null ? `${event.duration_ms} ms` : null}
-                />
-                <Detail
-                  label={tI18nComplete.raw('text9fe54d716290')}
-                  value={occurred.toISOString()}
-                />
-              </div>
-
-              {event.before !== null || event.after !== null ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <JsonPane label={tI18nComplete.raw('text9bb725005055')} data={event.before} />
-                  <JsonPane label={tI18nComplete.raw('text7b68fe551085')} data={event.after} />
-                </div>
-              ) : null}
-              {event.input_summary || event.output_summary ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <JsonPane
-                    label={tI18nComplete.raw('textef62ef5cacd2')}
-                    data={event.input_summary}
-                  />
-                  <JsonPane
-                    label={tI18nComplete.raw('text186c238a4d46')}
-                    data={event.output_summary}
-                  />
-                </div>
-              ) : null}
-              {event.input_sha256 || event.output_sha256 || event.integrity_hash ? (
-                <div className="border-border bg-background grid overflow-hidden rounded-md border sm:grid-cols-3">
-                  <Detail
-                    label={tI18nComplete.raw('text3b4a27ee118e')}
-                    value={event.input_sha256 ?? null}
-                  />
-                  <Detail
-                    label={tI18nComplete.raw('text05dcf5ae7043')}
-                    value={event.output_sha256 ?? null}
-                  />
-                  <Detail
-                    label={tI18nComplete.raw('text826c8e46dc22')}
-                    value={event.integrity_hash ?? null}
-                  />
-                </div>
-              ) : null}
-              {event.metadata && Object.keys(event.metadata).length > 0 ? (
-                <JsonPane label={tI18nComplete.raw('text9eddf573cb50')} data={event.metadata} />
-              ) : null}
-            </div>
-          </TableCell>
-        </TableRow>
-      ) : null}
+          </ModalBody>
+        </ModalContent>
+      </Modal>
     </>
+  );
+}
+
+/** `Mar 3 – Mar 9`, in the viewer's locale and timezone. */
+function formatDayRange(from: Date, to: Date): string {
+  const day = (value: Date) =>
+    value.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${day(from)} – ${day(to)}`;
+}
+
+function MenuRow({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="flex min-w-0 flex-1 items-center justify-between gap-3">
+      <span>{label}</span>
+      <span className="text-muted-foreground max-w-32 truncate">{value}</span>
+    </span>
+  );
+}
+
+const CHANGE_LIMIT = 12;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Field-level differences between `before` and `after`: the keys whose value
+ *  changed, added or removed. Both sides absent → no rows. */
+export function auditChanges(
+  before: unknown,
+  after: unknown,
+): Array<{ key: string; from: unknown; to: unknown }> {
+  const from = isRecord(before) ? before : {};
+  const to = isRecord(after) ? after : {};
+  const keys = [...new Set([...Object.keys(from), ...Object.keys(to)])];
+  return keys
+    .filter((key) => JSON.stringify(from[key]) !== JSON.stringify(to[key]))
+    .map((key) => ({ key, from: from[key], to: to[key] }));
+}
+
+function changeValue(value: unknown, none: string): string {
+  if (value === undefined || value === null || value === '') return none;
+  if (typeof value === 'string') return value;
+  const text = JSON.stringify(value);
+  return text.length > 80 ? `${text.slice(0, 77)}…` : text;
+}
+
+function humanKey(key: string): string {
+  const spaced = key.replace(/[_.]+/g, ' ').trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function EventCard({
+  event,
+  actor,
+  subject,
+  onClose,
+}: {
+  event: IamAuditEvent;
+  actor: ActorView;
+  subject: string;
+  onClose: () => void;
+}) {
+  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tEvents = useTranslations('workspaceEvents');
+  const action = describeAuditAction(event.action, tI18nComplete);
+  const occurred = new Date(event.occurred_at);
+  const none = tI18nComplete.raw('textdc937b598926');
+  const changes = auditChanges(event.before, event.after);
+  const [showRaw, setShowRaw] = useState(false);
+
+  return (
+    <aside className="bg-popover border-border w-full shrink-0 space-y-5 rounded-md border p-4 lg:sticky lg:top-4 lg:w-80">
+      <header className="flex items-start gap-3">
+        <span className="mt-0.5">
+          <ActorAvatar actor={actor} />
+        </span>
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-foreground text-sm font-medium text-pretty">{action.title}</p>
+          <p className="text-muted-foreground truncate text-sm" title={subject}>
+            {subject}
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={onClose}
+          aria-label={tI18nComplete.raw('text7d9eb7acb13e')}
+          className="-mt-1 -mr-1"
+        >
+          <XIcon />
+        </Button>
+      </header>
+
+      {changes.length > 0 ? (
+        <section className="space-y-2">
+          <p className="text-muted-foreground text-xs font-medium">
+            {tI18nComplete.raw('textbbd4b6a86bc6')}
+          </p>
+          <ul className="bg-muted/40 space-y-1.5 rounded-md p-3">
+            {changes.slice(0, CHANGE_LIMIT).map((change) => (
+              <li key={change.key} className="text-sm [overflow-wrap:anywhere]">
+                <span className="text-muted-foreground">{humanKey(change.key)}: </span>
+                <span className="text-muted-foreground line-through decoration-1">
+                  {changeValue(change.from, none)}
+                </span>
+                <span className="text-muted-foreground"> → </span>
+                <span className="text-foreground">{changeValue(change.to, none)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      <dl className="space-y-2.5">
+        <Fact label={tEvents('factActor')}>
+          <ActorChip actor={actor} />
+        </Fact>
+        {event.session_id && event.project_id ? (
+          <Fact label={tI18nComplete.raw('text6959b4159575')}>
+            <Link
+              href={uiRoutes().session(event.project_id, event.session_id)}
+              className="text-foreground truncate font-mono text-sm hover:underline"
+            >
+              {event.session_id.slice(0, 8)}
+            </Link>
+          </Fact>
+        ) : null}
+        {event.outcome ? (
+          <Fact label={tI18nComplete.raw('text6e7d50e84f47')}>
+            <OutcomeBadge outcome={event.outcome} status={event.http_status} />
+          </Fact>
+        ) : null}
+        <Fact label={tI18nComplete.raw('text33b93476cf59')}>
+          <time dateTime={event.occurred_at}>{occurred.toLocaleString()}</time>
+        </Fact>
+        <Fact label={tI18nComplete.raw('text3045abafb173')}>
+          <span className="flex min-w-0 items-center gap-1">
+            <span className="truncate font-mono" title={event.event_id}>
+              {event.event_id}
+            </span>
+            <CopyButton code={event.event_id} className="size-6 shrink-0" />
+          </span>
+        </Fact>
+      </dl>
+
+      <div className="space-y-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="text-muted-foreground -ml-2"
+          aria-expanded={showRaw}
+          onClick={() => setShowRaw((value) => !value)}
+        >
+          {tI18nComplete.raw('text45989de49fb7')}
+        </Button>
+        {showRaw ? <JsonPane data={event} /> : null}
+      </div>
+    </aside>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      <dt className="text-muted-foreground w-20 shrink-0">{label}</dt>
+      <dd className="text-foreground min-w-0 flex-1">{children}</dd>
+    </div>
   );
 }
 
@@ -997,15 +1074,7 @@ function OutcomeBadge({
   outcome: IamAuditEvent['outcome'];
   status: number | null;
 }) {
-  if (!outcome) {
-    return status != null ? (
-      <Badge variant="muted" size="xs" className="tabular-nums">
-        {status}
-      </Badge>
-    ) : (
-      <span className="text-muted-foreground text-xs">—</span>
-    );
-  }
+  if (!outcome) return null;
   const variant: 'success' | 'warning' | 'destructive' | 'muted' =
     outcome === 'success'
       ? 'success'
@@ -1022,130 +1091,14 @@ function OutcomeBadge({
   );
 }
 
-function RequestPanel({
-  action,
-  rawAction,
-}: {
-  action: AuditActionDescription;
-  rawAction: string;
-}) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+function JsonPane({ data }: { data: unknown }) {
+  const code = JSON.stringify(data, null, 2);
   return (
     <div className="border-border bg-background overflow-hidden rounded-md border">
-      <div className="border-border flex min-h-10 items-center justify-between gap-3 border-b px-3 py-2">
-        <p className="text-muted-foreground text-xs font-medium">
-          {tI18nComplete.raw('text59f03d642b41')}
-        </p>
-        <div className="flex min-w-0 items-center gap-1.5">
-          {action.method ? (
-            <Badge variant="outline" size="xs" className="font-mono font-medium">
-              {action.method}
-            </Badge>
-          ) : null}
-          {action.area ? (
-            <span className="text-muted-foreground truncate text-xs">{action.area}</span>
-          ) : null}
-        </div>
-      </div>
-      <div className="space-y-2 p-3">
-        {action.route ? (
-          <code className="text-foreground block font-mono text-xs break-all">{action.route}</code>
-        ) : null}
-        <div className="bg-muted/30 flex min-h-10 items-center gap-2 rounded-md px-2.5">
-          <code className="text-muted-foreground min-w-0 flex-1 font-mono text-xs break-all">
-            {rawAction}
-          </code>
-          <CopyButton code={rawAction} className="size-10 shrink-0" />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ResourcePanel({
-  resource,
-  resourceId,
-  projectName,
-  sessionId,
-}: {
-  resource: string | null;
-  resourceId: string | null;
-  projectName: string | null;
-  sessionId: string | null;
-}) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  return (
-    <div className="border-border bg-background overflow-hidden rounded-md border">
-      <div className="border-border flex min-h-10 items-center border-b px-3 py-2">
-        <p className="text-muted-foreground text-xs font-medium">
-          {tI18nComplete.raw('text88134334f4c6')}
-        </p>
-      </div>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-3 p-3">
-        <SummaryValue label={tI18nComplete.raw('texteb7a842ff958')} value={resource} />
-        <SummaryValue label={tI18nComplete.raw('text985959785319')} value={projectName} />
-        <SummaryValue label={tI18nComplete.raw('textdb5f2f038452')} value={resourceId} mono />
-        <SummaryValue label={tI18nComplete.raw('textcb9ac5c561da')} value={sessionId} mono />
-      </div>
-    </div>
-  );
-}
-
-function SummaryValue({
-  label,
-  value,
-  mono = false,
-}: {
-  label: string;
-  value: string | null;
-  mono?: boolean;
-}) {
-  return (
-    <div className="min-w-0 space-y-1">
-      <p className="text-muted-foreground text-xs font-medium">{label}</p>
-      <p
-        className={cn(
-          'text-foreground text-xs break-all',
-          mono && 'font-mono text-xs tabular-nums',
-        )}
-      >
-        {value ?? '—'}
-      </p>
-    </div>
-  );
-}
-
-function Detail({ label, value }: { label: string; value: string | null }) {
-  return (
-    <div className="border-border min-w-0 space-y-1 border-b p-3 last:border-b-0 sm:border-r sm:nth-[2n]:border-r-0 sm:nth-last-[-n+2]:border-b-0 lg:nth-[2n]:border-r lg:nth-[4n]:border-r-0 lg:nth-last-[-n+4]:border-b-0">
-      <p className="text-muted-foreground text-xs font-medium">{label}</p>
-      <p
-        className="text-foreground font-mono text-xs break-all tabular-nums"
-        title={value ?? undefined}
-      >
-        {value ?? '—'}
-      </p>
-    </div>
-  );
-}
-
-function JsonPane({ label, data }: { label: string; data: unknown }) {
-  const code = data === null ? 'null' : JSON.stringify(data, null, 2);
-  return (
-    <div className="border-border bg-background overflow-hidden rounded-md border">
-      <div className="border-border flex min-h-10 items-center justify-between border-b px-3 py-2">
-        <p className="text-muted-foreground text-xs font-medium">{label}</p>
-        <Badge variant="muted" size="xs" className="font-mono">
-          JSON
-        </Badge>
-      </div>
       <CopyOverlay code={code}>
-        {/* The capped scroller sits inside the overlay so the copy button stays
-            pinned while the JSON scrolls. `HighlightedCode` hardcodes its own
-            text size and line height on its `<code>`; a `[&_code]:` selector
-            is one specificity step above that class, so this pane's smaller type
-            wins without `!important`. */}
-        <div className="max-h-64 overflow-auto p-3 [&_code]:text-xs [&_code]:leading-relaxed">
+        {/* `HighlightedCode` hardcodes its own text size on its `<code>`; the
+            `[&_code]:` selector is one specificity step above it. */}
+        <div className="max-h-80 overflow-auto p-3 [&_code]:text-xs [&_code]:leading-relaxed">
           <HighlightedCode code={code} language="json" />
         </div>
       </CopyOverlay>

@@ -99,24 +99,23 @@ describe('SessionCostDetailContent', () => {
     expect(plain).not.toContain('billed-elsewhere');
   });
 
-  test('renders totals, model usage, both ledger kinds, and the canonical session link', () => {
+  // The totals, the split by kind and the models are the spend card and the
+  // Breakdown above this list, so the list holds the entries only: no tile
+  // grid, no model table, no session id or owner header.
+  test('renders both ledger kinds as borderless rows, without repeating the totals', () => {
     const html = renderCostDetail(
       <SessionCostDetailContent detail={detail} isLoading={false} error={null} />,
     );
 
-    expect(html).toContain('Session cost details');
-    // Spend reads in credits (1 credit = $0.01): total $1.75 → 175, LLM $1.25
-    // → 125, compute $0.50 → 50. The cost columns carry the unit in the header.
-    expect(html).toContain('>175<');
-    expect(html).toContain('>125<');
-    expect(html).toContain('>50<');
-    expect(html).toContain('Cost (credits)');
-    expect(html).not.toContain('$');
+    expect(html).toContain('role="table"');
     expect(html).toContain('claude-sonnet');
-    expect(html).toContain('request-1');
     expect(html).toContain('2m');
     expect(html).toContain('2 vCPU');
-    expect(html).toContain('href="/workspaces/project-detail/sessions/session-detail"');
+    expect(html).not.toContain('$');
+    expect(html).not.toContain('Session cost details');
+    expect(html).not.toContain('Model usage');
+    expect(html).not.toContain('<table');
+    expect(html).not.toContain('border');
   });
 
   test('renders loading and error states without stale detail', () => {
@@ -165,46 +164,5 @@ describe('SessionCostDetailContent', () => {
 
     expect(html).toContain('No cost entries');
     expect(html).toContain('This session has no finalized LLM or compute entries.');
-  });
-
-  // ── The six-tile grid's hairlines ────────────────────────────────────────
-  //
-  // These were `divide-x divide-y`, which Tailwind compiles to `> * + *` —
-  // every child after the first, in DOM order, with no knowledge of rows or
-  // columns. At `sm:grid-cols-3` that gave tiles 2 and 3 a top border inside
-  // row one and tile 4 a left border at the start of row two. Drawing the
-  // lines with the grid gap instead makes them follow the real geometry.
-  //
-  // Same treatment as `CostSummaryTiles`, and it carries the same constraint:
-  // an empty grid track shows the container's border colour. Six tiles is the
-  // one count that fills its rows at BOTH declared column counts, which is
-  // why this grid needs no filler cells — and why the count is pinned here.
-  test('draws the tile hairlines with the grid gap, never with divide utilities', () => {
-    const html = renderCostDetail(
-      <SessionCostDetailContent detail={detail} isLoading={false} error={null} />,
-    );
-
-    const gridMatch = html.match(/<div class="[^"]*grid[^"]*grid-cols-2[^"]*"/);
-    expect(gridMatch, 'expected the tile grid container').not.toBeNull();
-    const grid = gridMatch![0];
-
-    expect(grid).toContain('gap-px');
-    expect(grid).toContain('bg-border');
-    expect(grid).not.toContain('divide-x');
-    expect(grid).not.toContain('divide-y');
-  });
-
-  test('renders exactly six tiles, so no grid track is left empty at either column count', () => {
-    const html = renderCostDetail(
-      <SessionCostDetailContent detail={detail} isLoading={false} error={null} />,
-    );
-
-    const tiles = html.match(/<div class="bg-popover px-3 py-2\.5">/g) ?? [];
-    expect(tiles).toHaveLength(6);
-    // The layout declares `grid-cols-2 sm:grid-cols-3`; both must divide the
-    // tile count exactly or an empty track renders as a block of border
-    // colour under the gap-px hairlines.
-    expect(tiles.length % 2).toBe(0);
-    expect(tiles.length % 3).toBe(0);
   });
 });

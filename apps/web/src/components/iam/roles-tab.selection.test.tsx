@@ -13,8 +13,8 @@ mock.module('@/lib/iam-client', () => ({ ...realIam,
   getRolePermissions: async () => ({ actions: [] }), listPermissions: async () => [],
 }));
 const pass = ({ children }: { children?: React.ReactNode }) => <>{children}</>;
-const realModal = await import('@kortix/ui/modal');
-mock.module('@kortix/ui/modal', () => ({ ...realModal, Modal: ({ open, children, onOpenChange }: { open: boolean; children?: React.ReactNode; onOpenChange: (open: boolean) => void }) => open ? <div data-dialog><button onClick={() => onOpenChange(false)}>Close synthetic dialog</button>{children}</div> : null, ModalBody: pass, ModalContent: pass, ModalDescription: pass, ModalFooter: pass, ModalHeader: pass, ModalTitle: pass }));
+const realSheet = await import('@kortix/ui/sheet');
+mock.module('@kortix/ui/sheet', () => ({ ...realSheet, Sheet: ({ open, children, onOpenChange }: { open: boolean; children?: React.ReactNode; onOpenChange: (open: boolean) => void }) => open ? <div data-dialog><button onClick={() => onOpenChange(false)}>Close synthetic dialog</button>{children}</div> : null, SheetBody: pass, SheetContent: pass, SheetDescription: pass, SheetFooter: pass, SheetHeader: pass, SheetTitle: pass }));
 mock.module('@kortix/ui/hint', () => ({ default: pass, Hint: pass }));
 const realSelect = await import('@kortix/ui/select');
 mock.module('@kortix/ui/select', () => ({ ...realSelect, Select: pass, SelectContent: pass, SelectItem: pass, SelectTrigger: pass, SelectValue: () => null }));

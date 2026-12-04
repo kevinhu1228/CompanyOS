@@ -30,10 +30,13 @@ export function CatalogSpaceTabs<T>({
 
   return (
     <Tabs value={value} onValueChange={onValueChange}>
-      <TabsList size="xs" aria-label={t('filter')}>
-        <TabsTrigger value={ALL_SPACES}>{t('all')}</TabsTrigger>
+      {/* The Triggers page's filter tabs: secondary, sm, text-xs triggers. */}
+      <TabsList type="secondary" size="sm" className="justify-start" aria-label={t('filter')}>
+        <TabsTrigger value={ALL_SPACES} className="text-xs">
+          {t('all')}
+        </TabsTrigger>
         {groups.map((group) => (
-          <TabsTrigger key={group.name} value={group.name}>
+          <TabsTrigger key={group.name} value={group.name} className="text-xs">
             {group.label}
             <CountBadge count={group.items.length} tone="neutral" />
           </TabsTrigger>

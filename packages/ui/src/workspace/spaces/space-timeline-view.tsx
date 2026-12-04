@@ -633,13 +633,12 @@ function ThreadReplyLine({
     //   w-6.5   = to the chip's edge: half the avatar (5) + gap-3 (3) − the chip's -ml-1.5;
     //   top     = pt-2 + the column's pt-0.5 + the size-10 avatar + 1 of air (13.5);
     //   bottom  = pb-1.5 + the chip's py-1 (2.5) + half its 20px agent tile, the chip's centre.
-    // `border-strong`'s colour and width (`--border-strong-width`, 1px) on the two sides the elbow draws;
-    // the `border-strong` utility itself would draw all four.
+    // The global border (`border-border`, default width) on the two sides the elbow draws.
     <>
     <div className="mt-1.5 -ml-1.5 flex w-fit max-w-full min-w-0 items-center">
       <span
         aria-hidden
-        className="border-border-strong pointer-events-none absolute top-[calc(var(--spacing)*13.5)] bottom-[calc(var(--spacing)*2.5+10px)] left-10 w-6.5 rounded-bl-sm border-b-[length:var(--border-strong-width,1px)] border-l-[length:var(--border-strong-width,1px)]"
+        className="border-border pointer-events-none absolute top-[calc(var(--spacing)*13.5)] bottom-[calc(var(--spacing)*2.5+10px)] left-10 w-6.5 rounded-bl-sm border-b border-l"
       />
       {/* The agent's tile opens its card; the rest of the chip opens the thread (two controls, never one inside the other). */}
       <div className="ring-border hover:bg-hover flex min-w-0 items-center gap-2 rounded-md py-1 pr-1.5 pl-1.5 ">

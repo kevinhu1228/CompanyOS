@@ -105,7 +105,7 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
       data-testid="change-request-link-card"
       data-cr-id={cr.cr_id}
       aria-busy={busy || undefined}
-      className="border-strong bg-card mt-2 flex flex-col overflow-hidden rounded-lg"
+      className="bg-card mt-2 border flex flex-col overflow-hidden rounded-lg"
     >
       {/* What it is: its state and number, then the title with where it lands under it (one group, tight). */}
       <div className="flex flex-col gap-2 px-3 py-2.5">
@@ -129,7 +129,7 @@ export function ChangeRequestLinkCard({ projectId, crId }: { projectId: string; 
         </div>
       </div>
       {/* The decision: what it changes on the left, the action on the right. */}
-      <div className="border-border-strong bg-muted flex items-center justify-between gap-3 border-t px-3 py-2">
+      <div className="bg-muted flex items-center justify-between gap-3 border-t px-3 py-2">
         <p className="text-muted-foreground flex min-w-0 items-center gap-1.5 truncate text-xs tabular-nums">
           {diff.data ? (
             <>

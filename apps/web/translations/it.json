@@ -931,7 +931,7 @@
       "enableDescriptionPush": "Mostra le notifiche in questo browser, anche con tutte le schede di Kortix chiuse.",
       "enableDescriptionDesktop": "Mostra le notifiche dell'app desktop finché la sua finestra è aperta.",
       "enableDescriptionBrowser": "Mostra le notifiche in questo browser finché una scheda di Kortix è aperta.",
-      "notificationTypesDescription": "Vale su ogni telefono e browser.",
+      "notificationTypesDescription": "Queste scelte valgono su ogni telefono e in ogni browser. Un telefono ha anche un proprio interruttore per Turno terminato, Turno non riuscito, Domanda e Richiesta di autorizzazione. Li riceve solo quando entrambi sono attivi. La posta in arrivo elenca ogni notifica, qualunque siano queste scelte. L'email è disattivata per la maggior parte dei tipi finché non la attivi.",
       "push": "Push",
       "email": "Email",
       "channelSwitch": "{kind}: {channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "Questa sessione ha perso la connessione a Kortix. Avvia una nuova sessione per continuare."
   },
   "billing": {
+    "ledger": {
+      "offTitle": "La fatturazione è disattivata",
+      "emptyTitle": "Ancora nessuna transazione",
+      "emptyDescription": "Qui compaiono i crediti ricevuti o spesi.",
+      "filterEmptyTitle": "Nessuna transazione corrispondente",
+      "filterEmptyDescription": "Scegli un altro tipo per vederne altre."
+    },
     "plan": {
       "members": "Membri",
       "unlimitedMembers": "Membri illimitati",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "Tutti i workspace",
       "usageDescriptionWorkspace": "Addebiti Kortix di questo workspace. I crediti sono un unico saldo per tutti i workspace.",
       "usageDescriptionAll": "Addebiti Kortix e registro dei crediti di tutti i workspace.",
-      "planDescriptionAll": "Piano, crediti e spesa di tutti i workspace."
+      "planDescriptionAll": "Piano, crediti e spesa di tutti i workspace.",
+      "breakdown": "Ripartizione",
+      "chartView": "Vista grafico",
+      "unattributed": "Non attribuito"
     }
   },
   "ssoRequired": {
@@ -10975,6 +10985,7 @@
       "text04b204d5535c": "Riconosciuto: chiave {value0}",
       "text04b8dcba096f": "Nebula",
       "text04d35c3117b5": "App che consentono agli utenti di accedere con Kortix.",
+      "text6a0f3c2e91b4": "Nessuna app registrata.",
       "text04dba7c76354": "Nessuna condizione: ogni consegna avvia un'esecuzione.",
       "text04dfac3671b4": "Disconnesso",
       "text04e2a9728af7": "Workspace",
@@ -11659,7 +11670,7 @@
       "text1996ba994792": "Configurazione SAML PingOne con l'opzione Import from URL",
       "text1999ea7700a7": "Compagni di squadra selezionati",
       "text19a4be984642": "Impedisce a questo workspace di eseguire automaticamente qualsiasi trigger. Puoi comunque avviarne uno manualmente. Utile quando un altro ambiente deve occuparsi dell'esecuzione.",
-      "text19a79f3e7ac6": "Sottoinsieme personalizzato — le funzionalità esatte si trovano in Avanzate.",
+      "text19a79f3e7ac6": "Concesso in parte. Le funzionalità esatte si trovano in Avanzate.",
       "text19af3c59fefa": "\"Fammi un briefing su Northwind prima delle undici\"",
       "text19c9c39fa297": "Joiner, mover, leaver",
       "text19e30fb401fa": "qualsiasi directory, qualsiasi macchina",
@@ -14740,7 +14751,7 @@
       "text747e9e0e8e92": "Preparazione della sessione",
       "text7482f09d1b13": "Punta sempre alla versione più recente di questo modello",
       "text7484ed6d3897": "La guida approfondita alla piattaforma — l'intera superficie di Kortix, dai workspace e dalle sessioni ai connettori, canali e richieste di modifica.",
-      "text749f923c962d": "Cosa può fare {value0}: le funzionalità selezionate vengono concesse, tutto il resto viene disattivato per chiunque gli sia stato assegnato.",
+      "text749f923c962d": "Cosa può fare {value0}. Ciò che non è selezionato è disattivato per chi ha questo ruolo.",
       "text74a1a0f65906": "Percorso ereditato",
       "text74a3978d1004": "Dimensioni",
       "text74a883a037bc": "Impostazioni",
@@ -14994,7 +15005,7 @@
       "text7c1885c365d9": "Traffico giornaliero del gateway nell'intervallo",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "\"{value0}\" caricato correttamente",
-      "text7c30649a46d8": "Scegli le funzionalità che questo ruolo concede. Tutto ciò che resta deselezionato viene disattivato per i principal assegnati a questo ruolo.",
+      "text7c30649a46d8": "Seleziona cosa questo ruolo può vedere e modificare. Tutto il resto è disattivato per chi ha questo ruolo.",
       "text7c425d3c0f37": "Il repo contiene anche i connettori. Collega Slack, documenti, ticket, CRM, fatturazione e codice una volta sola, poi definisci quale agente può toccare cosa.",
       "text7c4a3e7e2251": "Non è stato registrato nulla su ciò che avrebbe fatto questa chiamata, quindi non può essere esaminata qui — può solo essere negata.",
       "text7c4e5224f9d4": "Copia indirizzo",
@@ -27871,6 +27882,7 @@
       "invitePeople": "Invita persone"
     },
     "roles": {
+      "count": "{count, plural, one {# ruolo} other {# ruoli}}",
       "owner": {
         "label": "Proprietario",
         "blurb": "Controllo completo: fatturazione, persone ed eliminazione del workspace."
@@ -28752,6 +28764,7 @@
     "factSubject": "Soggetto",
     "factSource": "Origine",
     "factActor": "Autore",
+    "customRange": "Intervallo personalizzato",
     "factTime": "Ora",
     "factSession": "Sessione",
     "factId": "ID evento",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Workspace Bitbucket",
     "namespaceBitbucketHint": "Lo slug del workspace da bitbucket.org/<workspace>.",
     "namespaceGitlab": "ID gruppo GitLab",
-    "namespaceGitlabHint": "Facoltativo. Lascia vuoto per creare il repository sotto il tuo utente GitLab."
+    "namespaceGitlabHint": "Facoltativo. Lascia vuoto per creare il repository sotto il tuo utente GitLab.",
+    "changeTitle": "Cambia repository",
+    "changeDescription": "Esegui questo workspace da un repository tuo.",
+    "migrateRowTitle": "Migra al tuo host Git",
+    "migrateRowDescription": "Copia ogni branch e commit in un repository GitHub, GitLab o Bitbucket vuoto, poi viene eseguito da lì.",
+    "connectRowTitle": "Collega un repository esistente",
+    "connectRowDescription": "Collega questo workspace a un repository GitHub che hai già. Serve un file manifest nella radice.",
+    "connectAction": "Collega"
   }
 }

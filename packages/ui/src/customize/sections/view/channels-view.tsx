@@ -521,9 +521,9 @@ function ChannelBindingsDialog({
                   setQuery('');
                 }}
               >
-                <TabsList size="xs">
+                <TabsList type="secondary" size="sm" className="justify-start">
                   {tabs.map((t) => (
-                    <TabsTrigger key={t.platform} value={t.platform} className="gap-1.5">
+                    <TabsTrigger key={t.platform} value={t.platform} className="gap-1.5 text-xs">
                       {isChannelPlatform(t.platform) ? CHANNELS[t.platform].label : t.platform}
                       <span className="text-muted-foreground tabular-nums">{t.count}</span>
                     </TabsTrigger>

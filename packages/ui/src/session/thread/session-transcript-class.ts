@@ -7,6 +7,9 @@
  * bottom padding: the space under the last message is the auto-scroll
  * spacer's job alone (use-auto-scroll.ts).
  *
+ * On a phone (below `md`) the gutters are the composer's own `px-4`, so the
+ * messages line up with the input card's edges and keep the narrow screen's width.
+ *
  * The gutters are equal on both sides at every width. The collapsed
  * action-panel rail takes no layout width (see `COLLAPSED_RAIL_OFFSET` in
  * `session-action-panel-column.tsx`), so the chat column spans the full row
@@ -21,4 +24,4 @@
  * match the composer's (`px-4`), so messages line up with the input card's edges.
  */
 export const SESSION_TRANSCRIPT_CLASS =
-  'mx-auto w-full max-w-3xl min-w-0 px-7 pt-6 group-data-[density=compact]/thread:px-4 group-data-[density=compact]/thread:pt-4';
+  'mx-auto w-full max-w-3xl min-w-0 px-4 pt-6 md:px-7 group-data-[density=compact]/thread:px-4 md:group-data-[density=compact]/thread:px-4 group-data-[density=compact]/thread:pt-4';

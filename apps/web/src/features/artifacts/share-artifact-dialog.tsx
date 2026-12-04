@@ -11,7 +11,7 @@ import { Modal, ModalBody, ModalContent, ModalDescription, ModalFooter, ModalHea
 import { RadioGroup } from '@kortix/ui/radio-group';
 import { errorToast, successToast } from '@kortix/ui/toast';
 import { PROJECT_ACTIONS, useProjectCan } from '@kortix/ui/workspace';
-import { CopyIcon } from '@phosphor-icons/react';
+import { Copy } from '@kortix/ui/icons';
 import { useState } from 'react';
 
 import { useTranslations } from '@/i18n/use-translations';
@@ -107,7 +107,7 @@ export function ShareArtifactDialog({
             <div className="flex gap-2">
               <Input readOnly value={link ?? ''} className="h-8 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
               <Button size="sm" variant="outline" onClick={copy} disabled={!link}>
-                <CopyIcon /> {t('copyLink')}
+                <Copy /> {t('copyLink')}
               </Button>
             </div>
             {mode === 'public' && artifact.visibility !== 'public' ? <p className="text-muted-foreground text-xs">{t('publicAfterSave')}</p> : null}

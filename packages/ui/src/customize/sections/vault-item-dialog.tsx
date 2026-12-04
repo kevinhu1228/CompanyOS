@@ -1,6 +1,7 @@
 'use client';
 
-import { CheckIcon as Check, CopyIcon as Copy, PlusIcon as Plus, QrCodeIcon as QrCode, XIcon as X } from '@phosphor-icons/react';
+import { CheckIcon as Check, PlusIcon as Plus, QrCodeIcon as QrCode, XIcon as X } from '@phosphor-icons/react';
+import { Copy } from '../../icons/copy';
 import { ConnectorApprovalPendingError, runConnector } from '@kortix/sdk';
 import { useEffect, useRef, useState } from 'react';
 

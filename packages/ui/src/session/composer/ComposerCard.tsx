@@ -421,8 +421,7 @@ export function ComposerCard({
       onDrop={handleDropFiles}
       className={cn(
         // The global border (`border`: 0.8px `border-border`), like every other
-        // surface; not `border-strong` (Jay, 2026-11-26). No shadow: it sits in
-        // the page, flat.
+        // surface. No shadow: it sits in the page, flat.
         'bg-background relative isolate z-10 w-full rounded-xl border',
         // `inline` draws its own even inset (below); the full composer keeps its top band,
         // and so does `inline` while tiles sit above the text.

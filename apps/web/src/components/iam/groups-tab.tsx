@@ -51,7 +51,7 @@ import {
 } from '@kortix/ui/modal';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, successToast } from '@kortix/ui/toast';
-import { EmptyState } from '@kortix/ui/empty-state';
+import { SettingsEmpty } from '@kortix/ui/settings-row';
 import { ErrorState } from '@kortix/ui/error-state';
 import { AccessRow } from '@kortix/ui/access';
 import { RBAC_UPSELL_MESSAGE, pluralize } from '@kortix/ui/access/access/index';
@@ -265,17 +265,11 @@ function GroupsList({
       )}
 
       {settled && !upsellOnly && filtered.length === 0 && (
-        <EmptyState
-          size="sm"
-          title={
-            search
-              ? tHardcodedUi.raw('i18nComplete.text912c257cf5b2')
-              : tHardcodedUi.raw('i18nComplete.text07514d065adb')
-          }
-          description={
-            !search && canCreate ? tHardcodedUi.raw('i18nComplete.texte268202ba9f5') : undefined
-          }
-        />
+        <SettingsEmpty>
+          {search
+            ? tHardcodedUi.raw('i18nComplete.text912c257cf5b2')
+            : tHardcodedUi.raw('i18nComplete.text07514d065adb')}
+        </SettingsEmpty>
       )}
 
       {settled && filtered.length > 0 && (
@@ -298,7 +292,6 @@ function GroupsList({
                   </Badge>
                 ) : null
               }
-              metaParts={[g.description || null].filter(Boolean)}
               trailing={
                 <span className="tabular-nums">
                   {[

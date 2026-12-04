@@ -593,11 +593,11 @@ function SecretsAccessInfo() {
         <Button
           type="button"
           variant="ghost"
-          size="icon-xs"
+          size="icon-sm"
           className="text-muted-foreground"
           aria-label={heading}
         >
-          <InfoIcon className="size-4" />
+          <InfoIcon />
         </Button>
       </HoverCardTrigger>
       <HoverCardContent

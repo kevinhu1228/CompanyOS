@@ -223,9 +223,10 @@ export function LlmTabStrip({
   const localizedTabs = useLocalizedUiCatalog(tabs);
   return (
     <Tabs value={value} onValueChange={onValueChange}>
-      <TabsList>
+      {/* The Triggers page's filter tabs: secondary, sm, text-xs triggers. */}
+      <TabsList type="secondary" size="sm" className="justify-start">
         {localizedTabs.map((t) => (
-          <TabsTrigger key={t.id} value={t.id}>
+          <TabsTrigger key={t.id} value={t.id} className="text-xs">
             {t.label}
           </TabsTrigger>
         ))}

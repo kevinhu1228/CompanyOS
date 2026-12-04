@@ -648,7 +648,7 @@
         },
         "computer": {
           "label": "Mein Computer",
-          "description": "Agenten dürfen Dateien und Apps auf deinem Computer nutzen."
+          "description": "Agenten dürfen Dateien und Anwendungen auf deinem Computer nutzen."
         },
         "personal-keys": {
           "label": "Persönliche Schlüssel",
@@ -931,7 +931,7 @@
       "enableDescriptionPush": "Zeigt Benachrichtigungen in diesem Browser, auch wenn alle Kortix-Tabs geschlossen sind.",
       "enableDescriptionDesktop": "Zeigt Benachrichtigungen der Desktop-App, solange ihr Fenster geöffnet ist.",
       "enableDescriptionBrowser": "Zeigt Benachrichtigungen in diesem Browser, solange ein Kortix-Tab geöffnet ist.",
-      "notificationTypesDescription": "Gilt auf jedem Telefon und in jedem Browser.",
+      "notificationTypesDescription": "Diese Einstellungen gelten auf jedem Telefon und in jedem Browser. Ein Telefon hat zusätzlich einen eigenen Schalter für „Durchlauf beendet“, „Durchlauf fehlgeschlagen“, „Frage“ und „Berechtigungsanfrage“. Es erhält diese nur, wenn beide an sind. Der Posteingang listet jede Benachrichtigung, unabhängig von diesen Einstellungen. E-Mail ist für die meisten Arten aus, bis du sie einschaltest.",
       "push": "Push",
       "email": "E-Mail",
       "channelSwitch": "{kind}: {channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "Diese Sitzung hat die Verbindung zu Kortix verloren. Starte eine neue Sitzung, um weiterzumachen."
   },
   "billing": {
+    "ledger": {
+      "offTitle": "Abrechnung ist aus",
+      "emptyTitle": "Noch keine Transaktionen",
+      "emptyDescription": "Erhaltene und verbrauchte Credits erscheinen hier.",
+      "filterEmptyTitle": "Keine passenden Transaktionen",
+      "filterEmptyDescription": "Wähle einen anderen Typ."
+    },
     "plan": {
       "members": "Mitglieder",
       "unlimitedMembers": "Unbegrenzt viele Mitglieder",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "Alle Workspaces",
       "usageDescriptionWorkspace": "Kortix-Kosten für diesen Workspace. Credits sind ein Guthaben für alle Workspaces.",
       "usageDescriptionAll": "Kortix-Kosten und Credit-Buchungen über alle Workspaces.",
-      "planDescriptionAll": "Plan, Credits und Ausgaben über alle Workspaces."
+      "planDescriptionAll": "Plan, Credits und Ausgaben über alle Workspaces.",
+      "breakdown": "Aufschlüsselung",
+      "chartView": "Diagrammansicht",
+      "unattributed": "Nicht zugeordnet"
     }
   },
   "ssoRequired": {
@@ -10975,6 +10985,7 @@
       "text04b204d5535c": "Erkannt: Schlüssel {value0}",
       "text04b8dcba096f": "Nebula",
       "text04d35c3117b5": "Apps, die Benutzer mit Kortix anmelden.",
+      "text6a0f3c2e91b4": "Keine Apps registriert.",
       "text04dba7c76354": "Noch keine Bedingungen — jede Zustellung startet einen Lauf.",
       "text04dfac3671b4": "Getrennt",
       "text04e2a9728af7": "Workspaces",
@@ -11659,7 +11670,7 @@
       "text1996ba994792": "PingOne-SAML-Konfiguration mit der Option „Import from URL“",
       "text1999ea7700a7": "Ausgewählte Teammitglieder",
       "text19a4be984642": "Verhindert, dass dieser Workspace automatisch einen Trigger ausführt. Du kannst einen weiterhin manuell starten. Nützlich, wenn eine andere Umgebung die Arbeit übernehmen soll.",
-      "text19a79f3e7ac6": "Benutzerdefinierte Auswahl — die genauen Berechtigungen findest du unter „Erweitert“.",
+      "text19a79f3e7ac6": "Teilweise gewährt. Die genauen Berechtigungen stehen unter „Erweitert“.",
       "text19af3c59fefa": "„Informiere mich bis elf über Northwind“",
       "text19c9c39fa297": "Eintritt, Wechsel, Austritt",
       "text19e30fb401fa": "jedes Verzeichnis, jede Maschine",
@@ -14740,7 +14751,7 @@
       "text747e9e0e8e92": "Sitzung wird vorbereitet",
       "text7482f09d1b13": "Verweist immer auf die neueste Version dieses Modells",
       "text7484ed6d3897": "Der ausführliche Plattformüberblick — die gesamte Kortix-Oberfläche, von Workspaces und Sitzungen bis zu Konnektoren, Kanälen und Änderungsanfragen.",
-      "text749f923c962d": "Was {value0} tun kann – aktivierte Funktionen werden gewährt, alles andere wird für jeden, dem es zugewiesen wurde, deaktiviert.",
+      "text749f923c962d": "Was {value0} darf. Alles ohne Haken ist für alle mit dieser Rolle aus.",
       "text74a1a0f65906": "Übernommene Route",
       "text74a3978d1004": "Größen",
       "text74a883a037bc": "Einstellungen",
@@ -14994,7 +15005,7 @@
       "text7c1885c365d9": "Täglicher Gateway-Traffic im ausgewählten Zeitraum",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "„{value0}“ erfolgreich hochgeladen",
-      "text7c30649a46d8": "Wähle die Berechtigungen aus, die diese Rolle gewährt. Nicht ausgewählte Berechtigungen werden für Principals mit dieser Rolle deaktiviert.",
+      "text7c30649a46d8": "Wähle aus, was diese Rolle sehen und bearbeiten darf. Alles andere ist für alle mit dieser Rolle aus.",
       "text7c425d3c0f37": "Das Repository enthält auch die Connectoren. Verbinde Slack, Dokumente, Tickets, CRM, Abrechnung und Code einmal und lege dann fest, welcher Agent welches davon berühren darf.",
       "text7c4a3e7e2251": "Es wurde nichts darüber aufgezeichnet, was dieser Aufruf tun würde. Daher kann er hier nicht geprüft, sondern nur abgelehnt werden.",
       "text7c4e5224f9d4": "Adresse kopieren",
@@ -27871,6 +27882,7 @@
       "invitePeople": "Personen einladen"
     },
     "roles": {
+      "count": "{count, plural, one {# Rolle} other {# Rollen}}",
       "owner": {
         "label": "Inhaber",
         "blurb": "Volle Kontrolle: Abrechnung, Personen und das Löschen des Workspace."
@@ -28752,6 +28764,7 @@
     "factSubject": "Betreff",
     "factSource": "Quelle",
     "factActor": "Akteur",
+    "customRange": "Benutzerdefinierter Zeitraum",
     "factTime": "Zeit",
     "factSession": "Sitzung",
     "factId": "Ereignis-ID",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Bitbucket-Workspace",
     "namespaceBitbucketHint": "Der Workspace-Slug aus bitbucket.org/<workspace>.",
     "namespaceGitlab": "GitLab-Gruppen-ID",
-    "namespaceGitlabHint": "Optional. Leer lassen, um das Repository unter deinem eigenen GitLab-Benutzer zu erstellen."
+    "namespaceGitlabHint": "Optional. Leer lassen, um das Repository unter deinem eigenen GitLab-Benutzer zu erstellen.",
+    "changeTitle": "Repository wechseln",
+    "changeDescription": "Diesen Workspace aus einem eigenen Repository ausführen.",
+    "migrateRowTitle": "Zu deinem eigenen Git-Host migrieren",
+    "migrateRowDescription": "Kopiert jeden Branch und Commit in ein leeres GitHub-, GitLab- oder Bitbucket-Repository und läuft dann von dort.",
+    "connectRowTitle": "Bestehendes Repository verbinden",
+    "connectRowDescription": "Verknüpft diesen Workspace mit einem vorhandenen GitHub-Repository. Es braucht eine Manifestdatei im Stammverzeichnis.",
+    "connectAction": "Verbinden"
   }
 }

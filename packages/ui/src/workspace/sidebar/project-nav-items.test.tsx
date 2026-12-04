@@ -1,10 +1,10 @@
 /**
  * Apps and Artifacts are one library in the sidebar (KRTX-5370): one row, to
- * the Apps page (its tabs filter by type), whose hover card lists the Apps
- * and the artifacts. Before, the sidebar had an Apps row AND an Artifacts row
- * for the same things.
+ * the Apps page (its tabs filter by type). The Apps page's rail panel lists
+ * the Apps and the artifacts; the row has no hover card (#13700). Before, the
+ * sidebar had an Apps row AND an Artifacts row for the same things.
  */
-import { afterEach, expect, jest, mock, test } from 'bun:test';
+import { afterEach, expect, mock, test } from 'bun:test';
 import type { App, Artifact } from '@kortix/sdk';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Window } from 'happy-dom';
@@ -13,8 +13,8 @@ import { createRoot, type Root } from 'react-dom/client';
 
 Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { value: true, configurable: true });
 const win = new Window({ width: 1280, height: 800, url: 'http://localhost/workspaces/p1/sessions' });
-// The DOM is happy-dom's, events included: Floating UI and React dispatch them on its nodes, and the
-// hover card's popover watches its own open animation (MutationObserver), the rail panel its scroll size (ResizeObserver).
+// The DOM is happy-dom's, events included: React dispatches them on its nodes, and the rail panel
+// watches its scroll size (ResizeObserver).
 Object.assign(globalThis, {
   window: win,
   document: win.document,
@@ -73,7 +73,7 @@ mock.module('../../internal/lib/use-project-can', () => ({
   ...realCan,
   useProjectCan: (_projectId: string, action: string) => ({ allowed: allowed.has(action), isLoading: false }),
 }));
-// A desktop mouse: the hover card opens where hover exists.
+// A desktop mouse.
 const realMedia = await import('../../hooks/use-media-query');
 mock.module('../../hooks/use-media-query', () => ({ ...realMedia, useMediaQuery: () => true }));
 
@@ -86,7 +86,6 @@ const { useRailPins } = await import('./rail-pins');
 
 let root: Root | undefined;
 afterEach(async () => {
-  jest.useRealTimers();
   const mounted = root;
   root = undefined;
   if (mounted) await act(async () => mounted.unmount());
@@ -145,17 +144,8 @@ const libraryRows = (host: HTMLElement) =>
     .filter((a) => /^\/workspaces\/p1\/(apps|artifacts)$/.test(a.getAttribute('href') ?? ''))
     .map((a) => `${a.textContent?.trim()} ${a.getAttribute('href')}`);
 
-/** Rests the mouse on the row until its hover card opens; returns the card's links. */
-async function openCard(host: HTMLElement) {
-  jest.useFakeTimers();
-  await act(async () => {
-    host.querySelector('a[href="/workspaces/p1/apps"]')?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
-  });
-  await act(async () => {
-    jest.advanceTimersByTime(500);
-  });
-  return Array.from(document.querySelectorAll('[data-slot="popover-content"] a[href]')).map((a) => a.getAttribute('href'));
-}
+/** The links a rail panel lists. */
+const panelLinks = (panel: HTMLElement) => Array.from(panel.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'));
 
 test('a project with an App and an artifact has ONE library row, to the Apps page', async () => {
   apps = [app({})];
@@ -165,26 +155,17 @@ test('a project with an App and an artifact has ONE library row, to the Apps pag
   expect(libraryRows(host)).toEqual(['Library /workspaces/p1/apps']);
 });
 
-test("the row's hover card lists the App and the artifact once each, each to its own page", async () => {
-  apps = [app({})];
-  artifacts = [doc];
-  allowed = new Set([PROJECT_ACTIONS.PROJECT_APP_DEPLOY, PROJECT_ACTIONS.PROJECT_APP_ADMIN]);
-  const links = await openCard(await mountNav());
-  expect(links).toEqual(['/workspaces/p1/apps?app=app-1', '/workspaces/p1/artifacts/art-1']);
-});
-
-test('an admins-only App is in the card for an admin and absent for a member who is not one', async () => {
+test('an admins-only App is in the rail panel for an admin and absent for a member who is not one', async () => {
   apps = [app({}), app({ app_id: 'app-2', slug: 'ops', name: 'Ops', services: [ADMIN_SERVICE] })];
   artifacts = [doc];
   allowed = new Set([PROJECT_ACTIONS.PROJECT_APP_DEPLOY, PROJECT_ACTIONS.PROJECT_APP_ADMIN]);
-  expect(await openCard(await mountNav())).toContain('/workspaces/p1/apps?app=app-2');
+  expect(panelLinks(await mountRailPanel())).toContain('/workspaces/p1/apps?app=app-2');
   const admin = root;
   root = undefined;
   if (admin) await act(async () => admin.unmount());
-  jest.useRealTimers();
   document.body.replaceChildren();
   allowed = new Set([PROJECT_ACTIONS.PROJECT_APP_DEPLOY]);
-  expect(await openCard(await mountNav())).toEqual(['/workspaces/p1/apps?app=app-1', '/workspaces/p1/artifacts/art-1']);
+  expect(panelLinks(await mountRailPanel())).toEqual(['/workspaces/p1/apps?app=app-1', '/workspaces/p1/artifacts/art-1']);
 });
 
 test('a member who cannot deploy, in a project with artifacts and no Apps, keeps the one row', async () => {
@@ -239,17 +220,17 @@ test('a stored rail pin of the Artifacts page becomes a pin of Apps, once', asyn
   localStorage.removeItem('kortix:rail-pins:v2:p1');
 });
 
-test('a reader refused App read (403) still finds their artifacts in the rail panel and the hover card', async () => {
+test('a reader refused App read (403) still finds their artifacts in the rail panel and keeps the library row', async () => {
   apps = [app({})];
   artifacts = [doc];
   appRead = 'denied';
   const panel = await mountRailPanel();
-  expect(Array.from(panel.querySelectorAll('a[href]')).map((a) => a.getAttribute('href'))).toEqual(['/workspaces/p1/artifacts/art-1']);
+  expect(panelLinks(panel)).toEqual(['/workspaces/p1/artifacts/art-1']);
   expect(panel.querySelector('.animate-pulse')).toBeNull();
   await act(async () => root?.unmount());
   root = undefined;
   document.body.replaceChildren();
-  expect(await openCard(await mountNav())).toEqual(['/workspaces/p1/artifacts/art-1']);
+  expect(libraryRows(await mountNav())).toEqual(['Library /workspaces/p1/apps']);
 });
 
 test('a reader refused artifact read (403) still finds the Apps in the rail panel', async () => {

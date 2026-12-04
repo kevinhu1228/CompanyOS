@@ -23,7 +23,7 @@ describe('buildCostSummaryQuery', () => {
     expect(query.queryKey).toEqual([
       'cost-explorer',
       'summary',
-      { accountId: 'a', projectId: 'p', sessionId: null, from: 'F', to: 'T' },
+      { accountId: 'a', projectId: 'p', sessionId: null, memberId: null, from: 'F', to: 'T' },
     ]);
   });
 
@@ -74,7 +74,7 @@ describe('buildCostByProjectQuery', () => {
     expect(query.queryKey).toEqual([
       'cost-explorer',
       'by-project',
-      { accountId: 'a', from: 'F', to: 'T', sort: 'total_desc', offset: 25 },
+      { accountId: 'a', memberId: null, from: 'F', to: 'T', sort: 'total_desc', offset: 25 },
     ]);
   });
 

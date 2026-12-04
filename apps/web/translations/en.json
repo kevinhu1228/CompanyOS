@@ -501,7 +501,7 @@
         },
         "computer": {
           "label": "My computer",
-          "description": "Let agents use files and apps on your computer."
+          "description": "Let agents use files and applications on your computer."
         },
         "personal-keys": {
           "label": "Personal keys",
@@ -751,7 +751,7 @@
       "enableDescriptionPush": "Shows notifications in this browser, also with every Kortix tab closed.",
       "enableDescriptionDesktop": "Shows notifications from the desktop app while its window is open.",
       "enableDescriptionBrowser": "Shows notifications in this browser while a Kortix tab is open.",
-      "notificationTypesDescription": "Applies on every phone and browser.",
+      "notificationTypesDescription": "These choices apply on every phone and in every browser. A phone also has its own switch for Turn finished, Turn failed, Question, and Permission request. It gets these only while both are on. The Inbox lists every notification, whatever these choices are. Email is off for most kinds until you turn it on.",
       "push": "Push",
       "email": "Email",
       "channelSwitch": "{kind}: {channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "This session lost its connection to Kortix. Start a new session to continue."
   },
   "billing": {
+    "ledger": {
+      "offTitle": "Billing is off",
+      "emptyTitle": "No transactions yet",
+      "emptyDescription": "Credits you receive or spend appear here.",
+      "filterEmptyTitle": "No matching transactions",
+      "filterEmptyDescription": "Pick another type to see more."
+    },
     "plan": {
       "members": "Members",
       "unlimitedMembers": "Unlimited members",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "All workspaces",
       "usageDescriptionWorkspace": "Credits this workspace used.",
       "usageDescriptionAll": "Kortix charges and credit ledger across all workspaces.",
-      "planDescriptionAll": "Plan, credits and spend across all workspaces."
+      "planDescriptionAll": "Plan, credits and spend across all workspaces.",
+      "breakdown": "Breakdown",
+      "chartView": "Chart view",
+      "unattributed": "Unattributed"
     }
   },
   "ssoRequired": {
@@ -11020,6 +11030,7 @@
       "text04b204d5535c": "Recognized: {value0} key",
       "text04b8dcba096f": "Nebula",
       "text04d35c3117b5": "Apps that sign users in with Kortix.",
+      "text6a0f3c2e91b4": "No apps registered.",
       "text04dba7c76354": "No conditions yet — every delivery starts a run.",
       "text04dfac3671b4": "Disconnected",
       "text04e2a9728af7": "Workspaces",
@@ -11704,7 +11715,7 @@
       "text1996ba994792": "PingOne SAML Configuration with the Import from URL option",
       "text1999ea7700a7": "Selected teammates",
       "text19a4be984642": "Stops this workspace running any trigger on its own. You can still start one by hand. Useful when another environment is meant to be doing the work.",
-      "text19a79f3e7ac6": "Custom subset — the exact capabilities are in Advanced.",
+      "text19a79f3e7ac6": "Partly granted. The exact capabilities are in Advanced.",
       "text19af3c59fefa": "\"Brief me on Northwind before eleven\"",
       "text19c9c39fa297": "Joiner, mover, leaver",
       "text19e30fb401fa": "any directory, any machine",
@@ -14785,7 +14796,7 @@
       "text747e9e0e8e92": "Getting a session ready",
       "text7482f09d1b13": "Always points at the newest version of this model",
       "text7484ed6d3897": "The in-depth platform walkthrough — the full Kortix surface, from workspaces and sessions to connectors, channels and change requests.",
-      "text749f923c962d": "What {value0} can do — checked capabilities are granted, everything else is deactivated for anyone assigned it.",
+      "text749f923c962d": "What {value0} can do. Everything unchecked is off for anyone with this role.",
       "text74a1a0f65906": "Inherited route",
       "text74a3978d1004": "Sizes",
       "text74a883a037bc": "Settings",
@@ -15039,7 +15050,7 @@
       "text7c1885c365d9": "Daily gateway traffic across the window",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "\"{value0}\" uploaded successfully",
-      "text7c30649a46d8": "Pick the capabilities this role grants. Anything left unchecked is deactivated for principals assigned this role.",
+      "text7c30649a46d8": "Check what this role can view and edit. Everything else is off for anyone with this role.",
       "text7c425d3c0f37": "The repo also holds the connectors. Wire up Slack, docs, tickets, CRM, billing and code once, then scope which agent may touch which one.",
       "text7c4a3e7e2251": "Nothing was recorded about what this call would do, so it cannot be reviewed here — only denied.",
       "text7c4e5224f9d4": "Copy address",
@@ -27871,6 +27882,7 @@
       "invitePeople": "Invite people"
     },
     "roles": {
+      "count": "{count, plural, one {# role} other {# roles}}",
       "owner": {
         "label": "Owner",
         "blurb": "Full control: billing, people, and deleting the workspace."
@@ -28752,6 +28764,7 @@
     "factSubject": "Subject",
     "factSource": "Source",
     "factActor": "Actor",
+    "customRange": "Custom range",
     "factTime": "Time",
     "factSession": "Session",
     "factId": "Event ID",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Bitbucket workspace",
     "namespaceBitbucketHint": "The workspace slug from bitbucket.org/<workspace>.",
     "namespaceGitlab": "GitLab group ID",
-    "namespaceGitlabHint": "Optional. Leave it empty to create the repository under your own GitLab user."
+    "namespaceGitlabHint": "Optional. Leave it empty to create the repository under your own GitLab user.",
+    "changeTitle": "Change repository",
+    "changeDescription": "Run this workspace from a repository you own.",
+    "migrateRowTitle": "Migrate to your own Git host",
+    "migrateRowDescription": "Copies every branch and commit to an empty GitHub, GitLab or Bitbucket repository, then runs from it.",
+    "connectRowTitle": "Connect an existing repository",
+    "connectRowDescription": "Point this workspace at a GitHub repository you already have. It needs a manifest file at its root.",
+    "connectAction": "Connect"
   }
 }

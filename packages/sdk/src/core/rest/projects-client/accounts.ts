@@ -106,6 +106,8 @@ export type AccountMemberWorkspace = AccountMemberProject;
 export interface AccountMember {
   user_id: string;
   email: string | null;
+  /** The member's profile photo URL. Null when they have none; an older API omits it. */
+  avatar_url?: string | null;
   /** The workspace ladder role (`owner`, `admin`, `manager`, `member`). An older API omits it: read `account_role`. */
   role?: WorkspaceRole;
   /** The stored account-scope role. Prefer `role`. */

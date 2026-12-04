@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 import { Sidebar, SidebarEdgePeek, SidebarInset, SidebarProvider, SidebarRail, SidebarTrigger } from './sidebar';
+import { SIDEBAR_UNDOCK_MS, SidebarContext, useSidebar } from './sidebar-context';
 import { SIDEBAR_MAX_WIDTH_PX, SIDEBAR_MIN_WIDTH_PX, SIDEBAR_WIDTH_PX } from './sidebar-width';
 
 function renderShell(defaultOpen: boolean) {
@@ -154,25 +156,52 @@ describe('Sidebar motion contract', () => {
     expect(source).toContain('second = requestAnimationFrame(() => setInstantToggle(false));');
   });
 
+  // Durations are motion tokens (`duration-moderate`, `duration-slow`), so
+  // the checks resolve each rendered class to milliseconds through tokens.css
+  // instead of pinning a class spelling.
+  const tokens = readFileSync(new URL('../styles/tokens.css', import.meta.url), 'utf8');
+  const durationMs = (cls: string) => {
+    const name = cls.match(/\bduration-([a-z]+)\b/)?.[1];
+    expect(name, `expected a duration token in "${cls}"`).toBeDefined();
+    const ms = tokens.match(new RegExp(`--duration-${name}:\\s*(\\d+)ms;`))?.[1];
+    expect(ms, `expected --duration-${name} in tokens.css`).toBeDefined();
+    return Number(ms);
+  };
+  /** The collapsed panel mid-peek: hover sets `peek`, which a static render cannot reach. */
+  function Peeking({ children }: { children: ReactNode }) {
+    const sidebar = useSidebar();
+    return <SidebarContext.Provider value={{ ...sidebar, peek: true }}>{children}</SidebarContext.Provider>;
+  }
+  const exitClass = () => slotClass(renderShell(false), 'sidebar-container');
+  const entryClass = () =>
+    slotClass(
+      renderToStaticMarkup(
+        <SidebarProvider defaultOpen={false}>
+          <Peeking>
+            <Sidebar collapsible="offcanvas" variant="inset">
+              <span>content</span>
+            </Sidebar>
+          </Peeking>
+        </SidebarProvider>,
+      ),
+      'sidebar-container',
+    );
+
   test('the undock slide stays on the compositor and exits faster than it enters', () => {
-    const cls = slotClass(renderShell(false), 'sidebar-container');
+    const cls = exitClass();
     expect(cls).toContain('-translate-x-[calc(100%+2rem)]');
     expect(cls).toContain('will-change-transform');
     expect(cls).toContain('motion-reduce:transition-none');
-    // Parked is the resting collapsed state, reached by peek-out at 200ms.
-    // The 240ms undock duration is asserted against SIDEBAR_UNDOCK_MS below.
-    expect(cls).toContain('duration-[200ms]');
     expect(cls).toContain('ease-[cubic-bezier(0.32,0.72,0,1)]');
+    const entry = entryClass();
+    expect(entry).toContain('translate-x-0');
+    expect(durationMs(cls)).toBeLessThan(durationMs(entry));
   });
 
   test('the undock timer outlasts the transform it covers', () => {
-    const context = readFileSync(new URL('./sidebar-context.tsx', import.meta.url), 'utf8');
-    const declared = context.match(/const SIDEBAR_UNDOCK_MS = (\d+);/)?.[1];
-    expect(declared).toBe('240');
-    // Same number, in the class the timer has to outlive. If one moves without
-    // the other, the flyout card lands while the panel is still on screen.
-    const source = readFileSync(new URL('./sidebar-panel.tsx', import.meta.url), 'utf8');
-    expect(source).toContain("undocking ? 'duration-[240ms]' : 'duration-[200ms]'");
+    // If the exit slide outlasts the timer, the flyout card lands while the
+    // panel is still on screen.
+    expect(SIDEBAR_UNDOCK_MS).toBeGreaterThan(durationMs(exitClass()));
   });
 
   test('the panel is stacked above content headers for the whole collapsed lifecycle', () => {

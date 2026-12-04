@@ -1,30 +1,25 @@
 'use client';
 
-import type { UiTranslator } from '@/i18n/translator';
-import { Fragment, useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from '@kortix/ui/breadcrumb';
-import {
-  resolvePreset,
-  type CostRange,
-  type CostRangePreset,
-} from '@kortix/ui/date-range-picker';
-import { IconChevronLeft } from '@kortix/ui/kortix-icons';
+import Link from 'next/link';
+
+import { Button } from '@kortix/ui/button';
+import { resolvePreset, type CostRange, type CostRangePreset } from '@kortix/ui/date-range-picker';
+import { useAccountMembers } from '@kortix/ui/internal/account-hub/use-account-members';
 import { useCostSummary } from '@kortix/ui/internal/billing/use-cost-explorer';
-import { useSessionCostDetail, useSessionCostProjects } from '@kortix/ui/internal/billing/use-session-costs';
-import { cn } from '@kortix/ui';
+import {
+  useSessionCostDetail,
+  useSessionCostProjects,
+} from '@kortix/ui/internal/billing/use-session-costs';
+import { useBillingAccountId } from '@kortix/ui/internal/stores/billing-account-context';
+import { UserAvatar } from '@kortix/ui/user-avatar';
 
 import { useTranslations } from '@/i18n/use-translations';
 import { SessionCostDetailContent } from '../session-cost-detail';
+import { CostFilterChip, CostFilterSelect, type CostFilterOption } from './cost-filter-select';
 import { CostLevelShell } from './cost-level-shell';
 import { ProjectsLevel } from './projects-level';
 import { SessionsLevel } from './sessions-level';
@@ -56,6 +51,8 @@ export interface ExplorerState {
   range: CostRange;
   projectId: string | null;
   sessionId: string | null;
+  /** `?member=`: one member's spend (user id). Absent = everyone. */
+  memberId?: string | null;
 }
 
 /**
@@ -88,8 +85,8 @@ export interface ExplorerState {
  * so it never consults `now` at all and was always stable.
  *
  * Guard: a `session` without a `project` is ignored. Level 3 (the session
- * ledger) has no way to resolve its parent breadcrumb crumb without a
- * project id, so a URL edited (or bookmarked) into that half-formed shape
+ * ledger) reads its session through the project, so without a
+ * project id so a URL edited (or bookmarked) into that half-formed shape
  * falls back to level 1 instead of rendering broken.
  */
 export function parseExplorerState(
@@ -111,14 +108,14 @@ export function parseExplorerState(
 
   // `defaultProjectId`: the workspace the pane is open in. With no `project`
   // param the explorer lands on that workspace; `project=all` is the explicit
-  // "every workspace" level, so the top crumb still reaches it.
+  // "every workspace" level, which the Workspace filter's "All" row reaches.
   const rawProject = params.get('project');
-  const projectId =
-    rawProject === ALL_PROJECTS ? null : rawProject ?? defaultProjectId;
+  const projectId = rawProject === ALL_PROJECTS ? null : (rawProject ?? defaultProjectId);
   const rawSessionId = params.get('session');
   const sessionId = projectId && rawSessionId ? rawSessionId : null;
+  const memberId = params.get('member');
 
-  return { range, projectId, sessionId };
+  return memberId ? { range, projectId, sessionId, memberId } : { range, projectId, sessionId };
 }
 
 /** A clock reading held still, and the key it was taken for. */
@@ -273,11 +270,14 @@ export function serializeExplorerState(
   if (state.projectId) {
     // The default workspace's own level keeps the URL clean; a session under
     // it still names the project, so the link works outside the workspace.
-    if (state.projectId !== defaultProjectId || state.sessionId) params.set('project', state.projectId);
+    if (state.projectId !== defaultProjectId || state.sessionId)
+      params.set('project', state.projectId);
     if (state.sessionId) params.set('session', state.sessionId);
   } else if (defaultProjectId) {
     params.set('project', ALL_PROJECTS);
   }
+
+  if (state.memberId) params.set('member', state.memberId);
 
   return params;
 }
@@ -286,85 +286,7 @@ export function serializeExplorerState(
  *  `range`/`from`/`to`/`project`/`session` from the previous state can never
  *  survive next to the freshly serialized ones — `serializeExplorerState` is
  *  additive (it only ever sets keys), so something has to delete first. */
-const EXPLORER_PARAM_KEYS = ['range', 'from', 'to', 'project', 'session'] as const;
-
-export interface ExplorerCrumb {
-  key: 'usage' | 'project' | 'session';
-  label: string;
-  /** True for the crumb representing the level currently showing — rendered
-   *  as static text, not a click target (there is nothing deeper to clear). */
-  current: boolean;
-  /** The state a click on this crumb pushes. Equal to the crumb's own level
-   *  for the current crumb (a no-op), and one level shallower — with the
-   *  active range preserved — for every crumb above it. */
-  target: ExplorerState;
-}
-
-/**
- * The pure breadcrumb model behind `Usage › <project> › <session prefix>`.
- * Kept separate from rendering so "does clicking a crumb clear the right
- * things" is a plain object assertion, not a DOM interaction — this
- * codebase's tests render everything via `renderToStaticMarkup`, which
- * cannot fire a click.
- */
-export function buildBreadcrumbCrumbs(
-  state: ExplorerState,
-  projectLabel: string | null,
-  tI18nComplete: UiTranslator,
-  /** The top crumb's name when the explorer defaults to one workspace: it
-   *  reads "All workspaces", because "Usage" would not say where it goes. */
-  topLabel?: string,
-): ExplorerCrumb[] {
-  const crumbs: ExplorerCrumb[] = [
-    {
-      key: 'usage',
-      label: topLabel ?? tI18nComplete.raw('text8d59829c1e15'),
-      current: state.projectId === null,
-      target: { range: state.range, projectId: null, sessionId: null },
-    },
-  ];
-
-  if (state.projectId) {
-    crumbs.push({
-      key: 'project',
-      label: projectLabel ?? state.projectId.slice(0, 9),
-      current: state.sessionId === null,
-      target: { range: state.range, projectId: state.projectId, sessionId: null },
-    });
-  }
-
-  if (state.projectId && state.sessionId) {
-    crumbs.push({
-      key: 'session',
-      label: state.sessionId.slice(0, 9),
-      current: true,
-      target: { range: state.range, projectId: state.projectId, sessionId: state.sessionId },
-    });
-  }
-
-  return crumbs;
-}
-
-/**
- * Which crumb carries the leading back chevron: the shallowest one a click can
- * actually go to, or `-1` when the explorer is already at the top level and
- * there is nowhere up.
- *
- * The reported problem was not that the breadcrumb is wrong — its model is
- * correct and covered by the tests above — but that after drilling into a
- * project, nothing on screen looked like a way back. Text that happens to be a
- * link reads as a heading. One explicit "go up" glyph on the shallowest
- * clickable crumb gives that target a shape, without adding a second Back
- * control that would duplicate the crumb's job.
- *
- * Derived from `current` rather than from the index, so it stays correct if
- * the crumb model ever grows a level: `current` is the one flag that means
- * "this is where you already are", and every crumb that is not current is a
- * navigation target.
- */
-export function firstClickableCrumbIndex(crumbs: readonly ExplorerCrumb[]): number {
-  return crumbs.findIndex((crumb) => !crumb.current);
-}
+const EXPLORER_PARAM_KEYS = ['range', 'from', 'to', 'project', 'session', 'member'] as const;
 
 /**
  * Level 3 — a single session's cost ledger. Reuses `SessionCostDetailContent`
@@ -381,14 +303,25 @@ function SessionLedgerLevel({
   sessionId,
   range,
   onRangeChange,
+  memberId,
+  filters,
 }: {
   projectId: string;
   sessionId: string;
   range: CostRange;
   onRangeChange: (next: CostRange) => void;
+  memberId: string | null;
+  filters: ReactNode;
 }) {
-  const summaryQuery = useCostSummary({ projectId, sessionId, from: range.from, to: range.to });
+  const summaryQuery = useCostSummary({
+    projectId,
+    sessionId,
+    memberId,
+    from: range.from,
+    to: range.to,
+  });
   const detailQuery = useSessionCostDetail({ projectId, sessionId });
+  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
 
   return (
     <CostLevelShell
@@ -398,6 +331,15 @@ function SessionLedgerLevel({
       isSummaryLoading={summaryQuery.isLoading}
       summaryError={summaryQuery.error instanceof Error ? summaryQuery.error : null}
       showChart={false}
+      filters={filters}
+      listTitle={tI18nComplete.raw('text9db6713e88de')}
+      controls={
+        <Button variant="ghost" size="sm" asChild>
+          <Link href={`/workspaces/${projectId}/sessions/${sessionId}`}>
+            {tI18nComplete.raw('textb205bb47f81a')}
+          </Link>
+        </Button>
+      }
     >
       <SessionCostDetailContent
         detail={detailQuery.data}
@@ -412,7 +354,7 @@ function SessionLedgerLevel({
  * The Project -> Sessions -> Session cost drill-down. Owns no data itself —
  * each level (`ProjectsLevel`, `SessionsLevel`, `SessionLedgerLevel`) fetches
  * its own — this component owns only the URL-addressable state (level +
- * date window) and the breadcrumb that walks it.
+ * date window) and the filter bar that moves through it.
  *
  * State lives in the URL, not `useState`, so the browser back button walks
  * back up the hierarchy one level at a time and a mid-drill-down link is
@@ -434,8 +376,6 @@ export function CostExplorer({
   /** The workspace the pane is open in: the explorer lands on its spend. */
   defaultProjectId?: string | null;
 } = {}) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const tCosts = useTranslations('billing.costs');
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -443,89 +383,43 @@ export function CostExplorer({
   const now = useExplorerClockAnchor(searchParams);
   const state = parseExplorerState(searchParams, now, defaultProjectId);
 
-  const projectsQuery = useSessionCostProjects();
-  const projectLabel =
-    projectsQuery.data?.find((project) => project.project_id === state.projectId)?.name ?? null;
 
   const pushState = (next: ExplorerState) => {
     const params = new URLSearchParams(searchParams.toString());
     for (const key of EXPLORER_PARAM_KEYS) params.delete(key);
-    for (const [key, value] of serializeExplorerState(next, defaultProjectId)) params.set(key, value);
+    for (const [key, value] of serializeExplorerState(next, defaultProjectId))
+      params.set(key, value);
     const query = params.toString();
     router.push(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
 
   const handleRangeChange = (range: CostRange) => pushState({ ...state, range });
   const handleSelectProject = (projectId: string) =>
-    pushState({ range: state.range, projectId, sessionId: null });
-  const handleSelectSession = (sessionId: string) => pushState({ ...state, sessionId });
+    pushState({ ...state, projectId, sessionId: null });
+  const memberId = state.memberId ?? null;
 
-  const crumbs = buildBreadcrumbCrumbs(
-    state,
-    projectLabel,
-    tI18nComplete,
-    defaultProjectId ? tCosts('allWorkspaces') : undefined,
+  const filters = (
+    <UsageFilters
+      projectId={state.projectId}
+      memberId={memberId}
+      onProjectChange={(projectId) => pushState({ ...state, projectId, sessionId: null })}
+      onMemberChange={(next) => pushState({ ...state, memberId: next })}
+      sessionId={state.sessionId}
+      onClearSession={() => pushState({ ...state, sessionId: null })}
+    />
   );
-  const backIndex = firstClickableCrumbIndex(crumbs);
+  const handleSelectSession = (sessionId: string) => pushState({ ...state, sessionId });
 
   return (
     <div className="space-y-4">
-      <Breadcrumb>
-        {/* `-my-2.5` cancels the crumbs' own `py-2.5` at the list level, so the
-            enlarged hit areas do not add 20px to the row's height. The row
-            keeps its original density and the targets are 40px tall. */}
-        <BreadcrumbList className="-my-2.5">
-          {crumbs.map((crumb, index) => (
-            <Fragment key={crumb.key}>
-              {index > 0 ? <BreadcrumbSeparator /> : null}
-              <BreadcrumbItem>
-                {crumb.current ? (
-                  <BreadcrumbPage
-                    className={crumb.key === 'session' ? 'font-mono text-xs' : undefined}
-                  >
-                    {crumb.label}
-                  </BreadcrumbPage>
-                ) : (
-                  <BreadcrumbLink asChild>
-                    {/* Affordance only — the crumb model and the URL state it
-                        pushes are unchanged. A parent crumb was previously
-                        plain text with a pointer cursor, which is invisible to
-                        anyone not already moving a mouse over it, so "how do I
-                        get back to all the projects" had no answer on screen.
-
-                        Three additions, each covering a different reader:
-                        underline-on-hover for the sighted mouse user, a
-                        focus-visible ring for the keyboard user, and
-                        `py-2.5` (20px of line box + 20px padding = 40px) for
-                        the touch/imprecise-pointer user. `-my-2.5` on the list
-                        above keeps all of that free of layout cost. */}
-                    <button
-                      type="button"
-                      onClick={() => pushState(crumb.target)}
-                      className={cn(
-                        'hover:text-foreground focus-visible:ring-ring/50 inline-flex cursor-pointer items-center gap-1 rounded-sm py-2.5 outline-none hover:underline hover:underline-offset-4 focus-visible:ring-2',
-                        crumb.key === 'session' && 'font-mono text-xs',
-                      )}
-                    >
-                      {index === backIndex ? (
-                        <IconChevronLeft aria-hidden="true" className="size-3.5 shrink-0" />
-                      ) : null}
-                      {crumb.label}
-                    </button>
-                  </BreadcrumbLink>
-                )}
-              </BreadcrumbItem>
-            </Fragment>
-          ))}
-        </BreadcrumbList>
-      </Breadcrumb>
-
       {state.projectId && state.sessionId ? (
         <SessionLedgerLevel
           projectId={state.projectId}
           sessionId={state.sessionId}
           range={state.range}
           onRangeChange={handleRangeChange}
+          memberId={memberId}
+          filters={filters}
         />
       ) : state.projectId ? (
         <SessionsLevel
@@ -533,14 +427,94 @@ export function CostExplorer({
           range={state.range}
           onRangeChange={handleRangeChange}
           onSelectSession={handleSelectSession}
+          memberId={memberId}
+          filters={filters}
         />
       ) : (
         <ProjectsLevel
           range={state.range}
           onRangeChange={handleRangeChange}
           onSelectProject={handleSelectProject}
+          memberId={memberId}
+          filters={filters}
         />
       )}
     </div>
+  );
+}
+
+/**
+ * The Usage page's filters, after the period tabs: `Workspace  All
+ * workspaces ▾` and `Member  Everyone ▾`. Picking a workspace opens its
+ * sessions; picking a member narrows every figure to the LLM and compute
+ * spend that person started (storage has no member).
+ */
+function UsageFilters({
+  projectId,
+  memberId,
+  onProjectChange,
+  onMemberChange,
+  sessionId,
+  onClearSession,
+}: {
+  projectId: string | null;
+  memberId: string | null;
+  onProjectChange: (projectId: string | null) => void;
+  onMemberChange: (memberId: string | null) => void;
+  /** Set when one session is open: it shows as a chip that clears it. */
+  sessionId: string | null;
+  onClearSession: () => void;
+}) {
+  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tCosts = useTranslations('billing.costs');
+  const accountId = useBillingAccountId();
+  const projectsQuery = useSessionCostProjects();
+  const membersQuery = useAccountMembers(accountId);
+
+  const workspaces: CostFilterOption[] = (projectsQuery.data ?? []).map((project) => ({
+    id: project.project_id,
+    label: project.name,
+  }));
+  const members: CostFilterOption[] = (membersQuery.data ?? []).map((member) => {
+    const label = member.email ?? member.user_id;
+    return {
+      id: member.user_id,
+      label,
+      leading: <UserAvatar email={label} colorKey={member.user_id} size="xs" />,
+    };
+  });
+
+  return (
+    <>
+      <CostFilterSelect
+        label={tI18nComplete.raw('text985959785319')}
+        allLabel={tCosts('allWorkspaces')}
+        groupLabel={tI18nComplete.raw('text2730183d6b77')}
+        searchPlaceholder={tI18nComplete.raw('text9e079c7df9f1')}
+        emptyLabel={tI18nComplete.raw('text2df01a03ff43')}
+        options={workspaces}
+        value={projectId}
+        onChange={onProjectChange}
+      />
+      <CostFilterSelect
+        label={tI18nComplete.raw('text7c968fb71f50')}
+        allLabel={tI18nComplete.raw('textda2e5dc515b1')}
+        groupLabel={tI18nComplete.raw('text1044a4c056d0')}
+        searchPlaceholder={tI18nComplete.raw('text6497fc6f8400')}
+        emptyLabel={tI18nComplete.raw('text2df01a03ff43')}
+        options={members}
+        value={memberId}
+        onChange={onMemberChange}
+      />
+      {sessionId ? (
+        <CostFilterChip
+          label={tI18nComplete.raw('text6959b4159575')}
+          value={sessionId.slice(0, 8)}
+          title={sessionId}
+          clearLabel={tI18nComplete.raw('text83b12c2216ef')}
+          onClear={onClearSession}
+        />
+      ) : null}
+    </>
   );
 }

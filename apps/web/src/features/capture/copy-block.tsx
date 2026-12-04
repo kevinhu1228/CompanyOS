@@ -1,6 +1,7 @@
 'use client';
 
-import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
+import { CheckIcon } from '@phosphor-icons/react';
+import { Copy } from '@kortix/ui/icons';
 
 import { Button } from '@kortix/ui/button';
 import { useCopy } from '@kortix/ui/internal/hooks/use-copy';
@@ -24,7 +25,7 @@ export function CopyBlock({ text, copyLabel }: { text: string; copyLabel: string
         {copied ? (
           <CheckIcon className="text-kortix-green size-3.5" />
         ) : (
-          <CopyIcon className="size-3.5" />
+          <Copy className="size-3.5" />
         )}
       </Button>
     </div>

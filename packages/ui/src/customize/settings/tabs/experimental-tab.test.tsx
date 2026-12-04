@@ -2,6 +2,8 @@ import type { FeatureFlagView } from '@kortix/sdk';
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 
+import enMessages from '../../../../../../apps/web/translations/en.json';
+
 import {
   DEFAULT_EXPERIMENTAL_COPY,
   ExperimentalTabView,
@@ -68,7 +70,8 @@ describe('ExperimentalTabView', () => {
     // `/workspaces/[id]/admin/feature-flags` and took the name the
     // `CustomizeSection` id has always used.
     expect(out).toContain('Feature flags');
-    expect(out).toContain('Features you can switch on before they are generally available.');
+    // The description is the rail row's catalog copy, whatever its wording.
+    expect(out).toContain(enMessages.settings.rail.items['feature-flags'].description);
   });
 
   test('renders one row per feature with its name and description — and no stability badge', () => {

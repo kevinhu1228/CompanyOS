@@ -768,7 +768,7 @@ describe('ProjectsLevelContent', () => {
   test('renders the project error inline without losing the shell (range picker still present)', () => {
     const html = renderContent({ projectsError: new Error('projects-error-marker') });
     expect(html).toContain('projects-error-marker');
-    expect(html).toContain('Last 30 days');
+    expect(html).toContain('>30d<');
   });
 
   // ── "no page was ever read" is not "this account has no spend" ───────────

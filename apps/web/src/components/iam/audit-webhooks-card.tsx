@@ -36,7 +36,7 @@ import {
   ModalTitle,
 } from '@kortix/ui/modal';
 import { Skeleton } from '@kortix/ui/skeleton';
-import { EmptyState } from '@kortix/ui/empty-state';
+import { SettingsEmpty } from '@kortix/ui/settings-row';
 import { ErrorState } from '@kortix/ui/error-state';
 import {
   AccessList,
@@ -142,25 +142,7 @@ export function AuditWebhooksCard({ accountId, canManage }: AuditWebhooksCardPro
       )}
 
       {!hooksQuery.isLoading && !hooksQuery.isError && hooks.length === 0 && (
-        <EmptyState
-          icon={WebhooksLogoIcon}
-          size="sm"
-          title={tI18nComplete.raw('texta1da233dd539')}
-          description={tI18nComplete.raw('textc6a5488d6ffc')}
-          action={
-            canManage ? (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5"
-                onClick={() => setCreateOpen(true)}
-              >
-                <Plus className="size-3.5 shrink-0" />
-                {tI18nComplete.raw('textd58b5d64893b')}
-              </Button>
-            ) : undefined
-          }
-        />
+        <SettingsEmpty>{tI18nComplete.raw('texta1da233dd539')}</SettingsEmpty>
       )}
 
       {!hooksQuery.isLoading && !hooksQuery.isError && hooks.length > 0 && (

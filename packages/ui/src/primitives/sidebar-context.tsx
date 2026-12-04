@@ -11,10 +11,10 @@ const SIDEBAR_KEYBOARD_SHORTCUT = 'b';
 
 /**
  * How long the panel keeps its DOCKED geometry after the sidebar collapses.
- * Mirrors `duration-[240ms]` on the container below — the timer has to outlast
- * the transform it covers, or the flyout geometry lands while the panel is
- * still on screen and you see the pop this whole mechanism exists to remove.
- * One number, two places, asserted against each other in `sidebar.test.tsx`.
+ * It outlasts the exit slide on the container (`duration-moderate`, 200ms in
+ * tokens.css): otherwise the flyout geometry lands while the panel is still on
+ * screen and you see the pop this whole mechanism exists to remove.
+ * `sidebar.test.tsx` asserts the timer against the resolved token.
  */
 const SIDEBAR_UNDOCK_MS = 240;
 

@@ -55,6 +55,7 @@ import {
   SelectValue,
 } from '@kortix/ui/select';
 import { SettingsSubsectionHeader } from '@kortix/ui/settings-subsection-header';
+import { SETTINGS_ROW_GROUP_CLASS } from '@kortix/ui/settings-row';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { Switch } from '@kortix/ui/switch';
 import { Textarea } from '@kortix/ui/textarea';
@@ -88,7 +89,6 @@ import {
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import Link from '@/components/site-link';
 
-import { IamTable, IamTableCell, IamTableHead, IamTableRow } from './iam-table';
 
 const OAUTH_CLIENTS_KEY = (accountId: string) => ['oauth-clients', accountId];
 
@@ -303,7 +303,7 @@ export function OAuthAppsCard({ accountId, canManage }: OAuthAppsCardProps) {
               className="gap-1.5"
               onClick={() => openRegister()}
             >
-              <PlusIcon className="size-4 shrink-0" />
+              <PlusIcon className="size-3.5 shrink-0" />
               {tI18nComplete.raw('text02290f388fa8')}
             </Button>
           ) : undefined
@@ -312,9 +312,7 @@ export function OAuthAppsCard({ accountId, canManage }: OAuthAppsCardProps) {
 
       {clientsQuery.isLoading ? (
         <div className="space-y-2">
-          {Array.from({ length: 2 }).map((_, index) => (
-            <Skeleton key={index} className="h-14 rounded-md" />
-          ))}
+          <Skeleton className="h-14 rounded-lg sm:-mx-4" />
         </div>
       ) : clientsQuery.error ? (
         <ErrorState
@@ -327,114 +325,107 @@ export function OAuthAppsCard({ accountId, canManage }: OAuthAppsCardProps) {
             </Button>
           }
         />
-      ) : clients.length === 0 ? null : (
-        // No apps, no chrome — same rule as the service account list above it:
-        // the register action lives in the header where the eye already lands.
-        <IamTable label={tI18nComplete.raw('textafff11a43d8f')}>
-          <IamTableHead>
-            <IamTableCell header>{tI18nComplete.raw('text0d04bfeb7d64')}</IamTableCell>
-            <IamTableCell header width="w-24">{tI18nComplete.raw('textbaaddf70fb5d')}</IamTableCell>
-            <IamTableCell header width="w-40">{tI18nComplete.raw('text721353f1b4eb')}</IamTableCell>
-            <IamTableCell header width="w-14" align="end">{tI18nComplete.raw('text0d5644ff52ce')}</IamTableCell>
-            <IamTableCell header width="w-20" align="end">{tI18nComplete.raw('textd70b9e24bca2')}</IamTableCell>
-            <IamTableCell width="w-7" />
-          </IamTableHead>
+      ) : clients.length === 0 ? (
+        // One quiet line in the card a filled list draws; Register app stays
+        // in the header above it.
+        <p className={cn(SETTINGS_ROW_GROUP_CLASS, 'text-muted-foreground flex min-h-14 items-center px-4 py-3 text-sm')}>
+          {tI18nComplete.raw('text6a0f3c2e91b4')}
+        </p>
+      ) : (
+        // The General settings card: rows on the page's text edge (keyline),
+        // hairlines inset to that edge. Name on top, what it is under it.
+        <div className={SETTINGS_ROW_GROUP_CLASS} role="list" aria-label={tI18nComplete.raw('textafff11a43d8f')}>
           {clients.map((client) => {
-            const kebab: KebabItem[] = [
-              {
-                label: tI18nComplete.raw('text0d683ef7eb96'),
-                icon: <CopyIcon className="size-3.5 shrink-0" />,
-                onSelect: () =>
-                  void copyValue(
-                    client.client_id,
-                    tI18nComplete.raw('text07247959e9ef'),
-                    tI18nComplete.raw('text19efd469fc32'),
-                  ),
-              },
-              ...(canManage
-                ? ([
-                    {
-                      label: tI18nComplete.raw('textf8301e6fd45e'),
-                      icon: <PencilSimpleIcon className="size-3.5 shrink-0" />,
-                      onSelect: () => openEdit(client),
-                    },
-                    ...(client.client_type === 'confidential'
-                      ? [
-                          {
-                            label: tI18nComplete.raw('text4405518d273b'),
-                            icon: <ArrowsClockwiseIcon className="size-3.5 shrink-0" />,
-                            separated: true,
-                            onSelect: () => setPending({ client, action: 'rotate' }),
-                          },
-                        ]
-                      : []),
-                    {
-                      label: tI18nComplete.raw('text70ddc8217e8b'),
-                      icon: <TrashIcon className="size-3.5 shrink-0" />,
-                      variant: 'destructive',
-                      separated: true,
-                      onSelect: () => setPending({ client, action: 'delete' }),
-                    },
-                  ] satisfies KebabItem[])
-                : []),
-            ];
-            const rowBusy = busy && pending?.client.client_id === client.client_id;
-            return (
-              <IamTableRow key={client.client_id} muted={!client.active}>
-                <IamTableCell>
-                  <EntityAvatar icon={AppWindowIcon} label={client.name} size="xs" />
-                  <span className={cn('truncate', client.active && 'font-medium')}>
-                    {client.name}
+              const kebab: KebabItem[] = [
+                {
+                  label: tI18nComplete.raw('text0d683ef7eb96'),
+                  icon: <CopyIcon className="size-3.5 shrink-0" />,
+                  onSelect: () =>
+                    void copyValue(
+                      client.client_id,
+                      tI18nComplete.raw('text07247959e9ef'),
+                      tI18nComplete.raw('text19efd469fc32'),
+                    ),
+                },
+                ...(canManage
+                  ? ([
+                      {
+                        label: tI18nComplete.raw('textf8301e6fd45e'),
+                        icon: <PencilSimpleIcon className="size-3.5 shrink-0" />,
+                        onSelect: () => openEdit(client),
+                      },
+                      ...(client.client_type === 'confidential'
+                        ? [
+                            {
+                              label: tI18nComplete.raw('text4405518d273b'),
+                              icon: <ArrowsClockwiseIcon className="size-3.5 shrink-0" />,
+                              separated: true,
+                              onSelect: () => setPending({ client, action: 'rotate' }),
+                            },
+                          ]
+                        : []),
+                      {
+                        label: tI18nComplete.raw('text70ddc8217e8b'),
+                        icon: <TrashIcon className="size-3.5 shrink-0" />,
+                        variant: 'destructive',
+                        separated: true,
+                        onSelect: () => setPending({ client, action: 'delete' }),
+                      },
+                    ] satisfies KebabItem[])
+                  : []),
+              ];
+              const rowBusy = busy && pending?.client.client_id === client.client_id;
+              return (
+                <div key={client.client_id} role="listitem" className="flex min-h-16 items-center gap-4 px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={cn(
+                          'truncate text-sm font-medium',
+                          client.active ? 'text-foreground' : 'text-muted-foreground',
+                        )}
+                      >
+                        {client.name}
+                      </span>
+                      {client.active ? null : (
+                        <span className="text-muted-foreground shrink-0 text-xs">
+                          {tI18nComplete.raw('textca7981b46ecf')}
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-muted-foreground mt-0.5 truncate text-xs">
+                      <span
+                        title={
+                          client.client_type === 'confidential'
+                            ? tI18nComplete.raw('text41cb2b40561f')
+                            : tI18nComplete.raw('text4e7a78e97ff7')
+                        }
+                      >
+                        {CLIENT_TYPE_LABEL[client.client_type]}
+                      </span>
+                      {' · '}
+                      <span title={client.redirect_uris.join('\n')}>
+                        {redirectHostSummary(client.redirect_uris)}
+                      </span>
+                    </p>
+                  </div>
+                  <span className="text-muted-foreground hidden shrink-0 text-xs tabular-nums sm:block">
+                    {relativeTime(client.created_at)}
                   </span>
-                  {client.active ? null : (
-                    <span className="text-muted-foreground shrink-0 text-xs">
-                      {tI18nComplete.raw('textca7981b46ecf')}
-                    </span>
-                  )}
-                </IamTableCell>
-                <IamTableCell
-                  width="w-24"
-                  className="text-muted-foreground"
-                >
-                  <span
-                    title={
-                      client.client_type === 'confidential'
-                        ? tI18nComplete.raw('text41cb2b40561f')
-                        : tI18nComplete.raw('text4e7a78e97ff7')
-                    }
-                  >
-                    {CLIENT_TYPE_LABEL[client.client_type]}
+                  <span className="flex size-7 shrink-0 items-center justify-center">
+                    {rowBusy ? (
+                      <Loading className="size-3.5" />
+                    ) : (
+                      <RowKebab
+                        items={kebab}
+                        label={tI18nComplete('text33da220b1a34', { value0: client.name })}
+                      />
+                    )}
                   </span>
-                </IamTableCell>
-                <IamTableCell width="w-40" className="text-muted-foreground">
-                  <span className="truncate" title={client.redirect_uris.join('\n')}>
-                    {redirectHostSummary(client.redirect_uris)}
-                  </span>
-                </IamTableCell>
-                <IamTableCell
-                  width="w-14"
-                  align="end"
-                  className="text-muted-foreground tabular-nums"
-                >
-                  <span title={client.scopes.join(' ')}>{client.scopes.length}</span>
-                </IamTableCell>
-                <IamTableCell width="w-20" align="end" className="text-muted-foreground">
-                  {relativeTime(client.created_at)}
-                </IamTableCell>
-                <IamTableCell width="w-7" align="end">
-                  {rowBusy ? (
-                    <Loading className="size-3.5" />
-                  ) : (
-                    <RowKebab
-                      items={kebab}
-                      label={tI18nComplete('text33da220b1a34', { value0: client.name })}
-                    />
-                  )}
-                </IamTableCell>
-              </IamTableRow>
-            );
-          })}
-        </IamTable>
+                </div>
+              );
+            })}
+        </div>
       )}
 
 

@@ -612,7 +612,8 @@ function AgentActions({
               disabled={configure.pending}
               onSelect={() => configure.compose(editConfigPrompt('agent', agent.name, agent.path))}
             >
-              <AgentMark slug={MY_KORTIX_AGENT_NAME} />
+              {/* A 16px tile, the menu's icon slot (Star, Trash): the labels share one edge. The row names the agent, so no hint. */}
+              <AgentMark slug={MY_KORTIX_AGENT_NAME} tile={16} hint={false} />
               {t('askToEditAgent')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />

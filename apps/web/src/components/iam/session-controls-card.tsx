@@ -317,7 +317,9 @@ export function AccountSessionsPanel({ accountId, canManage }: SessionControlsCa
         }
         description={tI18nComplete.raw('textae1a933f025e')}
       />
-      <div className="bg-popover overflow-hidden rounded-md border">
+      {/* The settings card, hung to the keyline: the first and last cells pad
+          `px-4`, so the user column starts on the heading's edge. */}
+      <div className="bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">

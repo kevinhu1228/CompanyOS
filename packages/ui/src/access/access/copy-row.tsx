@@ -13,7 +13,8 @@ import Hint from '../../primitives/hint';
 import { errorToast, successToast } from '../../primitives/toast';
 import { useCopy } from '../../internal/hooks/use-copy';
 import { cn } from '../../internal/lib/utils';
-import { CheckIcon, CopyIcon } from '@phosphor-icons/react';
+import { CheckIcon } from '@phosphor-icons/react';
+import { Copy } from '../../icons/copy';
 import { AnimatePresence, m } from 'motion/react';
 import type { ReactNode } from 'react';
 
@@ -103,7 +104,7 @@ export function CopyRow({
                   {copied ? (
                     <CheckIcon className="text-kortix-green size-3.5" />
                   ) : (
-                    <CopyIcon className="size-3.5" />
+                    <Copy className="size-3.5" />
                   )}
                 </m.span>
               </AnimatePresence>

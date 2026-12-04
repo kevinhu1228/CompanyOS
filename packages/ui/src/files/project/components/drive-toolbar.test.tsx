@@ -33,7 +33,12 @@ describe('DriveNewMenu write actions', () => {
     const html = render(
       <DriveNewMenu onUpload={() => {}} onNewFile={() => {}} onNewFolder={() => {}} />,
     );
-    expect(html).toContain('>New</button>');
+    // One menu button, named "New" for assistive tech on every width; the
+    // visible label shows from `sm` up (a phone keeps the glyph only).
+    const triggers = html.match(/<button\b[^>]*aria-haspopup="menu"[^>]*>/g) ?? [];
+    expect(triggers).toHaveLength(1);
+    expect(triggers[0]).toContain('aria-label="New"');
+    expect(html).toMatch(/<span class="hidden sm:inline">New<\/span><\/button>/);
   });
 
   test('a read-only source sees no write control at all', () => {

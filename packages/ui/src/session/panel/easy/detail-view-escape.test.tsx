@@ -191,14 +191,18 @@ test("Escape closes the floating comment menu, then Comments, then the embedded 
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
-test("the native mobile drawer remains the sole owner of its Escape dismissal", async () => {
+// On a phone the detail is a `SessionMobileModal` (the stock Modal, not a
+// drawer). Its dialog owns Escape: one press closes the detail exactly once,
+// with no second close from the desktop layer's listener.
+test("the mobile detail modal is the sole owner of its Escape dismissal", async () => {
   const { onBack } = mountDetail(
     <button type="button">Mobile detail</button>,
     true,
   );
-  const drawer = document.querySelector('[data-slot="drawer-content"]');
-  expect(drawer).not.toBeNull();
-  await escape(drawer!);
+  const dialog = document.querySelector('[role="dialog"][data-state="open"]');
+  expect(dialog).not.toBeNull();
+  expect(dialog!.textContent).toContain("Mobile detail");
+  await escape(dialog!);
   expect(onBack).toHaveBeenCalledTimes(1);
 });
 
