@@ -41,7 +41,7 @@ import { BaseRefUnresolvedError, governanceForDaemon, resolveDesiredRelease } fr
 import { notePublishedTip } from './publish';
 import { ownerMayUseAgent, repointSessionAgentToDeclaredDefault } from './repoint';
 import { serveConfigArchive, serveVolumeArchive } from './serve-archive';
-import { VOLUME_VERSION_ID } from '../projects/surface';
+import { VOLUME_VERSION_ID, rethrowConfigVolumeUnavailable } from '../projects/surface';
 import { configReleaseSnapshot } from './snapshot';
 import { workspaceIdParam } from '../shared/route-params';
 import { projectsView } from '../workspaces/rows';
@@ -364,7 +364,11 @@ export function registerConfigReleaseRoutes(): void {
           const agent = resolved.value.session.agentName;
           const commit = fromVolume ? version! : (c.req.query('commit') ?? '');
           const release = agent && c.req.query('agent') === agent && (fromVolume || HEX40.test(commit))
-            ? await buildConfigRelease(gitProject(project), commit, `agent:${agent}`).catch(() => null)
+            ? await buildConfigRelease(gitProject(project), commit, `agent:${agent}`).catch((error: unknown) => {
+                // A config volume outage is no refusal: it answers 503, which the box retries.
+                rethrowConfigVolumeUnavailable(error);
+                return null;
+              })
             : null;
           if (!release?.tools_only || release.config_tree_id !== configTreeId) {
             return c.json({ error: 'repository access withheld' }, 403);

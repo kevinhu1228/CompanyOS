@@ -1,4 +1,3 @@
-import { loadManifestForEdit } from '../projects/surface';
 import { kortixAgentServiceForUrl, reservedKortixAgentSlugRefusal } from './kortix-agent/host';
 import type { UpdateConnectionCredentialInput } from '@kortix/api-contract';
 import { connectorConnections, connectors, projectSessionConnectorBindings } from '@kortix/db';
@@ -31,7 +30,7 @@ import {
   mutateProjectConnectorManifest,
   mutateManifestWithRetry,
 } from './manifest-mutation';
-import { agentBlocks, connectorEntries, rewriteAgentPolicySet } from './manifest-policies';
+import { agentBlocks, connectorEntries, readRulesManifest, rewriteAgentPolicySet } from './manifest-policies';
 export type { CrudResult, EditableManifest } from './manifest-mutation';
 
 export interface ConnectorDraft {
@@ -533,7 +532,7 @@ export async function getConnectorConfigFromManifest(
 ): Promise<ConnectorConfigView | null> {
   const row = await loadRow(projectId);
   if (!row) return null;
-  const manifest = await loadManifestForEdit(row).catch(() => null);
+  const manifest = await readRulesManifest(row);
   if (!manifest) return null;
   const spec = extractConnectors(manifest).specs.find((s) => s.slug === slug);
   if (!spec) return null;

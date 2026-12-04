@@ -40,7 +40,7 @@ import { bumpBounded } from '../shared/ttl-memo';
 import { configArchiveKey, configArchiveProjectPrefix, getConfigArchiveStore, type ConfigArchiveStore } from './store';
 import type { AgentFileListInput, ConfigReleaseFile, ConfigReleaseVariant } from './release-tree';
 import { ConfigArchiveTooLargeError, ConfigListTimeoutError, HEX40, MAX_CONFIG_ARCHIVE_BYTES, variantAgent } from './release-tree';
-import { ConfigVersionInvalidError, isVersionNotInVolume, VOLUME_VERSION_ID } from '../projects/surface';
+import { ConfigVersionInvalidError, isVersionNotInVolume, rethrowConfigVolumeUnavailable, VOLUME_VERSION_ID } from '../projects/surface';
 import { logger } from '../lib/logger';
 import {
   buildVolumeArchive,
@@ -764,9 +764,12 @@ export async function agentArchiveBuilder(
  * Plan P3.6; the ids are in `volume-release.ts`). The governance compiles at
  * the version (`compile-agent-config.ts` reads a `vc_` ref from the volume),
  * and every file is read at it. No git call. A version this workspace's
- * volume does not hold throws `ConfigVersionInvalidError`. A version whose
- * files or archive are over the cap is no release: the reason names
- * `VolumeReleaseTooLargeError`, and a log line names the size.
+ * volume does not hold throws `ConfigVersionInvalidError`. An outage of the
+ * config volume, in the compile or in the file reads, throws
+ * `ConfigVolumeUnavailableError`: no release is cached, and the caller answers
+ * it (the routes `503`). A version whose files or archive are over the cap is
+ * no release: the reason names `VolumeReleaseTooLargeError`, and a log line
+ * names the size.
  */
 async function buildFromVolume(
   project: GitBackedProject,
@@ -791,6 +794,9 @@ async function buildFromVolume(
   try {
     governance = await compileGovernance(project, version, variant);
   } catch (error) {
+    // An outage of the config volume is no compile failure: it throws, as an
+    // outage of the file reads below does, so the caller answers 503.
+    rethrowConfigVolumeUnavailable(error);
     return { ...base, reason: `${COMPILED_GOVERNANCE_FAILED}: ${(error as Error).message}` };
   }
   const etag = agentConfigEtag(governance);

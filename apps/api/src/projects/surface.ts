@@ -23,6 +23,7 @@ export {
   ConfigVolumeUnavailableError,
   configVolumeUnavailableBody,
   rethrowConfigVolumeUnavailable,
+  volumeReadUnavailable,
   configReaderAt,
   configSourceFor,
   configWriterFor,

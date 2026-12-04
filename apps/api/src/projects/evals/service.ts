@@ -20,7 +20,6 @@ import type {
 import { isUuid } from '../../shared/validate';
 import { resolveCommitSha, type GitBackedProject } from '../git';
 import { ConfigVersionInvalidError, configReaderAt } from '../config-source';
-import { VOLUME_VERSION_ID } from '../config-source/volume';
 import { withProjectGitAuth } from '../lib/git';
 import type { ProjectRow } from '../lib/serializers';
 import { EvalConfigError, planTasks, planTrials, readManifestEvals, resolveSuite, unknownAgents, type PlannedTrial, type ResolvedSuite } from './config';
@@ -111,8 +110,15 @@ async function manifestEvalsAt(project: GitBackedProject, commit: string, ref: s
   }
 }
 
-/** The project a reader of `commit` takes: a config volume version reads the volume, with no git credential. */
-const projectAt = async (project: ProjectRow, commit: string): Promise<GitBackedProject> => (VOLUME_VERSION_ID.test(commit) ? project : withProjectGitAuth(project));
+/**
+ * The project a reader at `at` takes, by the store `configReaderAt` picks: a
+ * config volume version, and a branch of a workspace served from its config
+ * volume, read the volume with no git credential. Git resolves it.
+ */
+const projectAt = async (project: ProjectRow, at: string): Promise<GitBackedProject> => {
+  const reader = await configReaderAt(project, at, { gitAuth: 'lazy' });
+  return reader.gitProject ? reader.gitProject() : project;
+};
 
 const metaString = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
 const metaTags = (metadata: Record<string, unknown>): string[] => {
@@ -461,7 +467,8 @@ async function assertTemplatesAllowed(project: ProjectRow, requester: JobRequest
     for (const need of needs) needed.set(need.slug, need.image ?? need.dockerfilePath ?? planned.name);
   }
   if (needed.size === 0) return;
-  const have = new Set((await listTemplatesForProject(await withProjectGitAuth(project))).map((template) => template.slug));
+  // The templates `kortix.yaml` declares, read from the store that serves it: a volume read needs no git credential.
+  const have = new Set((await listTemplatesForProject(await projectAt(project, project.defaultBranch))).map((template) => template.slug));
   const missing = [...needed].filter(([slug]) => !have.has(slug)).map(([, what]) => what);
   if (missing.length) {
     throw new EvalForbiddenError(

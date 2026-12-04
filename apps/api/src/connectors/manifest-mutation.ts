@@ -3,6 +3,7 @@ import { db } from '../shared/db';
 import { projectsView } from '../workspaces/rows';
 import { syncProjectConnectors, type SyncResult } from './sync';
 import { commitManifest, loadManifestForEdit } from '../projects/lib/triggers';
+import { rethrowConfigVolumeUnavailable } from '../projects/surface';
 
 export type ManifestMutationResult =
   | { ok: true; commitMessage: string | null }
@@ -63,6 +64,8 @@ export async function mutateManifestWithRetry(
     try {
       manifest = await loadManifestForEdit(project);
     } catch (error) {
+      // A config volume outage answers its 503 (the global handler), never a 400 "cannot read".
+      rethrowConfigVolumeUnavailable(error);
       return {
         ok: false,
         error: (error as Error).message || 'failed to read manifest',

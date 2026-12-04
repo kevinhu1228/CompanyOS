@@ -220,6 +220,30 @@ describe('flag on and a volume head: the volume, and no git process', () => {
     expect(fx.gitCalls()).toBe(0);
   });
 
+  test('GET /files/archive: file reads that ignore the abort hold no slot past the request deadline', async () => {
+    const w = await fx.workspace('on');
+    const onVolume = await fx.volumeFiles(w);
+    for (let i = 1; i <= ARCHIVE_READ_CONCURRENCY; i++) onVolume.set(`bulk/f${i}.txt`, `file ${i}\n`);
+    const archive = (folder: string) => `/v1/projects/${w.projectId}/files/archive?path=${folder}`;
+    jest.useFakeTimers();
+    // The gate holds every file read under bulk/ and keeps holding it after the abort: reads that ignore their signal.
+    const gate = fake.gate(/^content \/bulk\//, { ignoreAbort: true });
+    try {
+      const first = fx.request(w, 'GET', archive('bulk'));
+      await untilHeld(gate, ARCHIVE_READ_CONCURRENCY, [first]);
+      jest.advanceTimersByTime(REQUEST_DEADLINE_MS);
+      const answered = await first;
+      expect({ status: answered.status, code: JSON.parse(answered.text).code }).toEqual({ status: 503, code: 'request_deadline' });
+      // The reads did not stop, and the build still waits on them. Its slot is free anyway: the same caller's next archive of the workspace takes it.
+      const next = await fx.request(w, 'GET', archive('skills'));
+      expect({ stillHeld: gate.pending(), next: next.status }).toEqual({ stillHeld: ARCHIVE_READ_CONCURRENCY, next: 200 });
+    } finally {
+      gate.release();
+      jest.useRealTimers();
+    }
+    expect(fx.gitCalls()).toBe(0);
+  });
+
   test('a volume read needs no git credential: with its lookup failing, the agent config and the suites at a volume version answer from the volume', async () => {
     const w = await fx.workspace('on');
     const lookup = spyOn(gitAuth, 'withProjectGitAuth').mockRejectedValue(new Error('synthetic: the git credential lookup failed'));

@@ -4,7 +4,7 @@
 // the volumes API does; nothing here needs a database (every volume is
 // unfenced).
 import { createHash } from 'node:crypto';
-import { afterEach, expect, mock, test } from 'bun:test';
+import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 
 type Vol = { id: string; type: 'block' | 'sharedfs'; head: string | null; files: Map<string, Uint8Array>; stamp?: string | null; dirs?: Set<string>; ver?: number };
 
@@ -15,6 +15,8 @@ let queries: string[] = [];
 let uploads = new Map<string, { vol: string; files: Array<{ path: string; blocks: string[] }> }>();
 let blocks = new Map<string, Uint8Array>();
 let commits = 0;
+/** The next `times` file writes at `path` are refused with `status` and `code`, after their body was sent. */
+let refusal: { path: string; status: number; code: string; times: number } | null = null;
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 const refuse = (status: number, code: string) => json({ error: code, code }, status);
@@ -29,6 +31,9 @@ function commit(v: Vol) {
 }
 
 async function fakeStorage(path: string, init: RequestInit = {}): Promise<Response> {
+  // As Bun's fetch: one send spends a stream body, and a second send of it
+  // throws a TypeError with no code before any request leaves.
+  if (init.body instanceof ReadableStream && init.body.locked) throw new TypeError('Body object should not be disturbed or locked');
   const method = (init.method ?? 'GET').toUpperCase();
   const url = new URL(path, 'http://storage');
   calls.push(`${method} ${url.pathname}`);
@@ -66,6 +71,10 @@ async function fakeStorage(path: string, init: RequestInit = {}): Promise<Respon
   if (sub === '/files/content' && method === 'PUT') {
     if (url.searchParams.get('overwrite') === 'false' && v.files.has(p)) return refuse(409, 'path_exists');
     const bytes = await bytesOf(init.body);
+    if (refusal && refusal.path === p && refusal.times > 0) {
+      refusal.times--;
+      return refuse(refusal.status, refusal.code);
+    }
     v.files.set(p, bytes);
     commit(v);
     return json({ path: p, size: bytes.byteLength, version: `v${calls.length}` }, 201);
@@ -155,6 +164,51 @@ afterEach(() => {
   queries = [];
   uploads = new Map();
   blocks = new Map();
+  refusal = null;
+});
+
+/** The file writes sent to `path` on `volume`. */
+const writesAt = (volume: { name: string }, path: string) =>
+  calls.filter((call, i) => call === `PUT /v1/volumes/${volume.name}/files/content` && new URLSearchParams(queries[i]).get('path') === path).length;
+
+/** A new shared drive with one upload of `bytes` to `path`, planned and every block staged. */
+async function stagedUpload(path: string, bytes: Uint8Array) {
+  served = true;
+  const volume = fresh();
+  await openDriveVolume(volume, undefined, { preferShared: true });
+  const parts = blocksOf(bytes);
+  const plan = (await planVolumeUpload(volume, { files: [{ path, size: bytes.byteLength, blocks: parts.map((p) => p.sha) }], overwrite: true })) as { upload_id: string };
+  for (const p of parts) await putVolumeUploadBlock(volume, plan.upload_id, p.sha, p.bytes);
+  return { volume, uploadId: plan.upload_id };
+}
+
+// Platinum backpressure on a shared upload's file write. Its body streams the
+// staged blocks, and one send spends it: the write answers as its first refusal.
+for (const [status, code] of [[503, 'unavailable'], [429, 'transfer_limit_exceeded']] as const) {
+  test(`a shared upload's streamed file write refused ${status} ${code}: sent once, answered as that refusal`, async () => {
+    const { volume, uploadId } = await stagedUpload('/A/big.bin', fileOf(MIB + 3, 5));
+    refusal = { path: '/A/big.bin', status, code, times: Number.MAX_SAFE_INTEGER };
+    const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+    try {
+      const err = await commitVolumeUpload(volume, uploadId).catch((e: unknown) => e);
+      expect(err instanceof DriveStorageError ? { status: err.status, code: err.code } : err).toEqual({ status, code });
+    } finally {
+      sleep.mockRestore();
+    }
+    expect(writesAt(volume, '/A/big.bin')).toBe(1);
+  });
+}
+
+test('a byte body is still sent again: an empty file of a shared upload refused once with 503 unavailable lands on the second send', async () => {
+  const { volume, uploadId } = await stagedUpload('/A/empty.bin', new Uint8Array());
+  refusal = { path: '/A/empty.bin', status: 503, code: 'unavailable', times: 1 };
+  const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+  try {
+    expect(await commitVolumeUpload(volume, uploadId)).toEqual({ outcome: 'written', commit_id: null, files: 1 });
+  } finally {
+    sleep.mockRestore();
+  }
+  expect({ sends: writesAt(volume, '/A/empty.bin'), bytes: vols.get(volume.name)!.files.get('/A/empty.bin')?.byteLength }).toEqual({ sends: 2, bytes: 0 });
 });
 
 test('an open without preferShared is the one PUT it always was', async () => {

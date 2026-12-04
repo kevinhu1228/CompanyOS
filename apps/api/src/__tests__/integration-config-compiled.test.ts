@@ -41,7 +41,7 @@ const M = { manifestPath: 'kortix.yaml' };
 /** Version `n` in Platinum's form (`vc_` and 26 characters): a head of any other form serves nothing (`servableVolumeHead`). */
 const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 const VALID = 'default_agent: worker\nagents:\n  worker:\n    mode: primary\n';
-const BROKEN ='default_agent: worker\nagents:\n  worker: [unclosed\n';
+const BROKEN = 'default_agent: worker\nagents:\n  worker: [unclosed\n';
 const lastValid = async (projectId: string) => (await findConfigVolumeRow(projectId))?.lastValidVersionId ?? null;
 const rowIds = async (projectId: string) =>
   (await db.select({ v: configCompiled.versionId }).from(configCompiled).where(eq(configCompiled.projectId, projectId))).map((r) => r.v).sort();
