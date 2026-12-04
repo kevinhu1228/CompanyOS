@@ -213,11 +213,15 @@ const IMPERSONATION_FORBIDDEN_ROUTES: ForbiddenRoute[] = [
   // Durable project persistence. Each of these ships operator-chosen content
   // in the customer's project after the grant ends: a sandbox template is a
   // Dockerfile built into future sessions; a change-request merge lands
-  // `kortix.yaml` (agent scope, triggers); a provider OAuth start binds a
+  // `kortix.yaml` (agent scope, triggers), and a config change, restore or
+  // revert saves it as a new version at once; a provider OAuth start binds a
   // login; an App deploy serves operator code. Trigger and secret writes stay
   // open on purpose (team decision recorded in unit-impersonation.test.ts).
+  // Reading config versions stays open.
   { re: /^\/v1\/projects\/[^/]+\/sandbox-templates(\/|$)/ },
   { re: /^\/v1\/projects\/[^/]+\/change-requests\/[^/]+\/merge$/ },
+  { re: /^\/v1\/projects\/[^/]+\/config\/(changes|restore)(\/|$)/ },
+  { re: /^\/v1\/projects\/[^/]+\/config\/versions\/[^/]+\/revert(\/|$)/ },
   { re: /^\/v1\/projects\/[^/]+\/oauth(\/|$)/ },
   { re: /^\/v1\/projects\/[^/]+\/apps(?!\/[^/]+\/access-session$)(\/|$)/ },
   // Repository / provider replacement rides PATCH on the project itself, and

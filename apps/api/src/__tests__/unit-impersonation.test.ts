@@ -145,6 +145,11 @@ const DURABLE_ACCESS_PATHS = [
   '/v1/projects/p1/change-requests/cr1/merge',
   '/v1/projects/p1/oauth/codex/start',
   '/v1/projects/p1/apps',
+  // Config versions: a change, a restore or a revert saves `kortix.yaml` and
+  // the config files as a new version at once, as a change-request merge does.
+  '/v1/projects/p1/config/changes',
+  '/v1/projects/p1/config/restore',
+  '/v1/projects/p1/config/versions/vc_x/revert',
   // Machine credentials minted per workspace or account.
   `${ACC_PREFIX}/iam/service-accounts`,
   '/v1/projects/p1/cli-token',
@@ -367,6 +372,9 @@ describe('decideImpersonation', () => {
       ['/v1/projects/p1', 'POST'],
       ['/v1/projects/p1/apps/a1/access-session', 'POST'],
       ['/v1/projects/p1/change-requests/cr1/close', 'POST'],
+      // Reading config versions creates nothing.
+      ['/v1/projects/p1/config/versions', 'GET'],
+      ['/v1/projects/p1/config/versions/vc_x', 'GET'],
       // The web app's permission probe: a read sent as POST. Refusing it 403s
       // every page the operator opens and toasts "Impersonation grant is not valid".
       ['/v1/accounts/a1/iam/members/u1/effective:batch', 'POST'],
@@ -646,6 +654,20 @@ describe('applyImpersonation', () => {
   test('an impersonated request may not mint a durable credential', async () => {
     await expectDenied({ header: GRANT, path: '/v1/accounts/tokens', method: 'POST' });
     await expectDenied({ header: GRANT, path: '/v1/projects/p1/cli-token', method: 'POST' });
+  });
+
+  test('an impersonated request may not save a config version: 403 on each write, on both spellings, before the handler runs', async () => {
+    for (const prefix of ['/v1/projects/p1', '/v1/workspaces/p1']) {
+      for (const leaf of ['config/changes', 'config/restore', 'config/versions/vc_x/revert']) {
+        await expectDenied({ header: GRANT, path: `${prefix}/${leaf}`, method: 'POST' });
+      }
+    }
+    // The handler is the only code that saves: it never ran.
+    expect(state.handlerRan).toBe(0);
+    // Reading a version stays open.
+    const read = await run({ header: GRANT, path: '/v1/workspaces/p1/config/versions/vc_x' });
+    expect(read.ok).toBe(true);
+    expect(state.handlerRan).toBe(1);
   });
 
   test('a denial never falls back to the operator own account', async () => {
