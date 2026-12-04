@@ -99,6 +99,8 @@ export interface ListArtifactsOptions {
 }
 
 export interface ArtifactFile {
+  /** Content revision for live bundle refresh; older servers may omit it. */
+  revision?: string;
   path: string;
   size: number;
   content_type: string;

@@ -25,6 +25,7 @@ let startCalls = 0;
 let startError: Error | null = null;
 
 mock.module('../../shared/db', () => ({
+  afterDbCommit: () => false,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   hasDatabase: true,
   db: {

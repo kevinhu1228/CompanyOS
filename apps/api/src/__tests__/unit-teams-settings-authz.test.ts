@@ -30,6 +30,7 @@ function chain(): any {
   return c;
 }
 mock.module('../shared/db', () => ({
+  afterDbCommit: () => false,
   db: {
     select: () => chain(),
     delete: () => ({

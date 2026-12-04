@@ -54,8 +54,9 @@ let secretItems: Array<{
     expires_at: null;
   }>;
   usable?: boolean;
+  value_issue?: 'contains_nul' | 'too_large' | null;
   status?: 'ok' | 'undecryptable';
-  mine?: { active: boolean; updated_at: string; status?: 'ok' | 'undecryptable' } | null;
+  mine?: { active: boolean; updated_at: string; status?: 'ok' | 'undecryptable'; value_issue?: 'contains_nul' | 'too_large' | null } | null;
 }>;
 let manifestRequired: string[];
 let manifestOptional: string[];
@@ -94,8 +95,9 @@ function secret(
     }>;
     usable?: boolean;
     agents?: string[] | 'all' | null;
+    value_issue?: 'contains_nul' | 'too_large' | null;
     status?: 'ok' | 'undecryptable';
-    mine?: { active: boolean; updated_at: string; status?: 'ok' | 'undecryptable' } | null;
+    mine?: { active: boolean; updated_at: string; status?: 'ok' | 'undecryptable'; value_issue?: 'contains_nul' | 'too_large' | null } | null;
   } = {},
 ) {
   const configured = state.configured ?? true;
@@ -120,6 +122,7 @@ function secret(
     ...(state.agents === undefined ? {} : { agents: state.agents }),
     ...(state.usable === undefined ? {} : { usable: state.usable }),
     ...(state.status === undefined ? {} : { status: state.status }),
+    ...(state.value_issue === undefined ? {} : { value_issue: state.value_issue }),
     ...(state.mine === undefined ? {} : { mine: state.mine }),
   };
 }
@@ -548,59 +551,80 @@ describe('kortix secrets ls — identifier-first', () => {
     expect(out).toContain('1 required secret missing');
   });
 
-  test('--json exposes API names and explicit availability with compatibility aliases', async () => {
+  test('--json preserves a backing identifier and reports missing required keys independently', async () => {
     secretItems = [{ identifier: 'GMAPS-backup', name: 'GOOGLE_MAPS_API_KEY' }];
     manifestRequired = ['STRIPE_API_KEY'];
-    const code = await runSecrets(['ls', '--json']);
-    expect(code).toBe(0);
-    const parsed = JSON.parse(stdout);
-    const backup = parsed.secrets.find(
-      (s: { identifier: string }) => s.identifier === 'GMAPS-backup',
-    );
-    expect(backup).toEqual({
-      identifier: 'GMAPS-backup',
-      name: 'GOOGLE_MAPS_API_KEY',
-      configured: true,
-      available: true,
-      effective_source: 'shared',
-      status: null,
-      strategy: 'runtime',
-      consumer: 'sandbox',
-      delivery_status: 'available',
-      requires_rotation: false,
-      granted: true,
-      withheld_reason: null,
-      shared_with: [],
-      usable: true,
-      reaches_scheduled_runs: true,
-      key: 'GOOGLE_MAPS_API_KEY',
-      has_value: true,
-      source: 'undeclared',
-    });
-    const stripe = parsed.secrets.find(
-      (s: { identifier: string }) => s.identifier === 'STRIPE_API_KEY',
-    );
-    expect(stripe).toEqual({
-      identifier: 'STRIPE_API_KEY',
-      name: 'STRIPE_API_KEY',
-      configured: false,
-      available: false,
-      effective_source: 'none',
-      status: null,
-      strategy: 'runtime',
-      consumer: 'sandbox',
-      delivery_status: 'available',
-      requires_rotation: false,
-      granted: true,
-      withheld_reason: null,
-      shared_with: [],
-      usable: true,
-      reaches_scheduled_runs: true,
-      key: 'STRIPE_API_KEY',
-      has_value: false,
-      source: 'required',
-    });
+    expect(await runSecrets(['ls', '--json'])).toBe(0);
+    const rows = JSON.parse(stdout).secrets;
+    expect(
+      rows.map(
+        (row: {
+          identifier: string;
+          name: string;
+          key: string;
+          source: string;
+          available: boolean;
+          has_value: boolean;
+        }) => [row.identifier, row.name, row.key, row.source, row.available, row.has_value],
+      ),
+    ).toEqual([
+      ['STRIPE_API_KEY', 'STRIPE_API_KEY', 'STRIPE_API_KEY', 'required', false, false],
+      ['GMAPS-backup', 'GOOGLE_MAPS_API_KEY', 'GOOGLE_MAPS_API_KEY', 'undeclared', true, true],
+    ]);
   });
+
+  test.each(['contains_nul', 'too_large'] as const)(
+    'a saved %s value is unavailable, while a valid personal override wins',
+    async (issue) => {
+      secretItems = [
+        { identifier: 'SHARED_KEY', name: 'SHARED_KEY', value_issue: issue },
+        {
+          identifier: 'OVERRIDDEN_KEY',
+          name: 'OVERRIDDEN_KEY',
+          value_issue: issue,
+          effective_source: 'mine',
+          mine: {
+            active: true,
+            updated_at: '2026-01-01T00:00:00.000Z',
+            value_issue: null,
+          },
+        },
+        {
+          identifier: 'PERSONAL_KEY',
+          name: 'PERSONAL_KEY',
+          effective_source: 'mine',
+          mine: {
+            active: true,
+            updated_at: '2026-01-01T00:00:00.000Z',
+            value_issue: issue,
+          },
+        },
+      ];
+      expect(await runSecrets(['ls', '--json'])).toBe(0);
+      const rows = JSON.parse(stdout).secrets;
+      expect(
+        rows.map(
+          (row: {
+            identifier: string;
+            configured: boolean;
+            available: boolean;
+            value_issue: string | null;
+            has_value: boolean;
+          }) => [
+            row.identifier,
+            row.configured,
+            row.available,
+            row.value_issue,
+            row.has_value,
+          ],
+        ),
+      ).toEqual([
+        ['SHARED_KEY', true, false, issue, false],
+        ['OVERRIDDEN_KEY', true, true, null, true],
+        ['PERSONAL_KEY', true, false, issue, false],
+      ]);
+    },
+  );
 
   test('shows where each secret is delivered', async () => {
     secretItems = [

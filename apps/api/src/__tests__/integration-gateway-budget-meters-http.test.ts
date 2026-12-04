@@ -61,11 +61,12 @@ let unrelated: SeededProject;
 let ownerSecret = '';
 const minted: string[] = [];
 // budget_id → [scope, period]
-const budgetIds = new Map<string, { scope: 'project' | 'member'; period: Period }>();
+type Scope = (typeof gatewayBudgets.$inferSelect)['scope'];
+const budgetIds = new Map<string, { scope: Scope; period: Period }>();
 
 interface WireBudget {
   budget_id: string;
-  scope: 'project' | 'member';
+  scope: Scope;
   subject_user_id: string | null;
   subject_email?: string | null;
   period: Period;

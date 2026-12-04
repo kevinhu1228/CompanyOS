@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { buildSpaceMentionSections, mentionScore, outsideAgentMentions, type SpaceMentionSource } from './space-mentions';
+import { buildSpaceMentionSections, mentionScore, type SpaceMentionSource } from './space-mentions';
 
 const source: SpaceMentionSource = {
   people: [
@@ -8,24 +8,23 @@ const source: SpaceMentionSource = {
     { userId: 'u2', name: 'Bo Chen', token: 'Bo Chen', secondary: 'Member' },
   ],
   agents: [
-    { name: 'mykortix', label: 'My Kortix', description: 'Routes each task', inSpace: true },
-    { name: 'worker', label: 'Worker', description: 'General-purpose', inSpace: false },
+    { name: 'mykortix', label: 'My Kortix', description: 'Routes each task' },
+    { name: 'worker', label: 'Worker', description: 'General-purpose' },
   ],
-  renderOutsideAsk: () => null,
-  labels: { people: 'People', agents: 'Agents', addToSpace: 'Not in #launch: ask to add' },
+  labels: { people: 'People', agents: 'Agents' },
 };
 
 describe("a space's @ menu", () => {
-  test('People, then Agents; display names, no slugs; an outside agent says to ask', () => {
+  test('People, then Agents; display names, no slugs; every agent with its description', () => {
     const sections = buildSpaceMentionSections(source, '');
     expect(sections.map((s) => s.heading)).toEqual(['People', 'Agents']);
     expect(sections[0]!.items.map((r) => [r.label, r.value, r.kind])).toEqual([
       ['Ana Lima', 'ana@example.com', 'person'],
       ['Bo Chen', 'Bo Chen', 'person'],
     ]);
-    expect(sections[1]!.items.map((r) => [r.label, r.value, r.addToSpace, r.description])).toEqual([
-      ['My Kortix', 'mykortix', false, 'Routes each task'],
-      ['Worker', 'worker', true, 'Not in #launch: ask to add'],
+    expect(sections[1]!.items.map((r) => [r.label, r.value, r.description])).toEqual([
+      ['My Kortix', 'mykortix', 'Routes each task'],
+      ['Worker', 'worker', 'General-purpose'],
     ]);
     expect(sections.flatMap((s) => s.items).map((r) => r.index)).toEqual([0, 1, 2, 3]);
   });
@@ -35,18 +34,6 @@ describe("a space's @ menu", () => {
     expect(buildSpaceMentionSections(source, 'chen').flatMap((s) => s.items.map((r) => r.label))).toEqual(['Bo Chen']);
     expect(buildSpaceMentionSections(source, 'example').flatMap((s) => s.items.map((r) => r.label))).toEqual(['Ana Lima']);
     expect(buildSpaceMentionSections(source, 'zzz')).toEqual([]);
-  });
-
-  test('no ask (a DM): agents outside the space are not offered', () => {
-    const sections = buildSpaceMentionSections({ ...source, renderOutsideAsk: undefined }, '');
-    expect(sections[1]!.items.map((r) => r.value)).toEqual(['mykortix']);
-  });
-
-  test('a sent message names agents outside the space: each once, in order, never an in-space agent or an email', () => {
-    expect(outsideAgentMentions(source, '@mykortix ask @worker, then @Worker. again')).toEqual(['worker']);
-    expect(outsideAgentMentions(source, 'mail ana@worker.com')).toEqual([]);
-    expect(outsideAgentMentions(source, '@worker.')).toEqual(['worker']);
-    expect(outsideAgentMentions({ ...source, renderOutsideAsk: undefined }, '@worker')).toEqual([]);
   });
 
   test('a prefix ranks above a substring, which ranks above letters in order', () => {

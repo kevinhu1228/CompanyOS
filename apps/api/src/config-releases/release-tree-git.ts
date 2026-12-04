@@ -17,6 +17,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { traceGitCall } from '../lib/git-trace';
 
 export interface ReleaseTreeObjects {
   /**
@@ -90,6 +91,7 @@ export function startProcess(spec: ProcessSpec, baseEnv: Record<string, string |
   if (!COMMANDS.has(spec.command)) {
     return { result: Promise.reject(new Error(`not a release-build command: ${spec.command}`)), kill: () => undefined };
   }
+  if (spec.command === 'git') traceGitCall(spec.args, spec.cwd);
   const child = spawn(spec.command, spec.args, {
     cwd: spec.cwd,
     env: childEnv(baseEnv, spec.env),

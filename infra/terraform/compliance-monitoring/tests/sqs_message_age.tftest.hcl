@@ -51,6 +51,20 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+
+  alias = "euc1"
+  mock_data "aws_lbs" {
+    defaults = { arns = [] }
+  }
+  mock_data "aws_vpcs" {
+    defaults = { ids = [] }
+  }
+}
+
 run "euw2_manifest_queue_age_coverage" {
   command = plan
 

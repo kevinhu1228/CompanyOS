@@ -31,7 +31,7 @@ test('addSpaceToManifest creates the spaces map when absent, keeps the rest, and
   const next = parseYaml(text);
   expect(next.spaces.sales).toEqual({ label: 'Sales', description: 'Deals.', tabs: [{ type: 'goals' }] });
   // Deprecated shapes are rewritten on the way: the version line goes, a missing `tools` is written as `"*"`.
-  expect(next.agents).toEqual({ a: { mode: 'primary', tools: '*' } });
+  expect(next.agents).toEqual({ a: { primary: true, tools: '*' } });
   expect(next.kortix_version).toBeUndefined();
   expect(text).toContain('# keep me');
 });

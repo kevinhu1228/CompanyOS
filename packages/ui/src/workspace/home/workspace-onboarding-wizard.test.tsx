@@ -28,6 +28,10 @@ for (const [key, value] of Object.entries({
   Event: browser.Event,
   MouseEvent: browser.MouseEvent,
   PointerEvent: browser.PointerEvent,
+  FocusEvent: browser.FocusEvent,
+  KeyboardEvent: browser.KeyboardEvent,
+  CustomEvent: browser.CustomEvent,
+  getComputedStyle: browser.getComputedStyle.bind(browser),
   IS_REACT_ACT_ENVIRONMENT: true,
 })) {
   originals.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
@@ -39,11 +43,16 @@ const { createRoot } = await import("react-dom/client");
 
 const PROJECT = "synthetic-workspace";
 let models: Array<{ enabled: boolean; available: boolean }> = [];
+/** Holds the model read open until a test resolves it. */
+let modelsGate: Promise<void> | null = null;
 let connectors: AdminConnector[] = [];
 let extraCatalog: DiscoverConnector[] = [];
 let installedProfiles: string[] | undefined;
 /** The server's installed profiles per managed app id (catalog `installed`). */
 let managedInstalled: Record<string, string[]> = {};
+/** The workspace's Slack install and Teams install, as the server returns them. */
+let slackInstallation: unknown = null;
+let teamsInstallation: { publishState?: string | null } | null = null;
 const catalog = (): DiscoverConnector[] => [
   ...extraCatalog,
   ...["GitHub", "Gmail", "Notion", "Figma"].map((name): DiscoverConnector => ({ id: name.toLowerCase(), slug: name.toLowerCase(), name, kind: "composio", description: null, url: null, icon: null, domain: "example.test", categories: [], feeds: [], popularity: null, installed: managedInstalled[name.toLowerCase()] ?? [] })),
@@ -71,17 +80,25 @@ mock.module("@kortix/sdk", () => ({
   ...sdk,
   setWorkspaceOnboardingProfile: saveProfile,
   setWorkspaceOnboardingComplete: stamp,
-  getWorkspaceModelPicker: async () => ({ models }),
+  getWorkspaceModelPicker: async () => {
+    await modelsGate;
+    return { models };
+  },
   listConnectors: async () => ({ connectors }),
   listDiscoverConnectors: async () => ({ items: catalog(), hasMore: false }),
   listDiscoverSections: async () => ({ popular: [], categories: [], sections: [] }),
   listConnectToolkits: async (_id: string, query: { q?: string }) => ({ provider: 'composio', toolkits: query.q === 'Slack' ? [{ slug: 'Slack', name: 'Slack', connected: false, isNoAuth: false, logo: null }] : query.q === 'Figma' ? [{ slug: 'figma', name: 'Figma', connected: false, isNoAuth: false, logo: null }] : [], hasMore: false }),
   getDiscoverConnector: async (_id: string, id: string) => ({ item: catalog().find((item) => item.id === id), variants: [], installed: installedProfiles ?? catalog().find((item) => item.id === id)?.installed }),
-  getSlackInstallation: async () => null,
+  getSlackInstallation: async () => slackInstallation,
   getSlackMode: async () => ({
     oauth_available: true,
     install_url: "https://slack.test/install",
   }),
+}));
+const sdkReact = await import("@kortix/sdk/react");
+mock.module("@kortix/sdk/react", () => ({
+  ...sdkReact,
+  useTeamsInstall: () => ({ data: teamsInstallation, refetch: async () => {} }),
 }));
 const gate = await import("../../session/models/use-workspace-model-gate");
 mock.module("../../session/models/use-workspace-model-gate", () => ({
@@ -157,17 +174,17 @@ async function render(saved: OnboardingProfile = {}, projectId = PROJECT) {
 
 const settle = () =>
   act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-const heading = () => host.querySelector("h1")?.textContent;
-const text = () => host.textContent ?? "";
+const heading = () => document.querySelector("[data-testid=workspace-onboarding] h1")?.textContent;
+const text = () => document.querySelector("[data-testid=workspace-onboarding]")?.textContent ?? "";
 const button = (name: string) =>
-  Array.from(host.querySelectorAll("button")).find(
+  Array.from(document.body.querySelectorAll("button")).find(
     (b) => (b.getAttribute("aria-label") ?? document.getElementById(b.getAttribute("aria-labelledby") ?? "")?.textContent ?? b.textContent) === name,
   );
 const click = async (name: string) => {
   const target = button(name);
   if (!target)
     throw new Error(
-      `no button "${name}" in: ${Array.from(host.querySelectorAll("button"))
+      `no button "${name}" in: ${Array.from(document.body.querySelectorAll("button"))
         .map((b) => b.textContent)
         .join(" | ")}`,
     );
@@ -195,10 +212,14 @@ async function type(input: HTMLInputElement, value: string) {
 afterEach(async () => {
   await act(async () => root.render(null));
   models = [];
+  modelsGate = null;
   connectors = [];
   extraCatalog = [];
   installedProfiles = undefined;
   managedInstalled = {};
+  slackInstallation = null;
+  teamsInstallation = null;
+  window.localStorage.clear();
   saveProfile.mockClear();
   stamp.mockClear();
   connectApp.mockClear();
@@ -212,44 +233,68 @@ afterAll(async () => {
   }
 });
 
-test("a new workspace starts on the profile and moves on only after the answers are saved", async () => {
+const progress = () =>
+  document.body.querySelector("[data-testid=workspace-onboarding] nav")?.getAttribute("aria-label");
+/** The first progress segment: a button only once that step is passed. */
+const firstStep = () =>
+  document.body.querySelector<HTMLButtonElement>("[data-testid=workspace-onboarding] nav button") ?? undefined;
+const goToFirstStep = async () => {
+  const target = firstStep();
+  if (!target) throw new Error("the first step is not a passed step");
+  await act(async () => target.click());
+  await settle();
+};
+const link = (name: string) =>
+  Array.from(document.body.querySelectorAll("a")).find((a) => a.textContent === name);
+const row = (name: string) =>
+  Array.from(document.body.querySelectorAll("li")).find((item) => item.textContent?.includes(name));
+/** The catalog read starts with the apps step; wait for its row. */
+async function waitForRow(name: string) {
+  for (let attempt = 0; attempt < 20 && !row(name); attempt++) await settle();
+}
+
+test("a new workspace starts on the profile; one pick saves it and moves on", async () => {
   await render();
-  expect(heading()).toBe("Tell Kortix about your team");
+  expect(heading()).toBe("What will you use Kortix for?");
   expect(button("Skip for now")).toBeDefined();
-  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Step 1 of 5");
+  expect(progress()).toBe("Step 1 of 3");
 
   await click("Engineering");
-  await click("11-50 people");
-  await type(
-    host.querySelector<HTMLInputElement>("#workspace-onboarding-domain")!,
-    "https://www.Acme.com/about",
-  );
-  await click("Continue");
 
-  expect(saveProfile).toHaveBeenCalledWith(PROJECT, {
-    use_case: "engineering",
-    company_size: "11-50",
-    company_domain: "acme.com",
-  });
+  expect(saveProfile).toHaveBeenCalledWith(PROJECT, { use_case: "engineering" });
   expect(heading()).toBe("Connect a model");
+  expect(progress()).toBe("Step 2 of 3");
 });
 
-test("switching workspace resets the step, profile draft, and selected apps", async () => {
+test("a model read that lands while the profile saves still skips the model step", async () => {
+  models = [{ enabled: true, available: true }];
+  let releaseModels = () => {};
+  modelsGate = new Promise((resolve) => (releaseModels = resolve));
+  let releaseSave = () => {};
+  saveProfile.mockImplementationOnce(async (_id, profile) => {
+    await new Promise<void>((resolve) => (releaseSave = resolve));
+    return project({ onboarding: profile });
+  });
+  await render();
+
+  await click("Engineering");
+  await act(async () => releaseModels());
+  await settle();
+  await act(async () => releaseSave());
+  await settle();
+
+  expect(heading()).toBe("Connect your tools");
+});
+
+test("switching workspace resets the step", async () => {
   await render({ use_case: "engineering" });
   await click("Skip for now");
-  await click("GitHub");
-  await click("Continue");
-  expect(heading()).toBe("Set up your selected apps");
+  expect(heading()).toBe("Connect your tools");
 
   await render({}, "synthetic-second-workspace");
-  expect(heading()).toBe("Tell Kortix about your team");
-  expect(host.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Step 1 of 5");
-  await click("Skip for now");
-  await click("Skip for now");
-  expect(heading()).toBe("Bring your tools");
-  expect(host.querySelector('[aria-label="Select GitHub"]')?.getAttribute("data-state")).toBe("unchecked");
-  await click("Skip for now");
-  expect(heading()).toBe("Review and open your workspace");
+  expect(heading()).toBe("What will you use Kortix for?");
+  expect(progress()).toBe("Step 1 of 3");
+  expect(firstStep()).toBeUndefined();
   expect(connectApp).not.toHaveBeenCalled();
 });
 
@@ -259,10 +304,9 @@ test("a refused profile save keeps the step and shows the reason", async () => {
   });
   await render();
   await click("Sales");
-  await click("Continue");
 
-  expect(heading()).toBe("Tell Kortix about your team");
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+  expect(heading()).toBe("What will you use Kortix for?");
+  expect(document.body.querySelector('[role="alert"]')?.textContent).toBe(
     "Your answers were not saved. You cannot change this workspace.",
   );
 });
@@ -273,21 +317,14 @@ test("a saved use case resumes on the model step; nothing connected reads as ski
   expect(text()).not.toContain("models ready");
   await click("Skip for now");
 
-  expect(heading()).toBe("Bring your tools");
+  expect(heading()).toBe("Connect your tools");
   expect(text()).not.toContain("Connected");
-  await click("Skip for now");
-
-  expect(heading()).toBe("Review and open your workspace");
-  expect(text()).toContain("Team profile saved");
-  expect(text()).toContain("No model connected");
-  expect(text()).toContain("No apps connected");
-  expect(text()).toContain("Sessions cannot run until a model is connected.");
+  expect(button("Open workspace")).toBeDefined();
   expect(stamp).not.toHaveBeenCalled();
 });
 
-test("a runnable model and a connected app read as connected, from the server lists", async () => {
+test("a runnable model skips the model step; a connected app reads as connected", async () => {
   models = [
-    { enabled: true, available: true },
     { enabled: true, available: true },
     { enabled: true, available: false },
   ];
@@ -302,14 +339,64 @@ test("a runnable model and a connected app read as connected, from the server li
   ];
   managedInstalled = { github: ["github-a1"] };
   await render({ use_case: "founder" });
-  expect(text()).toContain("2 models ready");
+  expect(heading()).toBe("Connect your tools");
+  expect(progress()).toBe("Step 2 of 2");
+  await waitForRow("GitHub");
+  expect(row("GitHub")?.querySelector('[role="status"]')?.textContent).toBe("Connected");
+  expect(button("Connect Gmail")).toBeDefined();
+  await goToFirstStep();
+  expect(heading()).toBe("What will you use Kortix for?");
+});
+
+test("Slack picked on /signup adds one chat step with the one-click install; skipping it reads as not connected", async () => {
+  window.localStorage.setItem("kortix:signup-channel", "slack");
+  await render({ use_case: "founder" });
+  expect(heading()).toBe("Connect a model");
+  expect(progress()).toBe("Step 2 of 4");
+  await click("Skip for now");
+
+  expect(heading()).toBe("Add Kortix to Slack");
+  const install = link("Add to Slack");
+  expect(install?.getAttribute("href")).toBe("https://slack.test/install");
+  expect(install?.getAttribute("target")).toBe("_blank");
+  expect(text()).not.toContain("Connected");
+  await click("Skip for now");
+  expect(heading()).toBe("Connect your tools");
+});
+
+test("a runnable model resumes on the chat step, and an installed Slack reads as connected", async () => {
+  window.localStorage.setItem("kortix:signup-channel", "slack");
+  models = [{ enabled: true, available: true }];
+  slackInstallation = { team_id: "synthetic-team" };
+  await render({ use_case: "founder" });
+  expect(heading()).toBe("Add Kortix to Slack");
+  expect(document.body.querySelector('li [role="status"]')?.textContent).toBe("Connected");
   await click("Continue");
-  await click("GitHub");
-  await click("Continue");
-  expect(text()).toContain("Connected");
-  await click("Continue");
-  expect(text()).toContain("2 models ready");
-  expect(text()).toContain("1 app connected");
+  expect(heading()).toBe("Connect your tools");
+});
+
+test("Teams picked on /signup links to the Channels page until its install is live", async () => {
+  window.localStorage.setItem("kortix:signup-channel", "teams");
+  models = [{ enabled: true, available: true }];
+  teamsInstallation = { publishState: "pending" };
+  await render({ use_case: "founder" });
+  expect(heading()).toBe("Add Kortix to Microsoft Teams");
+  expect(link("Set up Teams")?.getAttribute("href")).toBe(
+    `/workspaces/${PROJECT}/admin/connectors?scope=channels`,
+  );
+  expect(text()).not.toContain("Connected");
+
+  teamsInstallation = { publishState: "published" };
+  await render({ use_case: "founder" });
+  expect(document.body.querySelector('li [role="status"]')?.textContent).toBe("Connected");
+});
+
+test("email or solo on /signup adds no chat step", async () => {
+  window.localStorage.setItem("kortix:signup-channel", "email");
+  await render({ use_case: "founder" });
+  expect(progress()).toBe("Step 2 of 3");
+  await click("Skip for now");
+  expect(heading()).toBe("Connect your tools");
 });
 
 test("finishing waits for the stamp: a refused stamp keeps the wizard open with the reason", async () => {
@@ -318,12 +405,11 @@ test("finishing waits for the stamp: a refused stamp keeps the wizard open with 
   });
   await render({ use_case: "founder" });
   await click("Skip for now");
-  await click("Skip for now");
   await click("Open workspace");
 
   expect(stamp).toHaveBeenCalledWith(PROJECT, true);
   expect(onFinished).not.toHaveBeenCalled();
-  const alerts = Array.from(host.querySelectorAll('[role="alert"]')).map(
+  const alerts = Array.from(document.body.querySelectorAll('[role="alert"]')).map(
     (alert) => alert.textContent,
   );
   expect(alerts).toContain("Setup could not be finished. Network error");
@@ -333,17 +419,16 @@ test("finishing waits for the stamp: a refused stamp keeps the wizard open with 
   expect(onFinished).toHaveBeenCalledTimes(1);
 });
 
-test("while the stamp is in flight Back is disabled, so a late answer cannot pull the person off another step", async () => {
+test("while the stamp is in flight the passed steps are disabled, so a late answer cannot pull the person off another step", async () => {
   let resolveStamp!: (value: KortixProject) => void;
   stamp.mockImplementationOnce(
     () => new Promise<KortixProject>((resolve) => (resolveStamp = resolve)),
   );
   await render({ use_case: "founder" });
   await click("Skip for now");
-  await click("Skip for now");
   await click("Open workspace");
 
-  expect(button("Back")?.disabled).toBe(true);
+  expect(firstStep()?.disabled).toBe(true);
   expect(button("Open workspace")?.getAttribute("aria-busy")).toBe("true");
   expect(onFinished).not.toHaveBeenCalled();
 
@@ -354,30 +439,23 @@ test("while the stamp is in flight Back is disabled, so a late answer cannot pul
   expect(onFinished).toHaveBeenCalledTimes(1);
 });
 
-test("a profile saved with only a team size resumes past the profile and reads as saved", async () => {
+test("a profile saved with only a team size resumes past the profile", async () => {
   await render({ company_size: "51-200" });
   expect(heading()).toBe("Connect a model");
-  await click("Skip for now");
-  await click("Skip for now");
-  expect(text()).toContain("Team profile saved");
+  await goToFirstStep();
+  expect(heading()).toBe("What will you use Kortix for?");
 });
 
-test("selecting an app does not authorize it; setup contains only selected apps and Back preserves choices", async () => {
+test("the apps step connects only the app whose Connect is clicked", async () => {
   await render({ use_case: "engineering" });
   await click("Skip for now");
-  await click("GitHub");
+  await waitForRow("GitHub");
   expect(connectApp).not.toHaveBeenCalled();
-  await click("Continue");
-  expect(heading()).toBe("Set up your selected apps");
-  expect(button("Connect GitHub")).toBeDefined();
-  expect(button("Connect Gmail")).toBeUndefined();
+  expect(button("Connect Gmail")).toBeDefined();
   await click("Connect GitHub");
   expect(connectApp).toHaveBeenCalledTimes(1);
-  await click("Back");
-  expect(host.querySelector('[aria-label="Select GitHub"]')?.getAttribute("data-state")).toBe("checked");
-  await click("GitHub");
-  await click("Skip for now");
-  expect(heading()).toBe("Review and open your workspace");
+  expect((connectApp.mock.calls[0]?.[0] as { app: { slug: string } }).app.slug).toBe("github");
+  expect(button("Open workspace")).toBeDefined();
 });
 
 for (const match of ["other-kind", "other-profile", "needs-auth", "connected"] as const) {
@@ -397,13 +475,13 @@ for (const match of ["other-kind", "other-profile", "needs-auth", "connected"] a
     }];
     await render({ use_case: "engineering" });
     await click("Skip for now");
-    await click("GitHub MCP");
-    await click("Continue");
-    expect(heading()).toBe("Set up your selected apps");
-    const row = Array.from(host.querySelectorAll("li")).find((item) => item.textContent?.includes("GitHub MCP"));
-    expect(row).toBeDefined();
-    expect(row?.querySelector('[role="status"]')?.textContent ?? null).toBe(match === "connected" ? "Connected" : null);
-    expect(row?.querySelector('a[target="_blank"]') !== null).toBe(match !== "connected");
+    await waitForRow("GitHub MCP");
+    const mcp = row("GitHub MCP");
+    expect(mcp).toBeDefined();
+    // Let the installed-profile read land before reading the row's state.
+    for (let attempt = 0; attempt < 20 && match === "connected" && !mcp?.querySelector('[role="status"]'); attempt++) await settle();
+    expect(row("GitHub MCP")?.querySelector('[role="status"]')?.textContent ?? null).toBe(match === "connected" ? "Connected" : null);
+    expect(row("GitHub MCP")?.querySelector('a[target="_blank"]') !== null).toBe(match !== "connected");
     expect(connectApp).not.toHaveBeenCalled();
   });
 }
@@ -412,15 +490,14 @@ test("MCP setup refreshes installation identity after a new profile arrives", as
   extraCatalog = [{ id: "fresh-mcp", slug: "fresh-mcp", name: "Fresh MCP", kind: "mcp", description: null, url: null, icon: null, domain: "example.test", categories: [], feeds: [], popularity: null, installed: [] }];
   await render({ use_case: "engineering" });
   await click("Skip for now");
-  await click("Fresh MCP");
-  await click("Continue");
+  await waitForRow("Fresh MCP");
   expect(text()).not.toContain("Connected");
   installedProfiles = ["fresh-profile"];
   connectors = [{ slug: "fresh-profile", name: "Renamed profile", provider: "mcp", status: "active", state: "connected", credentialMode: "shared", authorizationStrategy: "project", sensitive: false, actions: [], authSecret: null, secretSet: true }];
   await act(async () => { await renderedClient.invalidateQueries(); });
-  for (let attempt = 0; attempt < 20 && !host.querySelector('li [role="status"]'); attempt++) await settle();
-  expect(heading()).toBe("Set up your selected apps");
-  expect(host.querySelector('li [role="status"]')?.textContent).toBe("Connected");
+  for (let attempt = 0; attempt < 20 && !document.body.querySelector('li [role="status"]'); attempt++) await settle();
+  expect(heading()).toBe("Connect your tools");
+  expect(document.body.querySelector('li [role="status"]')?.textContent).toBe("Connected");
 });
 
 for (const match of ["same-name-other-app", "renamed-installed", "installed-needs-auth"] as const) {
@@ -438,11 +515,9 @@ for (const match of ["same-name-other-app", "renamed-installed", "installed-need
     if (installed) managedInstalled = { github: ["work-github"] };
     await render({ use_case: "engineering" });
     await click("Skip for now");
-    await click("GitHub");
-    await click("Continue");
-    expect(heading()).toBe("Set up your selected apps");
-    const row = Array.from(host.querySelectorAll("li")).find((item) => item.textContent?.includes("GitHub"));
-    expect(row?.querySelector('[role="status"]')?.textContent ?? null).toBe(match === "renamed-installed" ? "Connected" : null);
+    await waitForRow("GitHub");
+    for (let attempt = 0; attempt < 20 && match === "renamed-installed" && !row("GitHub")?.querySelector('[role="status"]'); attempt++) await settle();
+    expect(row("GitHub")?.querySelector('[role="status"]')?.textContent ?? null).toBe(match === "renamed-installed" ? "Connected" : null);
     if (match === "renamed-installed") return;
     await click("Connect GitHub");
     const input = connectApp.mock.calls[0]?.[0] as { connectorSlug: string; created: boolean };

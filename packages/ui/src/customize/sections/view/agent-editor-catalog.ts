@@ -5,31 +5,6 @@
 
 import type { FeatureFlagKey } from '@kortix/sdk';
 
-export const AGENT_MODES = ['primary', 'subagent', 'all'] as const;
-/** Display names — the raw values are lowercase manifest keys, and a Select
- *  trigger renders the value verbatim (no `capitalize` reaches it). */
-export const AGENT_MODE_LABEL: Record<(typeof AGENT_MODES)[number], string> = {
-  primary: 'Primary',
-  subagent: 'Subagent',
-  all: 'All',
-};
-export const AGENT_MODE_HELP: Record<(typeof AGENT_MODES)[number], string> = {
-  primary: 'People pick it to start a session. Other agents cannot call it.',
-  subagent: 'Other agents call it. It never shows in the session picker.',
-  all: 'People can start it, and other agents can call it.',
-};
-
-/**
- * Whether a "Who can start it" change from `current` to `next` promotes the
- * agent out of subagent — and must also clear "Show in pickers" (KRTX-4810).
- * An agent created by My Kortix is a subagent hidden from the pickers; if
- * promoting it left `hidden` set, the pickers would never list it and the
- * promotion would look broken. `next` undefined is the workspace default,
- * which reads as primary.
- */
-export function agentPromotes(current: string | undefined, next: string | undefined): boolean {
-  return current === 'subagent' && next !== 'subagent';
-}
 export const THEME_COLORS = [
   'primary',
   'secondary',
@@ -55,7 +30,8 @@ export const THEME_COLOR_SWATCH: Record<(typeof THEME_COLORS)[number], string> =
   info: 'bg-kortix-blue',
 };
 export const PERMISSION_ACTIONS = ['allow', 'ask', 'deny'] as const;
-/** Display names — see AGENT_MODE_LABEL. */
+/** Display names: the raw values are lowercase manifest keys, and a Select
+ *  trigger renders the value verbatim. */
 export const PERMISSION_ACTION_LABEL: Record<(typeof PERMISSION_ACTIONS)[number], string> = {
   allow: 'Allow',
   ask: 'Ask',

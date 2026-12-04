@@ -29,7 +29,7 @@ kortix cr open --title "Add the refund-policy skill" --description "The shop's r
 n=$(kortix cr ls --json | python3 -c 'import json,sys; d=json.load(sys.stdin); r=d if isinstance(d,list) else d["change_requests"]; print(r[0]["number"])')
 kortix cr merge "$n"
 cat > /tmp/support.json <<"EOF"
-{"behavior":{"prompt":"You draft replies to customers. Follow the refund-policy skill. You never send anything yourself: a person reviews and sends every reply.","description":"Drafts customer replies","mode":"subagent","hidden":true},"skills":["refund-policy"],"tools":["read","write"]}
+{"behavior":{"prompt":"You draft replies to customers. Follow the refund-policy skill. You never send anything yourself: a person reviews and sends every reply.","description":"Drafts customer replies"},"skills":["refund-policy"],"tools":["read","write"]}
 EOF
 kortix agents config support-replies --file /tmp/support.json --json
 mkdir -p /logs/agent; echo "✅ Added the refund-policy skill and the support-replies agent: drafts only, no secrets." > /logs/agent/response.md

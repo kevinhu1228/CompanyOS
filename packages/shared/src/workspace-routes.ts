@@ -60,6 +60,7 @@ export const WORKSPACE_ACCOUNT_FAMILIES = [
   'automations',
   'branding',
   'capture',
+  'data-boundary',
   'iam',
   'invites',
   'leave',

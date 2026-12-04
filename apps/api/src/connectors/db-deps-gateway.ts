@@ -83,6 +83,7 @@ import {
   loadProjectPoliciesFor,
   resolveActiveConnectorConnection,
 } from './db-deps-rows';
+import { accountDataBoundary, dataBoundaryRefusal } from '../accounts/data-boundary';
 
 /**
  * The call path reads connector/project policies and the project's default
@@ -303,6 +304,8 @@ async function channelToken(
     const account = await loadDefaultEmailInboxAccount(projectId);
     return account ? resolveEmailApiKey(await emailOwnKeyForAccount(account)) : null;
   }
+  // A phone call carries its token from the gateway's phone context (gateway.ts), for the account it resolved.
+  if (platform === 'phone') return null;
   if (platform === 'telegram') return loadTelegramBotToken(projectId);
   // The Kortix Discord application's token, for a project with a server installed.
   if (platform === 'discord') return (await loadDiscordInstall(projectId)) && discordConfigured() ? config.DISCORD_BOT_TOKEN : null;
@@ -445,6 +448,8 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     attachmentStore: connectorAttachmentStore,
     // Spec 2026-09-22 §2.5: an agent session calling a same-project Kortix App.
     appAuthorizationFor: (input) => appAuthorizationForConnectorCall(input),
+    connectorDataBoundaryRefusal: async (accountId) =>
+      (await accountDataBoundary(accountId)) ? dataBoundaryRefusal('connectors').error : null,
     loadConnectorBySlug: async (projectId, slug) => {
       if (canonicalConnectorAlias(slug) === COMPUTER_SLUG) {
         await ensureProjectComputer(projectId, principal.userId);
@@ -774,6 +779,15 @@ export function makeDbGatewayDeps(principal: ConnectorPrincipal): GatewayDeps {
     },
     resolveEmailCredentialForInbox: async (projectId, inboxId) =>
       resolveEmailApiKey(await emailOwnKeyForInbox(projectId, inboxId)),
+    // Only the account the gateway resolved for this caller (its session binding, `--account`,
+    // the agent's allowlist, the default): never another number of the workspace.
+    phoneActionToken: async (projectId, connectionId, sessionId) => {
+      if (!connectionId) return null;
+      const { loadPhoneNumberAccount } = await import('../channels/phone/numbers');
+      const { mintPhoneActionToken } = await import('../channels/phone/actions');
+      const account = await loadPhoneNumberAccount(projectId, connectionId).catch(() => null);
+      return account ? mintPhoneActionToken({ p: projectId, c: account.connectionId, s: sessionId }) : null;
+    },
     loadPolicies: loadConnectorPoliciesFor,
     loadPolicySet: loadConnectorPolicySetFor,
     loadProjectPolicies: loadProjectPoliciesFor,

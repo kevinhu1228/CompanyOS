@@ -88,7 +88,8 @@ close out. The table and the playbook: the `<scheduling>` section of
 **A change request you open is not a wait.** Read the outcome line
 `kortix cr open` prints and do what it says: merged, say so and ask nobody to
 approve it; waits for a person, tell the user why in one line and end the
-turn. Never wait, poll or merge it yourself to get through. Set a
+turn (a push does not clear it). Never wait, poll or merge it yourself to
+get through. Set a
 `--on cr-merged` wake only when a later step of the same task cannot start
 before the merge. The full rule: the "Land work through a change request"
 section of `kortix-system`.

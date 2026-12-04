@@ -19,8 +19,8 @@ import {
 import { useMemo, useRef } from 'react';
 
 import { InlineError, type PatchDraft } from './composer-parts';
-import { PromptVariableHints } from './event-trigger-fields';
-import type { ComposerDraft } from './trigger-composer-logic';
+import { LogVariableHints, PromptVariableHints } from './event-trigger-fields';
+import { type ComposerDraft, logVariables } from './trigger-composer-logic';
 
 const TARGET_ERROR_ID = 'trigger-target-error';
 
@@ -35,6 +35,7 @@ export function ThenFields({
   draft,
   patch,
   payloadSchema,
+  logSample = null,
   error,
 }: {
   /** The workspace whose servable models the Model picker lists. */
@@ -44,6 +45,8 @@ export function ThenFields({
   patch: PatchDraft;
   /** The chosen event's payload, for the variable chips. */
   payloadSchema: Record<string, unknown> | null | undefined;
+  /** An event trigger: a recent matching event, whose `data` fields become variables. */
+  logSample?: { type: string; subject: string | null; data: Record<string, unknown> } | null;
   error?: string;
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
@@ -192,6 +195,8 @@ export function ThenFields({
           <p className="text-muted-foreground text-xs leading-relaxed text-pretty">{tComposer('programInputHelp')}</p>
         ) : draft.kind === 'event' && draft.eventType ? (
           <PromptVariableHints payloadSchema={payloadSchema} onInsert={insertVariable} />
+        ) : draft.kind === 'log' ? (
+          <LogVariableHints variables={logVariables(logSample)} onInsert={insertVariable} />
         ) : (
           <p className="text-muted-foreground text-xs leading-relaxed text-pretty">
             {tI18nComplete.raw('text03956d4b33dc')}

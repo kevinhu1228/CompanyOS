@@ -589,9 +589,10 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
     // loaded): hold the modal until an actual blocked turn asks for it.
     if (freeGrantUnspent !== false) return;
     billingGatedRef.current = true;
-    openUpgradeDialog(
-      billingDialogArgs(billingState, accountState, projectAccountId, tI18nComplete),
-    );
+    openUpgradeDialog({
+      ...billingDialogArgs(billingState, accountState, projectAccountId, tI18nComplete),
+      trigger: 'session_blocked',
+    });
   }, [
     billingBlocked,
     billingState,
@@ -1082,9 +1083,10 @@ function ProjectSessionView({ projectId, sessionId }: { projectId: string; sessi
             action={
               <Button
                 onClick={() =>
-                  openUpgradeDialog(
-                    billingDialogArgs(billingState, accountState, projectAccountId, tI18nComplete),
-                  )
+                  openUpgradeDialog({
+                    ...billingDialogArgs(billingState, accountState, projectAccountId, tI18nComplete),
+                    trigger: 'session_gate_card',
+                  })
                 }
               >
                 {isNoPlan

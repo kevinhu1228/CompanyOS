@@ -237,3 +237,19 @@ test('a composer host with discussion: composer text clarifies, the card row ans
   expect(replies).toEqual([[['Markdown']]]);
   await act(async () => { tree.unmount(); });
 });
+
+// KRTX-5394: the agent writes the question and its options. A long unbroken
+// string wraps inside the card (`overflow-wrap: anywhere`, inherited by every
+// row) instead of scrolling the card sideways at phone width.
+test('the card wraps agent-written text anywhere, so a long string never overflows it', async () => {
+  let tree: ReactTestRenderer | undefined;
+  await act(async () => {
+    tree = create(<QuestionPrompt request={request} onReject={() => undefined} onReply={() => undefined} />);
+  });
+  const root = tree?.toJSON();
+  const rootClass = root && !Array.isArray(root) ? String(root.props.className) : '';
+  expect(rootClass.split(/\s+/)).toContain('wrap-anywhere');
+  await act(async () => {
+    tree?.unmount();
+  });
+});

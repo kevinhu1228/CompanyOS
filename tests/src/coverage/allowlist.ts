@@ -169,6 +169,12 @@ export const uncoveredAllow: AllowEntry[] = [
   },
   {
     method: "POST",
+    path: "/v1/admin/api/projects/:*/config-volume/import",
+    reason:
+      "Kortix staff only (platform operator): imports a workspace's config from git into its config volume, a real Platinum block volume, which the local profile excludes. The route is covered against the real app and a real database, a real local git repository and a fake Platinum in apps/api/src/__tests__/integration-config-import-http.test.ts: a member who is no operator gets 403 and nothing is written; an operator gets 200, then already_imported with no write; a refusal answers its status, code and paths (a manifest that does not parse answers its parse error, never the file text); a tree over 500 files answers 413 config_import_use_script before any Platinum call. The import behind it is covered by the other apps/api/src/__tests__/integration-config-import-*.test.ts files and integration-config-volume-import.test.ts.",
+  },
+  {
+    method: "POST",
     path: "/v1/admin/api/accounts/:*/members/:*/role",
     reason:
       "DEBT, not a considered exemption. The route has existed on the app for a while but was absent from tests/spec/routes.generated.json, so the gate never saw it; regenerating the manifest for the secret-grant route surfaced it. Nothing covers it — it needs a flow, and this entry exists so the gap stays visible instead of being re-hidden by a stale manifest.",

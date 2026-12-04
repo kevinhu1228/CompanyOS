@@ -11,7 +11,7 @@ const raw = 'Curates `.kortix/memory/` and `a` b.';
 
 describe('AboutDescription', () => {
   test('read-only view draws code spans as code, without backticks', () => {
-    const html = renderToStaticMarkup(createElement(AboutDescription, { value: raw, subagent: false }));
+    const html = renderToStaticMarkup(createElement(AboutDescription, { value: raw }));
     expect(html).toMatch(/<code[^>]*>\.kortix\/memory\/<\/code>/);
     expect(html).toMatch(/<code[^>]*>a<\/code> b\./);
     expect(html).not.toContain('`');
@@ -19,7 +19,7 @@ describe('AboutDescription', () => {
 
   test('editable view draws code spans as code, without backticks', () => {
     const html = renderToStaticMarkup(
-      createElement(AboutDescription, { value: raw, onChange: () => {}, subagent: false }),
+      createElement(AboutDescription, { value: raw, onChange: () => {} }),
     );
     expect(html).toMatch(/<button[^>]*>[\s\S]*<code[^>]*>a<\/code> b\./);
     expect(html).not.toContain('`');
@@ -37,7 +37,7 @@ describe('AboutDescription', () => {
             writes.push(next);
             value = next;
           },
-          subagent: false,
+          
         }),
       );
     });

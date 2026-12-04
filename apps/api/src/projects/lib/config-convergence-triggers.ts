@@ -35,6 +35,7 @@ import { convergeConfigIfBehind, invalidateDesiredRelease } from './turn-start-c
 import { invalidateProjectMirror, noteSessionBranchPushed } from '../git/mirror';
 import { expireBaseTips } from '../../config-releases/base-tip';
 import { schedulePublish } from '../../config-releases/publish';
+import { servedConfigVolumeHead } from './config-volume-head';
 import { isUuid } from '../../shared/validate';
 import { projectsView } from '../../workspaces/rows';
 import { errorMessage } from '../../shared/error-message';
@@ -49,6 +50,8 @@ export interface ConvergenceTriggerDeps {
   converge: (sessionId: string, context: string) => Promise<SessionConfigConvergenceOutcome>;
   /** Running sessions with an active sandbox whose base ref is `branch`. */
   listRunningSessionsOnBase: (projectId: string, branch: string, limit: number) => Promise<string[]>;
+  /** Running sessions with an active sandbox, whatever their base ref. Absent: no fan-out on a new config version. */
+  listRunningSessionsOfProject?: (projectId: string, limit: number) => Promise<string[]>;
   setTimer: (fn: () => void, ms: number) => unknown;
   clearTimer: (handle: unknown) => void;
   now: () => number;
@@ -56,6 +59,12 @@ export interface ConvergenceTriggerDeps {
 
 export interface ConvergenceTriggers {
   baseMoved(projectId: string, branch: string, context: string): void;
+  /**
+   * A new config volume version is the project's config: every running
+   * session converges, whatever its base ref (they all run the volume head).
+   * Same window, cap and queue as `baseMoved`.
+   */
+  versionSaved(projectId: string, context: string): void;
   /** Tests only: resolves when no convergence is queued or running. */
   settled(): Promise<void>;
 }
@@ -128,11 +137,16 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
 
   const lastFanOut = new Map<string, number>();
   const trailing = new Map<string, unknown>();
+  // A config version fans out to the whole project: its window key names no branch.
+  const ALL_BRANCHES = '\0*';
   const fanOut = async (projectId: string, branch: string, context: string) => {
     lastFanOut.set(`${projectId}\0${branch}`, deps.now());
     let sessionIds: string[];
     try {
-      sessionIds = await deps.listRunningSessionsOnBase(projectId, branch, MAX_SESSIONS_PER_BASE_MOVE);
+      sessionIds =
+        branch === ALL_BRANCHES
+          ? ((await deps.listRunningSessionsOfProject?.(projectId, MAX_SESSIONS_PER_BASE_MOVE)) ?? [])
+          : await deps.listRunningSessionsOnBase(projectId, branch, MAX_SESSIONS_PER_BASE_MOVE);
     } catch (error) {
       logger.warn('[projects] base-move fan-out could not list sessions', {
         project_id: projectId,
@@ -145,7 +159,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
   };
 
   const baseMoved = (projectId: string, ref: string, context: string) => {
-    const branch = branchName(ref);
+    const branch = ref === ALL_BRANCHES ? ALL_BRANCHES : branchName(ref);
     const key = `${projectId}\0${branch}`;
     if (trailing.has(key)) return;
     const last = lastFanOut.get(key);
@@ -165,6 +179,7 @@ export function createConvergenceTriggers(deps: ConvergenceTriggerDeps): Converg
 
   return {
     baseMoved,
+    versionSaved: (projectId, context) => baseMoved(projectId, ALL_BRANCHES, context),
     settled: () =>
       active === 0 && queue.length === 0 ? Promise.resolve() : new Promise<void>((resolve) => waiters.push(resolve)),
   };
@@ -193,11 +208,26 @@ export async function listRunningSessionsOnBase(projectId: string, branch: strin
   return [...new Set(rows.map((row) => row.sessionId))];
 }
 
+/** Running sessions of the project with an active sandbox, whatever their base ref. */
+export async function listRunningSessionsOfProject(projectId: string, limit: number): Promise<string[]> {
+  const rows = await db
+    .select({ sessionId: projectSessions.sessionId })
+    .from(projectSessions)
+    .innerJoin(
+      sessionSandboxes,
+      and(eq(sessionSandboxes.sessionId, projectSessions.sessionId), eq(sessionSandboxes.status, 'active')),
+    )
+    .where(and(eq(projectSessions.projectId, projectId), eq(projectSessions.status, 'running')))
+    .limit(limit);
+  return [...new Set(rows.map((row) => row.sessionId))];
+}
+
 let triggers: ConvergenceTriggers | null = null;
 function productionTriggers(): ConvergenceTriggers {
   triggers ??= createConvergenceTriggers({
     converge: (sessionId) => convergeSessionConfig(sessionId, undefined, { schedule: 'trigger', refreshRepo: false }),
     listRunningSessionsOnBase,
+    listRunningSessionsOfProject,
     setTimer: (fn, ms) => {
       const handle = setTimeout(fn, ms);
       (handle as { unref?: () => void }).unref?.();
@@ -250,6 +280,78 @@ export function notifyBaseBranchMoved(projectId: string, ref: string, context: s
       .catch(() => {});
   } catch {
     // A trigger must never fail the write that moved the branch.
+  }
+}
+
+/**
+ * A new config volume version `versionId` is the project's config (Config
+ * Volume Plan P3.6): what `notifyBaseBranchMoved` does for a git push, for a
+ * workspace served from its config volume. Nothing calls it in production
+ * yet: the config write path (plan task P4.1) calls it after each save.
+ *
+ * 1. Drops the desired release, here and on every other API process.
+ * 2. Publishes the served head under the default branch's
+ *    `config_release_heads` row, so the next box boots on it, only while the
+ *    workspace is served from its volume: with the flag off a volume release
+ *    must not replace the git head row. The publish reads the head itself
+ *    (`commit` null), after it takes the time its row is ordered by
+ *    (`resolvedAt`): a late call never writes an older version over a newer
+ *    one, also across API processes. Not by version id: a restore may point
+ *    the head at an older version.
+ * 3. Converges every running session of the project (whatever its base ref),
+ *    through the shared window, cap and queue. Each box fetches its descriptor
+ *    and gets the release of the volume head. A box that cannot converge keeps
+ *    the release it runs, also a git release.
+ * 4. Re-applies the environment network policies to running boxes.
+ *
+ * No git call. Never throws, never waits: a failure is a log line.
+ */
+export function notifyConfigVersionSaved(projectId: string, versionId: string, context: string): void {
+  fanOutConfigChange(projectId, context, { publish: 'when-volume', versionId });
+}
+
+/**
+ * The flag `config_volume` turned on or off for the project (the operator
+ * route's toggle effect, `feature-flags/toggle-effects.ts`): the config kind
+ * the workspace is served from changed. Without this the default branch's
+ * `config_release_heads` row keeps the other kind until the next push or save
+ * (up to `REPUBLISH_AFTER_MS`). The steps of {@link notifyConfigVersionSaved},
+ * and the publish always runs: it reads the served tip (the volume head, or
+ * the git tip again) after it takes its time. The publish rebuilds the git
+ * config summary when its tip is a git commit.
+ */
+export function notifyConfigSourceSwitched(projectId: string, context: string): void {
+  fanOutConfigChange(projectId, context, { publish: 'always' });
+}
+
+/** The steps of {@link notifyConfigVersionSaved} and {@link notifyConfigSourceSwitched}. Never throws, never waits. */
+function fanOutConfigChange(projectId: string, context: string, opts: { publish: 'when-volume' | 'always'; versionId?: string }): void {
+  try {
+    invalidateDesiredRelease(projectId);
+    productionTriggers().versionSaved(projectId, context);
+    void (async () => {
+      const [project] = await db
+        .select({ defaultBranch: projectsView.defaultBranch, metadata: projectsView.metadata })
+        .from(projectsView)
+        .where(eq(projectsView.projectId, projectId))
+        .limit(1);
+      if (!project?.defaultBranch) return;
+      const served = await servedConfigVolumeHead({ projectId, metadata: project.metadata });
+      if (served || opts.publish === 'always') {
+        schedulePublish(projectId, project.defaultBranch);
+      }
+      const { scheduleProjectNetworkApply } = await import('./session-network-apply');
+      scheduleProjectNetworkApply(projectId, project.defaultBranch, context);
+    })().catch((error: unknown) =>
+      logger.warn('[projects] config change trigger failed', {
+        project_id: projectId,
+        context,
+        ...(opts.versionId ? { version_id: opts.versionId } : {}),
+        error: errorMessage(error),
+      }),
+    );
+  } catch {
+    // A trigger must never fail the write that changed the config.
   }
 }
 

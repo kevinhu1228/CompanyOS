@@ -52,7 +52,7 @@ export interface LegacyConversion {
 
 const LEGACY_OPENCODE_CONFIG_DIR = '.kortix/opencode';
 const OPENCODE_CONFIG_DIR = 'harnesses/opencode';
-const BEHAVIOR_KEYS = ['description', 'mode', 'model', 'variant', 'temperature', 'top_p', 'steps', 'options', 'color', 'hidden'];
+const BEHAVIOR_KEYS = ['primary', 'description', 'mode', 'model', 'variant', 'temperature', 'top_p', 'steps', 'options', 'color', 'hidden'];
 const KEEP_KEYS = ['enabled', 'connectors', 'connectors_required', 'secrets', 'apps', 'kortix_permissions', 'sandbox', 'network_egress'];
 /** The agent block keys the conversion reads; every other key is kept as written. */
 const CONVERTED_BLOCK_KEYS = new Set([...KEEP_KEYS, 'file', 'harnesses', 'repository_access', 'workspace', 'disable', 'kortix_cli', 'connectors_personal', 'skills', 'tools']);
@@ -258,9 +258,18 @@ function tree(repo: LegacyRepo) {
   return { exists, list, read };
 }
 
+/**
+ * The OpenCode folder a legacy manifest names (`opencode.config_dir`), as a
+ * repository path; null when it names none or the value is not a safe path.
+ * The conversion reads its agents, commands, skills and `opencode.json[c]`.
+ */
+export function legacyOpencodeConfigDir(raw: unknown): string | null {
+  return safeRepoPath(table(table(raw)?.opencode)?.config_dir) ?? null;
+}
+
 /** v1 `[[agents]]` (and the agents its OpenCode folder defines) in the v2 shape the conversion reads. */
 function v1AsV2(raw: Table, repo: ReturnType<typeof tree>): Table {
-  const dir = safeRepoPath(table(raw.opencode)?.config_dir) ?? LEGACY_OPENCODE_CONFIG_DIR;
+  const dir = legacyOpencodeConfigDir(raw) ?? LEGACY_OPENCODE_CONFIG_DIR;
   const agents: Record<string, Table> = {};
   for (const entry of repo.list(`${dir}/agents`)) if (!entry.dir && entry.name.endsWith('.md')) agents[entry.name.slice(0, -3)] = {};
   for (const entry of list(raw.agents)) {
@@ -295,7 +304,7 @@ interface Conversion {
 
 /** Where the OpenCode config lives, and where the legacy folder (explicit or default) is. */
 function resolveOpencodeDirs(raw: Table, fs: ReturnType<typeof tree>) {
-  const explicitDir = safeRepoPath(table(raw.opencode)?.config_dir);
+  const explicitDir = legacyOpencodeConfigDir(raw);
   const dirCandidates = explicitDir ? [explicitDir] : [OPENCODE_CONFIG_DIR, LEGACY_OPENCODE_CONFIG_DIR];
   const opencodeDir = dirCandidates.find(fs.exists) ?? dirCandidates[0]!;
   const legacyDir = explicitDir ?? LEGACY_OPENCODE_CONFIG_DIR;

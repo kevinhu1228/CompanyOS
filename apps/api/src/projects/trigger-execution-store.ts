@@ -1,7 +1,6 @@
 import { projectTriggerExecutions, projectTriggerRuntime } from '@kortix/db';
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { formatDurationSeconds } from '@kortix/manifest-schema';
-import { db } from '../shared/db';
 import { featureFlagDef } from '../feature-flags/registry';
 import { nextTriggerScheduleSlot } from './trigger-schedule';
 import type { GitTriggerSpec } from './triggers';
@@ -12,6 +11,11 @@ import { mapWithConcurrency } from '../shared/map-with-concurrency';
 import { cronSlotFields } from './lib/trigger-payload';
 import { clearTriggerAlert, raiseTriggerAlert } from './lib/trigger-alerts';
 import { accountAutomationsRunSql } from '../accounts/automation-pause';
+import { cappedRunPayload } from './events/handler-runs';
+import { db } from '../shared/db';
+import { emitOne } from './events/emit';
+import { triggerSourceEvent } from './events/producers';
+import { withDbTransaction } from '../shared/db';
 import { projectsView } from '../workspaces/rows';
 
 export type TriggerExecutionRow = typeof projectTriggerExecutions.$inferSelect;
@@ -124,11 +128,11 @@ export async function claimDueScheduleSlots(input: {
       : nextTriggerScheduleSlot(spec, input.now, {
           jitterKey: spec.reminder ? undefined : `${candidate.projectId}:${candidate.slug}`,
         });
-    return db.transaction(async (tx) => {
+    return withDbTransaction(async () => {
       // Advance first. If the manifest was reconciled or another scheduler
       // claimed this slot after candidate selection, the CAS fails and no
-      // stale execution row is inserted.
-      const advanced = await tx
+      // stale run is queued.
+      const advanced = await db
         .update(projectTriggerRuntime)
         .set({
           nextFireAt,
@@ -154,55 +158,34 @@ export async function claimDueScheduleSlots(input: {
         ? `missed: ${Math.floor(lateMs / 60_000)} min late, beyond max_lateness ${formatDurationSeconds(spec.maxLatenessSeconds)}`
         : null;
 
-      const inserted = await tx
-        .insert(projectTriggerExecutions)
-        .values({
-          projectId: candidate.projectId,
+      // The slot is an event (`schedule.fired`), committed with the catalog
+      // advance; its trigger is its bound handler, with the slot as the run's
+      // unique key. Any `on: { event: schedule.fired }` handler hears it too.
+      const fireKey = `trigger:cron:${candidate.projectId}:${candidate.slug}:${scheduleRevision}:${scheduledFor.toISOString()}`;
+      const emitted = await emitOne(
+        candidate.projectId,
+        triggerSourceEvent({
+          kind: 'schedule',
           slug: candidate.slug,
-          scheduleRevision,
-          scheduledFor,
-          // The run's real origin: a loop's slot is `reminder`, every other slot `cron`.
-          source: spec.reminder ? 'reminder' : 'cron',
-          status: missed ? 'skipped' : 'queued',
-          lastError: missed,
-          completedAt: missed ? input.now : null,
-          spec: scheduleSpec,
-          payload: triggerPayload({
+          key: fireKey,
+          data: { scheduled_for: scheduledFor.toISOString(), loop: Boolean(spec.reminder), session_id: spec.pinnedSessionId ?? null },
+        }),
+        [
+          {
             spec,
-            scheduledFor,
-            claimedAt: input.now,
-            lastScheduledFor: candidate.lastScheduledFor,
-          }),
-          availableAt: input.now,
-          claimedAt: input.now,
-          updatedAt: input.now,
-        })
-        .onConflictDoNothing({
-          target: [
-            projectTriggerExecutions.projectId,
-            projectTriggerExecutions.slug,
-            projectTriggerExecutions.scheduleRevision,
-            projectTriggerExecutions.scheduledFor,
-          ],
-        })
-        .returning();
-
+            // The run's real origin: a loop's slot is `reminder`, every other slot `cron`.
+            source: spec.reminder ? 'reminder' : 'cron',
+            payload: triggerPayload({ spec, scheduledFor, claimedAt: input.now, lastScheduledFor: candidate.lastScheduledFor }),
+            fireKey,
+            slot: { revision: scheduleRevision, scheduledFor },
+            skip: missed,
+          },
+        ],
+        { now: input.now },
+      );
       if (missed) return null;
-      if (inserted[0]) return { execution: inserted[0], inserted: true };
-
-      const [existing] = await tx
-        .select()
-        .from(projectTriggerExecutions)
-        .where(
-          and(
-            eq(projectTriggerExecutions.projectId, candidate.projectId),
-            eq(projectTriggerExecutions.slug, candidate.slug),
-            eq(projectTriggerExecutions.scheduleRevision, scheduleRevision),
-            eq(projectTriggerExecutions.scheduledFor, scheduledFor),
-          ),
-        )
-        .limit(1);
-      return existing ? { execution: existing, inserted: false } : null;
+      const execution = emitted.runs.find((run) => run.slug === candidate.slug && run.scheduleRevision === scheduleRevision);
+      return execution ? { execution, inserted: !emitted.event.deduped } : null;
     });
   });
   return results.filter((result): result is ClaimedScheduleSlot => result !== null);
@@ -313,6 +296,26 @@ export async function claimTriggerExecutions(input: {
   return claimed.filter((row): row is TriggerExecutionRow => row !== null);
 }
 
+/**
+ * Claim one queued run by id, for a producer that runs it at once
+ * (lib/trigger-execution-run.ts `runHandlersNow`). Null when it is not queued
+ * or another worker claimed it first: the CAS on `attempts` picks one winner.
+ */
+export async function claimTriggerExecutionById(executionId: string, workerId: string, now: Date, leaseMs = 2 * 60_000): Promise<TriggerExecutionRow | null> {
+  const [row] = await db
+    .update(projectTriggerExecutions)
+    .set({
+      status: 'running',
+      attempts: sql`${projectTriggerExecutions.attempts} + 1`,
+      lockedBy: workerId,
+      lockedUntil: new Date(now.getTime() + leaseMs),
+      updatedAt: now,
+    })
+    .where(and(eq(projectTriggerExecutions.executionId, executionId), eq(projectTriggerExecutions.status, 'queued')))
+    .returning();
+  return row ?? null;
+}
+
 function ownedRunningExecution(row: TriggerExecutionRow) {
   return and(
     eq(projectTriggerExecutions.executionId, row.executionId),
@@ -403,6 +406,32 @@ export async function markTriggerExecutionFailed(input: {
 }
 
 /**
+ * The fire's create went back to the session-lifecycle queue (`requeued`): the
+ * lifecycle drain owns its outcome, so the run is not retried here. Its turn
+ * settles it like a succeeded run's (`run_status = running` with the command).
+ */
+export async function markTriggerExecutionRequeued(input: {
+  row: TriggerExecutionRow;
+  at: Date;
+  error: string;
+  commandId: string | null;
+}): Promise<void> {
+  await db
+    .update(projectTriggerExecutions)
+    .set({
+      status: 'requeued',
+      commandId: input.commandId,
+      runStatus: input.commandId ? 'running' : null,
+      lastError: input.error.slice(0, 2_000),
+      completedAt: input.at,
+      lockedBy: null,
+      lockedUntil: null,
+      updatedAt: input.at,
+    })
+    .where(ownedRunningExecution(input.row));
+}
+
+/**
  * Reflect a DELIVERED trigger prompt back onto the trigger runtime row.
  *
  * A `session_mode = "reuse" | "pinned" | "keyed"` fire enqueues a durable
@@ -467,21 +496,12 @@ export async function markTriggerRuntimeDeliveryFailed(input: {
     .where(and(eq(projectTriggerRuntime.projectId, input.projectId), eq(projectTriggerRuntime.slug, input.slug)));
 }
 
-/** A stored run payload larger than this is replaced by a size marker (KRTX-1743). */
-export const TRIGGER_RUN_PAYLOAD_MAX_BYTES = 64 * 1024;
-
 /**
  * `requeued`: the create went back to the session-lifecycle queue and may
  * still run. Like every run status here, the claim worker never reads it:
  * it claims only `queued` and `running` rows.
  */
 export type TriggerRunStatus = 'succeeded' | 'failed' | 'skipped' | 'rejected' | 'requeued';
-
-/** The payload as stored on a run: over 64 KiB it is a marker and cannot be replayed. */
-export function cappedRunPayload(payload: Record<string, unknown>): Record<string, unknown> {
-  const bytes = Buffer.byteLength(JSON.stringify(payload));
-  return bytes > TRIGGER_RUN_PAYLOAD_MAX_BYTES ? { truncated: true, bytes } : payload;
-}
 
 /**
  * Record one non-cron fire as a run (KRTX-1743, rulings 1 and 3). The row is

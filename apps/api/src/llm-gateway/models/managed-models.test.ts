@@ -225,4 +225,15 @@ describe('a retired id follows the live lineup', () => {
     expect(retiredManagedModelReplacement('kimi-k3.1-pro')).toBeUndefined();
     __setManagedLineupForTest([]);
   });
+
+  test('the abliterated Kimi keeps working while served, then moves to the abliterated DeepSeek', () => {
+    __setManagedLineupForTest([managed('kimi-k3.1-pro-abliterated'), managed('deepseek-v4.1-flash-abliterated')]);
+    expect(isRetiredManagedModelId('kimi-k3.1-pro-abliterated')).toBe(false);
+    expect(canonicalManagedModelId('kimi-k3.1-pro-abliterated')).toBe('kimi-k3.1-pro-abliterated');
+    __setManagedLineupForTest([managed('ergo-1.0'), managed('deepseek-v4.1-flash-abliterated')]);
+    expect(isRetiredManagedModelId('kimi-k3.1-pro-abliterated')).toBe(true);
+    expect(canonicalManagedModelId('kimi-k3.1-pro-abliterated')).toBe('deepseek-v4.1-flash-abliterated');
+    expect(retiredManagedModelReplacement('kimi-k3.1-pro-abliterated')).toBe('deepseek-v4.1-flash-abliterated');
+    __setManagedLineupForTest([]);
+  });
 });

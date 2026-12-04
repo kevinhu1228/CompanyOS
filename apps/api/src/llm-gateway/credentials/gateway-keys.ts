@@ -22,6 +22,7 @@ import {
   listGrantedGatewaySecretNames,
   listUsableGatewaySecrets,
   resolveProjectSharedProviderSecrets,
+  type AccountsHeldBy,
 } from '../../secrets/account-resource';
 // The module the gateway's key readers imported before this one existed: the
 // projects surface pulls the route graph into every gateway test (a moved
@@ -99,6 +100,8 @@ export interface GatewayKeyValues {
   /** Every usable named key is cooling down after a rate limit. */
   coolingDown: boolean;
   retryAfterSeconds?: number;
+  /** Every usable named key is paused (`account-routing.ts` `accountHold`); keys have no plan usage, so no limit holds them. */
+  heldBy?: AccountsHeldBy;
   /** Named keys of the provider in the project this scope may not use (private to other members). */
   withheld: number;
 }
@@ -141,6 +144,7 @@ export async function resolveGatewayKeyValues(scope: GatewayKeyScope & {
   return {
     keys: [], store: 'none', coolingDown: shared?.coolingDown ?? false,
     ...(shared?.retryAfterSeconds !== undefined ? { retryAfterSeconds: shared.retryAfterSeconds } : {}),
+    ...(shared?.heldBy ? { heldBy: shared.heldBy } : {}),
     withheld,
   };
 }

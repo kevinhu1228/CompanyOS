@@ -61,6 +61,11 @@ mock.module('../projects', () => ({
   }),
   resolveProjectUpstream: async () => ({ url: upstreamUrl, headers: {} }),
 }));
+// A push to another branch marks the session that owns it, a database write.
+// This file has no database: the write is stood in for here and proven in
+// integration-change-request-automerge-foreign-push-http.test.ts.
+const realSurface = await import('../projects/surface');
+mock.module('../projects/surface', () => ({ ...realSurface, markForeignSessionBranchPush: async () => 0 }));
 
 const { gitProxyApp, __resetGitProxyMemosForTests } = await import('./index');
 

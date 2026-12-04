@@ -7,7 +7,7 @@ import { loadConnectionAudience } from '../lib/connection-audience';
 import { db } from '../../shared/db';
 import { RESERVED_CONNECTOR_SLUGS } from '../connectors';
 import { eventConfigProblem } from './config-validation';
-import { connectorInfo } from './deliver';
+import { connectorInfo } from './payload';
 import { MCP_APPS } from '../../connectors/mcp-apps';
 import { MCP_SOURCE_ID, connectorEventApp, projectConnectorsOfApp } from './mcp-source';
 import { allEventSources, eventSourceFor, unknownSourceMessage } from './registry';

@@ -22,6 +22,7 @@ function createSessionCommandPayload(command: CreateSessionCommand): QueuedCreat
     callerSessionId: command.callerSessionId,
     parentActor: command.parentActor,
     analyticsSource: command.analyticsSource,
+    botChatId: command.botChatId,
   };
 }
 

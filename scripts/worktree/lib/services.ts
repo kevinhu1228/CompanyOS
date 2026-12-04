@@ -110,7 +110,7 @@ export async function spawnForFirstMatch(
   return null;
 }
 
-export interface Tunnel { url: string; proc: ReturnType<typeof Bun.spawn>; }
+export interface Tunnel { url: string; proc: ReturnType<typeof Bun.spawn>; mintedAtMs: number; }
 
 /** True when the quick tunnel's public URL answers the API health route. */
 export async function tunnelAnswers(url: string, apiPath = '/v1/health', timeoutMs = 8000): Promise<boolean> {
@@ -122,6 +122,31 @@ export async function tunnelAnswers(url: string, apiPath = '/v1/health', timeout
   }
 }
 
+/**
+ * A new quick-tunnel hostname can take about 80 s to resolve on a slow resolver (2026-12-03 probes: 1.1.1.1 at
+ * ~40 s, the home router at ~61 s, the macOS system resolver at ~81 s). The watchdog therefore never probes a
+ * tunnel younger than TUNNEL_GRACE_MS, and it needs two failed probes at least TUNNEL_FAILURE_GAP_MS apart.
+ */
+export const TUNNEL_GRACE_MS = 150_000;
+export const TUNNEL_FAILURE_GAP_MS = 60_000;
+
+/** True while the watchdog must not probe the tunnel yet. */
+export function tunnelInGrace(nowMs: number, mintedAtMs: number): boolean {
+  return nowMs - mintedAtMs < TUNNEL_GRACE_MS;
+}
+
+/**
+ * The watchdog's verdict. `failuresMs` holds the times of the consecutive failed probes (cleared on a success).
+ * Returns why the tunnel is dead, or null when it is alive or too young to judge.
+ */
+export function tunnelDeadReason(o: { nowMs: number; mintedAtMs: number; procExited: boolean; failuresMs: number[] }): 'cloudflared exited' | 'no health' | null {
+  if (o.procExited) return 'cloudflared exited';
+  if (tunnelInGrace(o.nowMs, o.mintedAtMs)) return null;
+  const late = o.failuresMs.filter((t) => t - o.mintedAtMs >= TUNNEL_GRACE_MS);
+  if (late.length >= 2 && late[late.length - 1] - late[0] >= TUNNEL_FAILURE_GAP_MS) return 'no health';
+  return null;
+}
+
 export async function startTunnel(apiPort: number): Promise<Tunnel | null> {
   // `--protocol http2`: quick tunnels default to QUIC, and on a UDP-hostile or
   // congested path the single QUIC connection drops and never re-registers —
@@ -130,7 +155,7 @@ export async function startTunnel(apiPort: number): Promise<Tunnel | null> {
   // quic_client_congestion_state 3 on every one). HTTP/2 rides TCP/443 and
   // reconnects like any HTTPS client. The watchdog still covers a real death.
   const hit = await spawnForFirstMatch(['cloudflared', 'tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', `http://localhost:${apiPort}`], /https:\/\/[a-z0-9.-]+\.trycloudflare\.com/, 30);
-  return hit && { url: hit.match, proc: hit.proc };
+  return hit && { url: hit.match, proc: hit.proc, mintedAtMs: Date.now() };
 }
 
 export interface StripeListen { secret: string; proc: ReturnType<typeof Bun.spawn>; }

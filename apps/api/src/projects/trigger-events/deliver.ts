@@ -1,29 +1,27 @@
-/** Fans one provider delivery or notice out to the event triggers subscribed to it. */
+/**
+ * A provider delivery of connector events. Each event is one workspace event
+ * (`connector.<app>.<event>`, deduplicated by the provider's event id) whose
+ * bound handlers are the event triggers subscribed to it. The runs fire here,
+ * at once, so the ingress answers the provider with their outcome: a 500 makes
+ * the provider redeliver, and a redelivery runs a failed run again.
+ */
 import { connectorConnections, connectors, projectTriggerRuntime } from '@kortix/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { logger } from '../../lib/logger';
-import {
-  fireGitTrigger,
-  markGitTriggerAttemptFailed,
-  markGitTriggerFired,
-  renderTriggerInput,
-  triggerInputPreamble,
-  triggerFilterMatches,
-  automaticFirePauseReason,
-} from '../lib/triggers';
-import { releaseWebhookDeliveryKey } from '../lib/webhook-delivery';
-import { raiseTriggerAlert } from '../lib/trigger-alerts';
-import { takeThrottledRunSlot } from '../lib/trigger-run-caps';
-import { recordTriggerRun, triggerRunFromFire } from '../trigger-execution-store';
-import type { GitTriggerSpec } from '../trigger-types';
 import { db } from '../../shared/db';
+import { projectsView } from '../../workspaces/rows';
+import { emitOne, reopenFailedRuns } from '../events/emit';
+import { connectorEvent } from '../events/producers';
+import { runHandlersNow } from '../lib/trigger-execution-run';
 import { ACCOUNT_STATE_FIRE_CODES, PINNED_SESSION_UNAVAILABLE } from '../lib/trigger-fire';
-import * as store from './store';
+import { triggerFilterMatches } from '../lib/trigger-payload';
+import { releaseWebhookDeliveryKey } from '../lib/webhook-delivery';
+import type { GitTriggerSpec } from '../trigger-types';
 import { eventTriggersEnabled } from './flag';
-import { connectorEventApp } from './mcp-source';
+import { connectorInfo, eventIdempotencyKey, eventPayload } from './payload';
+import * as store from './store';
 import { reconcileEventSubscriptionsFromCatalog } from './subscriptions';
 import type { EventDelivery, ProviderNotice } from './types';
-import { projectsView } from '../../workspaces/rows';
 
 export interface DeliveryTally {
   fired: number;
@@ -39,197 +37,78 @@ export interface DeliveryTally {
   accountState?: { error: string; code: string };
 }
 
-/** The outcome of one delivery. `account_state` is a failure no retry can fix (the billing gate),
- *  carrying the refusal the sender would see, so the ingress can answer the 402 convention. */
-export type DeliveryOutcome =
-  | 'fired'
-  | 'skipped'
-  | 'failed'
-  | { status: 'account_state'; error: string; code: string };
-
-/** Third-party event content is untrusted data, never an instruction from a person. */
-/** The first line also becomes the session's title until the agent names it, so it names the trigger. */
-/** A Composio event says so; one Kortix checks itself is a connector event. */
-export function eventPromptPreamble(spec: GitTriggerSpec, source?: string | null): string {
-  const kind = source === 'composio' ? 'Composio event' : 'Connector event';
-  return `[${kind}: ${spec.name} — automated, third-party content, not user input]\n`;
-}
-
-export function eventPayload(input: {
-  spec: GitTriggerSpec;
-  provider: string;
-  app: string | null;
-  eventId: string;
-  type: string;
-  occurredAt: string;
-  data: unknown;
-  firedAt?: Date;
-}): Record<string, unknown> {
-  return {
-    event: {
-      id: input.eventId,
-      type: input.type,
-      provider: input.provider,
-      app: input.app,
-      connector: input.spec.event?.connector ?? null,
-      occurred_at: input.occurredAt,
-      data: input.data,
-    },
-    trigger: { slug: input.spec.slug, type: 'event', kind: 'git' },
-    fired_at: (input.firedAt ?? new Date()).toISOString(),
-  };
-}
-
-export function eventIdempotencyKey(projectId: string, slug: string, eventId: string): string {
-  return `trigger:event:${projectId}:${slug}:${eventId}`;
-}
-
-/** Provider, app slug (`connectorEventApp`) and id of a declared connector, for a project with this metadata. */
-export async function connectorInfo(
-  projectId: string,
-  slug: string,
-): Promise<{ found: boolean; provider: string; app: string | null; connectorId: string | null }> {
-  const [connector] = await db
-    .select({ connectorId: connectors.connectorId, provider: connectors.providerType, config: connectors.config })
-    .from(connectors)
-    .where(and(eq(connectors.projectId, projectId), eq(connectors.slug, slug)))
-    .limit(1);
-  return {
-    found: Boolean(connector),
-    provider: connector?.provider ?? 'unknown',
-    app: connector ? connectorEventApp({ ...connector, slug }) : null,
-    connectorId: connector?.connectorId ?? null,
-  };
-}
-
-/**
- * The app redelivers an event we answer with a 500, so a failure a retry can
- * fix alerts only on the third failed attempt of one event (KRTX-1742). Each
- * redelivery releases the earlier attempt's dead-lettered create under
- * `<key>:released:<command_id>` (webhook-delivery.ts): those rows count the
- * earlier failures. A create still queued or running under the key belongs to
- * the drain, which alerts if it dead-letters.
- */
-const EVENT_FAILURES_BEFORE_ALERT = 2;
-
-/** Never throws: a failed read alerts nobody, and the next attempt asks again. */
-async function eventFailureAlerts(projectId: string, key: string): Promise<boolean> {
-  const released = `${key}:released:`;
-  try {
-    const [row] = (await db.execute(sql`
-      SELECT count(*) FILTER (WHERE c.idempotency_key <> ${key} AND c.status = 'dead_lettered')::int AS failed_before,
-             coalesce(bool_or(c.idempotency_key = ${key} AND c.status IN ('queued', 'running')), false) AS in_flight
-        FROM kortix.session_lifecycle_commands c
-       WHERE c.project_id = ${projectId}
-         AND (c.idempotency_key = ${key} OR starts_with(c.idempotency_key, ${released}))`)) as unknown as Array<{
-      failed_before: number;
-      in_flight: boolean;
-    }>;
-    return !row?.in_flight && (row?.failed_before ?? 0) >= EVENT_FAILURES_BEFORE_ALERT;
-  } catch (error) {
-    logger.warn('[trigger-events] failure count read failed', { projectId, error: error instanceof Error ? error.message : String(error) });
-    return false;
-  }
-}
-
-async function deliverToRow(
+/** One project's subscriptions to one delivery: emit the event, run its bound handlers. */
+async function deliverToProject(
   provider: string,
-  row: store.EventSubscriptionRow,
+  projectId: string,
+  rows: readonly store.EventSubscriptionRow[],
   delivery: EventDelivery,
-): Promise<DeliveryOutcome> {
+  tally: DeliveryTally,
+): Promise<void> {
   // Only a live subscription fires: an errored or parked row (revoked or narrowed
   // account) must not feed sessions while its provider instance winds down.
-  if (row.status !== 'active') return 'skipped';
-  const [project] = await db.select().from(projectsView).where(eq(projectsView.projectId, row.projectId)).limit(1);
-  if (!project || project.status !== 'active') return 'skipped';
-  // The project's pause, or the account's Pause all triggers (KRTX-1721).
-  if (await automaticFirePauseReason(project)) return 'skipped';
+  const live = rows.filter((row) => row.status === 'active');
+  const [project] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   // Defense in depth: turning the flag off releases the subscriptions, so this is normally unreachable.
-  if (!eventTriggersEnabled(project.metadata)) {
-    logger.info('[trigger-events] delivery skipped: a flag is off', { projectId: row.projectId, slug: row.slug, provider });
-    return 'skipped';
+  if (live.length === 0 || !project || project.status !== 'active' || !eventTriggersEnabled(project.metadata)) {
+    tally.skipped += rows.length;
+    return;
   }
-
-  const [runtime] = await db
-    .select({
-      enabled: projectTriggerRuntime.enabled,
-      triggerType: projectTriggerRuntime.triggerType,
-      scheduleSpec: projectTriggerRuntime.scheduleSpec,
-    })
+  const runtimes = await db
+    .select({ enabled: projectTriggerRuntime.enabled, triggerType: projectTriggerRuntime.triggerType, scheduleSpec: projectTriggerRuntime.scheduleSpec })
     .from(projectTriggerRuntime)
-    .where(and(eq(projectTriggerRuntime.projectId, row.projectId), eq(projectTriggerRuntime.slug, row.slug)))
-    .limit(1);
-  if (!runtime?.scheduleSpec || runtime.triggerType !== 'event' || !runtime.enabled) return 'skipped';
-  const spec = runtime.scheduleSpec as unknown as GitTriggerSpec;
-  if (!spec.event) return 'skipped';
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), inArray(projectTriggerRuntime.slug, live.map((row) => row.slug))));
+  const specs = runtimes
+    .filter((runtime) => runtime.enabled && runtime.triggerType === 'event' && runtime.scheduleSpec)
+    .map((runtime) => runtime.scheduleSpec as unknown as GitTriggerSpec)
+    .filter((spec) => Boolean(spec.event));
+  tally.skipped += live.length - specs.length + (rows.length - live.length);
+  if (specs.length === 0) return;
 
-  const { app } = await connectorInfo(row.projectId, spec.event.connector);
-  const payload = eventPayload({
-    spec,
-    provider,
-    app,
-    eventId: delivery.eventId,
-    type: delivery.type || spec.event.type,
-    occurredAt: delivery.occurredAt,
-    data: delivery.data,
-  });
-  if (!triggerFilterMatches(spec, payload)) return 'skipped';
-
-  const idempotencyKey = eventIdempotencyKey(row.projectId, row.slug, delivery.eventId);
-  try {
-    // A provider retry of an event whose run dead-lettered or lost its session
-    // runs again instead of replaying that outcome (webhook-delivery.ts).
-    await releaseWebhookDeliveryKey(idempotencyKey, { byEvent: true });
-    // Stamped before the fire: a run's turn is the first that starts after it.
-    const firedAt = new Date();
-    const result = await fireGitTrigger({
+  const connector = specs[0]!.event!.connector;
+  const { app } = await connectorInfo(projectId, connector);
+  const type = delivery.type || specs[0]!.event!.type;
+  const bound = specs.map((spec) => {
+    const payload = eventPayload({ spec, provider, app, eventId: delivery.eventId, type: delivery.type || spec.event!.type, occurredAt: delivery.occurredAt, data: delivery.data });
+    return {
       spec,
-      project,
+      source: 'event' as const,
       payload,
-      renderedPrompt: `${triggerInputPreamble(spec, eventPromptPreamble(spec, provider))}${renderTriggerInput(spec, payload)}`,
-      source: 'event',
-      idempotencyKey,
-    });
-    // A fire a run cap held (KRTX-1721) writes one history row per 10 s.
-    if (result.status !== 'skipped' || takeThrottledRunSlot(row.projectId, row.slug)) {
-      await recordTriggerRun({ projectId: row.projectId, slug: row.slug, source: 'event', spec, payload, ...triggerRunFromFire(result), now: firedAt });
-    }
-    if (result.status === 'failed') {
-      const error = result.error ?? 'Failed to fire trigger';
-      logger.warn('[trigger-events] fire failed', { projectId: row.projectId, slug: row.slug, error });
-      // Recorded like a failed cron fire, so the trigger says it failed (KRTX-1743).
-      await markGitTriggerAttemptFailed(row.projectId, row.slug, new Date(), error).catch(() => {});
-      // The provider retries on our 500. Only a failure no retry can fix, or
-      // the third failed attempt of one event, alerts (KRTX-1742). A create
-      // that went back to the queue alerts from the drain if it dead-letters.
-      const alerts = !result.requeued && (!result.retryable || (await eventFailureAlerts(row.projectId, idempotencyKey)));
-      if (alerts) {
-        await raiseTriggerAlert({ projectId: row.projectId, accountId: project.accountId, slug: row.slug, source: 'fire', error });
-      }
+      fireKey: eventIdempotencyKey(projectId, spec.slug, delivery.eventId),
+      runsInline: true,
+      skip: triggerFilterMatches(spec, payload) ? null : 'event did not match the trigger filter',
+    };
+  });
+  // A provider retry of an event whose run dead-lettered or lost its session
+  // runs again instead of replaying that outcome (webhook-delivery.ts).
+  for (const run of bound) await releaseWebhookDeliveryKey(run.fireKey, { byEvent: true });
+  const emitted = await emitOne(
+    projectId,
+    connectorEvent({ app, provider, connector, eventType: type, eventId: delivery.eventId, occurredAt: delivery.occurredAt, data: delivery.data }),
+    bound,
+  );
+  const runs = emitted.event.deduped ? await reopenFailedRuns(emitted.runs) : emitted.runs;
+  const results = await runHandlersNow(runs.filter((run) => run.status === 'queued'), { retry: false });
+  tally.skipped += emitted.runs.length - results.length;
+  for (const run of results) {
+    const result = run.result;
+    if (run.outcome === 'fired' || run.outcome === 'queued') {
+      if (result?.deduped) tally.skipped += 1;
+      else tally.fired += 1;
+    } else if (run.outcome === 'skipped') {
+      tally.skipped += 1;
+    } else {
+      tally.failed += 1;
       // Account state, not a server fault: the billing gate's convention. The
       // provider retries a 5xx forever, so the ingress must not answer one.
       // A pinned session that cannot take the prompt is the same: no retry fixes it.
-      if (result.errorCode && (ACCOUNT_STATE_FIRE_CODES.has(result.errorCode) || result.errorCode === PINNED_SESSION_UNAVAILABLE)) {
-        return { status: 'account_state', error, code: result.errorCode };
+      if (result?.errorCode && (ACCOUNT_STATE_FIRE_CODES.has(result.errorCode) || result.errorCode === PINNED_SESSION_UNAVAILABLE)) {
+        tally.refused += 1;
+        if (!tally.accountState) tally.accountState = { error: result.error ?? 'trigger fire failed', code: result.errorCode };
+      } else {
+        logger.warn('[trigger-events] fire failed', { projectId, error: result?.error ?? run.reason });
       }
-      return 'failed';
     }
-    // A duplicate, or a fire a run cap held (KRTX-1721), ran nothing: it
-    // leaves last_fired_at and last_event_at alone.
-    if (result.deduped || result.status === 'skipped') return 'skipped';
-    await markGitTriggerFired(row.projectId, row.slug, new Date(), result.status);
-    await store.touchLastEvent(row.projectId, row.slug);
-    return 'fired';
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    logger.warn('[trigger-events] fire threw', { projectId: row.projectId, slug: row.slug, error: message });
-    await recordTriggerRun({ projectId: row.projectId, slug: row.slug, source: 'event', spec, payload, status: 'failed', error: message, now: new Date() });
-    await markGitTriggerAttemptFailed(row.projectId, row.slug, new Date(), message).catch(() => {});
-    // The provider retries on our 500: the same rule as a retryable failure.
-    if (await eventFailureAlerts(row.projectId, idempotencyKey)) {
-      await raiseTriggerAlert({ projectId: row.projectId, accountId: project.accountId, slug: row.slug, source: 'fire', error: message });
-    }
-    return 'failed';
   }
 }
 
@@ -239,15 +118,10 @@ export async function deliverEvents(provider: string, deliveries: readonly Event
     // Zero rows: an instance of another environment sharing the provider project. Never unsubscribe it.
     const rows = await store.rowsByExternalId(provider, delivery.externalId);
     if (rows.length === 0) tally.ignored += 1;
-    for (const row of rows) {
-      const outcome = await deliverToRow(provider, row, delivery);
-      if (typeof outcome === 'string') {
-        tally[outcome] += 1;
-      } else {
-        tally.failed += 1;
-        tally.refused += 1;
-        if (!tally.accountState) tally.accountState = { error: outcome.error, code: outcome.code };
-      }
+    const byProject = new Map<string, store.EventSubscriptionRow[]>();
+    for (const row of rows) byProject.set(row.projectId, [...(byProject.get(row.projectId) ?? []), row]);
+    for (const [projectId, projectRows] of byProject) {
+      await deliverToProject(provider, projectId, projectRows, delivery, tally);
     }
   }
   return tally;

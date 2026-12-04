@@ -9,6 +9,7 @@ export function sessionChannelEnvFromMetadata(metadata: unknown): Record<string,
   const channels = metadata as {
     slack?: Record<string, unknown>;
     email?: Record<string, unknown>;
+    phone?: Record<string, unknown>;
   };
   const env: Record<string, string> = {};
 
@@ -26,6 +27,12 @@ export function sessionChannelEnvFromMetadata(metadata: unknown): Record<string,
     if (typeof email.thread_id === 'string') env.KORTIX_EMAIL_THREAD_ID = email.thread_id;
     if (typeof email.message_id === 'string') env.KORTIX_EMAIL_MESSAGE_ID = email.message_id;
     if (typeof email.address === 'string') env.KORTIX_EMAIL_ADDRESS = email.address;
+  }
+
+  const phone = channels.phone;
+  if (phone && typeof phone === 'object' && !Array.isArray(phone)) {
+    if (typeof phone.number === 'string') env.KORTIX_PHONE_NUMBER = phone.number;
+    if (typeof phone.counterpart === 'string') env.KORTIX_PHONE_COUNTERPART = phone.counterpart;
   }
 
   return env;

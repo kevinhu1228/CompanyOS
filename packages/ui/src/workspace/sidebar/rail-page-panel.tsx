@@ -20,12 +20,13 @@ import { InputGroupSearch, InputGroupSearchIcon, InputGroupSearchInput } from '.
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '../../primitives/sidebar';
 import { Skeleton } from '../../primitives/skeleton';
 import { UiLink as Link, useUiPathname, useUiSearchParams } from '../../providers/ui-provider';
+import { BotRailActions, BotSidebarList } from '../bots/bot-sidebar-list';
 
 /**
  * The rail pages whose items the panel lists, as it lists the sessions and the spaces (`sidebar_rail`).
  * Apps is the library of Apps AND artifacts (KRTX-5370): no Artifacts page of its own.
  */
-export const RAIL_PANEL_PAGES = ['apps', 'goals'] as const;
+export const RAIL_PANEL_PAGES = ['bots', 'apps', 'goals'] as const;
 export type RailPanelPage = (typeof RAIL_PANEL_PAGES)[number];
 
 export function isRailPanelPage(value: string): value is RailPanelPage {
@@ -34,6 +35,7 @@ export function isRailPanelPage(value: string): value is RailPanelPage {
 
 /** The page's own URL, or null where the host does not offer it. */
 export function railPanelHref(projectId: string, page: RailPanelPage): string | null {
+  if (page === 'bots') return uiRoutes().bots?.(projectId) ?? null;
   return page === 'apps' ? uiRoutes().apps(projectId) : uiRoutes().goals(projectId);
 }
 
@@ -51,8 +53,15 @@ const under = (pathname: string, href: string | null) => !!href && (pathname ===
  */
 export function railPanelPageOf(projectId: string, pathname: string | null | undefined): RailPanelPage | null {
   if (!pathname) return null;
+  // The Bot template library lists the Bots beside it, as the Bots page does.
+  if (pathname === uiRoutes().botTemplates?.(projectId)) return 'bots';
   if (under(pathname, uiRoutes().artifacts(projectId))) return 'apps';
-  return RAIL_PANEL_PAGES.find((page) => under(pathname, railPanelHref(projectId, page))) ?? null;
+  return (
+    RAIL_PANEL_PAGES.find((page) => {
+      const href = railPanelHref(projectId, page);
+      return !!href && under(pathname, href);
+    }) ?? null
+  );
 }
 
 /** Above this many items the list gets a search field. */
@@ -60,11 +69,18 @@ const SEARCH_THRESHOLD = 10;
 const SKELETON_WIDTHS = ['w-36', 'w-28', 'w-40', 'w-24'];
 
 /**
- * The panel's list for Apps, Artifacts or Goals: one sidebar row per item, the
- * open one marked, so these pages read like the sessions and the spaces
- * beside them. A long list gets a search field. Rows prefetch on hover only.
+ * The panel's list for Bots, Apps, Artifacts or Goals: one sidebar row per
+ * item, the open one marked, so these pages read like the sessions and the
+ * spaces beside them. A long list gets a search field. Rows prefetch on hover
+ * only. Bots bring their own list (`BotSidebarList`), shared with the Bots
+ * page's column where the rail is off.
  */
 export function RailPagePanel({ projectId, page }: { projectId: string; page: RailPanelPage }) {
+  if (page === 'bots') return <BotSidebarList projectId={projectId} />;
+  return <RailItemsPanel projectId={projectId} page={page} />;
+}
+
+function RailItemsPanel({ projectId, page }: { projectId: string; page: Exclude<RailPanelPage, 'bots'> }) {
   const t = useTranslations('sidebar');
   const [query, setQuery] = useState('');
   const [searchable, setSearchable] = useState(false);
@@ -99,10 +115,15 @@ export function RailPagePanel({ projectId, page }: { projectId: string; page: Ra
 /**
  * The panel title row's actions for a page: the page itself (↗), then create
  * one (+, a ghost button like the page link). Apps opens New app, Goals opens New goal on the
- * Goals page. Each create shows only to
- * a caller who may create there.
+ * Goals page. Each create shows only to a caller who may create there. Bots bring
+ * their own (`BotRailActions`): New bot (+), then the list's ⋯ menu.
  */
 export function RailPageActions({ projectId, page, label }: { projectId: string; page: RailPanelPage; label: string }) {
+  if (page === 'bots') return <BotRailActions projectId={projectId} />;
+  return <RailItemActions projectId={projectId} page={page} label={label} />;
+}
+
+function RailItemActions({ projectId, page, label }: { projectId: string; page: Exclude<RailPanelPage, 'bots'>; label: string }) {
   const tApps = useTranslations('appsList');
   const tGoals = useTranslations('goals');
   const canStart = useProjectCan(projectId, PROJECT_ACTIONS.PROJECT_SESSION_START).allowed === true;

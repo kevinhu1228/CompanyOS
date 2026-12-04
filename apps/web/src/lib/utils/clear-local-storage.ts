@@ -45,8 +45,14 @@ export const APP_STORAGE_PREFIXES = [
  * anything tied to the signed-in identity. Sweeping them on sign-out made
  * every promo modal re-ask on every fresh sign-in (KRTX-2640), the exact
  * regression the paragraph above names for preferences.
+ *
+ * `kortix:signup-channel` is the `/signup` answer "where does your team
+ * work?", written before any account exists. The first sign-in is an identity
+ * change, so sweeping it would drop the answer before the workspace setup
+ * reads it. The setup deletes it when it finishes.
  */
 export const KEEP_STORAGE_KEYS: ReadonlySet<string> = new Set([
+  'kortix:signup-channel',
   'kortix-sound-preferences',
   'kortix-user-preferences',
   'kortix-web-notifications',

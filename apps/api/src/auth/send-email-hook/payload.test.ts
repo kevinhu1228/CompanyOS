@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 
-import { buildVerifyUrl, parseSendEmailHookPayload } from './payload';
+import { emailLinkRecipientHash, parseSendEmailHookPayload } from './payload';
 
-const BASE = 'https://supa.example.com';
+const WEB_APP = 'https://app.example.com';
+// Hosted GoTrue sends its own API origin as site_url, never the web app.
+const GOTRUE_SITE_URL = 'https://projectref.supabase.co';
 
 function payload(overrides: Record<string, unknown> = {}) {
   return {
@@ -10,37 +12,80 @@ function payload(overrides: Record<string, unknown> = {}) {
     email_data: {
       token: '123456',
       token_hash: 'hash-abc',
-      redirect_to: 'https://app.example.com/dashboard',
+      redirect_to: 'https://app.example.com/auth/callback?returnUrl=%2Fworkspaces',
       email_action_type: 'magiclink',
-      site_url: 'https://app.example.com',
+      site_url: GOTRUE_SITE_URL,
       ...overrides,
     },
   };
 }
 
+function link(result: ReturnType<typeof parseSendEmailHookPayload>): URL {
+  expect(result.ok).toBe(true);
+  if (!result.ok) throw new Error(result.reason);
+  return new URL(result.email.actionUrl);
+}
+
 describe('parseSendEmailHookPayload', () => {
-  test('builds the GoTrue verify link for a magic link', () => {
-    const result = parseSendEmailHookPayload(payload(), BASE);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.email.recipient).toBe('user@example.test');
-    expect(result.email.actionType).toBe('magiclink');
-    expect(result.email.actionUrl).toBe(
-      'https://supa.example.com/auth/v1/verify?token=hash-abc&type=magiclink&redirect_to=https%3A%2F%2Fapp.example.com%2Fdashboard',
-    );
+  // A mail scanner opens every link before the recipient does. The link must
+  // be a page that spends nothing on GET, never GoTrue's verify URL or a
+  // callback that verifies on GET (an enterprise mailbox could never sign in).
+  test('every link action type links to the email-link page, never to a URL that verifies on GET', () => {
+    for (const type of ['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email_change_current', 'email_change_new']) {
+      const url = link(parseSendEmailHookPayload(payload({ email_action_type: type }), WEB_APP));
+      expect(url.origin).toBe('https://app.example.com');
+      expect(url.pathname).toBe('/auth/email-link');
+      expect(url.searchParams.get('token_hash')).toBe('hash-abc');
+      expect(url.toString()).not.toContain('/auth/v1/verify');
+    }
   });
 
-  test('every GoTrue action type is handled', () => {
-    for (const type of [
-      'signup',
-      'invite',
-      'magiclink',
-      'recovery',
-      'email_change',
-      'email_change_current',
-    ]) {
-      const result = parseSendEmailHookPayload(payload({ email_action_type: type }), BASE);
-      expect(result.ok).toBe(true);
+  test('the link carries the verify type, the untouched redirect target and the recipient hash', () => {
+    const url = link(parseSendEmailHookPayload(payload(), WEB_APP));
+    expect(url.searchParams.get('type')).toBe('magiclink');
+    expect(url.searchParams.get('redirect_to')).toBe('https://app.example.com/auth/callback?returnUrl=%2Fworkspaces');
+    expect(url.searchParams.get('e')).toBe(emailLinkRecipientHash('user@example.test'));
+    expect(emailLinkRecipientHash(' User@Example.TEST ')).toBe(emailLinkRecipientHash('user@example.test'));
+    // The web app's email-link test pins the same value: the page compares them.
+    expect(emailLinkRecipientHash('user@example.test')).toBe('5d948c5573e1d347');
+  });
+
+  test('both halves of an email change verify as email_change', () => {
+    for (const type of ['email_change', 'email_change_current', 'email_change_new']) {
+      const url = link(parseSendEmailHookPayload(payload({ email_action_type: type }), WEB_APP));
+      expect(url.searchParams.get('type')).toBe('email_change');
+    }
+  });
+
+  test('the page opens on the origin the visitor asked from when it is the same site', () => {
+    for (const [redirect_to, origin] of [
+      ['https://www.app.example.com/auth/callback', 'https://www.app.example.com'],
+      ['https://app.example.com/auth/reset-password', 'https://app.example.com'],
+      ['http://app.example.com/auth/callback', 'https://app.example.com'],
+      ['https://evil.example.org/auth/callback', 'https://app.example.com'],
+      ['kortix://auth/callback?state=s', 'https://app.example.com'],
+      ['', 'https://app.example.com'],
+    ] as const) {
+      const url = link(parseSendEmailHookPayload(payload({ redirect_to }), WEB_APP));
+      expect(url.origin).toBe(origin);
+      expect(url.searchParams.get('redirect_to')).toBe(redirect_to || null);
+    }
+  });
+
+  test('a local stack keeps the port the visitor used', () => {
+    const url = link(
+      parseSendEmailHookPayload(payload({ redirect_to: 'http://localhost:13500/auth/callback' }), 'http://localhost:3000'),
+    );
+    expect(url.origin).toBe('http://localhost:13500');
+  });
+
+  // 2026-12-03 on dev: every link pointed at https://<ref>.supabase.co/auth/email-link.
+  test("the page is never on GoTrue's site_url, whatever GoTrue sends", () => {
+    for (const site_url of [GOTRUE_SITE_URL, '', 'https://app.example.com']) {
+      for (const redirect_to of ['', 'kortix://auth/callback', 'https://customer.example.org/auth/callback']) {
+        const url = link(parseSendEmailHookPayload(payload({ site_url, redirect_to }), WEB_APP));
+        expect(url.origin).toBe(WEB_APP);
+      }
     }
   });
 
@@ -54,20 +99,23 @@ describe('parseSendEmailHookPayload', () => {
           token_hash_new: 'new-hash',
           token: '111111',
           token_new: '222222',
+          site_url: GOTRUE_SITE_URL,
         },
       },
-      BASE,
+      WEB_APP,
     );
-    expect(result.ok).toBe(true);
+    const url = link(result);
     if (!result.ok) return;
     expect(result.email.recipient).toBe('new@example.test');
-    expect(result.email.actionUrl).toContain('token=new-hash');
+    expect(result.email.token).toBe('222222');
+    expect(url.searchParams.get('token_hash')).toBe('new-hash');
+    expect(url.searchParams.get('e')).toBe(emailLinkRecipientHash('new@example.test'));
   });
 
   test('reauthentication carries a code and no link', () => {
     const result = parseSendEmailHookPayload(
       payload({ email_action_type: 'reauthentication', token_hash: '' }),
-      BASE,
+      WEB_APP,
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -75,81 +123,23 @@ describe('parseSendEmailHookPayload', () => {
     expect(result.email.actionUrl).toBe('');
   });
 
-  test('falls back to site_url when no explicit redirect_to is given', () => {
-    const result = parseSendEmailHookPayload(payload({ redirect_to: '' }), BASE);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.email.actionUrl).toContain('redirect_to=https%3A%2F%2Fapp.example.com');
-  });
-
-  // GoTrue's verify endpoint answers a PKCE signup with a code that expires 5
-  // minutes after the signup started; the callback verifies the hash itself.
-  test('a signup confirmation links straight to the web callback with the token hash', () => {
-    for (const path of ['/auth/callback', '/auth/mobile/callback']) {
-      const result = parseSendEmailHookPayload(
-        payload({
-          email_action_type: 'signup',
-          token_hash: 'pkce_hash-abc',
-          redirect_to: `https://app.example.com${path}?returnUrl=%2Fworkspaces%2Fstart&terms_accepted=true`,
-        }),
-        BASE,
-      );
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.email.actionUrl).toBe(
-        `https://app.example.com${path}?returnUrl=%2Fworkspaces%2Fstart&terms_accepted=true&token_hash=pkce_hash-abc&type=signup`,
-      );
-    }
-  });
-
-  test('a signup with any other redirect target keeps the GoTrue verify link', () => {
-    for (const redirect_to of ['https://app.example.com/dashboard', 'kortix://auth/callback', '']) {
-      const result = parseSendEmailHookPayload(
-        payload({ email_action_type: 'signup', redirect_to, site_url: '' }),
-        BASE,
-      );
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.email.actionUrl.startsWith('https://supa.example.com/auth/v1/verify?token=hash-abc&type=signup')).toBe(true);
-    }
-  });
-
-  test('a magic link to the web callback keeps the GoTrue verify link', () => {
-    const result = parseSendEmailHookPayload(
-      payload({ redirect_to: 'https://app.example.com/auth/callback?returnUrl=%2F' }),
-      BASE,
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.email.actionUrl.startsWith('https://supa.example.com/auth/v1/verify?token=hash-abc&type=magiclink')).toBe(true);
-  });
-
   test('reports a precise reason for every malformed payload', () => {
-    expect(parseSendEmailHookPayload({}, BASE)).toEqual({ ok: false, reason: 'missing email_data' });
-    expect(parseSendEmailHookPayload(payload({ email_action_type: 'nope' }), BASE)).toMatchObject({
+    expect(parseSendEmailHookPayload({}, WEB_APP)).toEqual({ ok: false, reason: 'missing email_data' });
+    expect(parseSendEmailHookPayload(payload({ email_action_type: 'nope' }), WEB_APP)).toMatchObject({
       ok: false,
       reason: expect.stringContaining('unsupported email_action_type'),
     });
     expect(
-      parseSendEmailHookPayload({ email_data: { email_action_type: 'magiclink' } }, BASE),
+      parseSendEmailHookPayload({ email_data: { email_action_type: 'magiclink' } }, WEB_APP),
     ).toEqual({ ok: false, reason: 'missing user email' });
-    expect(parseSendEmailHookPayload(payload({ token_hash: '' }), BASE)).toEqual({
+    expect(parseSendEmailHookPayload(payload({ token_hash: '' }), WEB_APP)).toEqual({
       ok: false,
       reason: 'missing token_hash',
     });
-    // Self-host: SUPABASE_URL is an internal Docker hostname, so a link built
-    // from it would be unreachable. Refuse rather than mail a dead link.
+    // No web app to host the page: refuse rather than mail a dead link.
     expect(parseSendEmailHookPayload(payload(), '')).toEqual({
       ok: false,
-      reason: 'no public Supabase URL configured',
+      reason: 'no web app URL configured',
     });
-  });
-});
-
-describe('buildVerifyUrl', () => {
-  test('normalizes a trailing slash on the base URL', () => {
-    expect(
-      buildVerifyUrl({ verifyBaseUrl: `${BASE}/`, tokenHash: 'h', actionType: 'recovery' }),
-    ).toBe('https://supa.example.com/auth/v1/verify?token=h&type=recovery');
   });
 });

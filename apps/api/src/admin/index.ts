@@ -19,6 +19,7 @@ import { makeOpenApiApp, json, errors, auth } from '../openapi';
 import { analyticsApp } from './analytics';
 import { creditCodesApp } from './credit-codes';
 import { instanceAdminsApp, registerInstanceAdminsRoutes } from './instance-admins-routes';
+import { configImportApp, registerConfigImportRoutes } from './config-import-routes';
 import { isUuid } from '../shared/validate';
 import { isoValue } from '../shared/cost-values';
 import { readJsonObject } from '../shared/http-body';
@@ -114,6 +115,9 @@ adminApp.route('/api/credit-codes', creditCodesApp);
 // Instance admins: same rule.
 registerInstanceAdminsRoutes();
 adminApp.route('/api/instance-admins', instanceAdminsApp);
+// The config import (Config Volume Plan P3.2): same rule.
+registerConfigImportRoutes();
+adminApp.route('/api/projects', configImportApp);
 
 // ── List accounts ────────────────────────────────────────────────────────────
 adminApp.openapi(

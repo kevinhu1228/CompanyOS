@@ -19,6 +19,8 @@ import { EVAL_LIMITS, type EvalTaskSource } from '@kortix/api-contract';
 import { RELEASE_COMMIT } from '../../config';
 import { ttlMemo } from '../../shared/ttl-memo';
 import { listRepoDirectory, listRepoFiles, readRepoFileBytes, type GitBackedProject } from '../git';
+import { configSourceFor } from '../config-source';
+import { resolveCommitSha } from '../git/commits';
 import { runGit, runGitBuffer } from '../git/mirror';
 import { HarborTaskError, parseHarborTask, taskNameMatches, type HarborTask } from './harbor-task';
 import { hubTaskFiles, listHubDatasets, type HubTaskVersion } from './hub';
@@ -54,6 +56,8 @@ export interface TaskTree {
   /** Every file under `path` with its size in bytes. */
   listSized(path: string): Promise<Array<{ path: string; size: number }>>;
   read(path: string): Promise<Uint8Array<ArrayBuffer>>;
+  /** Batch metadata on partial project stores; other sources already hold their files. */
+  prefetch?(paths: string[]): Promise<void>;
 }
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
@@ -61,6 +65,10 @@ const under = (path: string, folder: string) => !folder || path === folder || pa
 
 export function projectTree(project: GitBackedProject, commit: string): TaskTree {
   return {
+    prefetch: async (paths) => {
+      const at = await resolveCommitSha(project, commit);
+      await configSourceFor(project).prefetchFiles(paths, { at });
+    },
     async list(path) {
       return (await listRepoFiles(project, commit, path || null)).map((entry) => entry.path);
     },
@@ -312,6 +320,16 @@ export async function discoverTasks(
     .map((file) => file.slice(0, Math.max(0, file.length - '/task.toml'.length)))
     .sort();
   const top = folders.filter((folder) => !folders.some((other) => other !== folder && under(folder, other) && other.length < folder.length));
+  // Match metadata against its own ancestors, not every task in the repo.
+  const taskFolders = new Set(top);
+  const metadata = /^(task\.toml|instruction\.md|environment\/Dockerfile|tests\/Dockerfile|steps\/[^/]+\/instruction\.md)$/;
+  await tree.prefetch?.(paths.filter((file) => {
+    if (taskFolders.has('') && metadata.test(file)) return true;
+    for (let cut = file.lastIndexOf('/'); cut > 0; cut = file.lastIndexOf('/', cut - 1)) {
+      if (taskFolders.has(file.slice(0, cut)) && metadata.test(file.slice(cut + 1))) return true;
+    }
+    return false;
+  }));
   const out: DiscoveredTask[] = [];
   for (const folder of top) {
     try {

@@ -16,7 +16,7 @@ environments:
 agents:
   marketing:
     description: "The Marketing Factory: content (changelog, blog posts, social drafts, videos, on-brand images), AEO, SEO and GEO, performance marketing, competitor digests. Drafts and proposals only; a person publishes and changes spend."
-    mode: primary
+    primary: true
     prompt_file: agents/marketing.md
     skills: [brand, changelog, blog-post, social, video, design, aeo-seo, competitor-intel, performance, kortix-cli, kortix-connectors]
     secrets: "*"

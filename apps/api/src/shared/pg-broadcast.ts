@@ -125,6 +125,12 @@ export const CHROME_COMMAND_CHANNEL = 'kortix_chrome_cmd';
  */
 export const BILLING_BUST_CHANNEL = 'kortix_billing_bust';
 
+/**
+ * "This workspace's event log has new rows" (events/log.ts). Payload: the
+ * project id. Wakes the live tails (`GET /events/stream`); they also poll.
+ */
+export const WORKSPACE_EVENT_CHANNEL = 'kortix_workspace_event';
+
 let listener: postgres.Sql | null = null;
 // `bun --hot` re-evaluates this module but keeps globalThis. The last evaluation's
 // stop lives there, so a re-evaluated start ends that LISTEN client first instead
@@ -272,6 +278,8 @@ const CHANNELS = {
   sessionListBust: { channel: SESSION_LIST_BUST_CHANNEL, parse: parseUuid, ...slot<string>() },
   // The payload is an account id and nothing else.
   billingBust: { channel: BILLING_BUST_CHANNEL, parse: parseUuid, ...slot<string>() },
+  // The payload is a project id and nothing else. One subscriber per open tail.
+  workspaceEvent: { channel: WORKSPACE_EVENT_CHANNEL, parse: parseUuid, ...slot<string>() },
 };
 
 /** The drain worker registers on start. Kept across stop/start of the LISTEN. */
@@ -367,6 +375,16 @@ export function publishBillingBust(accountId: string): void {
   if (isUuid(accountId)) notify(BILLING_BUST_CHANNEL, accountId);
 }
 
+/** Tell every replica that a workspace's event log grew. Without the LISTEN it is a no-op: tails poll. */
+export function publishWorkspaceEvent(projectId: string): void {
+  if (isUuid(projectId)) notify(WORKSPACE_EVENT_CHANNEL, projectId);
+}
+
+/** Subscribe to new rows of any workspace's log. Returns the unsubscribe. */
+export function onWorkspaceEvent(handler: (projectId: string) => void): () => void {
+  return CHANNELS.workspaceEvent.subscribe(handler);
+}
+
 /** The forwarder registers once, at import. Kept across stop/start. */
 export function onTunnelForwardNotify(handler: (payload: string) => void): void {
   CHANNELS.tunnelForward.set(handler);
@@ -431,9 +449,10 @@ export async function startConfigBaseMoveBroadcast(): Promise<boolean> {
     await sql.listen(CHANNELS.spaceAccessBust.channel, wired(CHANNELS.spaceAccessBust));
     await sql.listen(CHANNELS.sessionListBust.channel, wired(CHANNELS.sessionListBust));
     await sql.listen(CHANNELS.billingBust.channel, wired(CHANNELS.billingBust));
+    await sql.listen(CHANNELS.workspaceEvent.channel, wired(CHANNELS.workspaceEvent));
     listener = sql;
     console.log(
-      `[config-releases] base-move broadcast listening on ${BASE_MOVE_CHANNEL}, ${TUNNEL_FORWARD_CHANNEL}, ${LIFECYCLE_COMMAND_SETTLED_CHANNEL}, ${LIFECYCLE_COMMAND_DUE_CHANNEL}, ${SESSION_PROMPTS_CHANGED_CHANNEL}, ${SESSION_CHANGED_CHANNEL}, ${IAM_CACHE_BUST_CHANNEL}, ${SPACE_ACCESS_BUST_CHANNEL}, ${SESSION_LIST_BUST_CHANNEL}, ${CHROME_COMMAND_CHANNEL}, ${BILLING_BUST_CHANNEL}`,
+      `[config-releases] base-move broadcast listening on ${BASE_MOVE_CHANNEL}, ${TUNNEL_FORWARD_CHANNEL}, ${LIFECYCLE_COMMAND_SETTLED_CHANNEL}, ${LIFECYCLE_COMMAND_DUE_CHANNEL}, ${SESSION_PROMPTS_CHANGED_CHANNEL}, ${SESSION_CHANGED_CHANNEL}, ${IAM_CACHE_BUST_CHANNEL}, ${SPACE_ACCESS_BUST_CHANNEL}, ${SESSION_LIST_BUST_CHANNEL}, ${CHROME_COMMAND_CHANNEL}, ${BILLING_BUST_CHANNEL}, ${WORKSPACE_EVENT_CHANNEL}`,
     );
     return true;
   } catch (error) {

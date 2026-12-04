@@ -42,6 +42,8 @@ export type ProductEvent =
    * (invited | self_serve) once.
    */
   | 'user_signed_up'
+  /** An account and its owner were persisted. Once per account, not per signup or invited join. */
+  | 'account_created'
   /** A CLI or device login completed. `method`. */
   | 'user_logged_in'
   /** A project was created. `origin`: blank | template | github_import (`marketplace` until 2026-11-20). */
@@ -69,16 +71,31 @@ export type ProductEvent =
   | 'provider_verified'
   /** A person switched a session's model. `from`, `to`. */
   | 'model_changed'
-  /** A connector was added to a project. `provider`, `slug` (the app, e.g. gmail). */
+  /** A connector was added through the API. `provider`, `app` (catalog app, e.g. gmail), `actor`. */
   | 'connector_added'
-  /** A connector finished connecting. `slug`, `method`: credential | oauth. */
+  /** A connector finished connecting. `method`: credential | oauth | oauth2_client, `provider`, `app`, `actor`. */
   | 'connector_connected'
-  /** A trigger was created. */
+  /** A trigger appeared. `type`, `via`: api | manifest (a kortix.yaml sync), `actor`. Once per workspace and trigger. */
   | 'trigger_created'
   /** A trigger fired. `fire_source`: manual | cron | webhook, `deduped`. */
   | 'trigger_fired'
   /** An app was deployed. `app_kind`, `hosting_provider`. */
   | 'app_deployed'
+  /** Files were published as an artifact. `type`: doc | html, `kind`, `visibility`, `via`: new_files | existing_path, `actor`. */
+  | 'artifact_published'
+  /** An artifact reached more people. `from`, `to` (visibility), `people_added`, `actor`. */
+  | 'artifact_shared'
+  /** A person other than its creator opened an artifact. `type`, `kind`, `visibility`, `by_agent`. Once per person, artifact and UTC day. */
+  | 'artifact_viewed'
+  // One summary per workspace and UTC day, from the database (analytics/usage-daily.ts): every path counts.
+  /** Trigger runs of one `kind` (cron, reminder, webhook, …): `runs`, `succeeded`, `failed`, `not_started`, `skipped`, `no_credits`, `no_model`; `enabled` on the latest day. */
+  | 'trigger_usage_daily'
+  /** Connector calls and adds of one `provider` and `app`: `calls`, `ok`, `denied`, `error`, `approval`, `added`; `installed` on the latest day. */
+  | 'connector_usage_daily'
+  /** App deploys: `deploys`, `ready`, `failed`, `by_agent`, `by_person`, `apps_created`; `apps`, `apps_running` on the latest day. */
+  | 'app_usage_daily'
+  /** Artifacts: `published`, `by_agent`, `docs`, `pages`, `visibility_changes`; `artifacts`, `shared`, `public` on the latest day. */
+  | 'artifact_usage_daily'
   /** A project feature flag was toggled. `key`, `enabled`. */
   | 'feature_flag_toggled'
   /** A person joined a workspace someone else created. `via`: invite | auto_claim | direct_add | project_invite | access_request, `role`. */
@@ -94,6 +111,8 @@ export type ProductEvent =
   | 'subscription_cancelled'
   /** A one-off credit purchase was paid. `amount_usd`, `store`. */
   | 'credits_topped_up'
+  /** A paying plan's monthly amount was raised and its prorated charge was paid. `charged_usd`, `monthly_usd` (the new amount), `store`. */
+  | 'plan_raised'
   // Guided setup (/setup.md), reported by the CLI through POST /v1/cli/setup-events (cli/setup-events.ts).
   // Every one carries `setup_id` (one run), `agent` (the coding agent running the guide) and `cli_version`.
   /** `kortix plan`, the guide's step 1. `has_workspace`, `has_manifest`. Once per setup_id. */
@@ -117,6 +136,8 @@ export interface ProductEventInput {
   dedupeKey?: string;
   /** Person properties PostHog sets only when the person has none yet (`$set_once`). */
   personPropertiesOnce?: Record<string, string>;
+  /** When it happened, for an event sent later (a daily summary). Default: now. */
+  timestamp?: Date;
 }
 
 // replica-local: one client per process, created on first use.
@@ -207,6 +228,7 @@ export function captureProductEvent(input: ProductEventInput): void {
       distinctId: input.userId,
       event: input.event,
       uuid: input.dedupeKey ? stableEventUuid(`${input.event}:${input.dedupeKey}`) : undefined,
+      ...(input.timestamp ? { timestamp: input.timestamp } : {}),
       properties: {
         ...input.properties,
         account_id: input.accountId,
@@ -228,6 +250,17 @@ export function captureProductEvent(input: ProductEventInput): void {
       error: error instanceof Error ? error.message : String(error),
     });
   }
+}
+
+/** True where events are sent (POSTHOG_PROJECT_KEY is set): a job that only reports can skip its reads. */
+export function productAnalyticsEnabled(): boolean {
+  return analyticsClient() !== null;
+}
+
+/** Send what is queued now, for a job that queued a batch. Never throws. */
+export async function flushProductAnalytics(): Promise<void> {
+  if (!client) return;
+  await client.flush().catch(() => {});
 }
 
 /** Send what is queued. Called once by the shutdown sequence. */

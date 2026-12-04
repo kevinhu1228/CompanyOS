@@ -127,7 +127,6 @@ mock.module('../github', () => ({
   ...realGithub,
   createRepo: mockCreateRepo,
   addRepositoryToInstallation: mockAddRepositoryToInstallation,
-  commitFile: async () => {},
   // The route writes the starter as one commit; no GitHub in a unit test.
   commitFiles: mockCommitFiles,
   getFileSha: async () => null,

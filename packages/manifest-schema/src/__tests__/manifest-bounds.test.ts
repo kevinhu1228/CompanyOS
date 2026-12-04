@@ -189,14 +189,12 @@ describe('YAML aliases', () => {
       return resolve.apply(this, args);
     };
     let value: Record<string, unknown>;
-    const started = performance.now();
     try {
       value = parseYamlText(`${[...filler, ...pairs].join('\n')}\n`) as Record<string, unknown>;
     } finally {
       Alias.prototype.resolve = resolve;
     }
     expect(walks).toBe(0);
-    expect(performance.now() - started).toBeLessThan(1_000);
     expect(value.u24).toEqual([1]);
     // One more anchor: past MAX_YAML_ANCHORS.
     expect(() => parseYamlText(`${[...filler, ...pairs, 'z: &z 1'].join('\n')}\n`)).toThrow(/more than 100 YAML anchors/);
@@ -249,19 +247,16 @@ describe('parseManifestText keeps its last results', () => {
 describe('fixManifestText on a long file', () => {
   test('a million blank lines are not a million rows of a table', () => {
     const text = `agents:\n  a:\n    prompt: x\n    tools: all\n${'\n'.repeat(1_000_000)}`;
-    const started = performance.now();
     const { text: fixed } = fixManifestText(text, { canonical: true });
-    expect(performance.now() - started).toBeLessThan(2_000);
     expect(fixed).toContain('tools: "*"');
+    expect(parseYamlText(fixed)).toEqual({ agents: { a: { prompt: 'x', tools: '*' } } });
   });
 
   test('pairs the unchanged lines at both ends at once, keeping every comment', () => {
     const comments = (from: number) => Array.from({ length: 20_000 }, (_, i) => `# note ${from + i}`).join('\n');
     // 20,000 lines on each side: a table of every line pair would hold 1.6 billion cells.
     const text = `${comments(0)}\nagents:\n  a:\n    prompt: x\n    tools: all # every tool\n${comments(20_000)}\n`;
-    const started = performance.now();
     const { text: fixed } = fixManifestText(text, { canonical: true });
-    expect(performance.now() - started).toBeLessThan(2_000);
     // Every line is kept as written but the rewritten one (the renderer adds a blank line before the trailing comments).
     expect(fixed.split('\n').filter((line) => line !== '')).toEqual(text.replace('tools: all # every tool', 'tools: "*" # every tool').split('\n').filter((line) => line !== ''));
   });

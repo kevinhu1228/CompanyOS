@@ -18,12 +18,13 @@ export interface LocalGitUpstream {
 
 /**
  * Creates a bare repository with one commit on `main` containing `files`
- * (path → content, e.g. a `kortix.yaml` manifest for suites that need one),
+ * (path → content, text or bytes, e.g. a `kortix.yaml` manifest for suites
+ * that need one),
  * and points the API's mirror cache (`KORTIX_GIT_CACHE_DIR`) into the same
  * temporary directory, so the suite writes nothing under the shared
  * `/tmp/kortix`.
  */
-export function createLocalGitUpstream(label: string, files: Record<string, string> = {}): LocalGitUpstream {
+export function createLocalGitUpstream(label: string, files: Record<string, string | Uint8Array> = {}): LocalGitUpstream {
   const root = mkdtempSync(join(tmpdir(), `kortix-${label}-`));
   const repoUrl = join(root, 'upstream.git');
   const work = join(root, 'work');

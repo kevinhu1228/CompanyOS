@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { recordChannelMessage } from '../core/channel-event';
 import { db } from '../../shared/db';
 import {
   loadSlackBotIdForProject,
@@ -58,7 +59,18 @@ import type {
 } from './types';
 import { projectsView, accountKeyOfWorkspace } from '../../workspaces/rows';
 
-type SlackTurnOpts = { ownThreadsOnly?: boolean; authorizedResume?: boolean; press?: SlackQuestionPress };
+type SlackTurnOpts = {
+  ownThreadsOnly?: boolean;
+  authorizedResume?: boolean;
+  press?: SlackQuestionPress;
+  /**
+   * Runs once the sender is admitted (this workspace holds the Slack link, the
+   * sender's identity when it is required, the thread's join policy), before the
+   * message reaches a session: the message becomes an event then. `userId` is
+   * the linked person, or null when identity is not required.
+   */
+  onAdmitted?: (userId: string | null) => Promise<unknown>;
+};
 
 
 /**
@@ -364,6 +376,20 @@ export async function dispatchSlackEvent(
   const msgKey = inboundMessageKey(projectId, teamId, event);
   if (msgKey && !(await claimInboundMessage(msgKey))) return;
 
+  // The message is an event once the bot admits its sender (spawnAgentTurn), before it reaches a
+  // session. A sender the bot refuses is never an event, so it starts no handler.
+  const slackThread = event.thread_ts ?? event.ts ?? '';
+  const onAdmitted = (userId: string | null) =>
+    slackThread
+      ? recordChannelMessage(
+          { platform: 'slack', workspaceId: teamId, threadId: `${event.channel ?? ''}:${slackThread}`, projectId, messageId: event.ts },
+          { sender: event.user ?? event.bot_id ?? 'unknown', where: event.channel ?? '', text: event.text ?? '' },
+          msgKey ?? `slack:${projectId}:${teamId}:${event.channel ?? ''}:${event.ts ?? ''}`,
+          { channel: event.channel ?? null, kind: eventClass, files: event.files?.length ?? 0 },
+          userId,
+        )
+      : Promise.resolve(null);
+
   // A bare @mention with no text is a "what now?" prompt — post help text.
   // But if the user attached files (e.g. an audio message), the files are the
   // content, so don't stop here — send them to the agent.
@@ -401,7 +427,7 @@ export async function dispatchSlackEvent(
     return;
   }
 
-  await spawnAgentTurn(projectId, envelope, event, opts);
+  await spawnAgentTurn(projectId, envelope, event, { ...opts, onAdmitted });
 }
 
 const FOREIGN_THREAD_NOTICE =
@@ -490,6 +516,13 @@ async function routeSlackThread(
   threadId: string,
 ): Promise<void> {
   let revived = false;
+  // The admitted message becomes an event once, whichever path routes it.
+  let recorded = false;
+  const admitted = async () => {
+    if (recorded || opts.press) return;
+    recorded = true;
+    await opts.onAdmitted?.(config.SLACK_REQUIRE_USER_IDENTITY ? actorUserId : null);
+  };
   if (teamId && threadId) {
     const thread = { platform: 'slack', workspaceId: teamId, threadId };
     let existing = await findChatThreadSession(thread);
@@ -512,6 +545,7 @@ async function routeSlackThread(
     }
     if (existing) {
       if (!(await mayJoinSlackThread(projectId, event, opts, actorUserId, teamId, threadId, existing))) return;
+      await admitted();
       const { press } = opts;
       const deliver = (e: SlackEvent, opened?: LiveTurn | null) =>
         deliverToExistingThread(projectId, envelope, e, project, actorUserId, teamId, threadId, thread, existing, press?.key, opened);
@@ -552,6 +586,7 @@ async function routeSlackThread(
     await showQuestionEarlier(projectId, event, opts.press, []);
     return;
   }
+  await admitted();
   // No live mapping for this thread → create the session, or JOIN one that a
   // concurrent handler is creating this very moment. Single atomic create path.
   await createOrJoinThreadSession({ projectId, teamId, threadId, envelope, event, revived, actorUserId });

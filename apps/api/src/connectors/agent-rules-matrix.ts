@@ -3,7 +3,8 @@
  * connector profile. The Rules page and a connector's Agents tab read it.
  */
 import type { AgentGrant } from '@kortix/db';
-import { agentMayUseConnector, agentPolicySet } from '../iam/agent-scope';
+import { agentPolicySet } from '../iam/agent-scope';
+import { principalMayUseConnector } from './principal-access';
 import { canonicalConnectorAlias } from '../shared/connector-alias';
 
 interface RulesMatrixCell {
@@ -30,7 +31,8 @@ export function rulesMatrix(
       const cells: Record<string, RulesMatrixCell> = {};
       for (const connector of connectors) {
         const slug = canonicalConnectorAlias(connector.slug);
-        const granted = agentMayUseConnector(grant, slug);
+        // The one access predicate: it also answers for Kortix Vault, which every agent reaches.
+        const granted = principalMayUseConnector({ agentGrant: grant }, slug);
         const set = granted ? agentPolicySet(grant, slug) : null;
         cells[connector.slug] = {
           granted,

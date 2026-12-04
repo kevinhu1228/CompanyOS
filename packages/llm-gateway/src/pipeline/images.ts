@@ -9,7 +9,7 @@ import type {
   UpstreamDescriptor,
 } from '../domain';
 import type { FetchImpl } from '../http';
-import { GatewayResolutionError } from '../errors';
+import { GatewayResolutionError, resolutionErrorStatus } from '../errors';
 import { upstreamFetch } from '../upstream-fetch';
 import { calculateCost } from '../usage/pricing';
 import { fallbackModelsOf } from './dispatch';
@@ -307,7 +307,7 @@ async function plan(run: Run): Promise<Refusal | null> {
     run.emit.mark('routed');
   } catch (error) {
     if (error instanceof GatewayResolutionError) {
-      return { status: 400, code: error.code, message: error.message, suggestion: error.suggestion };
+      return { status: resolutionErrorStatus(error.code), code: error.code, message: error.message, suggestion: error.suggestion };
     }
     run.logger.error(`[gateway] ${run.id}: image routing unavailable — ${error instanceof Error ? error.message : String(error)}`);
     return { status: 502, code: 'routing_unavailable', message: 'Model routing is unavailable', suggestion: 'Retry the request.' };
@@ -336,7 +336,7 @@ async function tryModel(run: Run, model: string): Promise<Response | null> {
   } catch (error) {
     const resolution = error instanceof GatewayResolutionError ? error : null;
     failed(run, model, {
-      status: resolution?.code === 'provider_pool_rate_limited' ? 429 : 400,
+      status: resolutionErrorStatus(resolution?.code),
       code: resolution?.code ?? 'model_unavailable',
       message: resolution?.message ?? `No provider is configured for model "${model}"`,
       suggestion: resolution?.suggestion ?? 'Connect the provider or choose another model.',
@@ -499,6 +499,7 @@ async function settle(run: Run, descriptor: UpstreamDescriptor, model: string, r
       requestId: run.id,
       operation: `images.${run.req.operation}` as const,
       ...(principal.billingHold ? { billingHoldUsd: principal.billingHold.amountUsd } : {}),
+      budgetReservationId: principal.budgetReservationId,
     });
   } catch (error) {
     run.logger.error(`[gateway] ${run.id}: image usage was not recorded — ${error instanceof Error ? error.message : String(error)}`);

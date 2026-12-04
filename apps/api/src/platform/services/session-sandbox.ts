@@ -24,7 +24,8 @@ import {
   transitionSession,
 } from '../../projects/session-lifecycle/status-transitions';
 import { signalSessionRuntimeActive } from '../../projects/session-lifecycle/runtime-active-signal';
-import { nextFailoverProvider } from '../../projects/lib/provider-precedence';
+import { euBoundarySandboxRefusal, nextFailoverProvider } from '../../projects/lib/provider-precedence';
+import { accountDataBoundary, DataBoundaryError } from '../../accounts/data-boundary';
 import { notifySessionProvisioningFailed } from '../../shared/session-failure-notifier';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { ensureAgentServiceAccount } from '../../repositories/service-accounts';
@@ -198,7 +199,7 @@ export async function mintSessionToken(opts: {
   projectId: string;
   sandboxId: string;
   agentName: string;
-  gitProject: GitBackedProject;
+  gitProject: GitBackedProject & { metadata?: unknown };
 }): Promise<string> {
   const platformMetaAgent = isMyKortixAgentName(opts.agentName);
   // The reserved coordinator uses a platform-owned full project grant. It acts
@@ -212,6 +213,8 @@ export async function mintSessionToken(opts: {
           repoUrl: opts.gitProject.repoUrl,
           defaultBranch: opts.gitProject.defaultBranch,
           manifestPath: opts.gitProject.manifestPath,
+          // The row's `metadata` when the caller put it on the git project: no flag query.
+          ...(opts.gitProject.metadata === undefined ? {} : { metadata: opts.gitProject.metadata }),
         }),
         null,
       ]
@@ -420,6 +423,8 @@ interface SessionProvisionContext {
   providerCreateInput: CreateSandboxOpts;
   tl: ProvisionTimeline;
   providerWasExplicitlySelected: boolean;
+  /** EU data boundary: the provider never changes, so no failover leaves the EU. */
+  euDataBoundary: boolean;
   resolveGitProject: () => Promise<GitBackedProject>;
   resolveImage: (gitProject: GitBackedProject, targetProvider: string) => Promise<EnsureSandboxImageResult>;
   /** Record the image step this session waits on (`imageStepReporter`). */
@@ -539,9 +544,11 @@ export async function provisionSessionSandbox(opts: {
    * Project + ref the session boots against. The boot path resolves the
    * commit SHA for `baseRef` and asks the snapshot builder for the matching
    * Daytona image — building inline if it doesn't exist yet. When `baseRef`
-   * is omitted, defaults to `gitProject.defaultBranch`.
+   * is omitted, defaults to `gitProject.defaultBranch`. `metadata` (the
+   * project row's) lets the agent grant's config read decide the
+   * `config_volume` flag with no query.
    */
-  gitProject: GitBackedProject;
+  gitProject: GitBackedProject & { metadata?: unknown };
   resolveGitProject?: () => Promise<GitBackedProject>;
   baseRef?: string;
   /**
@@ -555,9 +562,12 @@ export async function provisionSessionSandbox(opts: {
   const { sandboxId, accountId, projectId, userId, serverType } = opts;
   // An explicit caller location wins; otherwise where the project's Files
   // live, else its `us_region` flag (sandbox-region.ts). Only Platinum reads it.
-  const placement = opts.location !== undefined
-    ? { location: opts.location, required: false }
-    : await resolveSessionPlacement(projectId, opts.projectMetadata);
+  const [placement, dataBoundary] = await Promise.all([
+    opts.location !== undefined
+      ? { location: opts.location, required: false }
+      : resolveSessionPlacement(projectId, opts.projectMetadata),
+    accountDataBoundary(accountId),
+  ]);
   const providerWasExplicitlySelected = opts.providerLocked ?? opts.provider !== undefined;
   // Resolution order:
   //   1. Explicit per-request `opts.provider` (set by callers that need a
@@ -571,6 +581,11 @@ export async function provisionSessionSandbox(opts: {
   const extraEnvRead = Promise.resolve(opts.extraEnvVars ?? {});
   extraEnvRead.catch(() => undefined);
   const providerName = opts.provider || (await selectProvider());
+  // Backstop for the create gate (session-create.ts): a box of an EU-boundary
+  // account runs only on Platinum in its home region. Thrown before the row
+  // exists, so the caller marks the session failed with this message.
+  const boundaryRefusal = dataBoundary ? euBoundarySandboxRefusal({ provider: providerName, location: placement.location }) : null;
+  if (boundaryRefusal) throw new DataBoundaryError(boundaryRefusal);
   const state: SessionProvisionState = {
     providerName,
     provider: getProvider(providerName),
@@ -771,6 +786,7 @@ export async function provisionSessionSandbox(opts: {
       providerCreateInput,
       tl,
       providerWasExplicitlySelected,
+      euDataBoundary: dataBoundary !== null,
       resolveGitProject,
       resolveImage,
       reportImageStep,
@@ -923,6 +939,13 @@ async function prepareAttemptVolumes(ctx: SessionProvisionContext, state: Sessio
   const folders = Object.keys(state.driveMounts?.volumes ?? {});
   providerCreateInput.optionalVolumes = folders.length ? folders : undefined;
   if (state.workspaceVolume) applyWorkspaceVolume(providerCreateInput, state.workspaceVolume);
+  // EU data boundary: the Files plan and a /workspace volume recorded before
+  // the switch can move the box to another region after the gate in
+  // provisionSessionSandbox. Check the region the provider receives.
+  if (ctx.euDataBoundary) {
+    const refusal = euBoundarySandboxRefusal({ provider: state.providerName, location: providerCreateInput.location });
+    if (refusal) throw new DataBoundaryError(refusal);
+  }
 }
 
 /** What the box mounted (its drives), for its row. */
@@ -1482,7 +1505,7 @@ async function failOverToNextProvider(
   state: SessionProvisionState,
   bgMessage: string,
 ): Promise<boolean> {
-  const { opts, sandbox, providerCreateInput, tl, providerWasExplicitlySelected, drivesRequirePlatinum, drivesSyncAllowed } =
+  const { opts, sandbox, providerCreateInput, tl, providerWasExplicitlySelected, euDataBoundary, drivesRequirePlatinum, drivesSyncAllowed } =
     ctx;
   const { accountId } = opts;
   const { providerName, provider } = state;
@@ -1500,6 +1523,7 @@ async function failOverToNextProvider(
     // So does a session whose web traffic leaves through a residential IP.
     providerLocked:
       providerWasExplicitlySelected ||
+      euDataBoundary ||
       (drivesRequirePlatinum && !drivesSyncAllowed) ||
       !!state.workspaceVolume ||
       state.residentialProxyRequested ||

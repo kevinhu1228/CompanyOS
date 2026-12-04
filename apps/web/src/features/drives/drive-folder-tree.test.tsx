@@ -1,5 +1,7 @@
 import type { Drive, DriveEntry } from '@kortix/sdk';
 import { createFilesStore, FilesStoreProvider } from '@kortix/ui/internal/stores/files-store';
+import { qk } from '@kortix/sdk/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act } from 'react';
@@ -51,7 +53,7 @@ afterEach(async () => {
 function entry(name: string, type: DriveEntry['type']): DriveEntry {
   return { name, path: `/${name}`, type, size: 0, mtime: 0, access: 'manage' };
 }
-async function render(items: DriveEntry[], state = status) {
+async function render(items: DriveEntry[], state = status, client = new QueryClient()) {
   status = state;
   entries = items;
   const host = document.createElement('div');
@@ -59,9 +61,11 @@ async function render(items: DriveEntry[], state = status) {
   root = createRoot(host);
   await act(async () =>
     root?.render(
-      <FilesStoreProvider store={store}>
-        <DriveFolderTree drive={drive} rootLabel="Test drive" path="/" onOpen={() => {}} />
-      </FilesStoreProvider>,
+      <QueryClientProvider client={client}>
+        <FilesStoreProvider store={store}>
+          <DriveFolderTree drive={drive} rootLabel="Test drive" path="/" onOpen={() => {}} />
+        </FilesStoreProvider>
+      </QueryClientProvider>,
     ),
   );
 }
@@ -102,6 +106,17 @@ test('selecting a file opens the shared preview with its sibling file list', asy
   expect(store.getState().filePathList).toEqual(['/a.txt', '/b.txt']);
   expect(store.getState().currentFileIndex).toBe(1);
   expect(store.getState().view).toBe('viewer');
+});
+
+test('the top lists the drives a holder folder holds, never the holder', async () => {
+  const client = new QueryClient();
+  const person: DriveEntry = { name: 'Ana Lima', path: '/Users/ana', type: 'dir', size: 0, mtime: 0, access: 'manage' };
+  client.setQueryData(qk.drives.files('synthetic-drive', '/Users'), { entries: [person], access: 'manage' });
+  await render([entry('Company', 'dir'), entry('Users', 'dir')], status, client);
+  const names = [...document.querySelectorAll('[role="treeitem"] button[title]')].map((b) => b.getAttribute('title'));
+  expect(names).toContain('Company');
+  expect(names).toContain('Ana Lima');
+  expect(names).not.toContain('Users');
 });
 
 for (const state of [

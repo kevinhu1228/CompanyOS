@@ -34,6 +34,10 @@ export type PermissionConfig = PermissionAction | Record<string, PermissionRule 
  *  `.md` frontmatter (+ `prompt`, the file's BODY text, not a path). */
 export interface RuntimeAgentConfig {
   description?: string;
+  /** `agents.<name>.primary`: shown up front, in the sidebar and the composer's
+   *  agent list. The only difference between agents. */
+  primary?: boolean;
+  /** @deprecated Replaced by `primary`. A save that sends `primary` deletes it. */
   mode?: 'primary' | 'subagent' | 'all';
   model?: string;
   variant?: string;
@@ -42,6 +46,7 @@ export interface RuntimeAgentConfig {
   /** The agent's system prompt — the `.md`'s BODY text (frontmatter stripped),
    *  not a file path/reference. */
   prompt?: string;
+  /** @deprecated Ignored: `primary` alone decides what is shown up front. */
   hidden?: boolean;
   options?: Record<string, unknown>;
   color?: string;

@@ -19,7 +19,7 @@ test('staging previews forward to the same live API origin as apps', async () =>
     new Request('https://staging-p3000-synthetic.p.kortix.com/path?q=1'),
     { ...preview.vars, STAGING_EDGE_SECRET: 'synthetic-test-secret' },
   );
-  expect(forwarded.url).toBe('https://staging-api-euw2.kortix.com/path?q=1');
+  expect(forwarded.url).toBe('https://staging-api-euc1.kortix.com/path?q=1');
   expect(response.status).toBe(200);
   expect(await response.text()).toBe('preview content');
   expect(response.headers.get('x-kortix-preview-environment')).toBe('staging');

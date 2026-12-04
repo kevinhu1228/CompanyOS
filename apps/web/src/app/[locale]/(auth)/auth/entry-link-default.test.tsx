@@ -385,6 +385,44 @@ test('entry offers password sign-in without sending an email', async () => {
   }
 });
 
+// KRTX-5397: the form is the page. No side pane and no app carousel competes
+// with it, on the entry step, the sign-in and sign-up link steps or the
+// password form.
+test('the entry, link and password steps render the form alone, with no side pane', async () => {
+  for (const mode of ['signin', 'signup']) {
+    // The password choice of the first pass is remembered: start each pass fresh.
+    preferences.clear();
+    resolvedMode = mode;
+    emailCodeSends = 0;
+    const root = await continueWithEmail(`${mode}@example.test`);
+    const expectFormAlone = (field: string) => {
+      expect(root.root.findAllByType('aside')).toHaveLength(0);
+      expect(JSON.stringify(root.toJSON())).not.toContain('Works with the tools');
+      expect(root.root.findAllByType('form').length).toBeGreaterThan(0);
+      expect(JSON.stringify(root.toJSON())).toContain(field);
+    };
+    try {
+      expectFormAlone(mode === 'signin' ? 'Check your email' : 'Enter the code sent to');
+      await goToPasswordForm(root);
+      expectFormAlone(mode === 'signin' ? 'current-password' : 'new-password');
+    } finally {
+      await act(async () => root.unmount());
+    }
+  }
+  let entry: ReturnType<typeof create> | undefined;
+  await act(async () => {
+    entry = create(<NextIntlClientProvider locale="en" messages={messages}><AuthPage /></NextIntlClientProvider>);
+  });
+  if (!entry) throw new Error('Auth page did not render');
+  const tree = entry;
+  try {
+    expect(tree.root.findAllByType('aside')).toHaveLength(0);
+    expect(tree.root.findByProps({ autoComplete: 'email' }).props.type).toBe('email');
+  } finally {
+    await act(async () => tree.unmount());
+  }
+});
+
 test('a failed entry email send does not block password sign-in', async () => {
   resolvedMode = 'signin';
   emailCodeSends = 0;

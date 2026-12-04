@@ -1,13 +1,13 @@
 /**
  * The one contract between `/signup` and `/auth`.
  *
- * `/signup` explains Kortix; it never asks for an email, a password or a
- * provider. Every way out of it is a plain link to `/auth` carrying every
- * key and value of the query `/signup` arrived with, in order
- * (`URLSearchParams` may re-encode, never change, a value). `/auth` stays the only reader of
- * `returnUrl` / `redirect` (in that order) and the only place that sanitizes
- * them (`sanitizeAuthReturnUrl`), so the wizard cannot change where a person
- * lands after they sign in.
+ * `/signup` explains Kortix; it never asks for an email or a password. Its
+ * email and "Sign in" exits are plain links to `/auth` carrying every key and
+ * value of the query `/signup` arrived with, in order (`URLSearchParams` may
+ * re-encode, never change, a value). Its last screen may also start Google
+ * OAuth directly: it reads `returnUrl` / `redirect` (in that order) and passes
+ * them through the same `sanitizeAuthReturnUrl` that `/auth` uses, so the
+ * wizard cannot change where a person lands after they sign in.
  */
 
 /**

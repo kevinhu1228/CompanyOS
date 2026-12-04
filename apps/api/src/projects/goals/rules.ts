@@ -226,7 +226,6 @@ interface GoalAgentCandidate {
   name: string;
   mode?: string | null;
   enabled?: boolean;
-  hidden?: boolean;
   platform?: boolean;
   sandbox?: string | null;
 }
@@ -241,9 +240,9 @@ export function goalAgentCandidates(
   config: { default_agent?: string | null; agents?: readonly GoalAgentCandidate[] } | null | undefined,
 ): string[] {
   const fits = (config?.agents ?? []).filter(
-    (a) => a.enabled !== false && !a.hidden && !a.platform && !NO_FILES_AGENTS.has(a.name) && !NO_FILES_AGENTS.has(a.sandbox ?? ''),
+    (a) => a.enabled !== false && !a.platform && !NO_FILES_AGENTS.has(a.name) && !NO_FILES_AGENTS.has(a.sandbox ?? ''),
   );
-  const rank = (a: GoalAgentCandidate) => (a.name === config?.default_agent ? 0 : a.mode !== 'subagent' ? 1 : 2);
+  const rank = (a: GoalAgentCandidate) => (a.name === config?.default_agent ? 0 : a.mode?.trim().toLowerCase() === 'primary' ? 1 : 2);
   return [...fits].sort((x, y) => rank(x) - rank(y)).map((a) => a.name);
 }
 

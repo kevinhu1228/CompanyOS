@@ -31,3 +31,11 @@ test('billing off: only Add provider key, since there is no plan to buy', () => 
   handleApiError(refusal(), undefined, t);
   expect(errorToast.mock.calls[0]?.[1]?.actions?.map((a) => a.label)).toEqual(['Add provider key']);
 });
+
+test('plan_upgrade false (the EU data boundary): no Upgrade plan, since no plan serves a Kortix model', () => {
+  configureKortix({ backendUrl: 'http://localhost', getToken: async () => null, billingEnabled: true });
+  const body = { error: 'No model: the EU data boundary refuses Kortix models.', code: 'no_model_available', plan_upgrade: false };
+  handleApiError(new ApiError(body.error, { status: 409, code: body.code, details: body, data: body }), undefined, t);
+  expect(errorToast.mock.calls[0]?.[0]).toBe(body.error);
+  expect(errorToast.mock.calls[0]?.[1]?.actions?.map((a) => a.label)).toEqual(['Add provider key']);
+});

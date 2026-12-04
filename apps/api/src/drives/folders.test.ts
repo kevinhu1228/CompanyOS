@@ -342,3 +342,38 @@ describe('a Space folder is reserved like a private channel folder', () => {
     expect(reservedRootInUse('/Company', reserved)).toBe(false);
   });
 });
+
+describe('a Bot folder (kortix_bot)', () => {
+  const BOT = '/Bots/3f2a0c1e-0000-4000-8000-000000000002';
+  const grants: FolderGrant[] = [{ path: '/Users/ana', level: 'manage', principalType: 'user', principalId: 'ana' }];
+  const plan = (botFolder: string | null, extra: FolderGrant[] = []) =>
+    planFolderMounts(
+      sessionMountCandidates([...grants, ...extra], {
+        agentId: 'sa',
+        owner: 'ana',
+        groupIds: new Set(),
+        own: '/Users/ana',
+        channelFolder: null,
+        privateChannelFolders: NO_PRIVATE_CHANNEL_FOLDERS,
+        botFolder,
+      }),
+      16,
+    ).mounts.map((m) => [m.path, m.mountPath, m.readOnly]);
+
+  test('a Bot session mounts its Bot folder read-write at /drives/bot, beside its person folder', () => {
+    expect(plan(BOT)).toEqual([
+      ['/Users/ana', '/drives/me', false],
+      [BOT, '/drives/bot', false],
+    ]);
+  });
+
+  test('any other session mounts no Bot folder (unchanged)', () => {
+    expect(plan(null)).toEqual([['/Users/ana', '/drives/me', false]]);
+  });
+
+  test('a shared folder named "bot" never takes /drives/bot', () => {
+    const shared: FolderGrant = { path: '/Shared/bot', level: 'read', principalType: 'agent', principalId: 'sa' };
+    expect(plan(BOT, [shared])).toContainEqual(['/Shared/bot', '/drives/bot-folder', true]);
+    expect(plan(BOT, [shared])).toContainEqual([BOT, '/drives/bot', false]);
+  });
+});

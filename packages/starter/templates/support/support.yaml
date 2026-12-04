@@ -15,7 +15,7 @@ environments:
 agents:
   support:
     description: "The Support Factory: triages every conversation, drafts answers from the docs and the code, hands bugs to engineering, clusters feedback, proposes help-center fixes. Replies are drafts unless a person allows more."
-    mode: primary
+    primary: true
     prompt_file: agents/support.md
     skills:
       - support-loop

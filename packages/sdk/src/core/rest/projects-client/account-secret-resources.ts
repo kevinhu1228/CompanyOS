@@ -89,6 +89,16 @@ export interface AccountSecretResource {
    *  forbids it (a 403 on a model call; the gateway skips it), else `null`. A
    *  ChatGPT login: always `null`. Absent from APIs older than this field. */
   verification?: AccountKeyVerification | null;
+  /** When a person paused the account (`updateAccountSecretResource`); `null`
+   *  while it serves. The gateway skips a paused account until it is resumed.
+   *  Absent from APIs older than this field. */
+  paused_at?: string | null;
+  /** Who paused it; `null` while it serves. Absent from APIs older than this field. */
+  paused_by?: string | null;
+  /** A ChatGPT or Claude login stops serving while any open plan window is at or
+   *  above this share (1–99), and serves again when that window resets. `null`:
+   *  no limit. Absent from APIs older than this field. */
+  usage_limit_percent?: number | null;
 }
 
 /** Storage identity is separate from the ID: older logins remain in their original store. */
@@ -119,6 +129,16 @@ export interface CreateAccountSecretResourceInput {
   strategy: 'broker';
 }
 
+/** The controls a person sets on one stored account. A field left out stays as it is. */
+export interface UpdateAccountSecretResourceInput {
+  /** `true` pauses the account, `false` resumes it. */
+  paused?: boolean;
+  /** 1–99: a ChatGPT or Claude login stops serving at this share of any plan
+   *  window until that window resets. `null` clears the limit. An API key has no
+   *  plan usage, so the server answers 400 to a number for one. */
+  usage_limit_percent?: number | null;
+}
+
 export interface SessionProviderSecretPool {
   provider_id: string;
   configured: boolean;
@@ -143,6 +163,10 @@ export async function rotateAccountSecretResource(accountId: string, secretId: s
 /** Check one saved provider API key against its provider again (owner, admin or creator). */
 export async function verifyAccountSecretResource(accountId: string, secretId: string) {
   return unwrap(await backendApi.post<AccountSecretResource>(`${secretPath(accountId, secretId)}/verify`));
+}
+/** Pause or resume one stored account, or set or clear its usage limit (owner, admin or creator). */
+export async function updateAccountSecretResource(accountId: string, secretId: string, input: UpdateAccountSecretResourceInput) {
+  return unwrap(await backendApi.patch<AccountSecretResource>(secretPath(accountId, secretId), input));
 }
 /** End the rate-limit rest of one stored account now (owner, admin or creator). */
 export async function retryAccountSecretResource(accountId: string, secretId: string) {

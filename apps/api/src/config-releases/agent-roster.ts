@@ -10,11 +10,15 @@
  * the same call `resolveSelectedAgentConfigForSession` makes, imports resolved
  * and all, and then through the same `extractAgents` the grant pipeline uses.
  *
+ * A config volume version id (`vc_…`) in place of the commit reads that
+ * version of the volume: the same bytes the volume release compiles from.
+ *
  * Memoised per `(project, commit)`. A commit is immutable, so the only reason
  * the TTL is short is to bound memory, not freshness.
  */
 
 import { readManifestFromRepo } from '../projects/git';
+import { configSourceFor, VOLUME_VERSION_ID } from '../projects/surface';
 import type { GitBackedProject } from '../projects/git/types';
 import { extractAgents } from '../projects/agents';
 import { parseManifestString } from '../projects/triggers';
@@ -32,7 +36,10 @@ const UNREADABLE: DeclaredAgentRoster = { enabled: [], defaultAgent: null, reada
 async function readRoster(project: GitBackedProject, commit: string): Promise<DeclaredAgentRoster> {
   let found: Awaited<ReturnType<typeof readManifestFromRepo>>;
   try {
-    found = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), commit, { strictRef: true });
+    // A config volume version (`vc_…`) reads the volume at it, no git (Config Volume Plan P3.6).
+    found = VOLUME_VERSION_ID.test(commit)
+      ? await configSourceFor(project).readManifestAt(commit, { strictRef: true })
+      : await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), commit, { strictRef: true });
   } catch {
     return UNREADABLE;
   }

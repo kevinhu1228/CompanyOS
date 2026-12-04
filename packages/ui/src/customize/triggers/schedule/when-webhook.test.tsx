@@ -3,7 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
 mock.module('../../../i18n', () => ({
-  useTranslations: () => ({ raw: (key: string) => key }),
+  useTranslations: () => Object.assign((key: string) => key, { raw: (key: string) => key }),
 }));
 
 const { WhenWebhook } = await import('./when-webhook');
@@ -11,7 +11,12 @@ const { initialDraft } = await import('./trigger-composer-logic');
 
 function render(error?: string) {
   return renderToStaticMarkup(
-    createElement(WhenWebhook, { draft: initialDraft({ kind: 'webhook' }), patch: () => {}, error }),
+    createElement(WhenWebhook, {
+      draft: initialDraft({ kind: 'webhook' }),
+      patch: () => {},
+      url: 'https://api.example.test/v1/webhooks/workspaces/w1/deploy-hook',
+      error,
+    }),
   );
 }
 
@@ -31,6 +36,16 @@ describe('WhenWebhook signing key', () => {
     const describedBy = attr('aria-describedby');
     expect(describedBy).toBeTruthy();
     expect(html).toMatch(new RegExp(`<p[^>]*role="alert"[^>]*id="${describedBy}"|<p[^>]*id="${describedBy}"[^>]*role="alert"`));
+  });
+
+  test('is a key, not prose: no spellcheck, no autofill', () => {
+    const attr = attrsOf(render(), 'trigger-signing-key');
+    expect(attr('spellCheck') ?? attr('spellcheck')).toBe('false');
+    expect(attr('autoComplete') ?? attr('autocomplete')).toBe('off');
+  });
+
+  test('the address it will have shows before it exists', () => {
+    expect(render()).toContain('https://api.example.test/v1/webhooks/workspaces/w1/deploy-hook');
   });
 
   test('without an error it is still required and describes nothing stale', () => {

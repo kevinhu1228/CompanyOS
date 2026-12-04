@@ -87,6 +87,7 @@ import { errorToast, infoToast, successToast, warningToast } from '../../../prim
 import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import { CapabilityPageShell } from '../../shared/capability-page-shell';
+import { VaultPointer } from '../vault-items';
 import {
   type AgentGrant,
   GrantModeTabs,
@@ -425,6 +426,7 @@ export function SecretsView({
       }
     >
       <div className="space-y-4">
+        {agentGrant ? null : <VaultPointer projectId={projectId} connectors={connectorsQuery.data?.connectors} />}
         {secretsQuery.isLoading ? (
           <div className="space-y-1">
             {Array.from({ length: 5 }).map((_, i) => (

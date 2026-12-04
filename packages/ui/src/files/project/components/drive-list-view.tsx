@@ -40,6 +40,7 @@ import {
   ArrowUpIcon as ArrowUp,
   FolderIcon as Folder,
   FolderIcon as FolderCog,
+  HardDriveIcon,
   DotsThreeVerticalIcon as MoreVertical,
 } from '@phosphor-icons/react';
 import { useTranslations } from '../../../i18n';
@@ -85,6 +86,8 @@ interface ListRowProps {
   isCopied?: boolean;
   /** Still on its way up: a spinner after the name until the server has it. */
   uploading?: boolean;
+  /** A drive, not a folder: a drive glyph and the Drive type. */
+  drive?: boolean;
 }
 
 function ListRow({
@@ -103,6 +106,7 @@ function ListRow({
   isCut,
   isCopied,
   uploading,
+  drive = false,
 }: ListRowProps) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const tDrives = useTranslations('drives');
@@ -128,9 +132,9 @@ function ListRow({
     !isDir && node.name.includes('.') ? node.name.split('.').pop()?.toLowerCase() || '' : '';
   const ext = extLower ? extLower.toUpperCase() : '';
 
-  const openFolderLabel = tHardcodedUi.raw(
-    'featuresProjectFilesComponentsDriveGridView.line209JsxTextOpenFolder',
-  );
+  const openFolderLabel = drive
+    ? tDrives('open')
+    : tHardcodedUi.raw('featuresProjectFilesComponentsDriveGridView.line209JsxTextOpenFolder');
   const copyPathLabel = tHardcodedUi.raw(
     'featuresProjectFilesComponentsDriveGridView.line231JsxTextCopyPath',
   );
@@ -194,7 +198,9 @@ function ListRow({
           <TableCell>
             <div className="flex min-w-0 items-center gap-2.5">
               {selectMode ? <SelectionCheck selected={selected} className="shrink-0" /> : null}
-              {isDir ? (
+              {drive ? (
+                <HardDriveIcon className="text-muted-foreground size-4 shrink-0" />
+              ) : isDir ? (
                 <Folder className="text-muted-foreground size-4 shrink-0" />
               ) : (
                 getFileIcon(node.name, {
@@ -240,7 +246,9 @@ function ListRow({
             </div>
           </TableCell>
           <TableCell>
-            {isDir ? (
+            {drive ? (
+              <ChalkBadge label={tDrives('driveLabel')} />
+            ) : isDir ? (
               <ChalkBadge label={tHardcodedUi.raw('i18nComplete.text74ccd4330384')} />
             ) : ext ? (
               <ChalkBadge label={ext} />
@@ -331,9 +339,13 @@ export function DriveListView(props: DriveListViewProps) {
     clipboardOperation,
     isDirDownloading,
     isFixed,
+    isDrive,
     uploadingPaths,
     sortDisabled = false,
   } = props;
+  // Drives first, then folders, then files: a drive is never one of the folders.
+  const drives = isDrive ? dirs.filter((node) => isDrive(node.path)) : [];
+  const folders = drives.length > 0 ? dirs.filter((node) => !isDrive?.(node.path)) : dirs;
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const { onRename, onDelete, onCopy, onCut, onDropMove, onDropUpload } = listingWriteHandlers(props);
   const sortBy = useFilesStore((s) => s.sortBy);
@@ -391,10 +403,11 @@ export function DriveListView(props: DriveListViewProps) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {dirs.map((node) => (
+          {[...drives, ...folders].map((node, i) => (
             <ListRow
               key={node.path}
               node={node}
+              drive={i < drives.length}
               onClick={() => onNavigateToDir(node)}
               onDownload={onDownloadDir}
               isDownloadingItem={isDirDownloading(node.path)}

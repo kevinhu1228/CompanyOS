@@ -383,6 +383,46 @@ describe('standalone chat and messages admission', () => {
   });
 });
 
+// KRTX-1843: a replayed answer calls no provider, so nothing settles the budget
+// entries its re-admission took; the replay releases them itself.
+describe('an Idempotency-Key replay', () => {
+  test('serves the stored answer and releases the budget entries its checks took', async () => {
+    const originalFetch = globalThis.fetch;
+    const usage: Array<Record<string, unknown>> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/internal/gateway/idempotency/get')) {
+        return Response.json({ answer: { status: 200, statusText: 'OK', headers: [['content-type', 'application/json']], body: '{"replayed":true}' } });
+      }
+      if (url.endsWith('/internal/gateway/authorize')) {
+        return Response.json({ ok: true, principal: { userId: 'u', accountId: 'a', projectId: 'p', budgetReservationId: 'entry-authorize' } });
+      }
+      if (url.endsWith('/internal/gateway/budget-check')) return Response.json({ exceeded: false, reservationId: 'entry-check' });
+      if (url.endsWith('/internal/gateway/usage')) {
+        usage.push((JSON.parse(String(init?.body)) as { event: Record<string, unknown> }).event);
+        return Response.json({ ok: true });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+    try {
+      const { app } = buildServer();
+      const res = await app.request('/v1/chat/completions', {
+        method: 'POST',
+        headers: { authorization: 'Bearer token', 'content-type': 'application/json', 'idempotency-key': 'replay-1' },
+        body: JSON.stringify({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(await res.json()).toEqual({ replayed: true });
+      await Bun.sleep(0);
+      expect(usage.map((event) => [event.budgetReservationId, event.billingHoldUsd, event.finalCost])).toEqual([
+        ['entry-authorize', 0, 0],
+        ['entry-check', 0, 0],
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 describe('public discovery without credentials', () => {
   const { app } = buildServer();
   for (const path of ['/.well-known/security.txt', '/robots.txt', '/sitemap.xml']) {

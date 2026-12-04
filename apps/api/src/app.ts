@@ -25,9 +25,11 @@ import {
   discordInbound,
   discordOauthApp,
   emailWebhookApp,
+  phoneWebhookApp,
   registerAgentMarkRoutes,
   registerDiscordOauthRoutes,
   registerEmailWebhookRoutes,
+  registerPhoneWebhookRoutes,
   registerSlackWebhookRoutes,
   registerTeamsWebhookRoutes,
   slackIdentityApp,
@@ -325,6 +327,8 @@ app.route('/v1/webhooks/discord/oauth', discordOauthApp); // /v1/webhooks/discor
 app.route('/v1/webhooks/discord', channelAppWebhookRoutes(discordInbound)); // /v1/webhooks/discord — the application's interactions
 registerEmailWebhookRoutes();
 app.route('/v1/webhooks/email', emailWebhookApp); // /v1/webhooks/email/resend — Resend inbound inbox email (Svix-signed)
+registerPhoneWebhookRoutes();
+app.route('/v1/webhooks/phone', phoneWebhookApp); // /v1/webhooks/phone/telnyx — Telnyx texts and calls (Ed25519-signed)
 registerSendEmailHookRoutes();
 app.route('/v1/webhooks/auth', authEmailHookApp); // /v1/webhooks/auth/send-email — Supabase Auth send-email hook (Standard Webhooks-signed)
 

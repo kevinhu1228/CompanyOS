@@ -15,6 +15,7 @@ export type SessionInvocationSource =
   | 'telegram'
   | 'teams'
   | 'discord'
+  | 'phone'
   | 'trigger:webhook'
   | 'trigger:cron'
   | 'trigger:manual'
@@ -23,6 +24,8 @@ export type SessionInvocationSource =
   | 'trigger:app'
   | 'trigger:reminder'
   | 'trigger:change_request'
+  /** A trigger fired by an event of the workspace event log (`on: { event }`, projects/events/dispatch.ts). */
+  | 'trigger:log'
   | 'system:sandbox-build-fix'
   | 'system:approval-resume'
   | 'system:secret-submitted'
@@ -42,6 +45,8 @@ export type SessionInvocationSource =
   | 'system:chat-post'
   /** A space's watcher (`projects/lib/space-watch/`, flag `spaces_proactive`): one hidden session per space. */
   | 'system:space-watcher'
+  /** A person's private chat with a Bot, and the answers to its inbox (`projects/lib/bots/`, flag `kortix_bot`). Not `system:`: origin `user`. */
+  | 'bot'
   /** The goal engine (`projects/goals/`, flag `goals`): owner and verifier sessions and their prompts. */
   | 'system:goal'
   /** The eval runner (`projects/evals/`, flag `evals`): one session per trial. */
@@ -154,6 +159,13 @@ export interface CreateSessionCommand {
   inSession?: boolean | null;
   callerSessionId?: string | null;
   parentActor?: Actor;
+  /**
+   * The Bot whose chat this create makes (flag `kortix_bot`). Set only by
+   * `ensureBotChat`, never from a request body: session create gives the
+   * session the Bot's context and `metadata.bot_id` only with it, and drops a
+   * caller's `bot_id` and `source: bot` without it (`botSessionCreateMarks`).
+   */
+  botChatId?: string | null;
 }
 
 export interface QueuedCreateSessionPayload {
@@ -174,6 +186,8 @@ export interface QueuedCreateSessionPayload {
   callerSessionId?: string | null;
   parentActor?: Actor;
   analyticsSource?: AnalyticsSource;
+  /** `CreateSessionCommand.botChatId`, so a reclaimed Bot chat create stays a Bot chat. */
+  botChatId?: string | null;
 }
 
 export interface ContinueSessionCommand {

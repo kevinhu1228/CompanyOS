@@ -81,6 +81,7 @@ const DEFAULT_AGENTS: FakeAgent[] = [
     name: 'reviewer',
     path: '.kortix/opencode/agents/reviewer.md',
     description: 'Reviews diffs',
+    primary: true,
     mode: 'primary',
     model: 'kortix/deepseek-v4.1-flash',
   },
@@ -607,13 +608,14 @@ describe('kortix agents — default, scope, config', () => {
     // The journey's parity check: the same names the web Agents page lists.
     expect(r.stdout).toContain('Agents (3)');
     expect(r.stdout).toContain(
-      'default    .kortix/opencode/agents/default.md   model default · default agent',
+      'default    .kortix/opencode/agents/default.md   model default · default agent · primary',
     );
     expect(r.stdout).toContain(
-      'reviewer   .kortix/opencode/agents/reviewer.md   deepseek-v4.1-flash',
+      'reviewer   .kortix/opencode/agents/reviewer.md   deepseek-v4.1-flash · primary',
     );
+    // A non-primary agent gets no visibility marker; the deprecated `mode: subagent` restricts nothing.
     expect(r.stdout).toContain(
-      'watcher    .kortix/opencode/agents/watcher.md   claude-sonnet-4 · subagent · disabled',
+      'watcher    .kortix/opencode/agents/watcher.md   claude-sonnet-4 · disabled',
     );
     // The provider prefix is stripped like the web card's model fact.
     expect(r.stdout).not.toContain('kortix/deepseek-v4.1-flash');

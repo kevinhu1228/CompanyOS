@@ -6,8 +6,7 @@ import { type ConnectorConnectOwner, parseConnectorConnectOwner } from '../../pr
 import { reconcileEventSubscriptionsFromCatalog } from '../../projects/surface';
 import type { ConnectorRouterDeps } from '../router';
 import { OkSchema, OpaqueSchema, ProjectSlugParam, featureNotSupportedResponse } from './shared';
-import { analyticsSource, isPersonSource } from '../../middleware/analytics-source';
-import { captureProductEvent } from '../../shared/product-analytics';
+import { captureConnectorEvent } from '../analytics';
 import { workspaceIdParam } from '../../shared/route-params';
 
 export function registerConnectRoutes(app: OpenAPIHono, deps: ConnectorRouterDeps): void {
@@ -117,19 +116,15 @@ export function registerConnectRoutes(app: OpenAPIHono, deps: ConnectorRouterDep
       if (!finalize) return featureNotSupportedResponse(c, 'connector_finalize');
       const result = await finalize(projectId, slug, admin.userId, selector, owner);
       if (!result) return c.json({ error: 'not a supported connect connector' }, 404);
-      const source = analyticsSource(c);
-      if ((result as { connected?: boolean }).connected && isPersonSource(source)) {
-        captureProductEvent({
-          userId: admin.userId,
+      if ((result as { connected?: boolean }).connected) {
+        captureConnectorEvent(c, {
+          workspaceId: projectId,
           accountId: admin.accountId,
+          userId: admin.userId,
           event: 'connector_connected',
-          properties: {
-            project_id: projectId,
-            provider: (result as { provider?: string }).provider ?? null,
-            method: 'oauth',
-            owner,
-            source,
-          },
+          slug,
+          provider: (result as { provider?: string }).provider ?? null,
+          properties: { method: 'oauth', owner },
         });
       }
       // A new shared account may activate pending event triggers.

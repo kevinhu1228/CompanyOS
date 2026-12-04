@@ -54,6 +54,14 @@ mock.module("../shared/db", () => ({
   hasDatabase: () => true,
 }));
 
+// The workspace event log (#13392) has its own tests; here an emitted event
+// touches no DB, so each DB queue below stays the route or consumer path.
+mock.module("../projects/events/emit", () => ({
+  emit: async () => [],
+  emitOne: async (_projectId: string, event: { id?: string; type: string }) => ({ event: { id: event.id ?? event.type }, runs: [] }),
+  reopenFailedRuns: async <T>(runs: T) => runs,
+}));
+
 // The inbox account (its webhook signing secret, own key, owner, sender
 // policy) has its own tests; here it is fixed so each DB queue below is only
 // the route or consumer path.

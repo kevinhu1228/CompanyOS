@@ -1,6 +1,7 @@
 import { drives } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
 
+import { DataBoundaryError, projectDataBoundary } from '../../accounts/data-boundary';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { isPlatinumConfigured } from '../../shared/platinum';
 import { db } from '../../shared/db';
@@ -21,6 +22,20 @@ export function resolveSessionSandboxRegion(projectMetadata: unknown): string | 
   return platinumUsRegion() ?? undefined;
 }
 
+/**
+ * {@link resolveSessionSandboxRegion} with the account's EU data boundary
+ * applied: a project whose account keeps its data in the EU
+ * (accounts/data-boundary.ts) gets the home region (EU), whatever its
+ * `us_region` flag or the deployment's default says. Where a NEW volume of the
+ * project is created (its Files, its config volume). Reads the boundary only
+ * when the flag asks for another region.
+ */
+export async function resolveProjectSandboxRegion(projectId: string, projectMetadata: unknown): Promise<string | undefined> {
+  const preferred = resolveSessionSandboxRegion(projectMetadata);
+  if (preferred === undefined || !projectId) return preferred;
+  return (await projectDataBoundary(projectId)) ? undefined : preferred;
+}
+
 export interface SessionPlacement {
   /** The region a new box is created in; `undefined` = the provider's home region. */
   location: string | undefined;
@@ -38,15 +53,23 @@ export interface SessionPlacement {
  * `us_region` flag says now. A project with no drive yet gets one where the
  * flag says, so the flag's region is the answer then too. Without Files the
  * flag decides, and the provider may fall back to the home region.
+ *
+ * EU data boundary: the flag yields to the home region (EU). Files already in
+ * another region throw {@link DataBoundaryError} (`sandbox_region`): such a
+ * box could neither run in the EU with its Files nor without them unnoticed.
+ * The switch's turn-on refuses such Files first, so this is a backstop.
  */
 export async function resolveSessionPlacement(projectId: string, projectMetadata: unknown): Promise<SessionPlacement> {
-  const preferred = resolveSessionSandboxRegion(projectMetadata);
-  if (!projectId || !isPlatinumConfigured()) return { location: preferred, required: false };
+  if (!projectId || !isPlatinumConfigured()) return { location: resolveSessionSandboxRegion(projectMetadata), required: false };
   const [drive] = await db
     .select({ region: drives.platinumVolumeRegion })
     .from(drives)
     .where(and(eq(drives.projectId, projectId), eq(drives.kind, 'project')))
     .limit(1);
-  const location = drive ? drive.region ?? undefined : preferred;
+  if (drive?.region) {
+    if (await projectDataBoundary(projectId)) throw new DataBoundaryError('sandbox_region');
+    return { location: drive.region, required: true };
+  }
+  const location = drive ? undefined : await resolveProjectSandboxRegion(projectId, projectMetadata);
   return { location, required: location !== undefined };
 }

@@ -21,7 +21,7 @@ export function registerAgentDirectoryRoutes(): void {
       tags: ['agents'],
       summary: 'List the agents the caller can message',
       description:
-        'The workspace\'s agents a person can message: every agent in kortix.yaml except `mode: subagent` ones, and My Kortix when ' +
+        'The workspace\'s agents a person can message: the `primary: true` agents and the default agent of kortix.yaml, and My Kortix when ' +
         'the workspace runs it. `chat_space_id` is the caller\'s chat with the agent, null until they open it with `POST /spaces/dm`. Flag `channels`.',
       ...auth,
       request: { params: z.object({ workspaceId: z.string() }) },

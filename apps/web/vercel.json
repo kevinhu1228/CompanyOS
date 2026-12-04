@@ -1,7 +1,7 @@
 {
   "buildCommand": "next build",
   "installCommand": "pnpm install --frozen-lockfile",
-  "regions": ["lhr1"],
+  "regions": ["fra1"],
   "rewrites": [
     {
       "source": "/api/:path*",

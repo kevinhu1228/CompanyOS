@@ -7,8 +7,8 @@ import { faviconUrlForHostname } from '../../lib/favicon';
  * heroes, approvals — so an app looks the same wherever it appears.
  *
  * 1. A Kortix-built connector (Slack, Teams, Email, Telegram, Computer, the
- *    Agent Authenticator) shows its banner mark: the Slack and Teams brand
- *    components, the Phosphor envelope, plane, monitor and shield-check
+ *    Kortix Vault) shows its banner mark: the Slack and Teams brand
+ *    components, the Phosphor envelope, plane, monitor and vault
  *    glyphs (`ConnectorLogo` draws them). The
  *    files under `apps/web/public/connector-icons/<app>.svg` are the same
  *    marks, for consumers that need a URL, so an icon URL pointing at one is
@@ -21,11 +21,14 @@ import { faviconUrlForHostname } from '../../lib/favicon';
  * 4. Else the neutral fallback glyph.
  */
 
-export type NativeConnectorApp = ChannelPlatformId | 'computer' | 'authenticator';
+export type NativeConnectorApp = ChannelPlatformId | 'computer' | 'vault' | 'payments';
 
-const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer', 'authenticator'];
-/** The Agent Authenticator's catalogue id (`kortix:kortix_agent_authenticator`) and installed slug (`kortix-agent-authenticator`). */
-const AUTHENTICATOR_SLUG = /^(?:kortix:)?kortix[_-]agent[_-]authenticator$/;
+const NATIVE_APPS: readonly NativeConnectorApp[] = [...CHANNEL_PLATFORM_IDS, 'computer', 'vault', 'payments'];
+/** The Kortix Vault's catalogue id (`kortix:kortix_vault`) and installed slug (`kortix-vault`). */
+/** Kortix Vault: its slug, and Kortix Vault slug it had before 2026-12-02. */
+const VAULT_SLUG = /^(?:kortix:)?kortix[_-](?:vault|agent[_-]authenticator)$/;
+/** Kortix Agentic Payments: its catalogue id (`kortix:kortix_payments`) and installed slug (`kortix-payments`). */
+const PAYMENTS_SLUG = /^(?:kortix:)?kortix[_-]payments$/;
 
 function isNative(value: string | null | undefined): value is NativeConnectorApp {
   return !!value && (NATIVE_APPS as readonly string[]).includes(value);
@@ -60,7 +63,8 @@ export function nativeConnectorApp(source: ConnectorLogoSource): NativeConnector
   const named = /^(?:native:|kortix_)([a-z]+)$/.exec(slug)?.[1];
   if (isNative(named)) return named;
   if (slug === 'computer' || slug === 'computers') return 'computer';
-  if (AUTHENTICATOR_SLUG.test(slug)) return 'authenticator';
+  if (VAULT_SLUG.test(slug)) return 'vault';
+  if (PAYMENTS_SLUG.test(slug)) return 'payments';
   const file = /\/connector-icons\/([a-z]+)\.svg$/.exec(source.icon ?? '')?.[1];
   return isNative(file) ? file : null;
 }

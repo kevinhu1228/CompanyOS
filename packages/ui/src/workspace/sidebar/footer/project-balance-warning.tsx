@@ -36,14 +36,15 @@ function useBalanceWarning(accountId: string | undefined, tI18nComplete: UiTrans
 
   const handleClick = useCallback(
     () =>
-      openUpgradeDialog(
-        billingDialogArgs(
+      openUpgradeDialog({
+        ...billingDialogArgs(
           resolveBillingState(accountState),
           accountState,
           accountId,
           tI18nComplete,
         ),
-      ),
+        trigger: 'sidebar_balance',
+      }),
     [openUpgradeDialog, accountId, accountState, tI18nComplete],
   );
 

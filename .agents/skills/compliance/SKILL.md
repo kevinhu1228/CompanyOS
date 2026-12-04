@@ -1,6 +1,6 @@
 ---
 name: compliance
-description: "Customer-facing compliance duties that code runs: the subprocessor list and its automatic 30-day DPA notice, Terms of Service changes, customer logo use (publicity), and the audit evidence it leaves. Load WHENEVER you add, remove or change a subprocessor (a new model provider, host, email or analytics vendor), route customer data to a new third party, touch apps/web/.../legal/subprocessors, packages/shared/src/subprocessors.ts or apps/api/src/billing/services/subprocessor-notices.ts, the Terms of Service text or packages/shared/src/terms.ts, or need proof for an auditor that customers were notified. Load too for staff access to a customer account: act-as impersonation, 'Open as admin', and its audit trail; and for a penetration test report: the status of each finding and the risks Kortix accepts. Load too for the 90-day deletion of a terminated account's data (the retention backstop, kortix.retention_erasures, RETENTION_ERASURE_MODE) and its monthly evidence. Load too for the Google OAuth verification of the Kortix Google connectors: a Google scope change, the privacy policy's Google user data section, the demo video, the yearly CASA security assessment."
+description: "Customer-facing compliance duties that code runs: the subprocessor list and its automatic 30-day DPA notice, Terms of Service changes, customer logo use (publicity), and the audit evidence it leaves. Load WHENEVER you add, remove or change a subprocessor (a new model provider, host, email or analytics vendor), route customer data to a new third party, touch apps/web/.../legal/subprocessors, packages/shared/src/subprocessors.ts or apps/api/src/billing/services/subprocessor-notices.ts, the Terms of Service text or packages/shared/src/terms.ts, or need proof for an auditor that customers were notified. Load too for staff access to a customer account: act-as impersonation, 'Open as admin', and its audit trail; and for a penetration test report: the status of each finding and the risks Kortix accepts. Load too for the 90-day deletion of a terminated account's data (the retention backstop, kortix.retention_erasures, RETENTION_ERASURE_MODE) and its monthly evidence. Load too for the Google OAuth verification of the Kortix Google connectors: a Google scope change, the privacy policy's Google user data section, the demo video, the yearly CASA security assessment. Load too for DPA signing: the Documenso link in Workspace settings › Security, the DPA template and its direct link, a new DPA version."
 ---
 
 # Compliance
@@ -19,7 +19,11 @@ The Data Processing Addendum (DPA) promises three things that code keeps:
 
 A new vendor that sees customer data is a subprocessor: a model provider for
 Kortix-managed models, a host, an email, log or analytics vendor. A model a
-customer reaches with their own key is not one.
+customer reaches with their own key is not one. Platinum Inference upstreams
+count, every kind: chat, image, speech-to-text (dictation) and text-to-speech
+(voice), and every fallback in a chain. On 2026-11-11 dictation moved to
+Inworld with a Google fallback and neither had a row until 2026-12-03 (the
+learnings ledger, entry of 2026-12-03).
 
 1. Sign or accept the vendor's DPA. For an inference vendor, confirm zero data
    retention for our account.
@@ -96,6 +100,61 @@ give every account.
 
 `apps/api/src/__tests__/integration-subprocessor-notices.test.ts`:
 `pnpm test -- --db-only integration-subprocessor-notices`.
+
+## Self-serve DPA signing (Documenso link)
+
+Every plan may sign the DPA. Signing is optional.
+
+An owner or admin opens Workspace settings › Security
+(`/workspaces/<id>/admin/security`; the old `/admin/legal` redirects there).
+The DPA is the last row. "Sign the DPA" opens the public direct link of the
+DPA template on Kortix's own Documenso, in a new tab. The signer enters the
+company's details, their name and email, and signs there. Kortix signed the
+template's PDF once, so nobody countersigns. The finished page offers
+"Download" for the signed copy. Documenso also emails the copy to the signer
+and to the template's CC recipient, legal@kortix.com, when the instance's
+email delivery works. The white-label agreement works the same way
+(`WHITE-LABEL-LICENSE.md`).
+
+- Code: the row `apps/web/src/features/accounts/settings/dpa-card.tsx`, in
+  the Security pane (`account-hub-content.tsx`). The link is `DPA_SIGN_URL` in
+  that file. With `null`, the row offers "Email legal"
+  (mailto:legal@kortix.com). Self-host does not show the row. The command
+  palette finds it as "Workspace · DPA".
+- Documenso: the Kortix App `documenso` in the Kortix Company workspace,
+  `https://prod-documenso-a2cb4d59aae6d935.apps.kortix.com`. Access is public
+  because signing links need it; sign-up is off. It sleeps after 300 s idle
+  and wakes in about 2 s, so a signer who reads for a long time still
+  completes: tested 2026-12-03 by stopping the machine before "Sign".
+- No API route, table, webhook or secret in this repo. Kortix keeps no signing
+  state in the product: the signed copies are the completed documents of the
+  DPA template in Documenso.
+- Documenso is not a subprocessor. It is Kortix's own contract tool and
+  receives no workspace data. The first design (#13518: in-app form, API,
+  webhook, `kortix.dpa_agreements`) was replaced by the link on 2026-12-03,
+  and the row moved from its own Legal section into Security the same day.
+
+### Publish the DPA, or a new version of it
+
+The DPA PDF, its Schedule C answers and the scripts that publish it are in
+the company repo, `kortix-ai/company` `sales/legal/final-2026-09-14/documenso/`.
+Its `README.md` has the steps: build the PDF, Kortix's signer signs it,
+`create_template.py` makes the template and its direct link, then set
+`DPA_SIGN_URL`, merge, deploy, and turn off the old template's direct link.
+
+Publish a new version when a Schedule C entry stops being true. Schedule C
+says no website register counts, so `/legal/subprocessors` does not replace
+the register in the signed PDF.
+
+- A new row in `packages/shared/src/subprocessors.ts`: the C-1 register must
+  list it. Publish for the row's effective date. Customers who signed earlier
+  get the 30-day notice email (above).
+- Kortix staff will access customer data from a country outside the EEA,
+  Switzerland, the United Kingdom, the United States, Serbia, Bosnia and
+  Herzegovina, and India. Schedule C promises customers 30 days' written
+  notice before that access starts. Temporary travel does not count.
+- Any other Schedule C fact changes: retention, hosting regions, security
+  controls, transfer terms.
 
 ## Change the Terms of Service
 

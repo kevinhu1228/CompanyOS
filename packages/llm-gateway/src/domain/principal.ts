@@ -21,6 +21,13 @@ export interface AuthedPrincipal {
   // with internal billing on). The served catalog still includes BYOK/Codex
   // project models so users can connect their own provider.
   freeModelsOnly?: boolean;
+  // The account's data boundary (accounts.data_boundary,
+  // apps/api/src/accounts/data-boundary.ts): 'eu' keeps its data inside the EU;
+  // null = read, none. Attached at authentication like `freeModelsOnly`. It
+  // refuses no model: an `eu-*` Bedrock key never falls back to a `global.`
+  // profile, and the EU Bedrock model is the default. Absent = not read (a
+  // principal built outside authentication): resolution reads it.
+  dataBoundary?: 'eu' | null;
   // The account/agent-configured default model this principal's session should use
   // when it asks for the synthetic `auto` model — a concrete gateway wire model
   // (e.g. 'glm-5.3-flash', 'anthropic/claude-sonnet-4.6'), never `auto`. Resolved once at
@@ -36,6 +43,12 @@ export interface AuthedPrincipal {
   // post-hoc deduct — closing the check-then-act race where concurrent
   // requests could all be admitted against the same unspent balance.
   billingHold?: { amountUsd: number };
+  /**
+   * The in-flight budget entry the API recorded when it admitted this request
+   * against a 'block' gateway budget. The settlement's usage event carries it
+   * back, so the API releases exactly this request's entry (KRTX-1843).
+   */
+  budgetReservationId?: string;
 }
 
 // `platform-fee` remains readable for historical gateway rows. New BYOK

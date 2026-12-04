@@ -31,8 +31,7 @@ import {
   assertProjectCapability,
   loadProjectForUser,
 } from '../lib/access';
-import { assertAgentScope, getAgentGrant, isProjectSessionPrincipal } from '../../iam/agent-scope';
-import { actorOf } from '../../iam/actor';
+import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
@@ -263,9 +262,10 @@ export function registerChangeRequestsRoutes(): void {
       }
       let originSessionId = originDecision.originSessionId;
       let sessionBaseRef: string | null = null;
+      let sessionBranch: string | null = null;
       if (originSessionId) {
         const [sessionRow] = await db
-          .select({ sessionId: projectSessions.sessionId, baseRef: projectSessions.baseRef })
+          .select({ sessionId: projectSessions.sessionId, baseRef: projectSessions.baseRef, branchName: projectSessions.branchName })
           .from(projectSessions)
           .where(
             and(
@@ -281,6 +281,7 @@ export function registerChangeRequestsRoutes(): void {
           originSessionId = null;
         } else {
           sessionBaseRef = normalizeString(sessionRow.baseRef);
+          sessionBranch = sessionRow.branchName;
         }
       }
 
@@ -337,10 +338,19 @@ export function registerChangeRequestsRoutes(): void {
       }
 
       // Auto-merge applies only to a request the session's own credential
-      // opened while the flag is on: the marker is that proof. A person who
-      // names a session as the origin never gets it.
+      // opened from the session's own branch while the flag is on: the marker
+      // is that proof. A person who names a session as the origin never gets
+      // it, nor does a request from any other branch (what is on it is not
+      // the session's own work). The run reads the token this request
+      // authenticated with, by id: never one named in the body.
+      const tokenId = (c.get('iamTokenId') as string | undefined) ?? null;
       const automergeOrigin =
-        actorIsSession && originSessionId && resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge')
+        actorIsSession &&
+        originSessionId &&
+        tokenId &&
+        sessionBranch !== null &&
+        headRef === sessionBranch &&
+        resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge')
           ? originSessionId
           : null;
       // Atomically allocate the next per-project number and insert, retrying
@@ -370,18 +380,15 @@ export function registerChangeRequestsRoutes(): void {
       // (its lease keeps a push from starting a second one). The session gets
       // no merge notice when this answer already says `merged`.
       let afterAutoMerge: typeof inserted | null = null;
-      if (automergeOrigin) {
+      if (automergeOrigin && tokenId && headSha) {
         let answered = false;
         const leaseTaken = Promise.withResolvers<void>();
         const run = autoMergeChangeRequest({
           project: loaded.row,
           cr: inserted,
-          session: {
-            actor: await actorOf(c, loaded.row.accountId),
-            agentGrant: getAgentGrant(c),
-            sessionId: automergeOrigin,
-            authType: c.get('authType') as string | undefined,
-          },
+          session: { sessionId: automergeOrigin, tokenId },
+          // The head resolved above: the run merges only that commit.
+          expectedHeadSha: headSha,
           retries: 'none',
           notifyOriginSession: () => answered,
           onLeaseTaken: () => leaseTaken.resolve(),

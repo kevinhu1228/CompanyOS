@@ -1,4 +1,6 @@
 /** Connector row reads shared by the DB-backed deps: auth/headers/base URL of a row, its connected state, the active connection, and the policy loaders. */
+import { kortixAgentServiceForUrl } from './kortix-agent/host';
+import { hasPhoneNumbers, loadPhoneNumberAccountForNumber } from '../channels/phone/numbers';
 import {
   connectorActions,
   connectorPolicies,
@@ -116,6 +118,7 @@ async function channelInstalled(
   if (platform === 'telegram') return (await loadTelegramInstall(projectId).catch(() => null)) != null;
   if (platform === 'discord') return (await loadDiscordInstall(projectId).catch(() => null)) != null;
   if (platform === 'email') return hasEmailInboxes(projectId).catch(() => false);
+  if (platform === 'phone') return hasPhoneNumbers(projectId).catch(() => false);
   return false;
 }
 
@@ -152,6 +155,11 @@ export async function connectorConnected(
       ).catch(() => null);
       return account?.connectionId === connection.connectionId;
     }
+    if (channelPlatform(row.config) === 'phone' && typeof connection?.metadata.phone_number === 'string') {
+      // A phone account is connected while it is its number's active account.
+      const account = await loadPhoneNumberAccountForNumber(row.projectId, connection.metadata.phone_number).catch(() => null);
+      return account?.connectionId === connection.connectionId;
+    }
     return true;
   }
   if (row.providerType === 'composio') {
@@ -183,13 +191,20 @@ export async function connectorConnected(
  * in the catalog and then lose it when the gateway resolves the call.
  */
 export async function resolveActiveConnectorConnection(principal: ConnectorPrincipal, row: ConnectorRow) {
+  // Kortix Vault: the caller's own vault exists, and is the call's account
+  // unless the call names another one.
+  let account = principal.requestedConnectorAccount ?? null;
+  if (row.providerType === 'mcp' && kortixAgentServiceForUrl(String((row.config as { url?: unknown } | null)?.url ?? '')) === 'vault') {
+    const { ensureCallerVault } = await import('./kortix-agent/provision');
+    account ??= await ensureCallerVault(principal, row);
+  }
   const connection = await resolveSessionConnectorConnection({
     accountId: principal.accountId,
     projectId: row.projectId,
     sessionId: principal.sessionId,
     alias: row.slug,
     actingUserId: principal.userId,
-    account: principal.requestedConnectorAccount ?? null,
+    account,
     agentPrincipal: principal.agentPrincipal ?? null,
     // The caller just loaded this row (`loadConnectorBySlug`); the
     // project-default fallback re-selected it by alias — the duplicated

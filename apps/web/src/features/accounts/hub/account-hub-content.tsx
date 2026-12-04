@@ -59,6 +59,7 @@ import { ManagedGitNotice } from '@kortix/ui/access/iam/managed-git-notice';
 import { MemberAccessPanel } from '@/components/iam/member-access-panel';
 import { MfaRequiredCard } from '@/components/iam/mfa-required-card';
 import { SessionOversightCard } from '@kortix/ui/access/iam/session-oversight-card';
+import { DataBoundaryCard } from '@kortix/ui/access/iam/data-boundary-card';
 import { OAuthAppsCard } from '@/components/iam/oauth-apps-card';
 import { RolesTab } from '@/components/iam/roles-tab';
 import { ScimCard } from '@/components/iam/scim-card';
@@ -86,6 +87,7 @@ import { errorToast, infoToast, successToast, warningToast } from '@kortix/ui/to
 import { UserAvatar } from '@kortix/ui/user-avatar';
 import { BillingTab } from '@/features/accounts/settings/billing-tab';
 import { BrandingTab } from '@/features/accounts/settings/branding-tab';
+import { DpaCard } from '@/features/accounts/settings/dpa-card';
 import { TransactionsTab } from '@/features/accounts/settings/transactions-tab';
 import { ALL_PROJECTS } from '@/features/billing/cost-explorer/cost-explorer';
 import { GlobalUpgradeModal } from '@/features/billing/global-upgrade-modal';
@@ -699,6 +701,13 @@ export function AccountHubContent({
                 <AccountSessionsPanel accountId={account.account_id} canManage={canWriteAccount} />
               </div>
               <KeyRulesCard accountId={account.account_id} canManage={canWriteAccount} />
+              {/* Where the workspace's data lives, and the switch that keeps
+                  it in the EU. The API decides every state and refusal
+                  (accounts/data-boundary.ts); see `data-boundary-card.tsx`. */}
+              <DataBoundaryCard accountId={account.account_id} />
+              {/* The optional DPA, signed on Documenso. Kortix cloud only;
+                  the row hides itself on a self-hosted deployment. */}
+              <DpaCard />
             </div>
           ) : null}
           {/* section-panes:end — source tests slice the panes up to here. */}

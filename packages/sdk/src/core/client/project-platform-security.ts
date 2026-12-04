@@ -79,6 +79,17 @@ export function bindProjectPlatformSecurity(projectId: string) {
           remove: (connectionId: string) => P.removeEmailInbox(projectId, connectionId),
         },
       },
+      phone: {
+        /** Numbers for sale on the server's carrier account. */
+        available: (input?: Parameters<typeof P.searchAvailablePhoneNumbers>[1]) => P.searchAvailablePhoneNumbers(projectId, input),
+        /** The numbers: accounts of the phone connector. */
+        numbers: {
+          list: () => P.listPhoneNumbers(projectId),
+          add: (input: Parameters<typeof P.addPhoneNumber>[1]) => P.addPhoneNumber(projectId, input),
+          update: (...a: DropFirst<Parameters<typeof P.updatePhoneNumber>>) => P.updatePhoneNumber(projectId, ...a),
+          remove: (connectionId: string) => P.removePhoneNumber(projectId, connectionId),
+        },
+      },
     },
 
     /** Toggle a feature flag (Customize → Feature flags). Pass `enabled: null` to clear the override. */

@@ -112,6 +112,9 @@ function PoolChoices({ projectId, providers, providerId, onProviderChange, keys,
         onCheckedChange={(checked) => onChange(checked === true ? [...selected, secret.secret_id] : selected.filter((value) => value !== secret.secret_id))}
         label={<span className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-0 flex-1 truncate">{secret.label}</span>
+          {secret.paused_at ? (
+            <span className="text-muted-foreground shrink-0 text-xs font-normal">{t('pausedStatus')}</span>
+          ) : null}
           {providerId === 'codex' && needsReconnection(secret) && (
             <span className="text-muted-foreground shrink-0 text-xs font-normal">{t('needsReconnection')}</span>
           )}

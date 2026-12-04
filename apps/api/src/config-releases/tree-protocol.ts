@@ -13,6 +13,7 @@ import {
   agentReleaseFiles,
   buildConfigArchive,
   ConfigArchiveTooLargeError,
+  ConfigListTimeoutError,
   isComposedSource,
   listConfigFiles,
   readComposedRelease,
@@ -66,6 +67,14 @@ export const treeOps = {
     const resolved = await sourceOf(args);
     if (!('source' in resolved)) throw new Error(resolved.reason);
     return readComposedRelease(args.mirror, resolved.source, { archive: args.archive, limit: args.limit });
+  },
+  /** The paths of one agent's release at the commit (`agentReleaseFiles`), without the paths the whole-tree release leaves out. No archive. */
+  agentFiles: async (args: CommitArgs & { input: AgentFileListInput }): Promise<{ files: string[] } | { reason: string }> => {
+    const resolved = await sourceOf(args);
+    if (!('source' in resolved)) return { reason: resolved.reason };
+    const ignored = new Set(resolved.source.exportIgnored);
+    const files = await agentReleaseFiles(args.mirror, resolved.source.rootTree, args.input);
+    return { files: files.map(([path]) => path).filter((path) => !ignored.has(path)) };
   },
   /**
    * One agent's release tree at the commit: its files (`agentReleaseFiles`,
@@ -128,16 +137,18 @@ export function serializeError(error: unknown): SerializedError {
 }
 
 /**
- * The error a serialized one stands for. `ConfigArchiveTooLargeError` is
- * rebuilt, so `instanceof` holds; any other keeps its name, message and
+ * The error a serialized one stands for. `ConfigArchiveTooLargeError` and its
+ * `ConfigListTimeoutError` are rebuilt, so `instanceof` holds; any other keeps its name, message and
  * fields (`isObjectFetchTooLarge` reads the name).
  */
 export function deserializeError(serialized: SerializedError, requestId?: number): Error {
   const { name, message, fields } = serialized;
   const error =
-    name === 'ConfigArchiveTooLargeError'
-      ? new ConfigArchiveTooLargeError(Number(fields.limit), typeof fields.actualBytes === 'number' ? fields.actualBytes : undefined)
-      : Object.assign(new Error(message), fields);
+    name === 'ConfigListTimeoutError'
+      ? new ConfigListTimeoutError()
+      : name === 'ConfigArchiveTooLargeError'
+        ? new ConfigArchiveTooLargeError(Number(fields.limit), typeof fields.actualBytes === 'number' ? fields.actualBytes : undefined)
+        : Object.assign(new Error(message), fields);
   error.name = name;
   if (requestId !== undefined) Object.assign(error, { [REQUEST_ID]: requestId });
   return error;

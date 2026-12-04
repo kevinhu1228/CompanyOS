@@ -109,11 +109,15 @@ export function useComposerDictation({
         const retry = [{ label: t('retry'), onClick: () => void uploadFnRef.current(clip) }];
         if (status === 402 && code !== 'budget_exceeded') {
           const accountId = (error as ApiError).data?.account_id;
-          openUpgradeDialog({ reason: 'insufficient_credits', ...(accountId ? { accountId } : {}) });
+          openUpgradeDialog({ reason: 'insufficient_credits', ...(accountId ? { accountId } : {}), trigger: 'dictation' });
         } else if (code === 'budget_exceeded') {
           errorToast(error instanceof Error ? error.message : t('failed'));
         } else if (code === 'dictation_unavailable') {
           errorToast(t('unavailable'));
+          void info.refetch();
+        } else if (code === 'data_boundary') {
+          // The EU data boundary turned on after the mic showed: the server's sentence says why.
+          errorToast(error instanceof Error ? error.message : t('unavailable'));
           void info.refetch();
         } else if (status === 429 || code === 'dictation_busy') {
           errorToast(t('busy'), { actions: retry });

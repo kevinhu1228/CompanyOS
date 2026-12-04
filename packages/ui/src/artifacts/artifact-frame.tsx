@@ -2,7 +2,8 @@
 
 import { forwardRef, useLayoutEffect, useState } from 'react';
 
-import { claimFrame, ensureFrame } from '../apps/app-preview-pool';
+import Loading from '../primitives/loading';
+import { claimFrame, ensureFrame, useFrameStatus } from '../apps/app-preview-pool';
 import { ARTIFACT_FRAME_ALLOW, ARTIFACT_IFRAME_SANDBOX } from './frame-policy';
 
 /**
@@ -34,25 +35,32 @@ export const ArtifactFrame = forwardRef<
 >(function ArtifactFrame({ frameKey, src, title, className, preview }, ref) {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const interactive = !preview;
+  const status = useFrameStatus(frameKey);
+  const [shownKey, setShownKey] = useState(frameKey);
+  const shownStatus = useFrameStatus(shownKey);
+  // Prepare saved revisions in the existing parking lot; keep the loaded page until ready.
+  useLayoutEffect(() => { ensureArtifactFrame(frameKey, src, title); }, [frameKey, src, title]);
+  useLayoutEffect(() => {
+    if (frameKey !== shownKey && (artifactOf(frameKey) !== artifactOf(shownKey) || shownStatus !== 'loaded' || status === 'loaded')) setShownKey(frameKey);
+  }, [frameKey, shownKey, shownStatus, status]);
   const frameClass = `${className ?? ''} ${preview ? PREVIEW_CANVAS : ARTIFACT_CANVAS}`;
 
   useLayoutEffect(() => {
     if (!slot) return;
-    ensureArtifactFrame(frameKey, src, title);
-    const release = claimFrame(frameKey, slot, {
+    const release = claimFrame(shownKey, slot, {
       className: frameClass,
       style: {},
       interactive,
     });
     // The viewer hands the keyboard to the page, so a deck's arrow keys work at once.
-    const claimed =
-      Array.from(slot.querySelectorAll('iframe')).find(
-        (candidate) => candidate.dataset.frameKey === frameKey,
-      ) ?? null;
+    const currentFrame = () => Array.from(document.querySelectorAll('iframe')).find(
+      (candidate) => candidate.dataset.frameKey === shownKey && candidate.isConnected,
+    ) ?? null;
+    const claimed = currentFrame();
     // A page that reloads under the person (a new version saved by someone else) keeps the
     // keyboard where it was: it takes it only if the page it replaces had it, and never from a
     // field the person types in.
-    const page = artifactOf(frameKey);
+    const page = artifactOf(shownKey);
     const previous = releasedFocus.get(page);
     releasedFocus.delete(page);
     const reload = !!previous && Date.now() - previous.at < RELOAD_MS;
@@ -61,13 +69,12 @@ export const ArtifactFrame = forwardRef<
     return () => {
       releasedFocus.set(page, {
         at: Date.now(),
-        focused: !!claimed && claimed.ownerDocument.activeElement === claimed,
+        focused: currentFrame()?.ownerDocument.activeElement === currentFrame(),
       });
       release();
     };
     // The URL is read once per key: a refetch must not reload the page.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameKey, slot, interactive, frameClass]);
+  }, [shownKey, slot, interactive, frameClass]);
 
   return (
     <div
@@ -77,7 +84,13 @@ export const ArtifactFrame = forwardRef<
         else if (ref) ref.current = node;
       }}
       className="absolute inset-0"
-    />
+    >
+      {(shownStatus === null || shownStatus === 'loading') && !preview ? (
+        <div className="bg-background pointer-events-none absolute inset-0 z-10 grid place-items-center">
+          <Loading className="size-4" />
+        </div>
+      ) : null}
+    </div>
   );
 });
 

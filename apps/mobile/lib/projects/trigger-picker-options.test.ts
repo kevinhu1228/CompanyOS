@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { filterTriggerAgents, flattenTriggerModelCatalog } from './trigger-picker-options';
 
 describe('filterTriggerAgents', () => {
-  test('drops subagents and keeps primary + unset-mode roles', () => {
+  test('keeps every enabled agent, whatever its mode', () => {
     const result = filterTriggerAgents([
       { name: 'default', path: 'a', description: 'Default agent', mode: 'primary' },
       { name: 'helper', path: 'b', description: null, mode: 'subagent' },
@@ -11,6 +11,7 @@ describe('filterTriggerAgents', () => {
     ]);
     expect(result).toEqual([
       { name: 'default', description: 'Default agent' },
+      { name: 'helper', description: null },
       { name: 'legacy', description: null },
     ]);
   });

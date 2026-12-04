@@ -488,8 +488,9 @@ export function grantSecretToAgentV2(
 // `block.behavior` (behavior + `prompt`), mapped onto that block and, at most,
 // the agent's prompt file. No `.md` frontmatter is ever written.
 
-/** v3 behavior keys: the editor serves and writes them as `behavior`. */
+/** v3 behavior keys: the editor serves and writes them as `behavior`. `mode` and `hidden` are deprecated: read, never written. */
 const BEHAVIOR_KEYS_V3: readonly string[] = [
+  'primary',
   'description',
   'mode',
   'model',
@@ -585,8 +586,15 @@ export function agentConfigViewV3(
     else governance[key] = EVERY_GRANT_WIRE_KEYS.includes(key) && isEveryGrant(value) ? 'all' : value;
   }
   if (block.prompt_file !== undefined && promptText?.trim()) behavior.prompt = promptText;
+  // The deprecated `mode: primary` reads as `primary: true`.
+  if (isPrimaryBlock(block)) behavior.primary = true;
   const repository = normalizeRepositoryAccess(governance, true);
   return { governance: repository.ok ? repository.block : governance, behavior };
+}
+
+/** `primary: true`, or the deprecated `mode: primary`. */
+function isPrimaryBlock(block: Record<string, unknown>): boolean {
+  return block.primary === true || block.mode === 'primary';
 }
 
 export type ApplyAgentConfigV3Result =
@@ -655,6 +663,14 @@ export function applyAgentConfigV3(
       promptWrite = { path, content: text };
     }
   }
+  // `primary: true` is the one visibility switch. A write drops the deprecated `mode` and
+  // `hidden`; a body without `primary` maps an old client's `mode`, else keeps the agent's.
+  const sent = input.behavior ?? {};
+  const primary = typeof sent.primary === 'boolean' ? sent.primary : typeof sent.mode === 'string' ? sent.mode === 'primary' : isPrimaryBlock(current);
+  delete next.mode;
+  delete next.hidden;
+  delete next.primary;
+  if (primary) next.primary = true;
   for (const key of GRANT_KEYS_V3) {
     if (next[key] === 'none') delete next[key];
   }

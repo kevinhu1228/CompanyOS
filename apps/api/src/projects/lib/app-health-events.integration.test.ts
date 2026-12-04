@@ -9,8 +9,8 @@
  * App's log still records it as `unmatched`, with the fix in the reason.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { accountMembers, apps, notifications, projectMonitorEvents, projectTriggerRuntime } from '@kortix/db';
-import { and, eq } from 'drizzle-orm';
+import { accountMembers, apps, notifications, projectTriggerExecutions, projectTriggerRuntime } from '@kortix/db';
+import { and, eq, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
 import { insertIntoView } from '../../__tests__/helpers/compat-views';
 import { removeSeeded, seedProject, type SeededProject } from '../../__tests__/helpers/integration-fixtures';
@@ -46,12 +46,27 @@ async function runtime(slug: string) {
   return row!;
 }
 
-/** The log rows of one trigger slug ('' = unmatched), oldest first. */
+/** The App events one trigger ran, oldest first ('' = the App events no trigger ran). */
 async function rows(slug: string) {
-  const list = await db.select().from(projectMonitorEvents)
-    .where(and(eq(projectMonitorEvents.projectId, project.project_id), eq(projectMonitorEvents.slug, slug)))
-    .orderBy(projectMonitorEvents.ingestedAt);
-  return list.map((row) => ({ name: (row.line as { name?: string }).name, line: row.line as Record<string, unknown>, status: row.status, reason: row.lastError, epoch: row.boxEpoch }));
+  const epoch = (app: unknown) => `app:${app === 'quiet-watch' ? QUIET_APP_ID : APP_ID}`;
+  if (slug === '') {
+    const unmatched = (await db.execute(sql`
+      select e.data from kortix.workspace_events e
+       where e.project_id = ${project.project_id} and e.type like 'app.%'
+         and not exists (select 1 from kortix.project_trigger_executions x where x.project_id = e.project_id and x.event_id = e.event_id)
+       order by e.recorded_at`)) as unknown as Array<{ data: Record<string, unknown> }>;
+    return unmatched.map(({ data }) => ({ name: data.name as string, line: { ...data, data: data.payload }, status: 'unmatched', reason: null, epoch: epoch(data.app) }));
+  }
+  const list = (await db.execute(sql`
+    select x.status, x.last_error, x.payload, e.data from kortix.project_trigger_executions x
+      join kortix.workspace_events e on e.project_id = x.project_id and e.event_id = x.event_id
+     where x.project_id = ${project.project_id} and x.slug = ${slug} and x.source = 'app'
+     order by x.created_at`)) as unknown as Array<{ status: string; last_error: string | null; payload: { event: Record<string, unknown> }; data: Record<string, unknown> }>;
+  return list.map((row) => {
+    // An App's event is private to the App: its run stores a reference, never the content.
+    expect(row.payload.event).toMatchObject({ withheld: true });
+    return { name: row.data.name as string, line: { ...row.data, data: row.data.payload }, status: row.status, reason: row.last_error, epoch: epoch(row.data.app) };
+  });
 }
 
 async function inbox(slug: string) {
@@ -80,11 +95,22 @@ beforeAll(async () => {
   // A repair trigger with a window of its own: Kortix never stamps it, so no window applies.
   await seed('repair-window', 'status-watch', { event: 'kortix.app.recovered', expect: 600, heardMinutesAgo: 25 });
   await seed('quiet-work', 'quiet-watch', { event: 'tick', expect: 600, heardMinutesAgo: 25 });
+  // Event triggers on the App's events: one hears the App (a work trigger), one only Kortix's crash report.
+  const eventTrigger = (slug: string, types: string[]) => db.insert(projectTriggerRuntime).values({
+    projectId: project.project_id, slug, triggerType: 'log', enabled: true, scheduleRevision: 'e'.repeat(64),
+    scheduleSpec: {
+      slug, path: `kortix.yaml#triggers.${slug}`, name: slug, type: 'log', agent: 'default', model: null, enabled: true,
+      promptTemplate: 'x', cron: null, runAt: null, timezone: 'UTC', secretEnv: null, sessionMode: 'fresh', pinnedSessionId: null,
+      sessionKey: null, filter: null, log: { types, source: null, subject: null },
+    },
+    updatedAt: new Date(Date.now() - 120 * MIN),
+  });
+  await eventTrigger('event-work', ['app.status-watch.*']);
+  await eventTrigger('event-crashed', ['app.status-watch.crashed']);
 });
 
 afterAll(async () => {
   setTriggerAlertNotifierForTest(null);
-  await db.delete(projectMonitorEvents).where(eq(projectMonitorEvents.projectId, project.project_id));
   await db.delete(projectTriggerRuntime).where(eq(projectTriggerRuntime.projectId, project.project_id));
   await db.delete(apps).where(eq(apps.projectId, project.project_id));
   await removeSeeded([project]);
@@ -108,8 +134,7 @@ test('a silence alert writes kortix.app.silent to the trigger on that name only,
   for (const slug of ['any', 'work', 'back', 'crashed']) expect(await rows(slug)).toEqual([]);
   // No listener on quiet-watch: the log keeps it as unmatched, with the fix.
   const unmatched = (await rows('')).filter((row) => row.epoch === `app:${QUIET_APP_ID}`);
-  expect(unmatched.map((row) => [row.name, row.status])).toEqual([['kortix.app.silent', 'skipped']]);
-  expect(unmatched[0]!.reason).toContain('add one with on: { event: kortix.app.silent, app: quiet-watch }');
+  expect(unmatched.map((row) => [row.name, row.status])).toEqual([['kortix.app.silent', 'unmatched']]);
   // Kortix speaking is not the App speaking.
   expect((await runtime('work')).lastEventAt!.getTime()).toBeLessThan(Date.now() - 20 * MIN);
 
@@ -130,11 +155,12 @@ test('the App posts again: the alert ends and kortix.app.recovered reaches its l
 
 test('a crashing App: one crash alert per work trigger, kortix.app.crashed once, then recovered', async () => {
   const at = Date.now();
-  expect(await raiseAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch', episode: `rt-1:${at}`, restarts: 3 })).toBe(2); // work, any
+  expect(await raiseAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch', episode: `rt-1:${at}`, restarts: 3 })).toBe(3); // work, any, event-work
   expect((await runtime('work')).alertSource).toBe('crash');
   expect((await runtime('any')).alertSource).toBe('crash');
+  expect((await runtime('event-work')).alertSource).toBe('crash');
   // The repair listeners get the event, not an alert.
-  for (const slug of ['repair', 'back', 'crashed', 'repair-window']) expect((await runtime(slug)).alertFailingSince).toBeNull();
+  for (const slug of ['repair', 'back', 'crashed', 'repair-window', 'event-crashed']) expect((await runtime(slug)).alertFailingSince).toBeNull();
   const work = await inbox('work');
   expect(work.at(-1)).toMatchObject({ kind: 'automation_failed', body: expect.stringContaining(crashMessage('status-watch', 3)) });
   expect((await rows('crashed')).map((row) => row.name)).toEqual(['kortix.app.crashed']);
@@ -144,7 +170,7 @@ test('a crashing App: one crash alert per work trigger, kortix.app.crashed once,
   expect(await rows('crashed')).toHaveLength(1);
   expect(await inbox('work')).toHaveLength(work.length);
 
-  expect(await clearAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch' })).toBe(2);
+  expect(await clearAppCrashAlerts({ projectId: project.project_id, appSlug: 'status-watch' })).toBe(3);
   expect((await runtime('work')).alertFailingSince).toBeNull();
   expect((await inbox('work')).at(-1)?.kind).toBe('automation_recovered');
   expect((await rows('back')).map((row) => row.line.data)).toEqual([{ trigger: 'work', cause: 'silence' }, { cause: 'crash' }]);
@@ -162,8 +188,8 @@ test('a test narrowed to one trigger reaches only that trigger; one that does no
   const one = asTestEvents([{ name: 'status.changed', id: 'narrow-1' }]);
   const narrowed = await ingestAppEvents({ projectId: project.project_id, appId: APP_ID, appSlug: 'status-watch', events: one, test: true, only: 'work-2' });
   expect(narrowed).toMatchObject({ triggers: 1, accepted: 1, unmatched: 0 });
-  const reached = (await db.select().from(projectMonitorEvents).where(eq(projectMonitorEvents.projectId, project.project_id)))
-    .filter((row) => (row.line as { id?: string }).id === 'test-narrow-1').map((row) => row.slug);
+  const reached = (await db.select().from(projectTriggerExecutions).where(eq(projectTriggerExecutions.projectId, project.project_id)))
+    .filter((row) => (row.payload as { event?: { id?: string } }).event?.id === 'test-narrow-1').map((row) => row.slug);
   expect(reached).toEqual(['work-2']);
 
   const miss = await ingestAppEvents({ projectId: project.project_id, appId: APP_ID, appSlug: 'status-watch', events: asTestEvents([{ name: 'status.changed' }]), test: true, only: 'nope' });

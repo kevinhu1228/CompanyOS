@@ -40,6 +40,7 @@ import {
   parseExecArgs,
   stringValue,
 } from '../connector-gateway/io.ts';
+import { saveCallerOnly } from '../connector-gateway/caller-only.ts';
 import { saveResult } from '../connector-gateway/result-spill.ts';
 import { resolveProjectId } from '../project-link.ts';
 import { tokenRejectedLine } from '../command-helpers.ts';
@@ -78,7 +79,7 @@ interface ConnectorCallInput {
 
 const CONNECTOR_CALL_USAGE =
   'usage: kortix connectors call <connector>.<action> [json-args | @args.json | -] ' +
-  '[--account <label>] [--reason <text>] [--attach <file>]... [--attach-path <dotted.path>] [--out <file>] ' +
+  '[--account <label>] [--reason <text>] [--attach <file>]... [--attach-path <dotted.path>] [--out <file>] [--secrets-to <file>] ' +
   '(split form also supported: <connector> <action> [json-args])';
 
 /**
@@ -250,6 +251,7 @@ async function show({ args, flags }: Invocation): Promise<void> {
 async function call({ args, flags, repeated }: Invocation): Promise<void> {
   const { slug, action, rawArgs } = parseConnectorCallInput(args, flags);
   if (flags.out === true) throw new CliError('--out needs a file path', 'USAGE');
+  if (flags['secrets-to'] === true) throw new CliError('--secrets-to needs a file path', 'USAGE');
   const connector = await connectorClient(stringValue(flags.project), stringValue(flags.host));
   let parsed = await readCallArgs(rawArgs);
   // A valueless `--attach` is the `true` sentinel — it carries no path.
@@ -327,8 +329,12 @@ async function call({ args, flags, repeated }: Invocation): Promise<void> {
     out({ ...result, ok: false, status: 'tool_error', error: raw.error ?? raw.upstream_error ?? 'the tool reported an error' });
     throw new ExitAfterOutput(1);
   }
+  // `--secrets-to <file>`: `caller_only` values (a password, a code) go to a
+  // private file, never to stdout, so they stay out of the session transcript.
+  const secretsPath = stringValue(flags['secrets-to']);
+  const printed = secretsPath ? await saveCallerOnly(result, resolve(secretsPath)) : result;
   const outPath = stringValue(flags.out);
-  out(outPath ? await saveResult(result, resolve(outPath)) : result);
+  out(outPath ? await saveResult(printed, resolve(outPath)) : printed);
 }
 
 async function upload({ args, flags }: Invocation): Promise<void> {
@@ -460,7 +466,7 @@ const CONNECTORS_HELP = {
     ls: 'kortix connectors ls — list connectors + tools this session can use',
     discover: 'kortix connectors discover "<intent>" — search tools by natural language',
     show: "kortix connectors show <connector>.<action> — show a tool's input and output schema",
-    call: "kortix connectors call <connector> <action> '<json-args>'|@args.json|- [--account <label|id|me|workspace>] [--reason <text>] [--attach <file>]... [--attach-path <dotted.path>] — run a tool or return its approval link; the result echoes the account it ran as. With several accounts and none named/pinned, denied with reason account_required — name --account or pin a default. --attach stages a file from /workspace/{output,artifacts,reports,deliverables} and appends its reference to the action's attachments array (e.g. Microsoft Graph body.message.attachments); the gateway builds the provider's attachment item. Never put base64 in args. --reason <text> tells the human approver what the call does when policy holds it (who it emails, what it says, what it deletes); always pass it for writes whose args are only ids (send_draft, delete, merge). --out <file> writes the full JSON result to <file> and prints only { saved_to, bytes, shape } — use it for list/search calls that can return more than ~16 KB, then query the file with jq or bun",
+    call: "kortix connectors call <connector> <action> '<json-args>'|@args.json|- [--account <label|id|me|workspace>] [--reason <text>] [--attach <file>]... [--attach-path <dotted.path>] — run a tool or return its approval link; the result echoes the account it ran as. With several accounts and none named/pinned, denied with reason account_required — name --account or pin a default. --attach stages a file from /workspace/{output,artifacts,reports,deliverables} and appends its reference to the action's attachments array (e.g. Microsoft Graph body.message.attachments); the gateway builds the provider's attachment item. Never put base64 in args. --reason <text> tells the human approver what the call does when policy holds it (who it emails, what it says, what it deletes); always pass it for writes whose args are only ids (send_draft, delete, merge). --out <file> writes the full JSON result to <file> and prints only { saved_to, bytes, shape } — use it for list/search calls that can return more than ~16 KB, then query the file with jq or bun. --secrets-to <file> writes the result's caller_only values (passwords, 2FA codes, one-time URLs) to <file> (mode 0600) and prints [saved to <file>] in their place, so a secret never enters the session transcript; read a value only inside the command that uses it, e.g. agent-browser fill @e5 \"$(jq -r .password <file>)\"",
     upload:
       'kortix connectors upload <file> --connector <slug> — stage one file; prints `ref`, the value {"$kortix_attachment":"<id>"}. Put it in call args: as an attachments[] element it becomes the provider attachment item, in a string field (contentBytes, content) it becomes the base64. Single-use, expires in 24 h',
     add: 'kortix connectors add <slug> --provider composio --app <toolkit> — add a managed app connector NOW (no CR), then connect',

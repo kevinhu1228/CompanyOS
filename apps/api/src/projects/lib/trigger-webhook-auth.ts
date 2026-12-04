@@ -9,7 +9,7 @@ import { normalizeString } from './serializers';
  * session reminder's fire (`lib/session-reminders.ts`); it only re-prompts a session.
  * `change_request` is a merged change request (`lib/runtime-triggers.ts`).
  */
-export type TriggerFireSource = 'cron' | 'webhook' | 'manual' | 'monitor' | 'reminder' | 'event' | 'app' | 'change_request';
+export type TriggerFireSource = 'cron' | 'webhook' | 'manual' | 'monitor' | 'reminder' | 'event' | 'app' | 'change_request' | 'log';
 
 export function normalizeSignatureHeader(value: string | null): string | null {
   const header = normalizeString(value);

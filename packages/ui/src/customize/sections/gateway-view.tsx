@@ -92,6 +92,7 @@ import { ModelSelector } from '../../session/models/model-selector';
 import type { ResourceScope } from '../shared/agent-resource-scope';
 import { CapabilityPageShell } from '../shared/capability-page-shell';
 import { GatewayAccessTab } from './gateway-access-tab';
+import { DataBoundaryModelsNotice } from './llm-provider/data-boundary-notice';
 import { CustomProviderPanel } from './llm-provider/custom-provider-panel';
 import { ModelsTab } from './llm-provider/models-tab';
 import { GatewayLogs } from './view/gateway/gateway-logs';
@@ -318,6 +319,11 @@ export function LlmSections({
 
   return (
     <>
+      {/* Setting up a provider while the EU data boundary is on: every
+          provider works, and where its data goes depends on its setup. */}
+      {(tab === 'providers' || tab === 'custom') && (
+        <DataBoundaryModelsNotice projectId={projectId} className="mb-4" />
+      )}
       {tab === 'providers' && providersVariant === 'accordion' && (
         <ProviderAccordion
           projectId={projectId}

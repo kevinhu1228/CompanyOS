@@ -21,6 +21,7 @@ let claimedRow: SessionLifecycleCommandRow;
 const realConfig = await import('../../../config');
 mock.module('../../../config', () => ({ ...realConfig, config: { KORTIX_URL: 'https://api.test' } }));
 mock.module('../../../shared/db', () => ({
+  afterDbCommit: () => false,
   hasDatabase: () => true,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   db: { select: () => ({ from: (table: unknown) => ({ where: () => ({ limit: async () => table === projects && projectPresent ? [projectRowFor()] : [] }) }) }) },

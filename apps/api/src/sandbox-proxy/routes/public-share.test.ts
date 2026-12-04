@@ -5,6 +5,7 @@ import { Hono } from 'hono';
 // routing and response policy, so the read answers "no such token" without a
 // network.
 mock.module('../../shared/db', () => ({
+  afterDbCommit: () => false,
   hasDatabase: true,
   db: {
     select: () => ({

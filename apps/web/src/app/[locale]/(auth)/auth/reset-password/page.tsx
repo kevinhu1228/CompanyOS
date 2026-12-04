@@ -19,7 +19,10 @@ function ResetPasswordContent() {
   const frame = useKortixAuthFrame();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const code = searchParams.get('code');
+  // `code`: GoTrue's PKCE redirect, exchanged by the browser client.
+  // `verified=1`: /auth/callback already verified the emailed token hash on
+  // the email-link page's POST and set the session (lib/auth/email-link.ts).
+  const hasLink = Boolean(searchParams.get('code')) || searchParams.get('verified') === '1';
 
   const [pending, setPending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -34,6 +37,7 @@ function ResetPasswordContent() {
       if (result && typeof result === 'object' && 'success' in result && result.success) {
         const url = new URL(window.location.href);
         url.searchParams.delete('code');
+        url.searchParams.delete('verified');
         router.replace(url.pathname + url.search + url.hash);
         setSuccess(true);
         return;
@@ -50,7 +54,7 @@ function ResetPasswordContent() {
 
   // Link missing / expired — guide the user to request a fresh one instead of
   // dead-ending on an error.
-  if (!code && !success) {
+  if (!hasLink && !success) {
     return (
       <AuthCardShell
         frame={frame}

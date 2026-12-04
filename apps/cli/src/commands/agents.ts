@@ -1,12 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { MY_KORTIX_DISPLAY_NAME } from '@kortix/shared';
-import type {
-  AgentConfigBlock,
-  AgentConfigResponse,
-  AgentGrantSetV2,
-  ModelDefaultsResponse,
-  ProjectConfigSummary,
-  ProjectDetail,
+import {
+  isPrimaryAgent,
+  type AgentConfigBlock,
+  type AgentConfigResponse,
+  type AgentGrantSetV2,
+  type ModelDefaultsResponse,
+  type ProjectConfigSummary,
+  type ProjectDetail,
 } from '@kortix/sdk';
 import { splitHelp } from '../command-argv.ts';
 
@@ -188,13 +189,11 @@ function renderAgent(
   const pin = pins[agent.name];
   const model = agentModel(agent, pin);
   const modelText = model ? `${C.cyan}${model}${C.reset}` : `${C.dim}model default${C.reset}`;
-  // The web Agents card's badges: the default-agent star, the mode (omitted
-  // for the implicit primary) and disabled.
+  // The web Agents card's badges: the default-agent star, `primary` (shown up front) and disabled.
   const markers: string[] = [];
   if (agent.name === defaultAgent) markers.push('default agent');
   if (pin) markers.push('pin');
-  const mode = agent.mode?.toLowerCase();
-  if (mode && mode !== 'primary') markers.push(mode);
+  if (isPrimaryAgent(agent)) markers.push('primary');
   if (agent.enabled === false) markers.push('disabled');
   const tail = markers.length > 0 ? ` ${C.dim}· ${markers.join(' · ')}${C.reset}` : '';
   // A built-in agent has no file: say what it is instead of a path.

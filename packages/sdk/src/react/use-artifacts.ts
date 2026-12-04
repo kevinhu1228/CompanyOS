@@ -37,6 +37,7 @@ export function useArtifacts(
     enabled: !!projectId,
     // A new filter keeps the cards (and their loaded previews) until the next list arrives.
     placeholderData: (prev, previousQuery) => {
+      if (previousQuery?.queryKey[2] !== projectId) return undefined;
       const previousFilter = previousQuery?.queryKey.at(-1);
       if (typeof previousFilter !== 'string') return undefined;
       const previousFolder = JSON.parse(previousFilter).folder_id;
@@ -44,17 +45,29 @@ export function useArtifacts(
       return previousFolder === filter.folder_id || (rootScope(previousFolder) && rootScope(filter.folder_id)) ? prev : undefined;
     },
     ...contract('inventory'),
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: false,
   });
 }
 
 /** One artifact now, or at a version (a Files commit), with its files and a signed `view_url`. */
-export function useArtifact(projectId: string | null | undefined, artifactId: string | null | undefined, version?: string) {
-  return useQuery({
+export function useArtifact(projectId: string | null | undefined, artifactId: string | null | undefined, version?: string, options: { live?: boolean } = {}) {
+  const result = useQuery({
     queryKey: qk.project.artifact(projectId ?? '', artifactId ?? '', version ?? 'current'),
     queryFn: () => getArtifact(projectId as string, artifactId as string, version ? { version } : {}),
     enabled: !!projectId && !!artifactId,
     ...contract('inventory'),
+    // File edits outside this session have no artifact event; revalidate only visible current details.
+    refetchInterval: (query) => !options.live || version || isRevoked(query.state.error) ? false : 5_000,
+    refetchIntervalInBackground: false,
   });
+  // Keep the error entry: removing an observed query would start another fetch.
+  return isRevoked(result.error) ? { ...result, data: undefined } : result;
+}
+
+function isRevoked(error: unknown): boolean {
+  const status = error instanceof Error && 'status' in error ? error.status : undefined;
+  return status === 403 || status === 404;
 }
 
 /** The text a doc shows: the entry at `version.id` (an old version) or at `entry_version` (now). */
@@ -63,15 +76,15 @@ function textVersion(artifact: Pick<ArtifactDetail, 'entry_version' | 'version'>
 }
 
 /**
- * A doc's Markdown. Keyed on the entry version, so it never changes and never
- * goes stale: a save moves the version, and the next open reads the new key.
+ * Historical reads are pinned and immutable. Current content is fetched without
+ * a version: it can race the detail read, so it must be stale on the next open.
  */
 export function useArtifactText(projectId: string | null | undefined, artifact: ArtifactDetail | null | undefined) {
   return useQuery({
     queryKey: qk.project.artifactText(projectId ?? '', artifact?.artifact_id ?? '', artifact ? textVersion(artifact) : ''),
     queryFn: () => readText(projectId as string, artifact as ArtifactDetail),
     enabled: !!projectId && !!artifact,
-    staleTime: Infinity,
+    staleTime: artifact?.version.id ? Infinity : 0,
   });
 }
 
@@ -90,11 +103,12 @@ export async function prefetchArtifact(queryClient: QueryClient, projectId: stri
     queryFn: () => getArtifact(projectId, artifactId),
     ...contract('inventory'),
   });
-  if (detail.type !== 'doc') return;
+  // Clearing/removing the detail is a lifecycle boundary (delete, logout, workspace reset).
+  if (queryClient.getQueryData(qk.project.artifact(projectId, artifactId)) !== detail || detail.type !== 'doc') return;
   await queryClient.prefetchQuery({
     queryKey: qk.project.artifactText(projectId, artifactId, textVersion(detail)),
     queryFn: () => readText(projectId, detail),
-    staleTime: Infinity,
+    staleTime: detail.version.id ? Infinity : 0,
   });
 }
 
@@ -146,6 +160,7 @@ export function useArtifactTypes(projectId: string | null | undefined) {
 /** Every write; each one refreshes the gallery and the open artifact. */
 export function useArtifactMutations(projectId: string) {
   const qc = useQueryClient();
+  const refreshList = () => qc.invalidateQueries({ queryKey: [...qk.project.artifacts(projectId), 'list'] });
   const refresh = () => qc.invalidateQueries({ queryKey: qk.project.artifacts(projectId) });
   const opts = { onSuccess: refresh };
   return {
@@ -161,16 +176,29 @@ export function useArtifactMutations(projectId: string) {
       mutationFn: ({ artifactId, ...input }: SaveArtifactInput & { artifactId: string }) => saveArtifact(projectId, artifactId, input),
       // The editor owns save errors (status line, conflict actions): no second, generic toast.
       onError: () => {},
-      onSuccess: (saved, input) => {
+      onSuccess: async (saved, input) => {
+        await qc.cancelQueries({ queryKey: qk.project.artifact(projectId, saved.artifact_id) });
         seedSavedText(qc, projectId, saved, input);
-        return refresh();
+        qc.setQueryData(qk.project.artifact(projectId, saved.artifact_id), saved);
+        return Promise.all([refreshList(), qc.invalidateQueries({ queryKey: qk.project.artifactVersions(projectId, saved.artifact_id) })]);
       },
     }),
     update: useMutation({
       mutationFn: ({ artifactId, ...input }: UpdateArtifactInput & { artifactId: string }) => updateArtifact(projectId, artifactId, input),
       ...opts,
     }),
-    remove: useMutation({ mutationFn: (artifactId: string) => deleteArtifact(projectId, artifactId), ...opts }),
+    remove: useMutation({
+      mutationFn: (artifactId: string) => deleteArtifact(projectId, artifactId),
+      onSuccess: async (_, artifactId) => {
+        const detailKey = qk.project.artifact(projectId, artifactId).slice(0, -1);
+        const textKey = qk.project.artifactText(projectId, artifactId, '').slice(0, -1);
+        await Promise.all([qc.cancelQueries({ queryKey: detailKey }), qc.cancelQueries({ queryKey: textKey })]);
+        qc.removeQueries({ queryKey: detailKey });
+        qc.removeQueries({ queryKey: textKey });
+        qc.removeQueries({ queryKey: qk.project.artifactVersions(projectId, artifactId) });
+        return refreshList();
+      },
+    }),
     pin: useMutation({
       mutationFn: ({ artifactId, pinned }: { artifactId: string; pinned: boolean }) => setArtifactPinned(projectId, artifactId, pinned),
       ...opts,
@@ -198,6 +226,14 @@ export function useArtifactFolderMutations(projectId: string) {
   return {
     create: useMutation({ mutationFn: (input: ArtifactFolderInput) => createArtifactFolder(projectId, input), onSuccess }),
     update: useMutation({ mutationFn: ({ folderId, ...input }: Partial<ArtifactFolderInput> & { folderId: string }) => updateArtifactFolder(projectId, folderId, input), onSuccess }),
-    remove: useMutation({ mutationFn: (folderId: string) => deleteArtifactFolder(projectId, folderId), onSuccess }),
+    // A deleted folder's artifacts and Apps move up one level: both lists change. The App list only:
+    // its key also holds each App's access session, and re-minting those reloads every preview.
+    remove: useMutation({
+      mutationFn: (folderId: string) => deleteArtifactFolder(projectId, folderId),
+      onSuccess: () => {
+        const apps = qk.project.apps(projectId);
+        return Promise.all([onSuccess(), qc.invalidateQueries({ queryKey: apps, predicate: (q) => q.queryKey[apps.length + 1] !== 'access' })]);
+      },
+    }),
   };
 }

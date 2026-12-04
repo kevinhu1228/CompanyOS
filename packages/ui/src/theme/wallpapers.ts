@@ -32,7 +32,8 @@ export interface Wallpaper {
   thumbs?: { dark: string; light: string };
 }
 
-export const DEFAULT_WALLPAPER_ID = 'dither';
+/** No wallpaper: a new person starts on the plain background and picks one in Appearance. */
+export const DEFAULT_WALLPAPER_ID = 'blank';
 
 function shaderThumbs(id: Wallpaper['id']): Wallpaper['thumbs'] {
   return {
@@ -54,8 +55,13 @@ const GRADIENT_NAMES: Record<GradientWallpaperId, string> = {
   iris: 'Iris',
 };
 
-/** The picker, in order: the default, the ten gradients, Blank, Custom. */
+/** The picker, in order: Blank (the default), Dither, the ten gradients, Custom. */
 export const WALLPAPERS: PickerWallpaper[] = [
+  {
+    id: 'blank',
+    name: 'Blank',
+    type: 'none',
+  },
   {
     id: 'dither',
     name: 'Dither',
@@ -70,11 +76,6 @@ export const WALLPAPERS: PickerWallpaper[] = [
       gradient: GRADIENT_PRESETS[id],
     }),
   ),
-  {
-    id: 'blank',
-    name: 'Blank',
-    type: 'none',
-  },
   // Last, so its controls open directly under its card.
   {
     id: 'custom',

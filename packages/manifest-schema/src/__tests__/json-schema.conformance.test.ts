@@ -959,12 +959,12 @@ const FIXTURES: Fixture[] = [
   {
     name: 'agent file rejected',
     valid: false,
-    input: swapV3('    mode: primary\n', '    mode: primary\n    file: agents/a.md\n'),
+    input: swapV3('    primary: true\n', '    primary: true\n    file: agents/a.md\n'),
   },
   {
     name: 'agent harnesses rejected',
     valid: false,
-    input: swapV3('    mode: primary\n', '    mode: primary\n    harnesses: {}\n'),
+    input: swapV3('    primary: true\n', '    primary: true\n    harnesses: {}\n'),
   },
   {
     name: 'permission.skill rejected',

@@ -14,8 +14,9 @@ export interface AgentSpec {
   path: string;
   /** False: the agent cannot start a session (`enabled: false`, or a validation error on its block). */
   enabled: boolean;
-  /** `mode: subagent`: the agent only runs as another agent's subagent. */
-  subagent?: true;
+  /** `primary: true` (or the deprecated `mode: primary`): the agent shows up front (sidebar, composer agent list).
+   *  Nothing else reads the mode: every enabled agent can run anywhere. */
+  primary?: true;
   /** Which connectors (by slug) this agent may use. `[]` = none (default). */
   connectors: GrantSet;
   /** Connectors that must resolve before the session starts. */

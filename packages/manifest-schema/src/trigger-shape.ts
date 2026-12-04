@@ -4,6 +4,7 @@
  *
  *   on:  { cron, timezone } | { every } | { at } | { webhook: { secret } }
  *        | { event, connector, account?, source?, config? } | { event, app }
+ *        | { event: <type glob> | [<type glob>…], source?, subject? }   (the workspace event log)
  *   run: { agent?, prompt, session?, session_key?, session_id?, model?, payload? }
  *        | { app, path?, method?, payload? }
  *
@@ -19,7 +20,9 @@ const isRow = (value: unknown): value is Row => typeof value === 'object' && val
 
 /** `on:` keys → flat keys, per source. The first matching source wins. */
 function normalizeOn(on: Row): { flat: Row; rest: Row; eventName?: string } | null {
-  const { cron, timezone, every, at, webhook, event, connector, account, source, config, app, ...rest } = on;
+  const { cron, timezone, every, at, webhook, event, connector, account, source, config, app, subject, ...rest } = on;
+  const logShape = event !== undefined && connector === undefined && app === undefined;
+  if (subject !== undefined && !logShape) rest.subject = subject;
   if (cron !== undefined) return { flat: { type: 'cron', cron, ...(timezone !== undefined ? { timezone } : {}) }, rest };
   if (every !== undefined) return { flat: { type: 'cron', every }, rest: { ...rest, ...(timezone !== undefined ? { timezone } : {}) } };
   if (at !== undefined) return { flat: { type: 'cron', run_at: at, ...(timezone !== undefined ? { timezone } : {}) }, rest };
@@ -29,6 +32,20 @@ function normalizeOn(on: Row): { flat: Row; rest: Row; eventName?: string } | nu
   }
   if (event !== undefined && app !== undefined) {
     return { flat: { type: 'app', app }, rest, ...(typeof event === 'string' && event !== '*' ? { eventName: event } : {}) };
+  }
+  // No connector and no App: a handler on the workspace event log (flat `type: log`).
+  if (event !== undefined && connector === undefined) {
+    return {
+      flat: {
+        type: 'log',
+        events: Array.isArray(event) ? event : [event],
+        ...(source !== undefined ? { event_source: source } : {}),
+        ...(subject !== undefined ? { event_subject: subject } : {}),
+        ...(account !== undefined ? { account } : {}),
+        ...(config !== undefined ? { config } : {}),
+      },
+      rest,
+    };
   }
   if (event !== undefined) {
     return {

@@ -23,18 +23,18 @@ import {
 } from './wallpapers';
 
 describe('wallpapers', () => {
-  test('Dither is the default wallpaper', () => {
-    expect(DEFAULT_WALLPAPER_ID).toBe('dither');
+  test('Blank is the default wallpaper', () => {
+    expect(DEFAULT_WALLPAPER_ID).toBe('blank');
   });
 
-  test('Dither leads the picker order', () => {
-    expect(WALLPAPERS[0]?.id).toBe('dither');
+  test('the default leads the picker order', () => {
+    expect(WALLPAPERS[0]?.id).toBe('blank');
   });
 
   test('the default id resolves to a real wallpaper', () => {
     const defaultWallpaper = WALLPAPERS.find((w) => w.id === DEFAULT_WALLPAPER_ID);
     expect(defaultWallpaper).toBeDefined();
-    expect(getWallpaperById(DEFAULT_WALLPAPER_ID).id).toBe('dither');
+    expect(getWallpaperById(DEFAULT_WALLPAPER_ID).id).toBe('blank');
   });
 
   test('every wallpaper id is unique', () => {
@@ -46,19 +46,19 @@ describe('wallpapers', () => {
     expect(getWallpaperById('does-not-exist').id).toBe(WALLPAPERS[0]!.id);
   });
 
-  test('the picker is Dither, ten gradients, Blank, then Custom', () => {
+  test('the picker is Blank, Dither, ten gradients, then Custom', () => {
     const ids = WALLPAPERS.map((w) => w.id);
-    expect(ids[0]).toBe('dither');
-    expect(ids.slice(1, 11) as string[]).toEqual(Object.keys(GRADIENT_PRESETS));
-    expect(ids.slice(11)).toEqual(['blank', 'custom']);
+    expect(ids.slice(0, 2)).toEqual(['blank', 'dither']);
+    expect(ids.slice(2, 12) as string[]).toEqual(Object.keys(GRADIENT_PRESETS));
+    expect(ids.slice(12)).toEqual(['custom']);
     expect(WALLPAPERS.filter((w) => w.type === 'gradient')).toHaveLength(10);
   });
 
   test('a retired id still renders by prop but is not a selectable preference', () => {
     expect(getWallpaperById('brandmark').id).toBe('brandmark');
     expect(getWallpaperById('neuro').id).toBe('neuro');
-    expect(getSelectableWallpaper('brandmark').id).toBe('dither');
-    expect(getSelectableWallpaper('neuro').id).toBe('dither');
+    expect(getSelectableWallpaper('brandmark').id).toBe('blank');
+    expect(getSelectableWallpaper('neuro').id).toBe('blank');
     expect(getSelectableWallpaper('ember').id).toBe('ember');
   });
 });

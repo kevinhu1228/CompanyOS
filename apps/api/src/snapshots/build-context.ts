@@ -42,6 +42,7 @@ import { appCaddyBinaryPath, appdBinaryPath } from '../apps/runtime-artifacts';
 import { buildStarterFiles, DEFAULT_STARTER_TEMPLATE_ID } from '../projects/starter';
 import { assertCliArtifactAttested } from './cli-artifact-attestation';
 import { buildLayeredDockerfile } from './dockerfile-layer';
+import { traceGitCall } from '../lib/git-trace';
 
 const execFileAsyncBC = promisify(execFile);
 
@@ -547,7 +548,10 @@ async function stageScaffoldRepo(contextDir: string): Promise<void> {
     GIT_COMMITTER_NAME: 'Kortix', GIT_COMMITTER_EMAIL: 'noreply@kortix.ai',
     GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
   };
-  const g = (args: string[], cwd: string) => execFileAsyncBC('git', args, { cwd, env, timeout: 60_000 });
+  const g = (args: string[], cwd: string) => {
+    traceGitCall(args, cwd);
+    return execFileAsyncBC('git', args, { cwd, env, timeout: 60_000 });
+  };
   await g(['init', '-b', 'main'], work);
   await g(['config', 'user.name', 'Kortix'], work);
   await g(['config', 'user.email', 'noreply@kortix.ai'], work);

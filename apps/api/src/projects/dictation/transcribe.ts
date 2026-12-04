@@ -172,20 +172,21 @@ export async function transcribeDictation(
     return refusal(415, 'unsupported_audio', 'Send a WebM, Ogg, MP4/M4A, MP3, WAV or FLAC recording.');
   }
   if (audio.size > DICTATION_MAX_BYTES) return refusal(413, 'audio_too_large', 'The recording is larger than 25 MB.');
+
+  const { accountId, projectId, userId } = scope;
   if (!dictationAvailable()) {
     return refusal(503, 'dictation_unavailable', 'Dictation is not available on this server.');
   }
-
-  const { accountId, projectId, userId } = scope;
   // A blocking project budget reserves here; recordGatewayUsage (or the
   // release below) returns the reservation.
+  let budgetReservationId: string | undefined;
   try {
-    await assertGatewayBudget({ accountId, projectId, userId });
+    budgetReservationId = await assertGatewayBudget({ accountId, projectId, userId });
   } catch (error) {
     if (error instanceof GatewayBudgetExceededError) return refusal(402, 'budget_exceeded', error.message);
     throw error;
   }
-  const release = () => releaseBudgetReservation(projectId, userId);
+  const release = () => releaseBudgetReservation(projectId, userId, null, budgetReservationId);
 
   let billing: Awaited<ReturnType<typeof checkBillingAdmission>>;
   try {
@@ -301,6 +302,7 @@ export async function transcribeDictation(
       streaming: false,
       requestId,
       operation: 'audio.dictation',
+      budgetReservationId,
     });
   } catch (error) {
     // The words are the person's work: they are returned even when the charge

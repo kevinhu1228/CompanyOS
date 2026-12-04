@@ -1,4 +1,5 @@
 import { customMcpIconForSync } from './connector-icons-live';
+import { hasPhoneNumbers } from '../channels/phone/numbers';
 import { createHash } from 'node:crypto';
 import { kortixAgentTools, toolListing } from './kortix-agent/catalog';
 import { kortixAgentServiceForUrl } from './kortix-agent/host';
@@ -39,6 +40,7 @@ import { SecretUndecryptableError } from '../secrets/undecryptable';
 import { type GitTriggerSpec, extractTriggers, readManifest, runtimeManifest } from '../projects/triggers';
 import { syncDeclaredApps } from '../apps/app-manifest';
 import { reconcileProjectTriggerRuntime } from '../projects/trigger-runtime-catalog';
+import { captureAccountProductEvent } from '../iam/account-analytics';
 import { gateTriggerSetup, reconcileEventSubscriptions } from '../projects/surface';
 import { recordAuditEvent } from '../shared/audit';
 import { db } from '../shared/db';
@@ -448,6 +450,12 @@ export async function reconcileChannelConnectors(
     } else {
       await removeChannelConnectorDeclared(projectId, 'email');
     }
+    // One `kortix_phone` connector while the project holds a number, the same way.
+    if (await hasPhoneNumbers(projectId).catch(() => false)) {
+      await ensureChannelConnectorDeclared(projectId, 'phone');
+    } else {
+      await removeChannelConnectorDeclared(projectId, 'phone');
+    }
     await syncProjectConnectors(projectId, row.accountId);
   } catch (e) {
     console.warn('[connector] channel connector reconcile failed', {
@@ -573,7 +581,18 @@ async function syncProjectConnectorsFenced(
     // kept, off (`runtimeManifest`), so its runtime row and grants survive.
     const triggers = extractTriggers(runtimeManifest(manifest));
     triggerSpecs = triggers.specs;
-    await reconcileProjectTriggerRuntime(projectId, triggers.specs);
+    const reconciled = await reconcileProjectTriggerRuntime(projectId, triggers.specs);
+    // A trigger written straight into kortix.yaml (mostly by an agent) never
+    // passes the trigger route: report it here. The author is unknown, so it
+    // counts for the account owner, `via: manifest`.
+    for (const spec of reconciled.created) {
+      captureAccountProductEvent({
+        accountId,
+        event: 'trigger_created',
+        properties: { project_id: projectId, type: spec.type, via: 'manifest' },
+        dedupeKey: `${projectId}:${spec.slug}`,
+      });
+    }
     // A kortix.yaml edit that turns on a trigger the account has no model for
     // pauses it with the reason; one that brings a model resumes it.
     await gateTriggerSetup({ projectId, accountId, specs: triggers.specs });
@@ -1135,13 +1154,14 @@ async function upsertConnector(
 
   // After commit: the connection row references the connector, and
   // `ensureDefaultConnection` writes through its own connection. A computer
-  // account is always one paired machine, and an email account one inbox, so
+  // account is always one paired machine, an email account one inbox and a
+  // phone account one number, so
   // neither connector gets an empty project default.
   if (
     connectorId &&
     spec.authorizationStrategy === 'project' &&
     spec.provider !== 'computer' &&
-    !(spec.provider === 'channel' && spec.platform === 'email') &&
+    !(spec.provider === 'channel' && (spec.platform === 'email' || spec.platform === 'phone')) &&
     !skipsEmptyProjectAccount(spec)
   ) {
     const connectionId = await ensureDefaultConnection({ projectId, connectorId });
@@ -1168,8 +1188,10 @@ async function upsertConnector(
  */
 export function skipsEmptyProjectAccount(spec: ConnectorSpec): boolean {
   if (spec.provider === 'composio' || spec.provider === 'pipedream') return true;
-  // Kortix mints the account of its own agent-identity servers: it is never empty.
-  if (spec.provider === 'mcp' && spec.url && kortixAgentServiceForUrl(spec.url)) return false;
+  // Kortix Vault and Kortix Agentic Payments: every vault and every wallet is
+  // an account of its own (kortix-agent/provision.ts); none is shared with
+  // everyone, so a card never reaches every agent by default.
+  if (spec.provider === 'mcp' && spec.url && kortixAgentServiceForUrl(spec.url)) return true;
   return !(spec.provider === 'channel' || spec.auth?.type === 'none');
 }
 

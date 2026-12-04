@@ -1926,6 +1926,90 @@
       "when": 1796228937696,
       "tag": "20261202162857_config_volumes",
       "breakpoints": true
+    },
+    {
+      "idx": 275,
+      "version": "7",
+      "when": 1796242050501,
+      "tag": "20261202200730_dpa_agreements",
+      "breakpoints": true
+    },
+    {
+      "idx": 276,
+      "version": "7",
+      "when": 1796243511101,
+      "tag": "20261202205151_account_data_boundary",
+      "breakpoints": true
+    },
+    {
+      "idx": 277,
+      "version": "7",
+      "when": 1796261612552,
+      "tag": "20261203013332_account_secret_pause_and_usage_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 278,
+      "version": "7",
+      "when": 1796265434949,
+      "tag": "20261203023714_config_compiled_and_version_paths",
+      "breakpoints": true
+    },
+    {
+      "idx": 279,
+      "version": "7",
+      "when": 1796265711348,
+      "tag": "20261203024151_events_core_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 280,
+      "version": "7",
+      "when": 1796266573020,
+      "tag": "20261203025613_dpa_agreements_drop",
+      "breakpoints": true
+    },
+    {
+      "idx": 281,
+      "version": "7",
+      "when": 1796267748665,
+      "tag": "20261203031548_gateway_budget_agent_group_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 282,
+      "version": "7",
+      "when": 1796306394974,
+      "tag": "20261203135953_phone_channel",
+      "breakpoints": true
+    },
+    {
+      "idx": 283,
+      "version": "7",
+      "when": 1796306395974,
+      "tag": "20261203135954_phone_usage_charges",
+      "breakpoints": true
+    },
+    {
+      "idx": 284,
+      "version": "7",
+      "when": 1796307413814,
+      "tag": "20261203141653_bots",
+      "breakpoints": true
+    },
+    {
+      "idx": 285,
+      "version": "7",
+      "when": 1796322247604,
+      "tag": "20261203182407_phone_call_media_host",
+      "breakpoints": true
+    },
+    {
+      "idx": 286,
+      "version": "7",
+      "when": 1796324678352,
+      "tag": "20261203190438_app_gallery_folder",
+      "breakpoints": true
     }
   ]
 }

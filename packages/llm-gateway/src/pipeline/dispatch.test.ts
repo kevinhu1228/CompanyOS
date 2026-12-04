@@ -184,6 +184,32 @@ describe('dispatch: one attempt plan', () => {
     expect(outcome.error).toBeInstanceOf(UpstreamHttpError);
   });
 
+  test('an eu-* endpoint tries the eu. profile first, so a bare id stays in the EU; global. comes after', async () => {
+    const { run, sent } = harness(() => profileRefusal());
+    await run({ model: 'm', candidates: [bedrock('xai.grok-4.6', { region: 'eu-central-1' })] });
+    expect(sent.map((s) => s.model)).toEqual(['xai.grok-4.6', 'eu.xai.grok-4.6', 'global.xai.grok-4.6']);
+  });
+
+  test('under an EU data boundary an eu-* endpoint tries only eu., then the refusal is final', async () => {
+    const { run, sent } = harness(() => profileRefusal());
+    const outcome = await run({ model: 'm', candidates: [bedrock('xai.grok-4.6', { region: 'eu-central-1', dataBoundary: 'eu' })] });
+    expect(sent.map((s) => s.model)).toEqual(['xai.grok-4.6', 'eu.xai.grok-4.6']);
+    expect(outcome.error).toBeInstanceOf(UpstreamHttpError);
+  });
+
+  test('an eu. profile under an EU data boundary is served on the first retry', async () => {
+    const { run, sent } = harness(({ model }) => (model === 'xai.grok-4.6' ? profileRefusal() : converseOk()));
+    const outcome = await run({ model: 'm', candidates: [bedrock('xai.grok-4.6', { region: 'eu-west-1', dataBoundary: 'eu' })] });
+    expect(sent.map((s) => s.model)).toEqual(['xai.grok-4.6', 'eu.xai.grok-4.6']);
+    expect(outcome.descriptor).toMatchObject({ resolvedModel: 'eu.xai.grok-4.6' });
+  });
+
+  test('under an EU data boundary a non-EU endpoint keeps global. then us.: the customer chose that region', async () => {
+    const { run, sent } = harness(() => profileRefusal());
+    await run({ model: 'm', candidates: [bedrock('xai.grok-4.6', { region: 'us-east-1', dataBoundary: 'eu' })] });
+    expect(sent.map((s) => s.model)).toEqual(['xai.grok-4.6', 'global.xai.grok-4.6', 'us.xai.grok-4.6']);
+  });
+
   test('a refused reasoning_effort is dropped once, and a second refusal is final', async () => {
     const { run, sent } = harness(() => json({ message: 'unknown_parameter: reasoning_effort is not supported' }, 400));
     const outcome = await run(

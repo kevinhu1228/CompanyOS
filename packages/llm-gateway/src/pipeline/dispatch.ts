@@ -192,9 +192,20 @@ const MAX_FALLBACK_MODELS = 8;
 // 5xx, and every failure without an HTTP status (network, timeout).
 const LIMIT_STATUSES = new Set([402, 403, 404, 429]);
 
-// Cross-region inference profile prefixes to try, best first. `global.` serves
-// every commercial region; `us.` is the widest regional profile.
-const BEDROCK_PROFILE_PREFIXES = ['global.', 'us.'] as const;
+// Cross-region inference profile prefixes to try, best first, for the
+// endpoint's region. `global.` serves every commercial region and may route a
+// request to any of them; `eu.` stays inside EU regions. An `eu-*` endpoint
+// tries `eu.` first, so a bare id never leaves the EU on its own; under an EU
+// data boundary (`descriptor.dataBoundary`) it tries nothing else: the
+// customer chose an EU region, and the gateway never moves it out. Every other
+// endpoint keeps `global.` then `us.`, the widest regional profile: the
+// customer chose a region outside the EU, boundary or not.
+export function bedrockProfilePrefixes(descriptor: Pick<UpstreamDescriptor, 'region' | 'dataBoundary'>): readonly string[] {
+  if ((descriptor.region ?? '').trim().toLowerCase().startsWith('eu-')) {
+    return descriptor.dataBoundary === 'eu' ? ['eu.'] : ['eu.', 'global.'];
+  }
+  return ['global.', 'us.'];
+}
 
 interface Attempt {
   descriptor: UpstreamDescriptor;
@@ -217,11 +228,13 @@ function isBedrock(descriptor: UpstreamDescriptor): boolean {
 }
 
 // A Bedrock descriptor whose resolved id carries no profile prefix — the only
-// shape the inference-profile variant applies to.
+// shape the inference-profile variant applies to. An ARN or a path is never a
+// bare id: a profile prefix in front of it makes no valid id.
 function bedrockBareModelId(descriptor: UpstreamDescriptor): string | null {
   if (descriptor.kind !== 'bedrock') return null;
   const id = descriptor.resolvedModel;
-  if (!id || /^(global|us|eu|jp|apac|au|ca|sa|us-gov)\./.test(id)) return null;
+  if (!id || id.startsWith('arn:') || id.includes('/')) return null;
+  if (/^(global|us|eu|jp|apac|au|ca|sa|us-gov)\./.test(id)) return null;
   return id;
 }
 
@@ -497,7 +510,7 @@ export async function dispatch(
     if (!needsInferenceProfile(failure.error)) return null;
     const bareId = attempt.profile?.bareId ?? bedrockBareModelId(descriptor);
     const prefixIndex = attempt.profile ? attempt.profile.index + 1 : 0;
-    const prefix = BEDROCK_PROFILE_PREFIXES[prefixIndex];
+    const prefix = bedrockProfilePrefixes(descriptor)[prefixIndex];
     if (!bareId || !prefix) return null;
     return {
       ...attempt,

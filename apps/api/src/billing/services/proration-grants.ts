@@ -15,6 +15,7 @@
  */
 
 import type Stripe from 'stripe';
+import { captureAccountProductEvent } from '../../iam/account-analytics';
 import { getStripe } from '../../shared/stripe';
 import { wallet } from '../wallet';
 import { monthlyUsdForSubscription, planCreditsUsd } from './tiers';
@@ -78,7 +79,8 @@ export async function grantForPaidProrationInvoice(
     return { kind: 'none', reason: `invoice status ${invoice.status ?? 'unknown'}` };
   }
 
-  const decision = computeProrationGrant(await invoiceLines(invoice));
+  const lines = await invoiceLines(invoice);
+  const decision = computeProrationGrant(lines);
   if (decision.kind === 'none' || decision.credits <= 0) {
     console.log(`[proration-grant] ${accountId} invoice ${invoice.id}: no grant (${decision.kind === 'none' ? decision.reason : 'zero credits'})`);
     return decision;
@@ -86,7 +88,7 @@ export async function grantForPaidProrationInvoice(
 
   const description = `Plan raised: ${Math.round(decision.credits * 100)} credits (prorated $${(decision.netCents / 100).toFixed(2)} charge)`;
 
-  await wallet.grant({
+  const granted = await wallet.grant({
     accountId,
     amount: decision.credits,
     kind: 'tier_grant',
@@ -95,5 +97,23 @@ export async function grantForPaidProrationInvoice(
     key: { event: `proration_grant:${invoice.id}` },
   });
   console.log(`[proration-grant] ${accountId} invoice ${invoice.id}: ${description}`);
+  // `setPlan` and `invoice.paid` both land here for one invoice: only the
+  // grant that moved money reports the raise.
+  if (!granted.replayed) {
+    captureAccountProductEvent({
+      accountId,
+      event: 'plan_raised',
+      dedupeKey: invoice.id,
+      properties: { store: 'stripe', charged_usd: decision.netCents / 100, monthly_usd: raisedMonthlyUsd(lines) },
+    });
+  }
   return decision;
+}
+
+/** The new monthly amount: the plan on the invoice's charged proration line. */
+function raisedMonthlyUsd(lines: ProrationLine[]): number | null {
+  const charged = lines.find((line) => line.proration && line.amount > 0 && line.price);
+  if (!charged?.price) return null;
+  const monthlyUsd = monthlyUsdForSubscription({ items: { data: [{ price: charged.price, quantity: charged.quantity ?? 1 }] } });
+  return monthlyUsd > 0 ? monthlyUsd : null;
 }

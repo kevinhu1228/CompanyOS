@@ -197,7 +197,7 @@ describe('verifyAndRecordAccountKey', () => {
         resolveCandidates: async (_p, _m) => [OPENAI_COMPAT],
       })),
       record: async (...args) => void recorded.push(args),
-      budget: async () => {},
+      budget: async () => undefined,
       now: () => checkedAt,
     });
     expect(result).toEqual({ status: 'invalid', message: 'Incorrect API key provided', checkedAt });
@@ -211,10 +211,25 @@ describe('verifyAndRecordAccountKey', () => {
     const result = await verifyAndRecordAccountKey(row, 'user-1', {
       verify: (principal, key) => verifyAccountKey(principal, key, deps()),
       record: async () => {},
-      budget: async () => {},
+      budget: async () => undefined,
       now: () => checkedAt,
     });
     expect(result?.status).toBe('unknown');
+  });
+
+  test('the check releases its budget admission, whether the provider answers or the call fails', async () => {
+    const releases: unknown[][] = [];
+    for (const answer of [() => new Response('{"choices":[]}', { status: 200, headers: { 'content-type': 'application/json' } }), () => { throw new TypeError('fetch failed'); }]) {
+      stubFetch(answer);
+      await verifyAndRecordAccountKey(row, 'user-1', {
+        verify: (principal, key) => verifyAccountKey(principal, key, deps({ resolveCandidates: async () => [OPENAI_COMPAT] })),
+        record: async () => {},
+        budget: async () => 'admission-1',
+        release: (...args) => void releases.push(args),
+        now: () => checkedAt,
+      });
+    }
+    expect(releases).toEqual([['project-1', 'user-1', null, 'admission-1'], ['project-1', 'user-1', null, 'admission-1']]);
   });
 
   test('the check selects exactly the saved key', async () => {

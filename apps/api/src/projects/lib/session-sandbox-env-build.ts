@@ -29,6 +29,7 @@ import { sandboxFrontendBaseUrl } from '../../platform/sandbox-frontend-url';
 
 import { db } from '../../shared/db';
 import { configReleaseEnvForSession } from '../../config-releases/publish';
+import { servedConfigVolumeHead } from './config-volume-head';
 import { logger } from '../../lib/logger';
 import { ProvisionTimeline } from '../../platform/services/provision-timeline';
 
@@ -127,6 +128,17 @@ type SessionSandboxEnvInput = {
    *  grant defaults to 'all' (back-compat, no narrowing). */
   defaultBranch?: string;
   manifestPath?: string;
+  /** The project row's `metadata`: the config store decides the
+   *  `config_volume` flag from it with no query. Omitted: one query per
+   *  manifest read while the flag is available. */
+  projectMetadata?: unknown;
+  /**
+   * The session's config pin (`project_sessions.metadata.config_version`): the
+   * config volume version session create read the head at. Set only by
+   * session create, for a workspace served from its config volume. The
+   * compile reads at it instead of `baseRef`.
+   */
+  configPin?: string | null;
   /** The reserved platform coordinator receives no project secrets. */
   platformMetaAgent?: boolean;
   /** May this box receive repository bytes (`repository_access` on the session row, decided by
@@ -169,7 +181,12 @@ async function resolveSessionAgentConfig(input: SessionSandboxEnvInput): Promise
       defaultBranch: input.defaultBranch,
       manifestPath: input.manifestPath ?? 'kortix.yaml',
       gitAuthToken: null,
+      ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }),
     };
+    // A session created on a workspace served from its config volume
+    // compiles at the volume version it was created at; any other session at
+    // its base ref, as before.
+    const pin = input.configPin ?? input.baseRef;
     const onManifest = (raw: Record<string, unknown>) => {
       manifestPackages = manifestPiPackages(raw, input.agentName);
       manifestCodemode = manifestPiCodemode(raw, input.agentName);
@@ -186,8 +203,8 @@ async function resolveSessionAgentConfig(input: SessionSandboxEnvInput): Promise
     const read = { onManifest, forceRefresh: 'tip-proof' as const };
     const compiled =
       !(input.repositoryAccess ?? true)
-        ? resolveSelectedAgentConfigForSession(gitProject, input.agentName, input.baseRef, read)
-        : resolveCompiledAgentConfigForSession(gitProject, input.baseRef, read);
+        ? resolveSelectedAgentConfigForSession(gitProject, input.agentName, pin, read)
+        : resolveCompiledAgentConfigForSession(gitProject, pin, read);
 
     // Per-agent secret scoping: an agent declared in `agents:` with a `secrets`
     // allowlist receives ONLY those IDENTIFIERS — so a narrowly-scoped agent
@@ -216,6 +233,7 @@ async function resolveSessionAgentConfig(input: SessionSandboxEnvInput): Promise
         repoUrl: input.repoUrl,
         defaultBranch: input.defaultBranch,
         manifestPath: input.manifestPath,
+        ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }),
         sessionAgent: input.agentName,
         forceRefresh: 'tip-proof',
       }),
@@ -412,6 +430,7 @@ export async function buildSessionSandboxEnvVars(input: SessionSandboxEnvInput):
               repoUrl: input.repoUrl,
               defaultBranch: input.defaultBranch,
               manifestPath: input.manifestPath,
+              ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }),
             })).env
           : agentGrantEnv,
         sessionPolicyRow?.secretsAllowlist ?? null,
@@ -424,16 +443,27 @@ export async function buildSessionSandboxEnvVars(input: SessionSandboxEnvInput):
   // pi boots from the published release: signed store URLs, no API call (config-releases/publish.ts).
   // Any other session, and any lookup that fails, leaves it out: the box asks the descriptor route.
   // A read with a fire-and-forget publish (publish.ts), so it needs nothing above.
+  // The head row must be of the kind the workspace is served from, or the box boots the other kind:
+  // session create passes its pin (a config volume version) as the tip; a re-provision has no pin and
+  // passes the served volume head as the tip (`servedConfigVolumeHead`: the flag from `projectMetadata`,
+  // and with the flag on one indexed read of the `config_volumes` row; no git call), or the kind `git`.
+  // A row on an older version of the same kind then serves while a publish of the head starts.
   const configReleaseRead = started(
     tl.span('config-release', () =>
       (input.repositoryAccess ?? true) && !input.platformMetaAgent
-        ? configReleaseEnvForSession({
-            projectId: input.projectId,
-            ref: input.baseRef,
-            agentName: input.agentName,
-            tip: input.baseSha ?? null,
-            expectedGovernanceEtag: started(agentConfigRead.then(({ compiledAgentConfig }) => agentConfigEtag(compiledAgentConfig))),
-          }).catch((error: Error) => {
+        ? (async () => {
+            const project = { projectId: input.projectId, ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }) };
+            const tip = input.configPin ?? input.baseSha ?? (await servedConfigVolumeHead(project));
+            const servedKind = tip ? undefined : ('git' as const);
+            return configReleaseEnvForSession({
+              projectId: input.projectId,
+              ref: input.baseRef,
+              agentName: input.agentName,
+              tip,
+              ...(servedKind ? { servedKind } : {}),
+              expectedGovernanceEtag: started(agentConfigRead.then(({ compiledAgentConfig }) => agentConfigEtag(compiledAgentConfig))),
+            });
+          })().catch((error: Error) => {
             logger.warn('[config-releases] published release lookup failed; the box asks the route', {
               projectId: input.projectId,
               sessionId: input.sessionId,

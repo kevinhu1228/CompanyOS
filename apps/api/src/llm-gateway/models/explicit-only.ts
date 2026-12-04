@@ -5,8 +5,8 @@
  * agent's `model`, a workspace default or `LLM_GATEWAY_DEFAULT_MODEL` must name
  * one. These are the most expensive managed models: Kimi, as Platinum's
  * first-listed model, was every workspace's default until 2026-11-30, and Ergo
- * took its place at the top of the list on 2026-12-02. No imports: the routing
- * policy reads it without the API config.
+ * replaced Kimi. No imports: the routing policy reads it without the API
+ * config.
  */
 const EXPLICIT_ONLY_MANAGED = /^(kortix\/)?(kimi-|ergo-)/;
 

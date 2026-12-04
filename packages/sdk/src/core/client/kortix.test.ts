@@ -72,6 +72,19 @@ test('project(id) handle binds the id and hits the right endpoint', async () => 
   expect(last().method).toBe('GET');
 });
 
+test('project(id).events binds the project id: list, emit, types', async () => {
+  const events = kortix.project('PID123').events;
+  await events.list({ after: '77.3', types: ['sales.*'] }).catch(() => undefined);
+  expect(last().url).toContain('/workspaces/PID123/events?after=77.3&type=sales.*');
+  await events.emit({ type: 'deal.stage.changed', data: { stage: 'won' } }).catch(() => undefined);
+  expect(last().method).toBe('POST');
+  expect(last().body).toEqual({ type: 'deal.stage.changed', data: { stage: 'won' } });
+  await events.types().catch(() => undefined);
+  expect(last().url).toContain('/workspaces/PID123/events/types');
+  expect(typeof events.get).toBe('function');
+  expect(typeof events.tail).toBe('function');
+});
+
 test('project(id).apps binds the project id on every capability call', async () => {
   const apps = kortix.project('PID123').apps;
   await apps.token('A1').catch(() => undefined);
@@ -437,6 +450,25 @@ test('project(id).channels covers slack and email', async () => {
 
   await kortix.project('PID123').channels.health();
   expect(last()).toMatchObject({ method: 'GET', url: 'http://test.local/workspaces/PID123/channels/health' });
+});
+
+test('project(id).channels.phone binds the project id on every number call', async () => {
+  const phone = kortix.project('PID123').channels.phone;
+  const base = 'http://test.local/workspaces/PID123/channels/phone';
+  await phone.available({ area_code: '415' });
+  expect(last()).toMatchObject({ method: 'GET', url: `${base}/available?area_code=415` });
+  await phone.numbers.list();
+  expect(last()).toMatchObject({ method: 'GET', url: `${base}/numbers` });
+  await phone.numbers.add({ phone_number: '+15550100001', share: 'project' });
+  expect(last()).toMatchObject({
+    method: 'POST',
+    url: `${base}/numbers`,
+    body: { phone_number: '+15550100001', share: 'project' },
+  });
+  await phone.numbers.update('C1', { inbound_calls: 'voicemail' });
+  expect(last()).toMatchObject({ method: 'PATCH', url: `${base}/numbers/C1`, body: { inbound_calls: 'voicemail' } });
+  await phone.numbers.remove('C1');
+  expect(last()).toMatchObject({ method: 'DELETE', url: `${base}/numbers/C1` });
 });
 
 test('project(id).channels.telegram binds the project id on every call', async () => {

@@ -38,6 +38,10 @@ export async function readManifestAtSha(
  * Tri-state, like `isConfigStale`: `null` when it cannot be told. That is a
  * commit the mirror has never seen — a session that committed without pushing
  * reports a HEAD only it holds — and it must never read as "up to date".
+ *
+ * Git only: both commits are git commits of a box's checkout. Its one caller,
+ * `isSessionConfigDirStale` (lib/session-reload.ts), answers null without
+ * calling it for a workspace served from its config volume.
  */
 export async function loadedFilesChangedBetween(
   mirror: string,

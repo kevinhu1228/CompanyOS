@@ -770,6 +770,13 @@ describe('cloudSpawnSession — names, teammates, forks', () => {
     })
   })
 
+  test('subagentContextFrom marks a Kortix Bot session (all skills) only for the string all', () => {
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': 'all' }))).toEqual({ depth: 0, allSkills: true })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.bot.skills': 'all' }))).toEqual({ depth: 1, allSkills: true })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': true }))).toEqual({ depth: 0 })
+    expect(subagentContextFrom(JSON.stringify({ 'kortix.bot.skills': 'deploy' }))).toEqual({ depth: 0 })
+  })
+
   test('subagentContextFrom reads the handle and the team lead', () => {
     expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.agent.handle': 'researcher', 'kortix.team.lead': PARENT }))).toEqual({ depth: 1, handle: 'researcher', teamLead: PARENT })
     expect(subagentContextFrom(JSON.stringify({ 'kortix.subagent.depth': 1, 'kortix.agent.handle': 'no spaces allowed' }))).toEqual({ depth: 1 })
@@ -894,7 +901,7 @@ describe('the router (front.ts) — routing', () => {
     expect(frontTaskName('!!!')).toBe('task')
   })
 
-  test('the roster: enabled, offered agents only; My Kortix and platform agents are left to the default line', () => {
+  test('the roster: enabled agents only (`hidden` restricts nothing); My Kortix and platform agents are left to the default line', () => {
     const detail = {
       config: {
         agents: [
@@ -907,7 +914,7 @@ describe('the router (front.ts) — routing', () => {
         ],
       },
     }
-    expect(frontAgentsFromDetail(detail)).toEqual([{ name: 'researcher', description: 'Finds facts' }, { name: 'bare' }])
+    expect(frontAgentsFromDetail(detail)).toEqual([{ name: 'researcher', description: 'Finds facts' }, { name: 'internal' }, { name: 'bare' }])
     expect(frontAgentsFromDetail({})).toBeNull()
     expect(frontAgentsFromDetail(null)).toBeNull()
   })

@@ -53,6 +53,9 @@ const CASES: Record<string, [string, string, Record<string, unknown>]> = {
   ],
   'acp-runtimes': ['runtimes:\n  opencode:\n    harness: opencode\nagents:\n  a:\n    prompt: x\n    tools: all\n    runtime: opencode\n', 'runtimes', { agents: { a: { prompt: 'x', tools: 'all' } } }],
   'permission-renamed': ['agents:\n  a:\n    prompt: x\n    tools: all\n    kortix_permissions: [project.cr.open]\n', 'agents.a.kortix_permissions', { agents: { a: { prompt: 'x', tools: 'all', kortix_permissions: ['project.gitops.push'] } } }],
+  'agent-mode-primary': ['agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    mode: primary\n', 'agents.a.mode', { agents: { a: { prompt: 'x', tools: 'all', primary: true } } }],
+  'agent-mode': ['agents:\n  a:\n    prompt: x\n    tools: all\n    # keep me\n    mode: subagent\n  b:\n    prompt: y\n    tools: all\n    mode: all\n', 'agents.a.mode', { agents: { a: { prompt: 'x', tools: 'all' }, b: { prompt: 'y', tools: 'all' } } }],
+  'agent-hidden': ['agents:\n  a:\n    prompt: x\n    tools: all\n    hidden: true\n', 'agents.a.hidden', { agents: { a: { prompt: 'x', tools: 'all' } } }],
   'tool-retired': ['agents:\n  a:\n    prompt: x\n    tools: [web_search, kortix-connectors_call]\n', 'agents.a.tools', { agents: { a: { prompt: 'x', tools: ['web_search'] } } }],
 };
 
@@ -121,16 +124,16 @@ test('a conflict is not rewritten: it stays an error', () => {
  * rewrite a line it did not change.
  */
 describe('every-grant-star', () => {
-  const old = 'agents:\n  a:\n    prompt: x\n    # keep me\n    tools: all\n    skills: ALL\n    connectors: [gh]\n    mode: all\n    secrets: "*"\n';
+  const old = 'agents:\n  a:\n    prompt: x\n    # keep me\n    tools: all\n    skills: ALL\n    connectors: [gh]\n    primary: true\n    secrets: "*"\n';
 
   test('is a canonical rewrite, not a deprecation', () => {
     expect(CANONICAL_REWRITES.map((r) => r.id)).toEqual(['every-grant-star']);
     expect(DEPRECATIONS.map((d) => d.id)).not.toContain('every-grant-star');
   });
 
-  test('--fix writes "*" for every `all` grant, keeps comments, lists, `mode` and an existing "*"', () => {
+  test('--fix writes "*" for every `all` grant, keeps comments, lists, `primary` and an existing "*"', () => {
     const { text, fixed } = fixManifestText(old, { canonical: true });
-    expect(text).toBe('agents:\n  a:\n    prompt: x\n    # keep me\n    tools: "*"\n    skills: "*"\n    connectors: [gh]\n    mode: all\n    secrets: "*"\n');
+    expect(text).toBe('agents:\n  a:\n    prompt: x\n    # keep me\n    tools: "*"\n    skills: "*"\n    connectors: [gh]\n    primary: true\n    secrets: "*"\n');
     expect(fixed).toEqual([
       { id: 'every-grant-star', path: 'agents.a.tools' },
       { id: 'every-grant-star', path: 'agents.a.skills' },

@@ -31,7 +31,7 @@ describe('agent discovery documents', () => {
 
   test('publishes truthful OAuth discovery and protected resource metadata', async () => {
     const oauth = (await getOauthServer().json()) as any;
-    expect(oauth.issuer).toBe('https://jbriwassebxdwoieikga.supabase.co/auth/v1');
+    expect(oauth.issuer).toBe('https://tajhveyfoylbislwqwpi.supabase.co/auth/v1');
     expect(oauth.grant_types_supported).toEqual(['authorization_code', 'refresh_token']);
     expect(oauth.code_challenge_methods_supported).toEqual(['S256']);
     expect(oauth.agent_auth.identity_types_supported).toEqual(['user_authorization']);

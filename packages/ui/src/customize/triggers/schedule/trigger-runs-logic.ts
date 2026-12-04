@@ -145,3 +145,17 @@ export function appEventOf(payload: Record<string, unknown>): { name: string; id
   const id = (event as { id?: unknown }).id;
   return { name, id: typeof id === 'string' && id ? id : null, app: slug };
 }
+
+/**
+ * The workspace event a run reacted to, from its payload: `event.id`,
+ * `event.type` and `event.subject` (a log trigger's run, also when the event
+ * is private and the run holds only a reference). Null for a run with no
+ * workspace event (an App event run carries `event.name`, not `event.type`).
+ */
+export function logEventOf(payload: Record<string, unknown>): { id: string; type: string; subject: string | null } | null {
+  const event = payload.event;
+  if (!event || typeof event !== 'object') return null;
+  const { id, type, subject } = event as { id?: unknown; type?: unknown; subject?: unknown };
+  if (typeof id !== 'string' || !id || typeof type !== 'string' || !type) return null;
+  return { id, type, subject: typeof subject === 'string' && subject ? subject : null };
+}

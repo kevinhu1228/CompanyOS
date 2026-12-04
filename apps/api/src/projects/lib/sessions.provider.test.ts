@@ -1,5 +1,7 @@
 import { test, expect, describe } from 'bun:test';
 import {
+  euBoundarySandboxRefusal,
+  euBoundarySessionProvider,
   nextFailoverProvider,
   resolveSessionProvider,
   sessionProviderIsLocked,
@@ -141,5 +143,35 @@ describe('nextFailoverProvider', () => {
 
   test('a single allowed provider has nowhere to go', () => {
     expect(nextFailoverProvider({ ...base, allowed: ['platinum'] })).toBeNull();
+  });
+});
+
+// EU data boundary (accounts/data-boundary.ts): only Platinum's home region is
+// in the EU, so a boundary account's session runs there or not at all.
+describe('EU data boundary provider and region', () => {
+  const pick = (requested: string | null, projectPin: string | null) =>
+    resolveSessionProvider({ requested, projectPin, allowed: ALLOWED, isEnabled: bothEnabled });
+
+  test('a balancer pick becomes Platinum', () => {
+    expect(euBoundarySessionProvider(pick(null, null), bothEnabled)).toEqual({ provider: 'platinum' });
+  });
+
+  test('an explicitly requested Daytona is refused, never rerouted', () => {
+    expect(euBoundarySessionProvider(pick('daytona', null), bothEnabled)).toEqual({ refused: true });
+  });
+
+  test('a Daytona pin is ignored as without the boundary (deprecated): Platinum', () => {
+    expect(euBoundarySessionProvider(pick(null, 'daytona'), bothEnabled)).toEqual({ provider: 'platinum' });
+  });
+
+  test('Platinum not enabled on the deployment ⇒ refused', () => {
+    const onlyDaytona = (p: string) => p === 'daytona';
+    expect(euBoundarySessionProvider(pick(null, null), onlyDaytona)).toEqual({ refused: true });
+  });
+
+  test('the provisioning backstop: Platinum home region only', () => {
+    expect(euBoundarySandboxRefusal({ provider: 'platinum', location: undefined })).toBeNull();
+    expect(euBoundarySandboxRefusal({ provider: 'platinum', location: 'us-east' })).toBe('sandbox_region');
+    expect(euBoundarySandboxRefusal({ provider: 'daytona', location: undefined })).toBe('sandbox_provider');
   });
 });

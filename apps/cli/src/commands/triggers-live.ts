@@ -12,7 +12,7 @@ import {
 } from '../command-helpers.ts';
 import { C, status } from '../style.ts';
 import { checkEventConfig, eventNextStep, surfaceEventTriggerError } from './triggers-events.ts';
-import { appFlagProblem, scheduleFlagProblem, parseEventFlags, parseFilterFlags, parseRunCapFlags, MONITOR_REMOVED, strayEventFlag } from './triggers-manifest.ts';
+import { appFlagProblem, foldAppTypeFlags, scheduleFlagProblem, parseEventFlags, parseFilterFlags, parseRunCapFlags, MONITOR_REMOVED, strayEventFlag } from './triggers-manifest.ts';
 
 // ── The LIVE path (--apply, and every `set`) ───────────────────────────────
 //
@@ -72,13 +72,16 @@ export async function triggersAddLive(
   json = false,
 ): Promise<number> {
   if (!slug) return missing('a trigger slug');
+  const folded = foldAppTypeFlags(tf);
+  if (folded) process.stderr.write(`${C.dim}${folded}${C.reset}\n`);
   const type = (tf.type ?? 'cron').toLowerCase();
   if (type === 'monitor') return fail(MONITOR_REMOVED);
-  if (type !== 'cron' && type !== 'webhook' && type !== 'event' && type !== 'app') {
-    return fail('--type must be cron, webhook, event, or app.');
+  if (type !== 'cron' && type !== 'webhook' && type !== 'event' && type !== 'app' && type !== 'log') {
+    return fail('--type must be cron, webhook, event, or log.');
   }
+  if (type === 'log' && !tf.event) return fail('log triggers need --event <type>[,<type>…], e.g. --event "sales.*".');
   if (!tf.prompt && !tf.targetApp) return fail('--prompt is required (or --target-app).');
-  if (type !== 'event') {
+  if (type !== 'event' && type !== 'log') {
     const stray = strayEventFlag(tf, type);
     if (stray) return fail(stray);
   }
@@ -127,6 +130,13 @@ export async function triggersAddLive(
   } else if (type === 'app') {
     body.app = tf.app;
     if (tf.event && tf.event !== '*') body.filter = { ...(filter ?? {}), 'event.name': tf.event };
+  } else if (type === 'log') {
+    // Any event of the workspace log: type globs, narrowed by source and subject.
+    delete body.event;
+    delete body.event_source;
+    body.events = tf.event!.split(',').map((value) => value.trim()).filter(Boolean);
+    if (tf.source) body.event_source = tf.source.trim();
+    if (tf.subject) body.event_subject = tf.subject.trim();
   } else if (type === 'event') {
     const parsed = parseEventFlags(tf);
     if ('error' in parsed) return fail(parsed.error);

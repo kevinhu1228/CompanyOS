@@ -44,6 +44,8 @@ export function manifestFromDescriptor(descriptor: ConfigReleaseDescriptor, rele
   return {
     release_id: releaseId,
     source_commit: descriptor.source_commit!,
+    // Only a config volume release carries it, so a git release's manifest stays as before.
+    ...(descriptor.source_version ? { source_version: descriptor.source_version } : {}),
     // The runtime reads no harness config dir: the compiled set is the only input.
     config_dir: null,
     config_tree_id: descriptor.config_tree_id!,

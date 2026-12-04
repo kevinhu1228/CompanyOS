@@ -39,6 +39,14 @@ export function bindProjectOperationsAdmin(projectId: string) {
       removePerson: (...a: DropFirst<Parameters<typeof P.removeRoomPerson>>) => P.removeRoomPerson(projectId, ...a),
       people: (...a: DropFirst<Parameters<typeof P.listRoomPeople>>) => P.listRoomPeople(projectId, ...a),
     },
+    /** The workspace event log — see `listWorkspaceEvents`. */
+    events: {
+      list: (...a: DropFirst<Parameters<typeof P.listWorkspaceEvents>>) => P.listWorkspaceEvents(projectId, ...a),
+      get: (...a: DropFirst<Parameters<typeof P.getWorkspaceEvent>>) => P.getWorkspaceEvent(projectId, ...a),
+      emit: (...a: DropFirst<Parameters<typeof P.emitWorkspaceEvents>>) => P.emitWorkspaceEvents(projectId, ...a),
+      types: (...a: DropFirst<Parameters<typeof P.listWorkspaceEventTypes>>) => P.listWorkspaceEventTypes(projectId, ...a),
+      tail: (...a: DropFirst<Parameters<typeof P.tailWorkspaceEvents>>) => P.tailWorkspaceEvents(projectId, ...a),
+    },
     triggers: {
       list: () => P.listWorkspaceTriggers(projectId),
       /** kortix.yaml and runtime triggers (loops included) in one list — see `listUnifiedTriggers`. */

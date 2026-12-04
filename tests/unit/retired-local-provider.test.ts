@@ -40,6 +40,7 @@ function sourceFiles(): Array<{ absolute: string; path: string }> {
   return execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
     cwd: root,
     encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
   })
     .split('\0')
     .filter(Boolean)

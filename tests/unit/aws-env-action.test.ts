@@ -185,9 +185,9 @@ describe('aws-env composite action — fetch.sh', () => {
     expect(r.status, r.stderr + r.stdout).toBe(0);
     expect(r.awsCalls).toHaveLength(4);
     expect(r.awsCalls).toContainEqual(expect.stringContaining('--region us-east-2 --secret-id kortix-ci-env'));
-    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region eu-west-2 --secret-id kortix-prod-env'));
-    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region eu-west-2 --secret-id kortix-staging-env'));
-    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region us-east-2 --secret-id kortix-dev-env'));
+    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region eu-central-1 --secret-id kortix-prod-env'));
+    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region eu-central-1 --secret-id kortix-staging-env'));
+    expect(r.awsCalls).toContainEqual(expect.stringContaining('--region eu-central-1 --secret-id kortix-dev-env'));
   });
 
   it('maps no blob to us-west-2: that region is being removed', () => {
@@ -480,8 +480,8 @@ describe('workflows read credentials from AWS, not GitHub', () => {
     // aws-env read, configure-preview-edge.yml still read the us-west-2 dev/staging copies.
     // Each exception reads a whole blob in the region its blob_region row names.
     const allowed = new Set([
-      'deploy-dev.yml', // masks every value of kortix-dev-env (job AWS_REGION us-east-2)
-      'deploy-staging.yml', // read-modify-write of kortix-staging-env in eu-west-2
+      'deploy-dev.yml', // masks every value of kortix-dev-env (job AWS_REGION eu-central-1)
+      'deploy-staging.yml', // read-modify-write of kortix-staging-env in eu-central-1
     ]);
     const raw = files.filter(
       (file) => !allowed.has(file) && readWorkflow(file).includes('get-secret-value'),

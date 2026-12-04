@@ -33,18 +33,16 @@ import { Switch } from '../../../primitives/switch';
 import { Textarea } from '../../../primitives/textarea';
 import { ModelSelector } from '../../../session/models/model-selector';
 import { ReasoningEffortSelector } from '../../../session/composer/reasoning-effort-selector';
-import { type AgentConfigBlock, modelRefToKey, type RuntimeAgentConfig } from '@kortix/sdk';
+import { type AgentConfigBlock, isPrimaryAgent, modelRefToKey, type RuntimeAgentConfig } from '@kortix/sdk';
 import {
   flattenModels,
   modelKeyToWire,
   modelProviderMode,
   useRuntimeProviders,
 } from '@kortix/sdk/react';
-import { AGENT_MODE_HELP, AGENT_MODE_LABEL, AGENT_MODES, agentPromotes } from './agent-editor-catalog';
 import { EditorSection, InlineAction, SettingBlock, SettingRow } from './agent-editor-primitives';
 
 /** Matches the access section's inherit sentinel — `Select` reads `""` as no value. */
-const INHERIT = '__inherit__';
 
 type SetKortix = <K extends keyof AgentConfigBlock>(key: K, value: AgentConfigBlock[K]) => void;
 type SetRuntime = <K extends keyof RuntimeAgentConfig>(
@@ -69,6 +67,7 @@ export function BasicsSection({
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const tSpace = useI18nTranslations('agentEditor.tabs');
+  const tPrimary = useI18nTranslations('agentPrimary');
   return (
     <EditorSection
       title={tI18nComplete.raw('text8fdd2ee8475e')}
@@ -91,11 +90,7 @@ export function BasicsSection({
       {showDescription ? (
         <SettingBlock
           label={tI18nComplete.raw('text526e0087cc3f')}
-          help={
-            oc.mode === 'subagent'
-              ? tI18nComplete.raw('text77e2bc11f6ab')
-              : tI18nComplete.raw('text9965df7c3221')
-          }
+          help={tI18nComplete.raw('text9965df7c3221')}
         >
           <Textarea
             aria-label={tI18nComplete.raw('text526e0087cc3f')}
@@ -108,32 +103,19 @@ export function BasicsSection({
         </SettingBlock>
       ) : null}
 
-      <SettingRow
-        label={tI18nComplete.raw('text12f67f8539c4')}
-        help={oc.mode ? AGENT_MODE_HELP[oc.mode] : tI18nComplete.raw('text64f405e80a8d')}
-      >
-        <Select
-          value={oc.mode ?? INHERIT}
-          onValueChange={(value) => {
-            const next = value === INHERIT ? undefined : (value as typeof oc.mode);
-            setOc('mode', next);
-            // The select is the promote control: promoting a subagent (KRTX-4810) also
-            // clears "Show in pickers", so the promoted agent lands in the pickers.
-            if (agentPromotes(oc.mode, next)) setOc('hidden', undefined);
-          }}
-        >
-          <SelectTrigger aria-label={tI18nComplete.raw('text12f67f8539c4')} className="h-9 w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={INHERIT}>{tI18nComplete.raw('texte8cb80e5c5cb')}</SelectItem>
-            {AGENT_MODES.map((mode) => (
-              <SelectItem key={mode} value={mode}>
-                {AGENT_MODE_LABEL[mode]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <SettingRow label={tPrimary('showInSidebar')} help={tPrimary('showInSidebarHelp')}>
+        <div className="flex sm:justify-end">
+          <Switch
+            aria-label={tPrimary('showInSidebar')}
+            checked={isPrimaryAgent(oc)}
+            onCheckedChange={(v) => {
+              setOc('primary', v);
+              // `primary` replaces both: the save deletes them from the manifest.
+              setOc('mode', undefined);
+              setOc('hidden', undefined);
+            }}
+          />
+        </div>
       </SettingRow>
 
       {/* The agent's space (`agents.<name>.space`): the space it works in.
@@ -152,21 +134,6 @@ export function BasicsSection({
         />
       </SettingRow>
 
-      {/* Stored as `hidden`, shown as "Show in pickers". A switch you turn ON
-          to make something disappear is a double negative, and it sat two rows
-          under "Enabled" — two toggles whose ON states meant opposite things. */}
-      <SettingRow
-        label={tI18nComplete.raw('textc7bcb471c03d')}
-        help={tI18nComplete.raw('textdd4971af3f91')}
-      >
-        <div className="flex sm:justify-end">
-          <Switch
-            aria-label={tI18nComplete.raw('textc7bcb471c03d')}
-            checked={!oc.hidden}
-            onCheckedChange={(v) => setOc('hidden', v ? undefined : true)}
-          />
-        </div>
-      </SettingRow>
     </EditorSection>
   );
 }

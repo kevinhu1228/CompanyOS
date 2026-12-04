@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
-import { gatewayBudgets, gatewayRequestLogs, gatewaySpendDaily } from '@kortix/db';
+import { afterEach, beforeEach, describe, expect, mock, setSystemTime, test } from 'bun:test';
+import { gatewayBudgets, gatewayRequestLogs, gatewaySpendDaily, projectSessions } from '@kortix/db';
 import type { AuthedPrincipal } from '@kortix/llm-gateway';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -32,12 +32,30 @@ let pendingDay = true;
 let spendStatements: string[] = [];
 let budgetRows: Array<{
   budgetId?: string;
-  scope: 'project' | 'member';
+  scope: 'project' | 'member' | 'agent' | 'group';
   subjectUserId: string | null;
+  subjectAgentName?: string | null;
+  subjectGroupId?: string | null;
   limitUsd: string;
   period: 'day' | 'week' | 'month';
   action: 'block' | 'warn';
 }> = [];
+
+// The agent each session runs now, and the account groups of the principal's user.
+let sessionAgents: Record<string, string> = {};
+let userGroups: Array<{ groupId: string; name: string }> = [];
+// The current members of each group.
+let groupMembers: Record<string, string[]> = {};
+let subjectReads: string[] = [];
+
+mock.module('../iam/group-read', () => ({
+  groupsForMemberRows: async () => {
+    subjectReads.push('groups');
+    return userGroups;
+  },
+  groupMemberRows: async (groupIds: string[]) =>
+    groupIds.flatMap((groupId) => (groupMembers[groupId] ?? []).map((userId) => ({ groupId, userId }))),
+}));
 
 mock.module('../shared/db', () => ({
   db: {
@@ -47,6 +65,10 @@ mock.module('../shared/db', () => ({
         // llm-gateway/gateway-spend-daily.integration.test.ts.
         where: async () => {
           if (table === gatewayBudgets) return budgetRows;
+          if (table === projectSessions) {
+            subjectReads.push('session');
+            return Object.entries(sessionAgents).map(([sessionId, agentName]) => ({ sessionId, agentName }));
+          }
           if (table !== gatewaySpendDaily && table !== gatewayRequestLogs) {
             throw new Error('unexpected table in mocked db.select().from()');
           }
@@ -66,7 +88,7 @@ mock.module('../shared/db', () => ({
   },
 }));
 
-const { checkBudget, releaseBudgetReservation, __resetBudgetReservationsForTests } = await import(
+const { checkBudget, releaseBudgetReservation, __resetBudgetReservationsForTests, __inFlightSizeForTests } = await import(
   '../llm-gateway/budgets'
 );
 
@@ -236,7 +258,7 @@ describe('checkBudget', () => {
         { scope: 'project', subjectUserId: null, limitUsd: '10', period: 'day', action: 'warn' },
       ];
       spendQueue = [15];
-      expect(await checkBudget(principal())).toEqual({ exceeded: false });
+      expect(await checkBudget(principal())).toEqual({ exceeded: false, reservationId: expect.any(String) });
       expect(spendExpressions).toHaveLength(0);
     });
 
@@ -436,7 +458,8 @@ describe('checkBudget on the running total', () => {
       { scope: 'project', subjectUserId: null, limitUsd: '100', period: 'month', action: 'block' },
       { scope: 'member', subjectUserId: 'user-1', limitUsd: '5', period: 'day', action: 'block' },
     ];
-    spendQueue = [20, 6];
+    // Narrowest first (KRTX-1843): the member budget's spend is read before the project's.
+    spendQueue = [6, 20];
     const result = await checkBudget(principal());
     expect(spendStatements).toEqual(['daily']);
     expect(result.exceeded).toBe(true);
@@ -461,5 +484,365 @@ describe('checkBudget on the running total', () => {
     const result = await checkBudget(principal());
     expect(spendStatements).toEqual(['daily', 'logs']);
     expect(result.exceeded).toBe(true);
+  });
+});
+
+describe('checkBudget: agent and group budgets (KRTX-1843)', () => {
+  beforeEach(() => {
+    spendQueue = [];
+    spendExpressions = [];
+    spendStatements = [];
+    subjectReads = [];
+    pendingDay = false;
+    budgetRows = [];
+    sessionAgents = { 'session-1': 'researcher' };
+    userGroups = [];
+    groupMembers = { 'group-1': ['user-1'], 'group-2': [] };
+    __resetBudgetReservationsForTests();
+  });
+
+  const agentBudget = (limitUsd: string) => ({
+    scope: 'agent' as const,
+    subjectUserId: null,
+    subjectAgentName: 'researcher',
+    limitUsd,
+    period: 'day' as const,
+    action: 'block' as const,
+  });
+  const groupBudget = (limitUsd: string) => ({
+    scope: 'group' as const,
+    subjectUserId: null,
+    subjectGroupId: 'group-1',
+    limitUsd,
+    period: 'week' as const,
+    action: 'block' as const,
+  });
+
+  test("an agent budget caps the sessions of its agent and names the agent in the refusal", async () => {
+    budgetRows = [agentBudget('1')];
+    spendQueue = [2];
+    const result = await checkBudget(principal({ sessionId: 'session-1' }));
+    expect(result.exceeded).toBe(true);
+    expect(result.message).toBe(
+      "The researcher agent's gateway budget (100 credits/day) is exhausted — 200 credits used this day.",
+    );
+    // gateway_spend_daily has no agent dimension: the agent spend reads the log rows.
+    expect(spendStatements).toEqual(['logs']);
+  });
+
+  test("another agent's session and a request with no session are not capped by an agent budget", async () => {
+    budgetRows = [agentBudget('1')];
+    sessionAgents = { 'session-2': 'writer' };
+    spendQueue = [2];
+    expect((await checkBudget(principal({ sessionId: 'session-2' }))).exceeded).toBe(false);
+    expect(spendStatements).toEqual([]);
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    // No session to look up: one read for the session above, none for this request.
+    expect(subjectReads).toEqual(['session']);
+  });
+
+  test("a group budget caps the group's members and names the group in the refusal", async () => {
+    budgetRows = [groupBudget('1')];
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    spendQueue = [3];
+    const result = await checkBudget(principal());
+    expect(result.exceeded).toBe(true);
+    expect(result.message).toContain("The Design group's gateway budget (100 credits/week)");
+    expect(spendStatements).toEqual(['daily']);
+  });
+
+  test("a group budget does not cap a user outside the group", async () => {
+    budgetRows = [groupBudget('1')];
+    userGroups = [{ groupId: 'group-2', name: 'Sales' }];
+    spendQueue = [3];
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    expect(spendStatements).toEqual([]);
+  });
+
+  test('project and member budgets read no session and no group membership', async () => {
+    budgetRows = [{ scope: 'project', subjectUserId: null, limitUsd: '10', period: 'day', action: 'block' }];
+    spendQueue = [1];
+    expect((await checkBudget(principal({ sessionId: 'session-1' }))).exceeded).toBe(false);
+    expect(subjectReads).toEqual([]);
+  });
+
+  test('every applicable budget binds, and the refusal names the narrowest exhausted one', async () => {
+    const all = () => [
+      { scope: 'project' as const, subjectUserId: null, limitUsd: '1', period: 'month' as const, action: 'block' as const },
+      groupBudget('1'),
+      { scope: 'member' as const, subjectUserId: 'user-1', limitUsd: '1', period: 'day' as const, action: 'block' as const },
+      agentBudget('1'),
+    ];
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    const refusal = async (spend: { agent: number; member: number; group: number; project: number }) => {
+      __resetBudgetReservationsForTests();
+      budgetRows = all();
+      // The order the gate reads them in: agent (log statement), then member, group, project.
+      spendQueue = [spend.agent, spend.member, spend.group, spend.project];
+      return (await checkBudget(principal({ sessionId: 'session-1' }))).message ?? null;
+    };
+    expect(await refusal({ agent: 2, member: 2, group: 2, project: 2 })).toContain("The researcher agent's");
+    expect(await refusal({ agent: 0, member: 2, group: 2, project: 2 })).toContain('Your gateway budget');
+    expect(await refusal({ agent: 0, member: 0, group: 2, project: 2 })).toContain("The Design group's");
+    // A narrower budget with headroom never lifts the project cap.
+    expect(await refusal({ agent: 0, member: 0, group: 0, project: 2 })).toContain("This project's");
+    expect(await refusal({ agent: 0, member: 0, group: 0, project: 0 })).toBeNull();
+  });
+
+  test("an agent budget's reservation is released by the settlement of the session that took it", async () => {
+    budgetRows = [agentBudget('1')];
+    const check = async () => {
+      spendQueue = [0.6];
+      return (await checkBudget(principal({ sessionId: 'session-1' }))).exceeded;
+    };
+    expect(await check()).toBe(false);
+    // In flight: 0.6 spent + 0.5 reserved ≥ 1.
+    expect(await check()).toBe(true);
+    // Another session's settlement leaves this agent's reservation alone.
+    releaseBudgetReservation('project-1', 'user-1', 'session-9');
+    expect(await check()).toBe(true);
+    releaseBudgetReservation('project-1', 'user-1', 'session-1');
+    expect(await check()).toBe(false);
+  });
+
+  test("a session counts toward the agent it runs now: a repointed session's request moves to its new agent", async () => {
+    budgetRows = [agentBudget('1'), { ...agentBudget('1'), subjectAgentName: 'writer' }];
+    const check = async (sessionId: string) => {
+      spendQueue = [0.6];
+      return (await checkBudget(principal({ sessionId }))).exceeded;
+    };
+    sessionAgents = { 'session-1': 'researcher', 'session-2': 'researcher', 'session-3': 'writer' };
+    expect(await check('session-1')).toBe(false); // researcher: 0.6 + 0.0
+    // A release repoints session-1 to writer while its request runs: its spend will count there.
+    sessionAgents = { 'session-1': 'writer', 'session-2': 'researcher', 'session-3': 'writer' };
+    expect(await check('session-2')).toBe(false); // researcher: 0.6 + 0.0
+    expect(await check('session-3')).toBe(true); // writer: 0.6 + 0.5 of session-1
+    releaseBudgetReservation('project-1', 'user-1', 'session-1');
+    expect(await check('session-3')).toBe(false); // writer: 0.6 + 0.0
+  });
+
+  test('two concurrent first requests of two sessions of one agent: one is admitted, one refused', async () => {
+    budgetRows = [agentBudget('1')];
+    sessionAgents = { 'session-1': 'researcher', 'session-2': 'researcher' };
+    spendQueue = [0.6, 0.6];
+    const results = await Promise.all([
+      checkBudget(principal({ sessionId: 'session-1' })),
+      checkBudget(principal({ sessionId: 'session-2' })),
+    ]);
+    // 0.6 settled + 0.5 of the other in-flight request ≥ 1.
+    expect(results.map((r) => r.exceeded).sort()).toEqual([false, true]);
+  });
+
+  test('concurrent first requests of two users of one capped group: one is admitted, one refused', async () => {
+    budgetRows = [{ ...groupBudget('1'), budgetId: 'b-g1' }];
+    groupMembers = { 'group-1': ['user-1', 'user-2'] };
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    spendQueue = [0.6, 0.6];
+    const results = await Promise.all([
+      checkBudget(principal({ userId: 'user-1' })),
+      checkBudget(principal({ userId: 'user-2' })),
+    ]);
+    expect(results.map((r) => r.exceeded).sort()).toEqual([false, true]);
+  });
+
+  test("a group budget's reservation is released by the settlement of its requester", async () => {
+    budgetRows = [groupBudget('1')];
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    const check = async () => {
+      spendQueue = [0.6];
+      return (await checkBudget(principal())).exceeded;
+    };
+    expect(await check()).toBe(false);
+    expect(await check()).toBe(true);
+    releaseBudgetReservation('project-1', 'user-1');
+    expect(await check()).toBe(false);
+  });
+
+  test("a group counts the in-flight requests of its members now, the same members its settled spend counts", async () => {
+    budgetRows = [
+      { ...groupBudget('1'), budgetId: 'b-g1' },
+      { ...groupBudget('1'), budgetId: 'b-g2', subjectGroupId: 'group-2' },
+    ];
+    const check = async (userId: string, groupId: 'group-1' | 'group-2') => {
+      userGroups = [{ groupId, name: groupId }];
+      spendQueue = [0.6];
+      return (await checkBudget(principal({ userId }))).exceeded;
+    };
+    groupMembers = { 'group-1': ['user-1', 'user-2'], 'group-2': ['user-3'] };
+    expect(await check('user-1', 'group-1')).toBe(false); // in flight: 0.6 + 0.5 on group-1
+    expect(await check('user-2', 'group-1')).toBe(true);
+    // user-1 moves to group-2 while the request runs: its spend will count there.
+    groupMembers = { 'group-1': ['user-2'], 'group-2': ['user-1', 'user-3'] };
+    expect(await check('user-2', 'group-1')).toBe(false);
+    expect(await check('user-3', 'group-2')).toBe(true);
+  });
+
+  test('a request of a user outside every capped group counts once its user joins one while it runs', async () => {
+    budgetRows = [{ ...groupBudget('1'), budgetId: 'b-g1' }];
+    groupMembers = { 'group-1': ['user-2'] };
+    userGroups = [];
+    spendQueue = [0.6];
+    expect((await checkBudget(principal({ userId: 'user-1' }))).exceeded).toBe(false); // no budget applies
+    groupMembers = { 'group-1': ['user-1', 'user-2'] };
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    spendQueue = [0.6];
+    // 0.6 settled + user-1's 0.5 in flight ≥ 1.
+    expect((await checkBudget(principal({ userId: 'user-2' }))).exceeded).toBe(true);
+  });
+
+  test('a settlement with its admission id releases exactly that entry, not the oldest of its user', async () => {
+    budgetRows = [{ ...groupBudget('10'), budgetId: 'b-g1' }];
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    const first = await checkBudget(principal());
+    const second = await checkBudget(principal());
+    releaseBudgetReservation('project-1', 'user-1', null, second.reservationId);
+    // Releasing the same id again is a no-op: the first entry stays.
+    releaseBudgetReservation('project-1', 'user-1', null, second.reservationId);
+    expect(__inFlightSizeForTests()).toEqual({ projects: 1, entries: 1 });
+    releaseBudgetReservation('project-1', 'user-1', null, first.reservationId);
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+  });
+
+  test('an admission that holds no entry still returns an id, and its settlements release nothing', async () => {
+    budgetRows = [];
+    const unbudgeted = await checkBudget(principal());
+    expect(unbudgeted.reservationId).toBeString();
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+    // A block budget appears while that request runs; the same user's next request holds an entry.
+    budgetRows = [{ ...groupBudget('10'), budgetId: 'b-g1' }];
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    const held = await checkBudget(principal());
+    // The first request settles once per model (the playground): none of it frees the other entry.
+    for (let i = 0; i < 6; i++) releaseBudgetReservation('project-1', 'user-1', null, unbudgeted.reservationId);
+    expect(__inFlightSizeForTests()).toEqual({ projects: 1, entries: 1 });
+    releaseBudgetReservation('project-1', 'user-1', null, held.reservationId);
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+  });
+
+  test('a refused or warn check records no entry and returns no id', async () => {
+    budgetRows = [agentBudget('1'), { ...agentBudget('1'), action: 'warn' as const }];
+    spendQueue = [2];
+    const refused = await checkBudget(principal({ sessionId: 'session-1' }));
+    expect(refused.exceeded).toBe(true);
+    expect(refused.reservationId).toBeUndefined();
+    spendQueue = [0];
+    expect((await checkBudget(principal({ sessionId: 'session-1' }), 'warn')).reservationId).toBeUndefined();
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+  });
+
+  test('overlapping requests of one user release one reservation each, whichever settles first', async () => {
+    budgetRows = [{ ...groupBudget('1.4'), budgetId: 'b-g1' }];
+    groupMembers = { 'group-1': ['user-1', 'user-2'] };
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    const check = async (userId: string) => {
+      spendQueue = [0.4];
+      return (await checkBudget(principal({ userId }))).exceeded;
+    };
+    expect(await check('user-1')).toBe(false); // 0.4 spent + 0.0 in flight
+    expect(await check('user-1')).toBe(false); // 0.4 + 0.5
+    expect(await check('user-2')).toBe(true); // 0.4 + 1.0 ≥ 1.4
+    // Either of user-1's requests settles: one of its two reservations goes.
+    releaseBudgetReservation('project-1', 'user-1');
+    expect(await check('user-2')).toBe(false); // 0.4 + 0.5
+  });
+
+  // The independent review of PR #13484 found seven ways the keyed reservations
+  // leaked or undercounted. Each test below is one of them.
+
+  test('a user who changes group between two admissions leaves nothing reserved once both settle', async () => {
+    budgetRows = [
+      { ...groupBudget('10'), budgetId: 'b-g1' },
+      { ...groupBudget('10'), budgetId: 'b-g2', subjectGroupId: 'group-2' },
+    ];
+    groupMembers = { 'group-1': ['user-1'], 'group-2': [] };
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    groupMembers = { 'group-1': [], 'group-2': ['user-1'] };
+    userGroups = [{ groupId: 'group-2', name: 'Sales' }];
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    releaseBudgetReservation('project-1', 'user-1');
+    releaseBudgetReservation('project-1', 'user-1');
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+  });
+
+  test('when the newer of two requests of one user settles first, the older one still counts for its group', async () => {
+    budgetRows = [{ ...groupBudget('1'), budgetId: 'b-g1' }];
+    // Request A while user-1 is outside the group, request B after it joins.
+    groupMembers = { 'group-1': ['user-2'] };
+    userGroups = [];
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    groupMembers = { 'group-1': ['user-1', 'user-2'] };
+    userGroups = [{ groupId: 'group-1', name: 'Design' }];
+    spendQueue = [0];
+    expect((await checkBudget(principal())).exceeded).toBe(false);
+    // B settles; A still runs, and user-1 is a member now: 0.6 + 0.5 ≥ 1.
+    releaseBudgetReservation('project-1', 'user-1');
+    spendQueue = [0.6];
+    expect((await checkBudget(principal({ userId: 'user-2' }))).exceeded).toBe(true);
+  });
+
+  test('a session repointed between two of its requests leaves nothing reserved once both settle', async () => {
+    budgetRows = [agentBudget('10'), { ...agentBudget('10'), subjectAgentName: 'writer' }];
+    sessionAgents = { 'session-1': 'researcher' };
+    expect((await checkBudget(principal({ sessionId: 'session-1' }))).exceeded).toBe(false);
+    sessionAgents = { 'session-1': 'writer' };
+    expect((await checkBudget(principal({ sessionId: 'session-1' }))).exceeded).toBe(false);
+    // Both requests now count for writer, the agent the session runs: 0.6 + 1.0 ≥ 1.5.
+    budgetRows = [{ ...agentBudget('1.5'), subjectAgentName: 'writer' }];
+    sessionAgents = { 'session-1': 'writer', 'session-2': 'writer' };
+    spendQueue = [0.6];
+    expect((await checkBudget(principal({ sessionId: 'session-2' }))).exceeded).toBe(true);
+    releaseBudgetReservation('project-1', 'user-1', 'session-1');
+    releaseBudgetReservation('project-1', 'user-1', 'session-1');
+    expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+  });
+
+  describe('expiry', () => {
+    afterEach(() => setSystemTime());
+
+    test("a request that settles after its entry expired releases nothing, not a newer request's entry", async () => {
+      budgetRows = [{ ...groupBudget('1'), budgetId: 'b-g1' }];
+      groupMembers = { 'group-1': ['user-1', 'user-2'] };
+      userGroups = [{ groupId: 'group-1', name: 'Design' }];
+      setSystemTime(new Date('2026-12-02T12:00:00Z'));
+      const a = await checkBudget(principal());
+      setSystemTime(new Date('2026-12-02T12:04:00Z'));
+      const b = await checkBudget(principal());
+      expect(a.reservationId).toBeString();
+      expect(b.reservationId).not.toBe(a.reservationId);
+      // A outlived its TTL; it settles while B still runs.
+      setSystemTime(new Date('2026-12-02T12:05:01Z'));
+      releaseBudgetReservation('project-1', 'user-1', null, a.reservationId);
+      spendQueue = [0.6];
+      // 0.6 settled + B's 0.5 in flight ≥ 1.
+      expect((await checkBudget(principal({ userId: 'user-2' }))).exceeded).toBe(true);
+      releaseBudgetReservation('project-1', 'user-1', null, b.reservationId);
+      spendQueue = [0.6];
+      expect((await checkBudget(principal({ userId: 'user-2' }))).exceeded).toBe(false);
+    });
+
+    test('an admission in a project with no block budget left still sweeps expired entries', async () => {
+      budgetRows = [agentBudget('1000')];
+      setSystemTime(new Date('2026-12-02T12:00:00Z'));
+      await checkBudget(principal({ sessionId: 'session-1' }));
+      expect(__inFlightSizeForTests()).toEqual({ projects: 1, entries: 1 });
+      budgetRows = [];
+      setSystemTime(new Date('2026-12-02T12:06:00Z'));
+      await checkBudget(principal({ sessionId: 'session-1' }));
+      expect(__inFlightSizeForTests()).toEqual({ projects: 0, entries: 0 });
+    });
+
+    test('an expired reservation is dropped with everything it recorded, in every project', async () => {
+      budgetRows = [agentBudget('1000')];
+      setSystemTime(new Date('2026-12-02T12:00:00Z'));
+      for (let i = 0; i < 100; i++) {
+        await checkBudget(principal({ projectId: `project-${i}`, sessionId: `session-${i}` }));
+      }
+      expect(__inFlightSizeForTests()).toEqual({ projects: 100, entries: 100 });
+      // Past the TTL, nothing settled: one more admission leaves only itself.
+      setSystemTime(new Date('2026-12-02T12:06:00Z'));
+      await checkBudget(principal({ sessionId: 'session-1' }));
+      expect(__inFlightSizeForTests()).toEqual({ projects: 1, entries: 1 });
+    });
   });
 });

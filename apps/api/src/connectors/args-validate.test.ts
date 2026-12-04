@@ -138,7 +138,7 @@ describe('a Kortix agent-identity tool takes only its declared arguments', () =>
   const deps: GatewayDeps = {
     loadConnectorBySlug: async () => ({
       connectorId: 'conn-authenticator',
-      slug: 'kortix-agent-authenticator',
+      slug: 'kortix-vault',
       provider: 'mcp',
       baseUrl: 'https://agent.mcp.kortix.com/authenticator',
       auth: { type: 'bearer', in: 'header', name: null, prefix: 'Bearer' },
@@ -149,7 +149,7 @@ describe('a Kortix agent-identity tool takes only its declared arguments', () =>
       sensitive: true,
     }),
     loadAction: async () => ({
-      path: 'kortix-agent-authenticator.add_key',
+      path: 'kortix-vault.add_key',
       relPath: 'add_key',
       inputSchema: { type: 'object', properties: { uri: { type: 'string' }, secret: { type: 'string' }, issuer: { type: 'string' } } },
       risk: 'write',
@@ -170,7 +170,7 @@ describe('a Kortix agent-identity tool takes only its declared arguments', () =>
       projectId: 'project-fake',
       accountId: 'account-fake',
       subject: { userId: 'user-fake', groupIds: [] },
-      connectorSlug: 'kortix-agent-authenticator',
+      connectorSlug: 'kortix-vault',
       actionPath: 'add_key',
       args,
     });

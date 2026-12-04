@@ -1036,6 +1036,7 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'shared_drives',
     'goals',
     'email_channel',
+    'phone_channel',
     'session_groups',
     'agent_teams',
     'voice_call',
@@ -1049,9 +1050,12 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'review_swipe',
     'platinum_cache',
     'sidebar_rail',
+    'kortix_bot',
+    'agent_rail',
     'config_volume',
     'change_request_automerge',
-    'agent_authenticator',
+    'agent_vault',
+    'agent_payments',
   ];
   expect([...FEATURE_FLAG_KEYS].sort()).toEqual(expected.sort());
   expect(new Set(FEATURE_FLAG_KEYS).size).toBe(FEATURE_FLAG_KEYS.length);

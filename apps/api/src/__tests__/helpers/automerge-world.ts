@@ -21,10 +21,12 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { app } from '../../index';
 import { clearAuthorizeCaches } from '../../iam/authorize';
 import { tokenCredential, type Credential } from '../../iam/actor';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { mintSessionToken } from '../../platform/services/session-sandbox';
 import { withProjectGitAuth } from '../../projects/lib/git';
 import { loadProjectRow } from '../../projects/lib/project-access';
+import { recordSessionBranchMove } from '../../projects/lib/session-foreign-push';
 import { db } from '../../shared/db';
 import { insertIntoView } from './compat-views';
 import { createLocalGitUpstream, type LocalGitUpstream } from './local-git-upstream';
@@ -59,13 +61,24 @@ export interface AutomergeWorld {
   EDITOR: string;
   /** Turns the project flag `change_request_automerge` on or off. */
   setFlag(on: boolean): Promise<void>;
-  /** A session of `agent`, started by `launcher`, minted by the production mint. */
-  session(agent: string, launcher: string): Promise<MintedSession>;
+  /**
+   * A session of `agent`, started by `launcher`, minted by the production mint.
+   * Its branch is `session-<8 hex>`, or its session id with `branchIsSessionId`
+   * (as in production: the file routes let a session write only that ref).
+   */
+  session(agent: string, launcher: string, opts?: { branchIsSessionId?: boolean }): Promise<MintedSession>;
   /** A personal token of `userId`, bound to the workspace, outside any session. */
   personToken(userId: string): Promise<string>;
-  /** Commits `files` on top of `from` (default main) and pushes them to `branch`. Returns the new tip. */
-  /** Commit `files` on top of `from` (default `main`) and push it to `branch`; `force` replaces the branch. */
-  pushBranch(branch: string, files: Record<string, string>, from?: string, force?: boolean): string;
+  /**
+   * Commit `files` on top of `from` (default `main`) and push it to `branch`;
+   * `force` replaces the branch. Returns the new tip. On a branch of a session
+   * of this world, it is that session's own push through Kortix: with the flag
+   * on, the tip is recorded on the session by the production record
+   * (`recordSessionBranchMove`), as the git proxy records an accepted push.
+   */
+  pushBranch(branch: string, files: Record<string, string>, from?: string, force?: boolean): Promise<string>;
+  /** The same commit and push, straight to the provider: nothing is recorded on any session. */
+  providerPush(branch: string, files: Record<string, string>, from?: string, force?: boolean): string;
   /** The tip of `ref` in the upstream. */
   tip(ref: string): string;
   /** A file's content on `main`, or null. */
@@ -124,7 +137,31 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
   clearAuthorizeCaches();
 
   const sessions: string[] = [];
+  /** branch → the session of this world it belongs to. */
+  const branchOwners = new Map<string, string>();
   const workDirs: string[] = [];
+
+  /** Commit `files` on `from` in a fresh clone and push to `branch` directly. The branch tip before, or null, and after. */
+  function commitAndPush(branch: string, files: Record<string, string>, from: string, force: boolean): { before: string | null; after: string } {
+    let before: string | null = null;
+    try {
+      before = git(upstream.repoUrl, 'rev-parse', '--verify', '-q', `refs/heads/${branch}`).trim() || null;
+    } catch {
+      before = null;
+    }
+    const work = mkdtempSync(join(tmpdir(), 'kortix-automerge-work-'));
+    workDirs.push(work);
+    git(work, 'clone', '-q', upstream.repoUrl, '.');
+    git(work, 'checkout', '-q', '-B', branch, `origin/${from}`);
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), content);
+    }
+    git(work, 'add', '-A');
+    git(work, 'commit', '-q', '-m', `change on ${branch}`);
+    git(work, 'push', '-q', ...(force ? ['--force'] : []), 'origin', `HEAD:refs/heads/${branch}`);
+    return { before, after: git(work, 'rev-parse', 'HEAD').trim() };
+  }
 
   const world: AutomergeWorld = {
     project,
@@ -138,9 +175,10 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
         .set({ metadata: sql`coalesce(${projects.metadata}, '{}'::jsonb) || ${JSON.stringify({ experimental: { change_request_automerge: on } })}::jsonb` })
         .where(eq(projects.projectId, project.project_id));
     },
-    async session(agent, launcher) {
+    async session(agent, launcher, opts) {
       const sessionId = crypto.randomUUID();
-      const branch = `session-${sessionId.slice(0, 8)}`;
+      const branch = opts?.branchIsSessionId ? sessionId : `session-${sessionId.slice(0, 8)}`;
+      branchOwners.set(branch, sessionId);
       await db.insert(projectSessions).values({
         sessionId,
         accountId: project.account_id,
@@ -178,19 +216,17 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
     async personToken(userId) {
       return (await createAccountToken({ accountId: project.account_id, userId, projectId: project.project_id, name: 'automerge-person' })).secretKey;
     },
-    pushBranch(branch, files, from = 'main', force = false) {
-      const work = mkdtempSync(join(tmpdir(), 'kortix-automerge-work-'));
-      workDirs.push(work);
-      git(work, 'clone', '-q', upstream.repoUrl, '.');
-      git(work, 'checkout', '-q', '-B', branch, `origin/${from}`);
-      for (const [path, content] of Object.entries(files)) {
-        mkdirSync(dirname(join(work, path)), { recursive: true });
-        writeFileSync(join(work, path), content);
+    async pushBranch(branch, files, from = 'main', force = false) {
+      const { before, after } = commitAndPush(branch, files, from, force);
+      const owner = branchOwners.get(branch);
+      const [row] = await db.select({ metadata: projects.metadata }).from(projects).where(eq(projects.projectId, project.project_id));
+      if (owner && resolveFeatureFlag(row?.metadata ?? null, 'change_request_automerge')) {
+        await recordSessionBranchMove({ projectId: project.project_id, sessionId: owner, branch, oldSha: before ?? '0'.repeat(40), newSha: after });
       }
-      git(work, 'add', '-A');
-      git(work, 'commit', '-q', '-m', `change on ${branch}`);
-      git(work, 'push', '-q', ...(force ? ['--force'] : []), 'origin', `HEAD:refs/heads/${branch}`);
-      return git(work, 'rev-parse', 'HEAD').trim();
+      return after;
+    },
+    providerPush(branch, files, from = 'main', force = false) {
+      return commitAndPush(branch, files, from, force).after;
     },
     tip(ref) {
       return git(upstream.repoUrl, 'rev-parse', ref).trim();

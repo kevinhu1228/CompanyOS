@@ -84,7 +84,16 @@ async function emailBudgetManagers(projectId: string, crossing: BudgetCrossing):
   const projectName = project.name?.trim() || 'a project';
   const credits = (usd: number) => `${formatUsdAsCredits(usd)} credits`;
   const member = crossing.subjectUserId ? emails.get(crossing.subjectUserId) || 'A member' : null;
-  const whose = member ? `${member}'s ${PERIOD_WORD[crossing.period]} budget in ${projectName}` : `The ${PERIOD_WORD[crossing.period]} budget of ${projectName}`;
+  // The subject of an agent or group budget (KRTX-1843), else the member, else the project.
+  const owner =
+    crossing.scope === 'agent'
+      ? `The ${crossing.subjectAgentName} agent`
+      : crossing.scope === 'group'
+        ? `The ${crossing.subjectGroupName} group`
+        : member;
+  const whose = owner
+    ? `${owner}'s ${PERIOD_WORD[crossing.period]} budget in ${projectName}`
+    : `The ${PERIOD_WORD[crossing.period]} budget of ${projectName}`;
   const status = `${whose} is at ${formatUsdAsCredits(crossing.spentUsd)} of ${credits(crossing.limitUsd)} (${Math.floor((crossing.spentUsd / crossing.limitUsd) * 100)}%).`;
   const consequence =
     crossing.action === 'warn'
@@ -92,8 +101,8 @@ async function emailBudgetManagers(projectId: string, crossing: BudgetCrossing):
       : crossing.threshold === 100
         ? `It blocks: new requests are refused until the ${crossing.period} resets.`
         : `At 100% it blocks new requests until the ${crossing.period} resets.`;
-  const subject = member
-    ? `${member} reached ${crossing.threshold}% of a gateway budget in ${projectName}`
+  const subject = owner
+    ? `${owner} reached ${crossing.threshold}% of a gateway budget in ${projectName}`
     : `${projectName} reached ${crossing.threshold}% of its gateway budget`;
   const url = `${(config.FRONTEND_URL || 'http://localhost:3000').replace(/\/+$/, '')}/workspaces/${projectId}/admin/models`;
   const title = `Gateway budget at ${crossing.threshold}%`;

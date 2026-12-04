@@ -184,7 +184,7 @@ describe('renderHTML output', () => {
     const content = spec.at(-1);
     // A skill's glyph takes a chalk colour from its name; the chip keeps the plain tint.
     expect(attrs.style).toBeUndefined();
-    expect((spec[2] as [string, Record<string, string>])[1].style).toContain('color: hsl(');
+    expect(JSON.stringify(spec[2])).toContain('color: light-dark(');
 
     expect(content).toBe('deep-research');
     expect(attrs['data-mention']).toBe('command');

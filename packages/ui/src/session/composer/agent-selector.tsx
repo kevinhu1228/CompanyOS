@@ -22,6 +22,7 @@ import { CaretDownIcon, CheckIcon } from '@phosphor-icons/react';
 import { AgentMark } from '../../internal/components/agent-mark';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { composerSelectableAgents } from './composer-agent-access';
+import { primaryAgents as sdkPrimaryAgents } from '@kortix/sdk';
 
 /**
  * A place's own agents, listed first in the picker under `label` (a
@@ -72,7 +73,7 @@ export function agentDisplayLabel(agents: Agent[], selectedAgent: string | null)
  * rule for `AgentSelector` and the `chat_input` control: a host that lists its
  * agents (`offeredAgents`) offers only those and names them with `agentLabels`.
  */
-export function useComposerAgentChoices(agents: Agent[]) {
+export function useComposerAgentChoices(agents: Agent[], selectedAgent?: string | null, defaultAgent?: string | null) {
   const { offeredAgents, agentLabels } = useUiHostConfig();
   const offered = useMemo(
     () => {
@@ -82,13 +83,19 @@ export function useComposerAgentChoices(agents: Agent[]) {
     },
     [agents, offeredAgents],
   );
-  const primaryAgents = useMemo(() => composerSelectableAgents(offered), [offered]);
+  // Every agent a person may start; search reaches all of them.
+  const startable = useMemo(() => composerSelectableAgents(offered), [offered]);
+  // The list leads with primary agents, the one in use and the project default. A host that lists its agents chose them all.
+  const primaryAgents = useMemo(
+    () => (offeredAgents ? startable : sdkPrimaryAgents(startable, { include: [selectedAgent, defaultAgent] })),
+    [offeredAgents, startable, selectedAgent, defaultAgent],
+  );
   const label = useCallback(
     (name: string) =>
       agentLabels?.[name] ?? agentDisplayName(name, agents.find((a) => a.name === name)?.title),
     [agentLabels, agents],
   );
-  return { offered, primaryAgents, label, agentLabels };
+  return { offered, primaryAgents, startable, label, agentLabels };
 }
 
 export function AgentSelector({
@@ -102,7 +109,11 @@ export function AgentSelector({
   onOpenChange,
   compact = false,
   appearance = 'chip',
+  popoverAlign = 'start',
+  defaultAgent,
 }: {
+  /** The project's default agent: the list keeps it beside the primary agents. */
+  defaultAgent?: string | null;
   /** The trigger shows the agent's tile alone, no caret; the name is its tooltip. */
   compact?: boolean;
   agents: Agent[];
@@ -126,6 +137,8 @@ export function AgentSelector({
    * picker reads as one more field instead of a chip inside a frame.
    */
   appearance?: 'chip' | 'field';
+  /** Which edge of the trigger the list lines up with. A field at the right of a settings row opens at its end. */
+  popoverAlign?: 'start' | 'end';
 }) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const t = useTranslations('threads');
@@ -134,7 +147,7 @@ export function AgentSelector({
   const setOpen = onOpenChange ?? setInternalOpen;
   const [search, setSearch] = useState('');
 
-  const { offered, primaryAgents, label, agentLabels } = useComposerAgentChoices(agents);
+  const { offered, primaryAgents, startable, label, agentLabels } = useComposerAgentChoices(agents, selectedAgent, defaultAgent);
 
   // A `flash` state, a `prevAgentRef` feeding it, two effects and a 400ms
   // timer used to live here. Nothing ever READ `flash` — it was written on
@@ -148,14 +161,15 @@ export function AgentSelector({
   const filteredPrimary = useMemo(() => {
     const q = search.toLowerCase().trim();
     if (!q) return primaryAgents;
-    return primaryAgents.filter(
+    // A search reaches background agents too: the list hides them, it never locks them away.
+    return startable.filter(
       (a) =>
         a.name.toLowerCase().includes(q) ||
         (agentLabels?.[a.name] ?? '').toLowerCase().includes(q) ||
         (a.title ?? '').toLowerCase().includes(q) ||
         (a.description || '').toLowerCase().includes(q),
     );
-  }, [primaryAgents, search, agentLabels]);
+  }, [primaryAgents, startable, search, agentLabels]);
 
   const filteredMeta = useMemo(
     () => filteredPrimary.filter((a) => isMyKortixAgentName(a.name)),
@@ -180,7 +194,8 @@ export function AgentSelector({
   // `filteredPrimary` would make the field that is doing the filtering vanish
   // the moment a query narrowed the list past the threshold, taking the
   // user's own query with it.
-  const showSearch = primaryAgents.length >= SEARCH_MIN_AGENTS;
+  // Also whenever the list hides a background agent: search is the way to it.
+  const showSearch = startable.length >= SEARCH_MIN_AGENTS || startable.length > primaryAgents.length;
 
   // The trigger names the agent that will RUN, which is `selectedAgent` even
   // when the roster does not (yet) contain it: a session bound to `kortix`
@@ -188,14 +203,14 @@ export function AgentSelector({
   // happens to be first in someone else's list. The `primaryAgents[0]`
   // fallback stays only for a truly unresolved selection (no name at all),
   // matching the resolver's own first-accessible pre-selection.
-  const displayedName = resolveDisplayedAgentName(primaryAgents, selectedAgent);
+  const displayedName = resolveDisplayedAgentName(startable, selectedAgent);
   const displayName = displayedName ? label(displayedName) : agentDisplayLabel(offered, selectedAgent);
   // The trigger leads with the agent's pixel mark, the same face it has on the
   // Agents page and in every row below. Only for a real agent: a placeholder
   // name such as a trigger's `default` would get a mark of its own, and that
   // face would belong to no agent.
   const triggerMark =
-    displayedName && primaryAgents.some((agent) => agent.name === displayedName) ? (
+    displayedName && startable.some((agent) => agent.name === displayedName) ? (
       <AgentMark slug={displayedName} />
     ) : null;
   const field = appearance === 'field';
@@ -342,7 +357,7 @@ export function AgentSelector({
           Same shape `mention-menu.tsx` uses. */}
       <CommandPopoverContent
         side="top"
-        align="start"
+        align={popoverAlign}
         sideOffset={8}
         className="w-[min(16rem,calc(100vw-1.5rem))]"
       >

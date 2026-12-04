@@ -7,6 +7,9 @@ import { runtimeModelCatalog } from '../models/runtime-catalog';
 import * as claudeAccountsModule from '../../claude-subscription/accounts';
 import * as projectModelAccessModule from '../../repositories/project-model-access';
 import * as accountResourceModule from '../../secrets/account-resource';
+import * as boundaryCoreModule from '../../accounts/data-boundary-core';
+import * as gatewayKeysModule from '../credentials/gateway-keys';
+import { dataBoundaryAllowsModel } from '../data-boundary';
 import {
   invalidateAccountModelDefaults,
   isModelServableForAccount,
@@ -62,6 +65,8 @@ beforeEach(() => {
     ((_principal: unknown, model: string) => resolveCandidatesImpl(model)) as typeof resolveCandidatesModule.resolveCandidates,
   );
   spyOn(modelPreferencesModule, 'getAccountModelDefaults').mockImplementation(async () => accountDefaults);
+  // The account's EU data boundary: none, without a database read.
+  spyOn(boundaryCoreModule, 'accountDataBoundary').mockImplementation(async () => null);
   spyOn(modelPreferencesModule, 'getSessionAgentContext').mockImplementation(async () => null);
   spyOn(secretsModule, 'listProjectSecretNamesForConsumer').mockImplementation(
     async () => connectedSecretNames,
@@ -301,6 +306,45 @@ describe('a ChatGPT default that left the lineup moves to the current ChatGPT fl
     };
     const result = await resolveEffectiveModel({ ...PRINCIPAL_BASE, freeModelsOnly: false });
     expect(result.model?.startsWith('openai/')).toBe(true);
+  });
+});
+
+// 2026-12-02 local verification: an EU-boundary session booted on
+// amazon-bedrock/global.amazon.ergo-1.0, the first connected Bedrock model.
+// With an eu-* Bedrock key connected, a new session defaults to the newest
+// model that stays in the EU, ahead of the Kortix default. Without one, the
+// switch changes no default (2026-12-03: every model and provider is allowed).
+describe('an EU-boundary account with an eu-* Bedrock key defaults to a model that stays in the EU', () => {
+  let bedrockRegion: string | null = 'eu-central-1';
+  let boundary: 'eu' | null = 'eu';
+  beforeEach(() => {
+    bedrockRegion = 'eu-central-1';
+    boundary = 'eu';
+    spyOn(runtimeModelCatalog, 'codexModelIds').mockImplementation(() => []);
+    spyOn(projectModelAccessModule, 'getProjectGatewayResolution').mockImplementation(
+      (async () => ({ access: { disabledProviders: [], disabledModels: [] } })) as unknown as typeof projectModelAccessModule.getProjectGatewayResolution,
+    );
+    spyOn(boundaryCoreModule, 'accountDataBoundary').mockImplementation(async () => boundary);
+    spyOn(gatewayKeysModule, 'firstGatewayKeyValue').mockImplementation(async () => bedrockRegion);
+    connectedSecretNames = ['AWS_BEARER_TOKEN_BEDROCK', 'AWS_REGION'];
+    resolveCandidatesImpl = async () => [{ provider: 'amazon-bedrock' }];
+  });
+
+  for (const freeModelsOnly of [true, false]) {
+    test(`${freeModelsOnly ? 'free' : 'paid'} plan: the default is an eu. Bedrock model, never a global. or us. profile`, async () => {
+      const { model } = await resolveEffectiveModel({ ...PRINCIPAL_BASE, freeModelsOnly });
+      expect(model).toMatch(/^amazon-bedrock\/eu\./);
+      expect(dataBoundaryAllowsModel(model as string, 'eu-central-1')).toBe(true);
+    });
+  }
+
+  test('a Bedrock key in a US region: the same default as with the switch off', async () => {
+    bedrockRegion = 'us-east-1';
+    const on = await resolveEffectiveModel({ ...PRINCIPAL_BASE, freeModelsOnly: true });
+    boundary = null;
+    const off = await resolveEffectiveModel({ ...PRINCIPAL_BASE, freeModelsOnly: true });
+    expect(on).toEqual(off);
+    expect(on.model).not.toMatch(/^amazon-bedrock\/eu\./);
   });
 });
 

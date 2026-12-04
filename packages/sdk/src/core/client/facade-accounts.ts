@@ -13,6 +13,7 @@ export function bindAccounts() {
       create: P.createAccountSecretResource,
       rotate: P.rotateAccountSecretResource,
       retry: P.retryAccountSecretResource,
+      update: P.updateAccountSecretResource,
       verify: P.verifyAccountSecretResource,
       usage: P.refreshAccountSecretUsage,
       remove: P.deleteAccountSecretResource,
@@ -28,6 +29,12 @@ export function bindAccounts() {
       uploadAsset: P.uploadAccountBrandingAsset,
       removeAsset: P.removeAccountBrandingAsset,
       reset: P.resetAccountBranding,
+    },
+    /** EU data boundary: keep the account's data in the EU; features that would send it elsewhere answer 403 `data_boundary`. AI models stay usable (the `models` part says where their data goes). */
+    dataBoundary: {
+      get: P.getAccountDataBoundary,
+      set: P.setAccountDataBoundary,
+      deleteSessions: P.deleteDataBoundarySessions,
     },
     leave: P.leaveAccount,
     members: P.listAccountMembers,

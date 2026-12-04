@@ -13,7 +13,7 @@
  * usage on record counts as empty. An exhausted account still goes last rather than nowhere:
  * the stored usage can be stale, and the provider is the one that refuses.
  */
-import type { SubscriptionUsage } from '@kortix/llm-gateway';
+import { isBlockingWindow, type SubscriptionUsage } from '@kortix/llm-gateway';
 
 /** At or above this share of any open window, a session leaves the account when another has room. */
 export const LEAVE_AT_PERCENT = 95;
@@ -57,6 +57,37 @@ export function headroom(usage: unknown, now = Date.now()): Headroom {
     return !Number.isFinite(reset) || reset > now;
   });
   return { usedPercent, exhausted: limited || openSpent };
+}
+
+/**
+ * Why an account a person controls does not serve now. `paused`: a person paused it, until
+ * someone resumes it. `limit`: an open plan window reached the usage limit set on the account
+ * (`usage_limit_percent`); it serves again when the last such window resets (`untilMs`, null
+ * when the provider gave no reset time). The provider's own refusals are not holds: they rest
+ * the account (`cooldown_until`) and stay last in `routeAccounts`.
+ */
+export type AccountHold = { kind: 'paused' } | { kind: 'limit'; untilMs: number | null };
+
+export function accountHold(
+  account: { pausedAt: Date | null; usageLimitPercent: number | null; usage?: unknown },
+  now = Date.now(),
+): AccountHold | null {
+  if (account.pausedAt) return { kind: 'paused' };
+  const limit = account.usageLimitPercent;
+  if (!limit || !isUsage(account.usage)) return null;
+  let held = false;
+  let untilMs: number | null = 0;
+  for (const window of account.usage.windows) {
+    // The plan's own windows, as the account list shows them: a model's own weekly window
+    // (`seven_day_opus`) does not stop the plan's other models, so it never holds the account.
+    if (!isBlockingWindow(window.id)) continue;
+    const reset = window.resets_at ? Date.parse(window.resets_at) : NaN;
+    if (Number.isFinite(reset) && reset <= now) continue;
+    if (!(Number.isFinite(window.used_percent) && window.used_percent >= limit)) continue;
+    held = true;
+    untilMs = untilMs === null || !Number.isFinite(reset) ? null : Math.max(untilMs, reset);
+  }
+  return held ? { kind: 'limit', untilMs } : null;
 }
 
 export interface RoutedAccounts<T> {

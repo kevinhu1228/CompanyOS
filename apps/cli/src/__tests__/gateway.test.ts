@@ -111,6 +111,27 @@ function startServer(): string {
               period_start: '2026-10-13T00:00:00.000Z',
               resets_at: '2026-10-14T00:00:00.000Z',
             },
+            {
+              budget_id: 'budget_2',
+              scope: 'agent',
+              subject_user_id: null,
+              subject_agent_name: 'researcher',
+              limit_usd: 5,
+              period: 'week',
+              action: 'block',
+              spent_usd: 1,
+            },
+            {
+              budget_id: 'budget_3',
+              scope: 'group',
+              subject_user_id: null,
+              subject_group_id: 'group_1',
+              subject_group_name: 'Design',
+              limit_usd: 50,
+              period: 'month',
+              action: 'warn',
+              spent_usd: 2,
+            },
           ],
           members: [],
         });
@@ -299,6 +320,27 @@ describe('kortix gateway command', () => {
     expect(r.stdout).toContain('1,500 of 2,000 credits/day project (block) resets 2026-10-14T00:00:00.000Z budget_1');
     const raw = await runCli(['gateway', 'budget', '--json', '--project', PROJECT], cfg);
     expect(JSON.parse(raw.stdout).budgets[0].limit_usd).toBe(20);
+  }, 15_000);
+
+  test('budget ls: an agent budget names its agent and a group budget its group', async () => {
+    const cfg = writeConfig(startServer());
+    const r = await runCli(['gateway', 'budget', '--project', PROJECT], cfg);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toContain('100 of 500 credits/week agent (block) agent=researcher budget_2');
+    expect(r.stdout).toContain('200 of 5,000 credits/month group (warn) group=Design budget_3');
+  }, 15_000);
+
+  test('budget set --agent / --group: PUTs an agent and a group budget with their subject', async () => {
+    const cfg = writeConfig(startServer());
+    const agent = await runCli(['gateway', 'budget', 'set', '--limit', '5', '--agent', 'researcher', '--project', PROJECT], cfg);
+    expect(agent.code).toBe(0);
+    expect(agent.stdout).toContain('budget set: 500 credits ($5.00)/month (agent)');
+    const group = await runCli(['gateway', 'budget', 'set', '--limit', '50', '--group', 'group_1', '--project', PROJECT], cfg);
+    expect(group.code).toBe(0);
+    expect(requests.filter((q) => q.method === 'PUT').map((q) => q.body)).toEqual([
+      { scope: 'agent', limit_usd: 5, subject_agent_name: 'researcher' },
+      { scope: 'group', limit_usd: 50, subject_group_id: 'group_1' },
+    ]);
   }, 15_000);
 
   test('budget set: PUTs limit/scope with the expected shape', async () => {

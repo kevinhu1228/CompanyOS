@@ -146,6 +146,18 @@ export function labelForModelRef(ref: string): string {
   return ref;
 }
 
+/**
+ * {@link providerFlagship} among the provider's models that `allows` accepts
+ * (a bare model id, without the provider prefix). A workspace with the EU
+ * data boundary on defaults to the newest Bedrock model that stays in the EU,
+ * not the newest one overall (resolution/default-model.ts).
+ */
+export function providerFlagshipWhere(providerId: string, allows: (modelId: string) => boolean): string | null {
+  const provider = catalogState().catalog.providers.find((p) => p.id === providerId);
+  const allowed = provider?.models.filter((model) => allows(model.id)) ?? [];
+  return allowed.length ? (autoSeedDefaultModel(allowed)?.id ?? null) : null;
+}
+
 /** Flagship picker entries for the CONNECTED BYOK providers in `connectedEnvVars`. */
 export function connectedByokPickerModels(connectedEnvVars: Set<string>): PickerModel[] {
   const models: PickerModel[] = [];

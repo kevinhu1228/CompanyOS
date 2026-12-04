@@ -19,7 +19,7 @@ import { cn } from '../../../lib/utils';
 import { NavHoverCardContent, NavHoverCardList, useNavHoverCard } from '../../../internal/layout/nav-hover-card';
 import { useArtifacts, useFeatureFlag, useProjectApps } from '@kortix/sdk/react';
 import type { App, Artifact, ArtifactType } from '@kortix/sdk';
-import { BrowserIcon, FileTextIcon, GlobeSimpleIcon, MagnifyingGlassIcon, type Icon } from '@phosphor-icons/react';
+import { BooksIcon, BrowserIcon, FileTextIcon, MagnifyingGlassIcon, type Icon } from '@phosphor-icons/react';
 import { useUiPathname } from '../../../providers/ui-provider';
 import { useRef, useState } from 'react';
 import { desktopTabsMounted, railPanelPageOf } from '../rail-page-panel';
@@ -59,7 +59,7 @@ export function useAppsRowVisible(projectId: string | undefined): boolean {
  * cache entry. The row is the current page on an artifact too.
  */
 export function ProjectAppsNavItem({ projectId }: { projectId: string }) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  const tLibrary = useTranslations('appsList');
   const t = useTranslations('sidebar');
   const pathname = useUiPathname();
   const visible = useAppsRowVisible(projectId);
@@ -95,7 +95,8 @@ export function ProjectAppsNavItem({ projectId }: { projectId: string }) {
   const href = projectId ? uiRoutes().apps(projectId) : null;
   const artifactsHref = uiRoutes().artifacts(projectId);
   if (!href || !visible) return null;
-  const label = tI18nComplete.raw('text89dd748442c1');
+  // The library: Apps and artifacts, named Library.
+  const label = tLibrary('library');
   const close = () => card.setOpen(false);
   return (
     <Popover
@@ -116,7 +117,8 @@ export function ProjectAppsNavItem({ projectId }: { projectId: string }) {
         {/* shrink-0 so the glyph keeps its box when the label is long or the
                 sidebar is narrow — the sibling rows wrap their icons the same way. */}
         <span className="shrink-0">
-          <GlobeSimpleIcon />
+          {/* regular, lighter than the app-wide bold: the Library glyph reads too heavy at bold. */}
+          <BooksIcon weight="regular" />
         </span>
         {label}
       </ProjectNavRow>

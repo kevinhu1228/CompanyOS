@@ -73,7 +73,7 @@ describe('validateProductionSupabaseEnv', () => {
         }),
         { fetchImpl: successfulFetch() },
       ),
-      /anon key project ref uhrwvisbqjfxhxjvoofd does not match required production ref jbriwassebxdwoieikga/,
+      /anon key project ref uhrwvisbqjfxhxjvoofd does not match required production ref tajhveyfoylbislwqwpi/,
     );
   });
 

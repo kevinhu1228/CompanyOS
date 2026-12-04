@@ -156,14 +156,14 @@ jobs:
       id-token: write
     uses: ./.github/workflows/terraform-apply.yml
     with:
-      tf_root: infra/terraform/environments/prod
+      tf_root: infra/terraform/environments/prod-eu-central-1
       # The release this run publishes. retag-images creates the tag in
       # parallel; nothing here pulls the image, and the ECS service ignores
       # task_definition changes, so the ordering is infrastructure-then-image as
       # documented. Planning the real version keeps the root from ever seeding a
       # task-definition that points at a stale release.
       api_image: kortix/kortix-api:${{ needs.version.outputs.version }}
-      aws_region: eu-west-2
+      aws_region: eu-central-1
       role_arn: ${{ vars.TF_APPLY_ROLE_ARN_PROD }}
       github_environment: prod
       trusted_branch: prod
@@ -1286,7 +1286,7 @@ jobs:
       id-token: write # OIDC → ECS deploy role
       contents: read
     env:
-      AWS_REGION: eu-west-2
+      AWS_REGION: eu-central-1
       ROLE: arn:aws:iam::935064898258:role/kortix-gha-ecs-deploy-prod
       VERSION: ${{ needs.version.outputs.version }}
       # Non-secret task environment. KORTIX_PREVIEW_BASE_DOMAIN is the wildcard
@@ -1321,7 +1321,7 @@ jobs:
       # kortix.com, and every project gets the `chrome` flag by default.
       # Rollback: remove the key and redeploy; every /v1/chrome route answers 404
       # again and the flag is unavailable.
-      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-west-2","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-west-2.amazonaws.com/935064898258/kortix-prod-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-audit-archive","AUDIT_ARCHIVE_REGION":"eu-west-2","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-prod-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-west-2","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
+      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_CAPTURE_S3_BUCKET":"kortix-prod-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-prod-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-prod-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-prod-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-prod-euc1-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-central-1","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_WORKSPACE_VOLUMES":"on","KORTIX_SHARED_DRIVES":"true","KORTIX_CHROME_ENABLED":"true"}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure AWS credentials (OIDC)
@@ -1339,14 +1339,14 @@ jobs:
         id: worker
         continue-on-error: true
         timeout-minutes: 17
-        run: bash infra/scripts/ecs-deploy.sh prod "kortix/kortix-api:${VERSION}" --service worker --version "${VERSION}" --database-migrated
+        run: bash infra/scripts/ecs-deploy.sh prod-euc1 "kortix/kortix-api:${VERSION}" --service worker --version "${VERSION}" --database-migrated
       - name: Report a failed worker roll
         if: steps.worker.outcome == 'failure'
         run: echo "::error title=Worker deploy::the prod worker did not roll onto kortix/kortix-api:${VERSION}. The API rolls with KORTIX_PROCESS_ROLE=all and runs the scheduled jobs; read the step 'Roll the prod worker service from the prod-env blob'."
       - name: Roll prod ECS (api + gateway) from the prod-env blob
         run: |
-          bash infra/scripts/ecs-deploy.sh prod "kortix/kortix-api:${VERSION}" --version "${VERSION}" --database-migrated
-          bash infra/scripts/ecs-deploy.sh prod "kortix/kortix-gateway:${VERSION}" --service gateway --version "${VERSION}" --database-migrated
+          bash infra/scripts/ecs-deploy.sh prod-euc1 "kortix/kortix-api:${VERSION}" --version "${VERSION}" --database-migrated
+          bash infra/scripts/ecs-deploy.sh prod-euc1 "kortix/kortix-gateway:${VERSION}" --service gateway --version "${VERSION}" --database-migrated
 
   # ── Deploy the prod API router Worker ───────────────────────────────────────
   # api.kortix.com and gateway.kortix.com are fronted by the Cloudflare Worker
@@ -1430,8 +1430,8 @@ jobs:
   #     api.kortix.com/v1/health          — the public API, via the router
   #     gateway.kortix.com/health/live    — the public gateway, via the router
   #   ORIGIN (wrong version ⇒ fails; unreachable ⇒ warns):
-  #     api-ecs-fargate.kortix.com
-  #     gateway-ecs-fargate.kortix.com
+  #     api-euc1.kortix.com      (Frankfurt, environments/prod-eu-central-1)
+  #     gateway-euc1.kortix.com
   #
   # Everything that announces success (github-release, announce, banner-off)
   # needs this job. A release whose live version does not match cannot be
@@ -1460,8 +1460,8 @@ jobs:
           ENDPOINTS=(
             "router-api|https://api.kortix.com/v1/health|required|1"
             "router-gateway|https://gateway.kortix.com/health/live|required|0"
-            "origin-api-ecs|https://api-ecs-fargate.kortix.com/v1/health|origin|1"
-            "origin-gateway-ecs|https://gateway-ecs-fargate.kortix.com/health/live|origin|0"
+            "origin-api-ecs|https://api-euc1.kortix.com/v1/health|origin|1"
+            "origin-gateway-ecs|https://gateway-euc1.kortix.com/health/live|origin|0"
           )
 
           declare -A live

@@ -124,6 +124,70 @@ describe('the Claude account a request uses', () => {
     await db.update(projectSessions).set({ metadata: {} }).where(eq(projectSessions.sessionId, SESSION));
   });
 
+  test('a paused account and one at the usage limit set on it are skipped; with none left the refusal says which, and when one is back', async () => {
+    const resetsAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    const usage = (percent: number) => ({
+      windows: [{ id: 'five_hour', window_minutes: 300, used_percent: percent, resets_at: resetsAt }],
+      limited: false, observed_at: new Date().toISOString(), source: 'response',
+    });
+    const set = (secretId: string, values: Partial<typeof accountSecretResources.$inferInsert>) =>
+      db.update(accountSecretResources).set(values).where(eq(accountSecretResources.secretId, secretId));
+    const refusal = (p: ReturnType<typeof principal>) => resolveClaudeCredentials(p).then(() => null, (err: { code?: string; message?: string; restSeconds?: number }) => err);
+    const shared = principal(null);
+    await db.update(projectSessions).set({ metadata: {} }).where(eq(projectSessions.sessionId, SESSION));
+    try {
+      // Paused: skipped, the other shared account serves.
+      await set(SHARED, { pausedAt: new Date(), pausedBy: OWNER });
+      expect(await ids(shared)).toEqual([SELECTED]);
+      // At or above its limit: skipped too. Below it: serves.
+      await set(SELECTED, { usage: usage(79), usageLimitPercent: 80 });
+      expect(await ids(shared)).toEqual([SELECTED]);
+      await set(SELECTED, { usage: usage(80) });
+      const limited = await refusal(shared);
+      expect(limited?.code).toBe('provider_pool_rate_limited');
+      expect(limited?.message).toMatch(/reached the usage limit set on them in Kortix\. The first is back in 3 hours\./);
+      expect(limited?.restSeconds).toBeGreaterThan(3 * 3600 - 60);
+
+      // Every account paused: "paused", never "connect".
+      await set(SELECTED, { pausedAt: new Date(), pausedBy: OWNER });
+      const paused = await refusal(shared);
+      expect(paused?.code).toBe('provider_not_connected');
+      expect(paused?.message).toBe('All Claude accounts shared with this project are paused.');
+
+      // The turn gate says "paused", never "connect your Claude subscription". OTHER created both accounts.
+      const gate = await missingClaudeSubscription({ accountId: ACCOUNT, projectId: PROJECT, userId: OTHER, model: 'claude-agent/opus' });
+      expect(gate?.message).toBe('Your Claude accounts are paused. Resume one under Models → Providers, or choose another model.');
+
+      // OWNER prompts OTHER's private session, which reaches OTHER's own accounts: their pause stays OTHER's to see.
+      await db.update(projectSessions).set({ createdBy: OTHER }).where(eq(projectSessions.sessionId, SESSION));
+      const prompter = await missingClaudeSubscription({ accountId: ACCOUNT, projectId: PROJECT, sessionId: SESSION, userId: OWNER, model: 'claude-agent/opus' });
+      expect(prompter?.message).not.toContain('paused');
+      await db.update(projectSessions).set({ createdBy: OWNER }).where(eq(projectSessions.sessionId, SESSION));
+
+      // The owner's own account at its limit: a shared account would serve, none does, so its own words.
+      await set(OWN, { usage: usage(95), usageLimitPercent: 90 });
+      expect((await refusal(principal(OWNER)))?.message).toMatch(/^Your Claude accounts reached the usage limit/);
+      await set(OWN, { pausedAt: new Date(), pausedBy: OWNER });
+      expect((await refusal(principal(OWNER)))?.message).toBe('Your Claude accounts are paused.');
+
+      // A session's selection: the same holds.
+      await db.insert(sessionProviderSecretPools).values({ sessionId: SESSION, providerId: 'claude-agent', secretIds: [SHARED], updatedAt: new Date() });
+      expect((await refusal(principal(null, { sessionId: SESSION })))?.message).toBe('All selected Claude accounts are paused.');
+      // Resumed: it serves again.
+      await set(SHARED, { pausedAt: null, pausedBy: null });
+      expect(await ids(principal(null, { sessionId: SESSION }))).toEqual([SHARED]);
+      await db.delete(sessionProviderSecretPools).where(eq(sessionProviderSecretPools.sessionId, SESSION));
+
+      // The window resets: the account at its limit serves again by itself.
+      await set(SELECTED, { pausedAt: null, pausedBy: null, usage: { ...usage(95), windows: [{ id: 'five_hour', window_minutes: 300, used_percent: 95, resets_at: new Date(Date.now() - 1000).toISOString() }] } });
+      expect(await ids(shared)).toEqual([SHARED, SELECTED]);
+    } finally {
+      for (const secretId of [OWN, SHARED, SELECTED]) await set(secretId, { pausedAt: null, pausedBy: null, usage: null, usageLimitPercent: null });
+      await db.delete(sessionProviderSecretPools).where(eq(sessionProviderSecretPools.sessionId, SESSION));
+      await db.update(projectSessions).set({ metadata: {} }).where(eq(projectSessions.sessionId, SESSION));
+    }
+  });
+
   test("a session's Claude step sent to the gateway while every Claude account rests is a resting pool, so the project's chain serves it", async () => {
     const session = { ...principal(null), sessionId: SESSION };
     const refusal = async () => resolveCandidates(session, 'claude-agent/opus').then(() => null, (err: { code?: string; restSeconds?: number }) => err);

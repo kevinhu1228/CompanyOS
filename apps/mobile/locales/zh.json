@@ -1421,5 +1421,23 @@
     "askAgentRemove": "移除 {{title}}",
     "askAgentLoadError": "无法附加“{{title}}”。点按重试，或将其移除。",
     "askAgentLoading": "“{{title}}”仍在附加中。请稍后再发送。"
+  },
+  "library": {
+    "title": "资料库",
+    "search": "搜索资料库",
+    "kindSection": "类型",
+    "showSection": "显示",
+    "kind": {
+      "all": "全部",
+      "doc": "文档",
+      "slides": "幻灯片",
+      "sheet": "表格",
+      "page": "页面",
+      "app": "应用"
+    },
+    "empty": "资料库中还没有内容",
+    "emptyFiltered": "没有匹配项",
+    "loadError": "无法加载资料库。",
+    "openAppError": "无法打开此应用"
   }
 }

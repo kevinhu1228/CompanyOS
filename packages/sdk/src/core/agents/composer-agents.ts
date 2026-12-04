@@ -30,8 +30,10 @@ function projectConfigAgentToRuntimeAgent(agent: ProjectConfigSummary['agents'][
     ...(agent.title ? { title: agent.title } : {}),
     description: agent.description ?? undefined,
     mode: agent.mode ?? undefined,
+    ...(agent.primary === true ? { primary: true } : {}),
     source: agent.source,
-    hidden: agent.hidden === true || agent.enabled === false,
+    hidden: agent.hidden === true,
+    ...(agent.enabled === false ? { enabled: false } : {}),
     // A program agent runs its command, not a model: pickers read provider `program` and offer no model.
     ...(agent.run ? { model: { providerID: 'program', modelID: agent.name } } : {}),
   } as unknown as Agent;
@@ -39,25 +41,19 @@ function projectConfigAgentToRuntimeAgent(agent: ProjectConfigSummary['agents'][
 
 /**
  * The agents a composer may offer: `isSelectableAgent` (#8007), the one rule
- * every agent picker applies — not hidden, not disabled, not a subagent, and
+ * every agent picker applies — enabled, not an OpenCode built-in, and
  * project-only agents (`project-manager`) only with `featureFlags.enableProjects`.
+ * `mode` restricts nothing: a composer shows primary agents first
+ * (`primaryAgents`) and finds every other one by search.
  *
- * Subagents are dispatched BY an agent, never picked as the one to prompt, so
- * "the roster is empty" means the same thing to `resolveComposerAgent` as to
- * the control that renders it. `includeSubagents: true` keeps them (the runtime
- * roster the composer cycles through).
+ * `includeSubagents` is kept for callers and changes nothing.
  */
 export function composerSelectableAgents(
   agents: Agent[] | undefined,
-  options?: { includeSubagents?: boolean },
+  _options?: { includeSubagents?: boolean },
 ): Agent[] {
   if (!Array.isArray(agents)) return [];
-  const includeSubagents = options?.includeSubagents === true;
-  return agents.filter(
-    (a) =>
-      !SCHEDULED_ONLY_AGENTS.has(a.name) &&
-      isSelectableAgent(includeSubagents ? { ...a, mode: null } : a),
-  );
+  return agents.filter((a) => !SCHEDULED_ONLY_AGENTS.has(a.name) && isSelectableAgent(a));
 }
 
 /**
@@ -67,8 +63,8 @@ export function composerSelectableAgents(
  * reflector). Nobody chats with them, so the composer's picker and Tab cycle
  * leave them out. Everywhere else they stay: the Agents page, trigger pickers
  * (`isSelectableAgent`), and a session a trigger started on one, which still
- * resolves to it as its bound agent. A new automation agent declares
- * `hidden: true` instead of joining this list.
+ * resolves to it as its bound agent. A new automation agent leaves out
+ * `mode: primary` instead of joining this list.
  */
 const SCHEDULED_ONLY_AGENTS = new Set(['memory-reflector', 'harness-reflector']);
 

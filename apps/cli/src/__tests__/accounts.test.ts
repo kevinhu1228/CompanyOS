@@ -517,3 +517,79 @@ describe('kortix workspaces ls', () => {
     ]);
   });
 });
+
+describe('kortix accounts data-boundary delete-sessions', () => {
+  const BOUNDARY = 'https://api.test/v1/accounts/account_1/data-boundary';
+  const SANDBOX = { id: 'sandbox', message: '3 sessions keep their sandbox outside the EU (Daytona: 3).', count: 3 };
+  const status = (blockers: unknown[]) => ({ boundary: null, complete: false, parts: [], blockers, can_change: true });
+  let calls: [string, string][] = [];
+
+  /** Answers the boundary read and the delete POST; records every call's method and URL. */
+  function mockBoundary(read: unknown, deleted?: unknown, readStatus = 200) {
+    calls = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input).split('?')[0]!;
+      const method = init?.method ?? 'GET';
+      calls.push([method, url]);
+      if (url === BOUNDARY) return new Response(JSON.stringify(read), { status: readStatus, headers: JSON_HEADERS });
+      if (url === `${BOUNDARY}/delete-sessions` && method === 'POST' && deleted) {
+        return new Response(JSON.stringify(deleted), { status: 200, headers: JSON_HEADERS });
+      }
+      return new Response(JSON.stringify({ error: `unexpected ${method} ${url}` }), { status: 500, headers: JSON_HEADERS });
+    }) as typeof fetch;
+  }
+
+  test('without --yes it says how many sessions it would delete, deletes nothing and exits 1', async () => {
+    mockBoundary(status([SANDBOX]));
+    const code = await runAccounts(['data-boundary', 'delete-sessions']);
+    expect(code).toBe(1);
+    expect(stripAnsi(stderr)).toContain('This deletes 3 sessions. Running work in them stops. Each stays restorable for 30 days.');
+    expect(stripAnsi(stderr)).toContain('Run again with --yes');
+    expect(calls.filter(([method]) => method !== 'GET')).toEqual([]);
+  });
+
+  test('without --yes and nothing to delete, it says so and exits 0', async () => {
+    mockBoundary(status([]));
+    expect(await runAccounts(['data-boundary', 'delete-sessions'])).toBe(0);
+    expect(stripAnsi(stdout)).toContain('No session keeps its sandbox outside the EU.');
+  });
+
+  test('--yes posts once and prints how many it deleted', async () => {
+    mockBoundary(status([SANDBOX]), { deleted: 3, not_allowed: 0, failed: 0, status: status([]) });
+    const code = await runAccounts(['data-boundary', 'delete-sessions', '--yes']);
+    expect(code).toBe(0);
+    expect(calls.filter(([method]) => method === 'POST')).toEqual([['POST', `${BOUNDARY}/delete-sessions`]]);
+    expect(stripAnsi(stdout)).toContain('Deleted 3 sessions. Each stays restorable for 30 days: kortix sessions ls --deleted');
+    expect(stripAnsi(stdout)).not.toContain('still block');
+  });
+
+  test('--yes with nothing left to delete says so, not "Deleted 0 sessions"', async () => {
+    mockBoundary(status([]), { deleted: 0, not_allowed: 0, failed: 0, status: status([]) });
+    expect(await runAccounts(['data-boundary', 'delete-sessions', '--yes'])).toBe(0);
+    expect(stripAnsi(stdout)).toContain('No session keeps its sandbox outside the EU.');
+    expect(stripAnsi(stdout)).not.toContain('Deleted 0');
+  });
+
+  test('--yes exits 1 and names the sessions it may not delete', async () => {
+    const left = { ...SANDBOX, message: '1 session keeps its sandbox outside the EU (Daytona: 1).', count: 1 };
+    mockBoundary(status([SANDBOX]), { deleted: 2, not_allowed: 1, failed: 0, status: status([left]) });
+    const code = await runAccounts(['data-boundary', 'delete-sessions', '-y']);
+    expect(code).toBe(1);
+    expect(stripAnsi(stdout)).toContain('Deleted 2 sessions.');
+    expect(stripAnsi(stderr)).toContain("1 not deleted: only a session's owner or a workspace manager can delete it.");
+    expect(stripAnsi(stdout)).toContain('1 item still blocks the EU data boundary');
+  });
+
+  test('status and a refused "on" both point at the command when sessions block it', async () => {
+    mockBoundary(status([SANDBOX]));
+    expect(await runAccounts(['data-boundary', 'status'])).toBe(0);
+    expect(stripAnsi(stdout)).toContain('kortix accounts data-boundary delete-sessions --yes');
+
+    stdout = '';
+    stderr = '';
+    mockBoundary({ error: 'Remove these first', code: 'data_boundary_blocked', blockers: [SANDBOX] }, undefined, 409);
+    expect(await runAccounts(['data-boundary', 'on'])).toBe(1);
+    expect(stripAnsi(stderr)).toContain(SANDBOX.message);
+    expect(stripAnsi(stderr)).toContain('kortix accounts data-boundary delete-sessions --yes');
+  });
+});

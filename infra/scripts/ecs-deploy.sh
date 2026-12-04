@@ -15,8 +15,10 @@
 #                 [--dry-run]
 #
 #   env        dev-use2 | staging-euw2 | prod
+#              | dev-euc1 | staging-euc1 | prod-euc1
 #              (dev-use2 and staging-euw2 are infra/terraform/environments/
-#              dev-us-east-2 and staging-eu-west-2)
+#              dev-us-east-2 and staging-eu-west-2; the *-euc1 envs are the
+#              Frankfurt stacks, environments/*-eu-central-1)
 #   image      full image ref to pin, e.g. kortix/kortix-api:dev-481dc551
 #   --version  explicit KORTIX_VERSION to stamp into the task-def env. When
 #              omitted, it is DERIVED from the image tag if the tag is a clean
@@ -167,6 +169,9 @@ gateway_target_for_env() {
     prod) printf '%s' 'https://gateway-ecs-fargate.kortix.com' ;;
     dev-use2) printf '%s' 'https://gateway-dev-use2.kortix.com' ;;
     staging-euw2) printf '%s' 'https://gateway-staging-euw2.kortix.com' ;;
+    prod-euc1) printf '%s' 'https://gateway-euc1.kortix.com' ;;
+    staging-euc1) printf '%s' 'https://gateway-staging-euc1.kortix.com' ;;
+    dev-euc1) printf '%s' 'https://gateway-dev-euc1.kortix.com' ;;
     *) echo "unknown gateway environment: $1" >&2; return 2 ;;
   esac
 }
@@ -178,6 +183,11 @@ configure_env_coordinates() {
     # The env blob keeps the environment's name; it lives in the stack's region.
     dev-use2)         REGION="us-east-2"; SERVICE_PREFIX="kortix-dev-use2";     SECRET_NAME="kortix-dev-env" ;;
     staging-euw2)     REGION="eu-west-2"; SERVICE_PREFIX="kortix-staging-euw2"; SECRET_NAME="kortix-staging-env" ;;
+    # Frankfurt (environments/*-eu-central-1). Each reads the eu-central-1 copy
+    # of its environment's blob, under the same name.
+    prod-euc1)        REGION="eu-central-1"; SERVICE_PREFIX="kortix-prod-euc1";    SECRET_NAME="kortix-prod-env" ;;
+    staging-euc1)     REGION="eu-central-1"; SERVICE_PREFIX="kortix-staging-euc1"; SECRET_NAME="kortix-staging-env" ;;
+    dev-euc1)         REGION="eu-central-1"; SERVICE_PREFIX="kortix-dev-euc1";     SECRET_NAME="kortix-dev-env" ;;
     *) echo "unknown env: $1" >&2; return 2 ;;
   esac
 }
@@ -640,7 +650,7 @@ if [ "${KORTIX_ECS_DEPLOY_LIB:-}" = "1" ]; then
   return 0 2>/dev/null || exit 0
 fi
 
-ENV="${1:?env required: dev-use2|staging-euw2|prod}"
+ENV="${1:?env required: dev-use2|staging-euw2|prod|dev-euc1|staging-euc1|prod-euc1}"
 IMAGE="${2:?image required, e.g. kortix/kortix-api:dev-481dc551}"
 shift 2
 
@@ -684,7 +694,7 @@ fi
 configure_env_coordinates "$ENV" || exit 2
 
 if [ "$DRY_RUN" != "1" ] \
-  && [ "$ENV" = "prod" ] \
+  && { [ "$ENV" = "prod" ] || [ "$ENV" = "prod-euc1" ]; } \
   && [ "$DATABASE_MIGRATED" != "1" ]; then
   echo "refusing live $ENV rollout without --database-migrated; apply and verify all database migrations first" >&2
   exit 2

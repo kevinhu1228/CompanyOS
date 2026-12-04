@@ -1,4 +1,4 @@
-import { FEATURE_DISABLED_CODE, WORKSPACE_DELETING_CODE } from '@kortix/sdk';
+import { FEATURE_DISABLED_CODE, WORKSPACE_DELETING_CODE, isDataBoundaryRefusal } from '@kortix/sdk';
 
 import { loadAuth, loadAuthForHost, loadEnvAuth, type Auth } from './api/auth.ts';
 import {
@@ -744,6 +744,19 @@ async function probeConcurrently<Item, Result>(
  * structurally here, and the status is deliberately NOT checked, so a future
  * status carrying the same code still surfaces the same message.
  */
+/**
+ * The server's sentence when the account's EU data boundary refused the
+ * request (403 `data_boundary`, apps/api/src/accounts/data-boundary.ts), else
+ * null. It names the refused feature and who can change the boundary, so it is
+ * printed verbatim and never as a permission problem.
+ */
+export function dataBoundaryMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  const body = err.body && typeof err.body === 'object' && !Array.isArray(err.body) ? (err.body as Record<string, unknown>) : null;
+  if (!isDataBoundaryRefusal(body)) return null;
+  return body.error || err.message;
+}
+
 export function featureDisabledMessage(err: unknown): string | null {
   if (!err || typeof err !== 'object') return null;
   const carrier = err as {
@@ -850,6 +863,12 @@ export function surfaceApiError(err: unknown): number {
   const featureDisabled = featureDisabledMessage(err);
   if (featureDisabled) {
     process.stderr.write(`${status.err(featureDisabled)}\n`);
+    return 1;
+  }
+  // The EU data boundary refused it: not a role problem either.
+  const boundary = dataBoundaryMessage(err);
+  if (boundary) {
+    process.stderr.write(`${status.err(boundary)}\n`);
     return 1;
   }
   if (err instanceof ApiError) {

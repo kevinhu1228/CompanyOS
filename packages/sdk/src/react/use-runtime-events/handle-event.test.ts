@@ -1824,3 +1824,18 @@ describe('log.* frames (the session log)', () => {
     expect(h.applySyncEvent.calls).toHaveLength(0);
   });
 });
+
+test('file edits invalidate only the stream workspace current artifact data and text', () => {
+  const { queryClient, handleEvent } = buildHandler({ projectId: 'artifact-project' });
+  const current = qk.project.artifact('artifact-project', 'a');
+  const history = qk.project.artifact('artifact-project', 'a', 'commit');
+  const text = qk.project.artifactText('artifact-project', 'a', 'etag');
+  const other = qk.project.artifact('other-project', 'a');
+  for (const key of [current, history, text, other]) queryClient.setQueryData(key, 'loaded');
+  handleEvent({ id: 'edit', type: 'file.edited', properties: { file: '/report/index.html' } });
+  expect(queryClient.getQueryState(current)?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(text)?.isInvalidated).toBe(true);
+  expect(queryClient.getQueryState(history)?.isInvalidated).toBe(false);
+  expect(queryClient.getQueryState(other)?.isInvalidated).toBe(false);
+  queryClient.clear();
+});

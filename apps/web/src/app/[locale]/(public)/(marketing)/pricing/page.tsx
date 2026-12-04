@@ -57,6 +57,7 @@ const FAQ_IDS = [
   'change',
   'existing',
   'enterprise',
+  'dpa',
 ] as const;
 
 /** The compute rate card rows, in display order. */

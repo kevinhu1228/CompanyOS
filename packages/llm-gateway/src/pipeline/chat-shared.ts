@@ -161,8 +161,8 @@ export async function authorize(hooks: GatewayHooks, token: string): Promise<Aut
     return { ok: false, status: 401, errorCode: 'invalid_token', message: 'Invalid token' };
   }
   try {
-    await hooks.assertBudget?.(principal);
-    return { ok: true, principal };
+    const budgetReservationId = await hooks.assertBudget?.(principal);
+    return { ok: true, principal: budgetReservationId ? { ...principal, budgetReservationId } : principal };
   } catch (error) {
     const reason = (error as { reason?: unknown })?.reason;
     return {
@@ -186,11 +186,13 @@ export function identity(principal: AuthedPrincipal) {
 }
 
 export function refundHold(
-  hooks: GatewayHooks,
+  hooks: Pick<GatewayHooks, 'recordUsage'>,
   principal: AuthedPrincipal,
   logger: GatewayLogger,
 ): void {
-  if (!principal.billingHold) return;
+  // With no wallet hold, a zero hold: the host refunds nothing and writes no
+  // usage row, but still releases the request's budget entry.
+  if (!principal.billingHold && !principal.budgetReservationId) return;
   const event: UsageEvent = {
     ...EMPTY_USAGE,
     accountId: principal.accountId,
@@ -204,7 +206,8 @@ export function refundHold(
     billingMode: 'none',
     streaming: false,
     requestId: requestId(),
-    billingHoldUsd: principal.billingHold.amountUsd,
+    billingHoldUsd: principal.billingHold?.amountUsd ?? 0,
+    budgetReservationId: principal.budgetReservationId,
   };
   // A failed refund leaves the caller's admission hold un-returned — small, but
   // it is the customer's money and an empty `.catch(() => {})` is how the last

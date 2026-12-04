@@ -103,6 +103,12 @@ export type NoUpstreamReasonCode =
   | 'image_model_unavailable'
   | 'not_an_image_model';
 
+/** The HTTP status a resolution refusal answers with: 429 for a resting pool, 400 for every other refusal. */
+export function resolutionErrorStatus(code: NoUpstreamReasonCode | undefined): 400 | 429 {
+  if (code === 'provider_pool_rate_limited') return 429;
+  return 400;
+}
+
 export class GatewayResolutionError extends Error {
   constructor(
     readonly code: NoUpstreamReasonCode,

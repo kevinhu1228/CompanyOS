@@ -76,6 +76,7 @@ const CONTROL_DONE: Record<WorkflowControlBody['action'], string> = {
   resume: 'Run resumed.',
   stop: 'Run stopped.',
   restart_agent: 'Agent restarted.',
+  stop_agent: 'Agent stopped. The run goes on.',
 };
 
 const CONTROL_VERB: Record<WorkflowControlBody['action'], string> = {
@@ -83,6 +84,7 @@ const CONTROL_VERB: Record<WorkflowControlBody['action'], string> = {
   resume: 'resume the run',
   stop: 'stop the run',
   restart_agent: 'restart the agent',
+  stop_agent: 'stop the agent',
 };
 
 /**

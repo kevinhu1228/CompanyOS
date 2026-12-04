@@ -58,6 +58,7 @@ export async function loadSessionSecretContext(
         repoUrl: project?.repoUrl ?? '',
         defaultBranch: project?.defaultBranch,
         manifestPath: project?.manifestPath,
+        metadata: project?.metadata,
         sessionAgent: session?.agentName ?? DEFAULT_AGENT_SENTINEL,
         sessionId,
         requestedAgent,

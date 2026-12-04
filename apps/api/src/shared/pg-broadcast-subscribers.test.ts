@@ -54,6 +54,7 @@ describe('pg-broadcast subscriber isolation', () => {
       broadcast.SPACE_ACCESS_BUST_CHANNEL,
       broadcast.SESSION_LIST_BUST_CHANNEL,
       broadcast.BILLING_BUST_CHANNEL,
+      broadcast.WORKSPACE_EVENT_CHANNEL,
     ]);
   });
 

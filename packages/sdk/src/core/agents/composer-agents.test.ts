@@ -77,12 +77,9 @@ describe('projectConfigAgentsToRuntimeAgents', () => {
     ).toEqual(['a', 'b']);
   });
 
-  test('a disabled manifest agent becomes hidden', () => {
-    const [off, on] = projectConfigAgentsToRuntimeAgents(
-      config({ agents: [{ name: 'off', enabled: false }, { name: 'on' }] }),
-    );
-    expect(off?.hidden).toBe(true);
-    expect(on?.hidden).toBe(false);
+  test('a disabled manifest agent stays disabled, so no picker offers it', () => {
+    const agents = projectConfigAgentsToRuntimeAgents(config({ agents: [{ name: 'off', enabled: false }, { name: 'on' }] }));
+    expect(composerSelectableAgents(agents).map((a) => a.name)).toEqual(['on']);
   });
 });
 
@@ -97,19 +94,16 @@ describe('composerSelectableAgents', () => {
   const base = { backendUrl: '', getToken: async () => null };
   afterEach(() => configureKortix(base));
 
-  test('isSelectableAgent (#8007): drops hidden agents and subagents; project-manager only with enableProjects', () => {
+  test('isSelectableAgent (#8007): mode and hidden restrict nothing; project-manager only with enableProjects', () => {
     configureKortix({ ...base, featureFlags: { enableProjects: false } });
-    expect(composerSelectableAgents(roster).map((a) => a.name)).toEqual(['kortix']);
+    expect(composerSelectableAgents(roster).map((a) => a.name)).toEqual(['kortix', 'ghost', 'helper']);
     configureKortix({ ...base, featureFlags: { enableProjects: true } });
-    expect(composerSelectableAgents(roster).map((a) => a.name)).toEqual(['kortix', 'project-manager']);
+    expect(composerSelectableAgents(roster).map((a) => a.name)).toEqual(['kortix', 'ghost', 'helper', 'project-manager']);
   });
 
-  test('includeSubagents keeps subagents (the runtime roster), still drops hidden', () => {
+  test('includeSubagents changes nothing', () => {
     configureKortix({ ...base, featureFlags: { enableProjects: false } });
-    expect(composerSelectableAgents(roster, { includeSubagents: true }).map((a) => a.name)).toEqual([
-      'kortix',
-      'helper',
-    ]);
+    expect(composerSelectableAgents(roster, { includeSubagents: true })).toEqual(composerSelectableAgents(roster));
   });
 
   test('the starter reflector agents run on a schedule only: no chat picker or Tab cycle offers them', () => {
@@ -139,11 +133,7 @@ describe('composerSelectableAgents', () => {
       agent('explore', { mode: 'subagent', native: true }),
       agent('helper', { mode: 'subagent' }),
     ];
-    expect(composerSelectableAgents(runtime).map((a) => a.name)).toEqual(['kortix']);
-    // Lifting the subagent check for the runtime roster must not readmit them.
-    expect(
-      composerSelectableAgents(runtime, { includeSubagents: true }).map((a) => a.name),
-    ).toEqual(['kortix', 'helper']);
+    expect(composerSelectableAgents(runtime).map((a) => a.name)).toEqual(['kortix', 'helper']);
   });
 });
 

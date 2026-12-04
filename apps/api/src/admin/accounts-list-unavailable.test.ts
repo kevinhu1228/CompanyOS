@@ -51,7 +51,10 @@ function createQueryBuilder(rows: unknown[]) {
   return builder;
 }
 
+// Spread the real module: modules this test loads read its other exports (afterDbCommit).
+const realDb = await import('../shared/db');
 mock.module('../shared/db', () => ({
+  ...realDb,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   db: {
     select: (_fields: Record<string, unknown>) => createQueryBuilder(results.shift() ?? []),

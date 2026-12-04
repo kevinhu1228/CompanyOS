@@ -25,7 +25,7 @@ import { privateChannelAccess } from '../shared/space-access';
 import { and, asc, count, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { projectFeatureFlagEnabled } from '../feature-flags/for-project';
 import { hasAccountSessionOversight } from '../iam/session-oversight';
-import { resolveSessionSandboxRegion } from '../platform/services/sandbox-region';
+import { resolveProjectSandboxRegion } from '../platform/services/sandbox-region';
 import { SYSTEM_ACTOR, assignRole, revokeAssignment } from '../iam/assignments';
 import { resolvePrincipal } from '../iam/authorize';
 import { config } from '../config';
@@ -221,7 +221,8 @@ export async function ensureProjectDrive(accountId: string, projectId: string): 
       kind: 'project',
       name: PROJECT_DRIVE_NAME,
       platinumVolumeName: driveVolumeName(driveId),
-      platinumVolumeRegion: resolveSessionSandboxRegion(project?.metadata ?? null) ?? null,
+      // An account with the EU data boundary keeps its Files in the home region (EU).
+      platinumVolumeRegion: (await resolveProjectSandboxRegion(projectId, project?.metadata ?? null)) ?? null,
     })
     .onConflictDoNothing()
     .returning();
@@ -486,6 +487,15 @@ export async function driveSubjectFor(
   for (const folder of folders.visible) {
     if (!folder.startsWith(`${SESSION_GROUPS_DIR}/`)) continue;
     grants = [...grants, { path: folder, level: 'write', principalType: 'user', principalId: userId, source: 'system' }];
+  }
+  // Using a Bot is the key to its folder (`/Bots/<bot_id>`: its files and memory), the
+  // same way: read for a Bot the person uses, write for one they configure. A
+  // session's own credential mounts its Bot's folder through `planSessionDrives`.
+  if (bound === null && drive.kind === 'project' && drive.projectId) {
+    const { botFolderGrantsFor } = await import('../projects/surface');
+    for (const bot of await botFolderGrantsFor(drive.projectId, drive.accountId, userId, admin)) {
+      grants = [...grants, { path: bot.path, level: bot.level, principalType: 'user', principalId: userId, source: 'system' }];
+    }
   }
   const privateChannelFolders = folders.all;
   // A private channel's thread writes only its channel's folder (the twin of
@@ -909,13 +919,22 @@ async function sessionFacts(sessionId: string): Promise<SessionFacts | null> {
   return row ?? null;
 }
 
-const CHAT_SOURCES = new Set(['slack', 'teams']);
+/**
+ * Sources whose sessions are never one person's own: chat channels, and a
+ * Bot's chat (`bot`, flag `kortix_bot`). A Bot chat is created by the Bot's
+ * owner and can be shared with more people at any time while its box runs;
+ * a box mounts its folders once, at boot, so the owner's folder never mounts
+ * in it, not even while only the owner is in the chat.
+ */
+const CHAT_SOURCES = new Set(['slack', 'teams', 'bot']);
 
 /**
  * A session a person started for themselves: started by a user (not a
- * trigger, schedule, backend or chat channel), still private, and booted by
- * that same person. Only such a session mounts that person's folder and what
- * was shared with them.
+ * trigger, schedule, backend, chat channel or Bot chat), still private, and
+ * booted by that same person. Only such a session mounts that person's folder
+ * and what was shared with them. A child a Bot session starts is never
+ * personal either (`botSessionFolder`, checked where the session's Bot is
+ * known: `planSessionDrives`, `sessionFilesScopeFor`, `isCallersPersonalSession`).
  */
 export function isPersonalSession(session: SessionFacts | null, bootingUserId: string | null): boolean {
   if (!session || !session.createdBy) return false;
@@ -944,13 +963,25 @@ export async function sessionFilesScopeFor(
   tokenUserId: string | null,
 ): Promise<{ scope: 'person' | 'session'; session: SessionFacts } | null> {
   const session = await sessionFacts(sessionId);
-  const scope = sessionFilesScope(session, tokenUserId);
+  let scope = sessionFilesScope(session, tokenUserId);
+  if (scope === 'person' && (await isBotSession(session!.projectId, sessionId))) scope = 'session';
   return scope && session ? { scope, session } : null;
 }
 
 /** Whether the session is the caller's own (its person's folder mounts in it). */
 export async function isCallersPersonalSession(sessionId: string, callerId: string | null): Promise<boolean> {
-  return isPersonalSession(await sessionFacts(sessionId), callerId);
+  const session = await sessionFacts(sessionId);
+  return isPersonalSession(session, callerId) && !(await isBotSession(session!.projectId, sessionId));
+}
+
+/** The Bot folder of a Bot session (its chat, or a child it started), or null. Loaded on use: the Bot module reaches this file through its own imports. */
+function botFolderOfSession(projectId: string, sessionId: string): Promise<string | null> {
+  return import('../projects/surface').then(({ botSessionFolder }) => botSessionFolder(projectId, sessionId));
+}
+
+/** A session of a Bot (flag `kortix_bot`): never one person's own, whoever created it. */
+async function isBotSession(projectId: string, sessionId: string): Promise<boolean> {
+  return (await botFolderOfSession(projectId, sessionId)) !== null;
 }
 
 async function inAccount(userId: string, accountId: string): Promise<boolean> {
@@ -973,7 +1004,8 @@ export interface SessionFolderPlan {
  * (see {@link isPersonalSession}) its person's own folder read-write at
  * /drives/me, and with `shared_drives` on the shared Drives added to its
  * agent. Nothing through the project. Project admins get no folder by role here: a session sees only what
- * a grant gives it, so nobody's private folder lands in an admin's session.
+ * a grant gives it, so nobody's private folder lands in an admin's session. A Bot session (its chat or a
+ * child it started, flag `kortix_bot`) also mounts the Bot's folder `/Bots/<bot_id>` read-write at /drives/bot.
  */
 export async function planSessionDrives(input: {
   accountId: string;
@@ -986,7 +1018,9 @@ export async function planSessionDrives(input: {
   const { accountId, projectId, sessionId, agentName } = input;
   const drive = await ensureProjectDrive(accountId, projectId);
   const session = await sessionFacts(sessionId);
-  const personal = isPersonalSession(session, input.bootingUserId);
+  // A Bot session (its chat or a child it started) mounts the Bot's folder and never a person's own.
+  const botFolder = await botFolderOfSession(projectId, sessionId);
+  const personal = !botFolder && isPersonalSession(session, input.bootingUserId);
   // Someone who left the account takes nothing of it into a session.
   const owner = personal && (await inAccount(session!.createdBy!, accountId)) ? session!.createdBy! : null;
   let grants = await listFolderGrants(drive);
@@ -1011,8 +1045,9 @@ export async function planSessionDrives(input: {
   // With `chat` on, a public channel's or a DM's folder mounts in its threads
   // and their workers the same way (`spaceFolder`).
   // With `session_groups` on, a space's folder mounts in its sessions and
-  // their children the same way.
-  const candidates = sessionMountCandidates(grants, { agentId, owner, groupIds, own, channelFolder, privateChannelFolders, spaceFolder });
+  // their children the same way. With `kortix_bot` on, a Bot's folder mounts
+  // in its chat and the children it starts.
+  const candidates = sessionMountCandidates(grants, { agentId, owner, groupIds, own, channelFolder, privateChannelFolders, spaceFolder, botFolder });
   const plan = planFolderMounts(candidates, input.slots ?? (await sandboxMountLimit()), privateChannelFolders);
   return { drive, mounts: plan.mounts, skipped: plan.skipped };
 }

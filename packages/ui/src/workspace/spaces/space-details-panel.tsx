@@ -241,7 +241,7 @@ function AgentsSection({ projectId, space, editable }: { projectId: string; spac
   const shown = agents.length > 0 ? agents : projectDefault ? [projectDefault] : [];
   const spaceName = space.slug ?? space.name;
   const addable = (config?.agents ?? [])
-    .filter((agent) => !agent.hidden && agent.enabled !== false && agent.mode !== 'subagent')
+    .filter((agent) => agent.enabled !== false)
     .filter((agent) => !agents.includes(agent.name));
   const save = (next: string[], done: string) =>
     update.mutate(

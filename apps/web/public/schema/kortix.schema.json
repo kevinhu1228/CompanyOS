@@ -136,7 +136,7 @@
     "default_agent": {
       "type": "string",
       "pattern": "\\S",
-      "description": "The agent a session or trigger runs when it names none, and the agent My Kortix starts when it names none. A declared agent that is enabled and whose `mode` is `primary` or `all`, or `mykortix` when `builtin_agents.my_kortix` is true. Omitted: My Kortix when it is on."
+      "description": "The agent a session or trigger runs when it names none, and the agent My Kortix starts when it names none. A declared, enabled agent, or `mykortix` when `builtin_agents.my_kortix` is true. Omitted: My Kortix when it is on."
     },
     "runtime": {
       "type": "string",
@@ -571,7 +571,8 @@
                   "webhook",
                   "event",
                   "app",
-                  "change_request"
+                  "change_request",
+                  "log"
                 ],
                 "description": "Required in the flat form: the trigger without `on` and `run`. `type` next to `on` is an error."
               },
@@ -860,10 +861,30 @@
               "config": {
                 "type": "object"
               },
+              "events": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 20,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$"
+                },
+                "description": "Flat form of `on.event` without a connector or App, with `type: log`."
+              },
+              "event_source": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$",
+                "description": "Flat form of `on.source`, with `type: log`."
+              },
+              "event_subject": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$",
+                "description": "Flat form of `on.subject`, with `type: log`."
+              },
               "app": {
                 "type": "string",
                 "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-                "description": "Flat form of `on.app`, with `type: app`."
+                "description": "Older form of an Event trigger on an App's events, with `type: app`. Write `on: { event: app.<slug>.<name> }` instead; it still runs."
               },
               "target": {
                 "description": "Flat form of `run.app`, `run.path`, `run.method` and `run.payload`: `{ app, path, method, payload }`.",
@@ -1133,7 +1154,8 @@
                       "enum": [
                         "cron",
                         "webhook",
-                        "event"
+                        "event",
+                        "log"
                       ]
                     }
                   },
@@ -1154,7 +1176,8 @@
                       "enum": [
                         "cron",
                         "webhook",
-                        "app"
+                        "app",
+                        "log"
                       ]
                     }
                   },
@@ -1169,6 +1192,39 @@
                     "source": false,
                     "event": false,
                     "config": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "type": {
+                      "const": "log"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "events"
+                  ],
+                  "properties": {
+                    "cron": false,
+                    "schedule": false,
+                    "run_at": false,
+                    "runAt": false,
+                    "timezone": false,
+                    "secret_env": false,
+                    "secretEnv": false
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "events": false,
+                    "event_source": false,
+                    "event_subject": false
                   }
                 }
               },
@@ -1200,7 +1256,8 @@
                       "enum": [
                         "webhook",
                         "event",
-                        "app"
+                        "app",
+                        "log"
                       ]
                     }
                   },
@@ -1415,7 +1472,7 @@
               "expect_event_within": {
                 "type": "string",
                 "pattern": "^([1-9][0-9]*)(s|m|h|d)$",
-                "description": "App events only, `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it."
+                "description": "On one App's events (`on: { event: app.<slug>.… }`), `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it."
               },
               "overlap": {
                 "type": "string",
@@ -1426,7 +1483,7 @@
                 "description": "`skip` holds a fire while the previous run is active. With `run.session: reuse`, `pinned` or `keyed`: while the previous prompt still waits in that session. Default: `skip` for a schedule, `allow` for others."
               },
               "on": {
-                "description": "What fires the trigger: a schedule (`cron`, `every` or `at`), a webhook, or an App event.",
+                "description": "What fires the trigger: a schedule (`cron`, `every` or `at`), a webhook, a connector event, an App event, or any event of the workspace event log (`event` alone).",
                 "oneOf": [
                   {
                     "type": "object",
@@ -1549,12 +1606,49 @@
                       "event": {
                         "type": "string",
                         "pattern": "\\S",
-                        "description": "With `on.app`: the App event name, or `\"*\"` for every event."
+                        "description": "Older form, still accepted: with `on.app`, the App event name or `\"*\"`. Write `on: { event: app.<slug>.<name> }` instead."
                       },
                       "app": {
                         "type": "string",
                         "pattern": "^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
-                        "description": "The App's slug. The trigger fires on that App's events."
+                        "description": "Older form, still accepted: the App's slug. Write `on: { event: app.<slug>.* }` instead."
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "event"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "event": {
+                        "description": "Without `connector` or `app`: an event type of the workspace event log, or a glob (`*` matches any characters), or a list of them. Examples: `\"email.message.received\"`, `\"slack.*\"`, `\"*.message.received\"`, `\"sales.lead.qualified\"`.",
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$"
+                          },
+                          {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 20,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$"
+                            }
+                          }
+                        ]
+                      },
+                      "source": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$",
+                        "description": "Only events from this source, or a glob: `\"slack:*\"`, `\"app:shop\"`, `\"session:*\"`."
+                      },
+                      "subject": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_.:\\/@*-]{1,200}$",
+                        "description": "Only events about this subject (a thread, a session, a goal), or a glob."
                       }
                     }
                   }
@@ -1659,7 +1753,7 @@
           "slug": {
             "type": "string",
             "pattern": "^[a-z0-9][a-z0-9_-]{0,127}$",
-            "description": "Unique. Lowercase letters, digits, `-` and `_`, at most 128 characters. `kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_discord` and `computer` are reserved for the built-in connectors."
+            "description": "Unique. Lowercase letters, digits, `-` and `_`, at most 128 characters. `kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_discord`, `kortix_phone` and `computer` are reserved for the built-in connectors."
           },
           "name": {
             "type": "string",
@@ -1739,11 +1833,12 @@
                   "teams",
                   "email",
                   "telegram",
-                  "discord"
+                  "discord",
+                  "phone"
                 ]
               },
               {
-                "pattern": "^\\s*(?:[sS][lL][aA][cC][kKK]|[tT][eE][aA][mM][sS]|[eE][mM][aA][iI][lL]|[tT][eE][lL][eE][gG][rR][aA][mM]|[dD][iI][sS][cC][oO][rR][dD])\\s*$(?![\\s\\S])"
+                "pattern": "^\\s*(?:[sS][lL][aA][cC][kKK]|[tT][eE][aA][mM][sS]|[eE][mM][aA][iI][lL]|[tT][eE][lL][eE][gG][rR][aA][mM]|[dD][iI][sS][cC][oO][rR][dD]|[pP][hH][oO][nN][eE])\\s*$(?![\\s\\S])"
               }
             ]
           },
@@ -2088,6 +2183,32 @@
               "properties": {
                 "slug": {
                   "const": "kortix_discord"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "provider": {
+                  "type": "string",
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "channel"
+                      ]
+                    },
+                    {
+                      "pattern": "^\\s*(?:[cC][hH][aA][nN][nN][eE][lL])\\s*$(?![\\s\\S])"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "slug": {
+                  "const": "kortix_phone"
                 }
               }
             },
@@ -3701,6 +3822,11 @@
             "maxLength": 80,
             "description": "The agent's name as people read it, e.g. \"GitHub PR reviewer\". The key under `agents` stays its id: sessions, triggers and @-mentions use the key. Default: the key in sentence case."
           },
+          "primary": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show this agent up front: in the sidebar and the composer's agent list. Add it only for agents people talk to directly. Nothing else differs: every agent can be started by people, triggers, channels, Apps and other agents. `kortix validate` warns past 7 enabled primary agents."
+          },
           "description": {
             "type": "string",
             "description": "What the agent does. An agent that may start it as a subagent reads it to choose."
@@ -3716,8 +3842,8 @@
               "subagent",
               "all"
             ],
-            "default": "all",
-            "description": "`primary`: people and triggers run it; no agent starts it. `subagent`: only another agent starts it; agent pickers hide it. `all`: both."
+            "deprecated": true,
+            "description": "Replaced by `primary: true`. `mode: primary` reads as `primary: true`; `all` and `subagent` change nothing. `kortix validate --fix` rewrites it."
           },
           "variant": {
             "type": "string",
@@ -3759,8 +3885,8 @@
           },
           "hidden": {
             "type": "boolean",
-            "default": false,
-            "description": "`true`: agent pickers do not list the agent."
+            "deprecated": true,
+            "description": "Changes nothing: an agent without `primary: true` is not shown up front. `kortix validate --fix` deletes it."
           },
           "options": {
             "type": "object",
@@ -4056,7 +4182,7 @@
             ]
           },
           "subagents": {
-            "description": "Agents this agent may start with the `agent` tool (alias `task`): declared, enabled, `mode` `subagent` or `all`, and not itself. A subagent cannot start another subagent.",
+            "description": "Agents this agent may start with the `agent` tool (alias `task`): declared, enabled, and not itself. A subagent cannot start another subagent.",
             "oneOf": [
               {
                 "type": "array",

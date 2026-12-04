@@ -96,3 +96,18 @@ export function loginLimit(usage: SubscriptionUsage | null, now: number): { limi
   // Capacity is back only when the LAST full window resets.
   return { limited: true, until: resets.length ? resets.reduce((a, b) => (Date.parse(a) > Date.parse(b) ? a : b)) : null };
 }
+
+/**
+ * A login held by the usage limit set on it (`usage_limit_percent`): a plan window still in
+ * force is at or above the limit. The gateway skips it until the last such window resets
+ * (`until`, null when no reset is known). The server's twin is `accountHold` in
+ * apps/api/src/secrets/account-routing.ts.
+ */
+export function usageLimitHold(usage: SubscriptionUsage | null | undefined, limitPercent: number | null | undefined, now: number): { held: boolean; until: string | null } {
+  if (!usage || !limitPercent) return { held: false, until: null };
+  const atLimit = currentWindows(usage, now).filter((window) => isBlockingWindow(window.id) && window.used_percent >= limitPercent);
+  if (!atLimit.length) return { held: false, until: null };
+  const resets = atLimit.map((window) => window.resets_at);
+  if (resets.some((at) => !at)) return { held: true, until: null };
+  return { held: true, until: (resets as string[]).reduce((a, b) => (Date.parse(a) > Date.parse(b) ? a : b)) };
+}

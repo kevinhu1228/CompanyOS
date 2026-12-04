@@ -9,7 +9,7 @@
  * Pure data and pure functions only: `bun test` cannot load native modules.
  */
 
-import { selectableProjectAgents, type ProjectConfigSummary } from '@kortix/sdk';
+import { isPrimaryAgent, selectableProjectAgents, type ProjectConfigSummary } from '@kortix/sdk';
 import type { Agent } from '@/lib/session/runtime-data';
 import { agentDisplayName as sharedAgentDisplayName } from '@kortix/shared';
 
@@ -132,7 +132,7 @@ export function threadAgents(config: ProjectConfigSummary): Agent[] {
     name: a.name,
     ...(a.title ? { title: a.title } : {}),
     description: a.description ?? undefined,
-    mode: a.mode === 'primary' ? 'primary' : 'all',
+    mode: isPrimaryAgent(a) ? 'primary' : 'all',
     options: {},
     // The SDK's `Agent` type (the runtime's agent shape) has fields a project
     // config entry does not carry; the picker reads only these.

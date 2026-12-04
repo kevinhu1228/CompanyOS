@@ -27,11 +27,12 @@ describe('resolveConnectorLogo', () => {
       app: 'computer',
     });
     for (const source of [
-      { slug: 'kortix:kortix_agent_authenticator', domain: 'authenticator.kortix' },
+      { slug: 'kortix:kortix_vault', domain: 'vault.kortix' },
       { slug: 'kortix-agent-authenticator', provider: 'mcp' },
-      { slug: 'my-2fa', provider: 'mcp', icon: '/connector-icons/authenticator.svg' },
+      { slug: 'kortix-vault', provider: 'mcp' },
+      { slug: 'my-2fa', provider: 'mcp', icon: '/connector-icons/vault.svg' },
     ]) {
-      expect(resolveConnectorLogo(source)).toEqual({ kind: 'native', app: 'authenticator' });
+      expect(resolveConnectorLogo(source)).toEqual({ kind: 'native', app: 'vault' });
     }
   });
 

@@ -204,21 +204,3 @@ export async function recordMembersJoined(projectId: string, spaceId: string, us
   }
 }
 
-/** Agents were added to a watched channel: one line. Never throws. */
-export async function recordAgentsJoined(projectId: string, spaceId: string, before: readonly string[], after: readonly string[]): Promise<void> {
-  const added = after.filter((name) => !before.includes(name));
-  if (added.length === 0) return;
-  try {
-    const now = new Date();
-    await recordSpaceEvent({
-      projectId,
-      spaceId,
-      kind: 'agent_joined',
-      line: eventLine({ kind: 'agent_joined', names: added }, now),
-      dedupeKey: `agents:${added.join(',')}:${now.toISOString().slice(0, 16)}`,
-    });
-  } catch (error) {
-    logger.warn('[space-watch] the agent change was not recorded', { space_id: spaceId, error: errorMessage(error) });
-  }
-}
-

@@ -26,6 +26,7 @@ import { connectConnection, revokeConnections } from '../../connectors/connectio
 import { isUniqueViolation } from '../../shared/postgres-errors';
 import { projectsApp } from '../lib/app';
 import { loadMutableConnection } from '../lib/connection-mutation';
+import { assertNoAccountDataBoundary } from '../../accounts/data-boundary-core';
 import { readJsonObject } from '../../shared/http-body';
 import { ConnectionViewSchema, serializeConnection } from '../lib/connection-view';
 import { actorOf } from '../../iam/actor';
@@ -353,6 +354,19 @@ export function registerConnectionActionsRoutes(): void {
         if (
           operation !== 'default' &&
           connection.providerType === 'channel' &&
+          (connection.connectorConfig as Record<string, unknown> | null)?.platform === 'phone'
+        ) {
+          return c.json(
+            {
+              error: 'This account is a phone number. Manage it with /channels/phone/numbers.',
+              code: 'phone_number_account',
+            },
+            409,
+          );
+        }
+        if (
+          operation !== 'default' &&
+          connection.providerType === 'channel' &&
           (connection.connectorConfig as Record<string, unknown> | null)?.platform === 'email'
         ) {
           return c.json(
@@ -495,6 +509,12 @@ export function registerConnectionActionsRoutes(): void {
             });
             if (revoked.length === 0) return c.json({ ok: true });
           } else {
+            // A Composio or Pipedream account delivers its events on its own:
+            // under the EU data boundary it stays off (the database write
+            // guard refuses the row too).
+            if (connection.providerType === 'composio' || connection.providerType === 'pipedream') {
+              await assertNoAccountDataBoundary(loaded.row.accountId, 'connectors');
+            }
             // A deliberate turn-on: offboarding's revokedReason
             // (connectors/computers.ts) no longer holds. `loadMutableConnection`
             // above decided who may do it.

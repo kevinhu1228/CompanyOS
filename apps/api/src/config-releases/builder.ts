@@ -29,6 +29,7 @@ import {
 } from '../projects/git/mirror';
 import {
   agentConfigEtag,
+  CompileAgentConfigError,
   resolveCompiledAgentConfigForSession,
   resolveSelectedAgentConfigForSession,
 } from '../projects/lib/compile-agent-config';
@@ -38,7 +39,19 @@ import { __clearOverLimitMemoForTests, isObjectFetchTooLarge, noteOverLimit, rec
 import { bumpBounded } from '../shared/ttl-memo';
 import { configArchiveKey, configArchiveProjectPrefix, getConfigArchiveStore, type ConfigArchiveStore } from './store';
 import type { AgentFileListInput, ConfigReleaseFile, ConfigReleaseVariant } from './release-tree';
-import { ConfigArchiveTooLargeError, HEX40, MAX_CONFIG_ARCHIVE_BYTES, variantAgent } from './release-tree';
+import { ConfigArchiveTooLargeError, ConfigListTimeoutError, HEX40, MAX_CONFIG_ARCHIVE_BYTES, variantAgent } from './release-tree';
+import { ConfigVersionInvalidError, isVersionNotInVolume, VOLUME_VERSION_ID } from '../projects/surface';
+import { logger } from '../lib/logger';
+import {
+  buildVolumeArchive,
+  readVolumeAgentFiles,
+  readVolumeTree,
+  withVolumeBuildSlot,
+  VolumeReleaseTooLargeError,
+  volumeReleaseId,
+  volumeSourceCommit,
+  volumeTreeId,
+} from './volume-release';
 import { configureReleaseTreeGit, startProcess, type ReleaseTreeObjects } from './release-tree-git';
 import { TreeJobBusyError, TreeJobs, TreeJobTimeoutError } from './tree-jobs';
 import type { TreeOp, TreeOpArgs, TreeOpResult } from './tree-protocol';
@@ -152,7 +165,20 @@ export interface ConfigReleaseDescriptor {
   /** `sha256((config_tree_id ?? "") + ":" + (compiled_governance_etag ?? ""))`, hex. Null when there is no release. */
   release_id: string | null;
   mode: ConfigMode;
+  /**
+   * The commit the release was built from. A release built from a config
+   * volume version (`source_version` set) carries a stand-in here: not a git
+   * object, `volumeSourceCommit(source_version)`, because a kortixd that
+   * predates `source_version` requires a hex object id. P3.9 keeps it for
+   * those daemons; plan task P9 removes it. Inside the API (a
+   * `ConfigRelease`) it is the version id itself.
+   */
   source_commit: string;
+  /**
+   * Set only on a release built from a config volume version (Config Volume
+   * Plan P3.6): that version's id (`vc_…`). Every file was read at it.
+   */
+  source_version?: string;
   config_dir: string | null;
   config_tree_id: string | null;
   /** The API-built archive. v3: null for a tree over `MAX_CONFIG_ARCHIVE_BYTES`. */
@@ -217,6 +243,17 @@ export function configArchiveRoute(projectId: string, configTreeId: string, comp
   return `${path}?commit=${composedFrom}${agent ? `&agent=${encodeURIComponent(agent)}${scope}` : ''}`;
 }
 
+/**
+ * The archive's API path for a release built from config volume `version`:
+ * the route rebuilds it from that version of the project's own volume when
+ * the store cannot serve it. A one-agent release names its agent and scope.
+ */
+export function volumeArchiveRoute(projectId: string, configTreeId: string, version: string, variant: ConfigReleaseVariant): string {
+  const agent = variantAgent(variant);
+  const scope = variant.startsWith('repo-agent:') ? '&scope=repo' : '';
+  return `/v1/projects/${projectId}/config-archives/${configTreeId}?version=${version}${agent ? `&agent=${encodeURIComponent(agent)}${scope}` : ''}`;
+}
+
 /** The one-agent variant an archive URL's `agent` and `scope` query values name, or null. */
 export function archiveQueryVariant(agent: string | null | undefined, scope: string | null | undefined): ConfigReleaseVariant | null {
   if (!agent) return null;
@@ -234,6 +271,73 @@ const inflight = new Map<string, Promise<ConfigRelease>>();
 /** Archive byte counts per store key. The archive is deterministic per tree ID. */
 const archiveBytes = new Map<string, number>();
 const MAX_CACHED_ARCHIVE_SIZES = 5_000;
+
+/**
+ * What a build of `(project, version, variant)` found, for the archive route
+ * and for the next build: the tree id (null: no file), and an over-cap
+ * outcome per archive limit. A version never changes, so an entry never goes
+ * stale; a forgotten one costs one more read. About 300 bytes an entry.
+ *
+ * `busy`: the file list stopped on its wall time (`ConfigListTimeoutError`).
+ * Until `until`, a build answers busy (a deferred release, the route's 503)
+ * with no provider read: a list that needed more than its wall time needs it
+ * again, and each attempt lists and reads. The window starts at
+ * {@link VOLUME_BUSY_FIRST_MS} and doubles on each stop after it, up to
+ * {@link VOLUME_BUSY_MAX_MS}. A finished build clears it. It is never an
+ * over-cap outcome: a slow event loop is no fact of the version.
+ */
+interface VolumeOutcome {
+  treeId?: string | null;
+  tooLarge?: { limit: number; error: VolumeReleaseTooLargeError };
+  busy?: { until: number; backoffMs: number };
+}
+const VOLUME_BUSY_FIRST_MS = 60_000;
+const VOLUME_BUSY_MAX_MS = 15 * 60_000;
+const MAX_VOLUME_OUTCOMES = 10_000;
+// replica-local: what this process's volume builds found; a version never changes, so a miss only reads it again.
+const volumeOutcomes = new Map<string, VolumeOutcome>();
+const volumeOutcomeKey = (projectId: string, version: string, variant: ConfigReleaseVariant) => `${projectId}\0${version}\0${variant}`;
+function noteVolumeOutcome(projectId: string, version: string, variant: ConfigReleaseVariant, outcome: VolumeOutcome): void {
+  const key = volumeOutcomeKey(projectId, version, variant);
+  // A build that found its tree ran to its end: no busy window any more.
+  const finished = 'treeId' in outcome ? { busy: undefined } : {};
+  bumpBounded(volumeOutcomes, key, { ...volumeOutcomes.get(key), ...outcome, ...finished }, MAX_VOLUME_OUTCOMES);
+}
+
+/** The file list of `(project, version, variant)` stopped on its wall time: open its busy window, twice as long as the last one. */
+function noteVolumeBusy(projectId: string, version: string, variant: ConfigReleaseVariant): void {
+  const last = volumeOutcomes.get(volumeOutcomeKey(projectId, version, variant))?.busy;
+  const backoffMs = last ? Math.min(last.backoffMs * 2, VOLUME_BUSY_MAX_MS) : VOLUME_BUSY_FIRST_MS;
+  noteVolumeOutcome(projectId, version, variant, { busy: { until: Date.now() + backoffMs, backoffMs } });
+}
+
+/** True inside the busy window of `(project, version, variant)` ({@link VolumeOutcome}). */
+function volumeBusy(projectId: string, version: string, variant: ConfigReleaseVariant): boolean {
+  const busy = volumeOutcomes.get(volumeOutcomeKey(projectId, version, variant))?.busy;
+  return !!busy && busy.until > Date.now();
+}
+
+/** What an earlier build of this version and variant found in this process, or undefined. */
+export function knownVolumeOutcome(projectId: string, version: string, variant: ConfigReleaseVariant): Readonly<VolumeOutcome> | undefined {
+  return volumeOutcomes.get(volumeOutcomeKey(projectId, version, variant));
+}
+
+/**
+ * A `VolumeReleaseTooLargeError` for an over-cap error of either kind. Not
+ * for a wall-time stop (`ConfigListTimeoutError`): a slow event loop is no
+ * fact of the version, so it is a busy build ({@link volumeBuildDeferred}).
+ */
+function asVolumeTooLarge(version: string, error: unknown): VolumeReleaseTooLargeError | null {
+  if (error instanceof VolumeReleaseTooLargeError) return error;
+  if (error instanceof ConfigListTimeoutError) return null;
+  if (error instanceof ConfigArchiveTooLargeError) return new VolumeReleaseTooLargeError(version, error.limit, error.actualBytes ?? error.limit, 'files');
+  return null;
+}
+
+/** A volume build that did not run to its end now (busy slots, or the file list's wall time): not cached, asked again; a wall-time stop opens a busy window ({@link VolumeOutcome}). */
+function volumeBuildDeferred(error: unknown): error is TreeJobBusyError | ConfigListTimeoutError {
+  return error instanceof TreeJobBusyError || error instanceof ConfigListTimeoutError;
+}
 
 interface BuildConfigReleaseOptions {
   store?: ConfigArchiveStore;
@@ -587,6 +691,27 @@ async function agentRelease(
   };
 }
 
+/**
+ * Every file the release builder lists for an agent of `project` at `commit`:
+ * the `repo-agent` file list (`folders` scope) of the compiled set of every
+ * agent, without the paths the whole-tree release leaves out. The config
+ * import keeps these files on the config volume (Config Volume Plan P3.2,
+ * class `closure`), so a release built from the volume (P3.6) finds them.
+ * `mirror` holds `commit`. Throws `ConfigArchiveTooLargeError` past the
+ * builder's bounds, and the compile's error when the set does not compile.
+ */
+export async function agentReleaseClosure(project: GitBackedProject, mirror: string, commit: string): Promise<string[]> {
+  const governance = await compileGovernance(project, commit, 'project');
+  const listed = await treeJobs.run(project.projectId, 'agentFiles', {
+    mirror,
+    manifestPath: project.manifestPath,
+    commit,
+    input: agentFileInput(governance, 'repo-agent:*', project.manifestPath),
+  });
+  if (!('files' in listed)) throw new Error(`The release files of commit ${commit} could not be listed: ${listed.reason}`);
+  return listed.files;
+}
+
 /** What `agentReleaseFiles` starts from for a one-agent variant: what its compiled set names. */
 function agentFileInput(compiledGovernance: string | null, variant: ConfigReleaseVariant, manifestPath: string): AgentFileListInput {
   const compiled = JSON.parse(compiledGovernance ?? '{}') as Partial<CompiledAgentSet>;
@@ -635,6 +760,172 @@ export async function agentArchiveBuilder(
 }
 
 /**
+ * The release of `variant` built from config volume `version` (Config Volume
+ * Plan P3.6; the ids are in `volume-release.ts`). The governance compiles at
+ * the version (`compile-agent-config.ts` reads a `vc_` ref from the volume),
+ * and every file is read at it. No git call. A version this workspace's
+ * volume does not hold throws `ConfigVersionInvalidError`. A version whose
+ * files or archive are over the cap is no release: the reason names
+ * `VolumeReleaseTooLargeError`, and a log line names the size.
+ */
+async function buildFromVolume(
+  project: GitBackedProject,
+  version: string,
+  variant: ConfigReleaseVariant,
+  store: ConfigArchiveStore,
+  archiveLimit?: number,
+): Promise<ConfigRelease> {
+  const base: ConfigRelease = {
+    release_id: null,
+    source_commit: version,
+    source_version: version,
+    config_dir: null,
+    config_tree_id: null,
+    archive: null,
+    files: null,
+    compiled_governance: null,
+    compiled_governance_etag: null,
+    reason: null,
+  };
+  let governance: string | null;
+  try {
+    governance = await compileGovernance(project, version, variant);
+  } catch (error) {
+    return { ...base, reason: `${COMPILED_GOVERNANCE_FAILED}: ${(error as Error).message}` };
+  }
+  const etag = agentConfigEtag(governance);
+  const withGovernance: ConfigRelease = { ...base, compiled_governance: governance, compiled_governance_etag: etag };
+  const governanceOnly = configReleaseId(null, etag);
+  if (variant === 'mykortix') return { ...withGovernance, release_id: governanceOnly };
+  if (variant === 'none') return { ...withGovernance, release_id: governanceOnly, reason: REPOSITORY_ACCESS_WITHHELD };
+  const limit = archiveLimit ?? MAX_CONFIG_ARCHIVE_BYTES;
+  const tooLargeRelease = (tooLarge: VolumeReleaseTooLargeError): ConfigRelease => ({ ...withGovernance, reason: `${tooLarge.name}: ${tooLarge.message}` });
+  // An over-cap version stays over the cap: no second read.
+  const known = knownVolumeOutcome(project.projectId, version, variant)?.tooLarge;
+  if (known && known.limit === limit) return tooLargeRelease(known.error);
+  if (volumeBusy(project.projectId, version, variant)) return { ...withGovernance, reason: new ConfigListTimeoutError().message, deferred: true };
+  try {
+    return await withVolumeBuildSlot(project.projectId, async () => {
+      const items = await volumeReleaseItems(project, version, variant, governance);
+      if (items.length === 0) {
+        noteVolumeOutcome(project.projectId, version, variant, { treeId: null });
+        return { ...withGovernance, release_id: governanceOnly, reason: noFileReason(variant, version) };
+      }
+      const files = items.map(({ file }) => file);
+      const treeId = volumeTreeId(files);
+      noteVolumeOutcome(project.projectId, version, variant, { treeId });
+      const key = configArchiveKey(project.projectId, treeId);
+      if (!archiveBytes.has(key)) {
+        const archive = await buildVolumeArchive(version, items, limit);
+        await storeConfigArchive(store, project.projectId, key, archive);
+        bumpBounded(archiveBytes, key, archive.length, MAX_CACHED_ARCHIVE_SIZES);
+      }
+      return {
+        ...withGovernance,
+        ...(variant.startsWith('agent:') ? { tools_only: true as const } : {}),
+        release_id: volumeReleaseId(treeId, etag, version),
+        config_tree_id: treeId,
+        files,
+        archive: { url: volumeArchiveRoute(project.projectId, treeId, version, variant), bytes: archiveBytes.get(key)! },
+      };
+    });
+  } catch (error) {
+    // No release id: nothing caches it, and the next convergence asks again (as a git build).
+    if (error instanceof ConfigListTimeoutError) noteVolumeBusy(project.projectId, version, variant);
+    if (volumeBuildDeferred(error)) return { ...withGovernance, reason: error.message, deferred: true };
+    const tooLarge = asVolumeTooLarge(version, error);
+    if (tooLarge) {
+      noteVolumeOutcome(project.projectId, version, variant, { tooLarge: { limit, error: tooLarge } });
+      logger.warn('[config-releases] no release: a config volume version is over the archive limit', {
+        projectId: project.projectId,
+        version,
+        variant,
+        bytes: tooLarge.actualBytes,
+        limit: tooLarge.limit,
+      });
+      return tooLargeRelease(tooLarge);
+    }
+    throw error;
+  }
+}
+
+/**
+ * The files of `variant`'s release at `version`, with their bytes: every file
+ * of the version for `project`, else only what `agentReleaseFiles` selects
+ * (`readVolumeAgentFiles` reads nothing else of the version).
+ */
+async function volumeReleaseItems(
+  project: GitBackedProject,
+  version: string,
+  variant: ConfigReleaseVariant,
+  governance: string | null,
+): Promise<Array<{ file: ConfigReleaseFile; bytes: Buffer }>> {
+  if (variant === 'project') return [...(await readVolumeTree(project, version)).files.values()];
+  return readVolumeAgentFiles(project, version, agentFileInput(governance, variant, project.manifestPath));
+}
+
+/** Why a volume release of `variant` has no file: a `project` release is never about repository access. */
+function noFileReason(variant: ConfigReleaseVariant, version: string): string | null {
+  if (variant === 'project') return `config volume version ${version} holds no file`;
+  return variant.startsWith('repo-agent:') ? null : REPOSITORY_ACCESS_WITHHELD;
+}
+
+/**
+ * The archive of `variant`'s release at config volume `version` of THIS
+ * project, with its tree id; null when the version is not in this project's
+ * volume, the version declares no such agent, or the release has no file.
+ * For the archive route on a store miss:
+ * the caller compares the tree id recomputed here from what was read, so a
+ * request can never make the content-addressed store hold bytes under another
+ * tree's id. Runs in a volume build slot: throws `TreeJobBusyError` past its
+ * bounds, `ConfigListTimeoutError` past the file list's wall time (and inside
+ * its busy window, with no read: {@link VolumeOutcome}), and
+ * `VolumeReleaseTooLargeError` for an over-cap version.
+ *
+ * A one-agent variant compiles its governance first: an agent the version
+ * does not declare is refused before any file of the version is read, and
+ * the refusal is remembered. A version the provider says this volume does not
+ * hold (`commit_not_found`) is remembered as no tree; a transient answer
+ * (`index_pending` past its retries, 429, 5xx, a timeout) is not.
+ */
+export async function rebuildVolumeArchive(
+  project: GitBackedProject,
+  version: string,
+  variant: ConfigReleaseVariant,
+): Promise<{ treeId: string; archive: Buffer } | null> {
+  if (!VOLUME_VERSION_ID.test(version)) return null;
+  if (volumeBusy(project.projectId, version, variant)) throw new ConfigListTimeoutError();
+  const noTree = () => {
+    noteVolumeOutcome(project.projectId, version, variant, { treeId: null });
+    return null;
+  };
+  return withVolumeBuildSlot(project.projectId, async () => {
+    let governance: string | null = null;
+    try {
+      if (variant !== 'project') governance = await compileGovernance(project, version, variant);
+    } catch (error) {
+      // An agent the version does not declare (or keeps off) has no release.
+      if (error instanceof CompileAgentConfigError) return noTree();
+      if (error instanceof ConfigVersionInvalidError) return isVersionNotInVolume(error) ? noTree() : null;
+      throw error;
+    }
+    try {
+      const items = await volumeReleaseItems(project, version, variant, governance);
+      const treeId = items.length === 0 ? null : volumeTreeId(items.map(({ file }) => file));
+      noteVolumeOutcome(project.projectId, version, variant, { treeId });
+      if (treeId === null) return null;
+      return { treeId, archive: await buildVolumeArchive(version, items) };
+    } catch (error) {
+      if (error instanceof ConfigVersionInvalidError) return isVersionNotInVolume(error) ? noTree() : null;
+      if (error instanceof ConfigListTimeoutError) noteVolumeBusy(project.projectId, version, variant);
+      const tooLarge = asVolumeTooLarge(version, error);
+      if (tooLarge) noteVolumeOutcome(project.projectId, version, variant, { tooLarge: { limit: MAX_CONFIG_ARCHIVE_BYTES, error: tooLarge } });
+      throw tooLarge ?? error;
+    }
+  });
+}
+
+/**
  * Build (or read from the in-memory cache) the release for one commit and one
  * variant. `commit` must be a full commit SHA the mirror already holds. The
  * caller resolves the base tip after `invalidateProjectMirror`.
@@ -645,16 +936,19 @@ export async function buildConfigRelease(
   variant: ConfigReleaseVariant,
   options: BuildConfigReleaseOptions = {},
 ): Promise<ConfigRelease> {
-  if (!HEX40.test(commit)) throw new Error(`invalid commit: ${commit}`);
+  // A config volume version id builds from that version of the volume (no git); a sha from the mirror.
+  const fromVolume = VOLUME_VERSION_ID.test(commit);
+  if (!fromVolume && !HEX40.test(commit)) throw new Error(`invalid commit: ${commit}`);
   const store = options.store ?? getConfigArchiveStore();
-  if (options.noCache) return build(project, commit, variant, store, options.archiveLimit);
+  const run = () => (fromVolume ? buildFromVolume(project, commit, variant, store, options.archiveLimit) : build(project, commit, variant, store, options.archiveLimit));
+  if (options.noCache) return run();
 
   const cacheKey = `${project.projectId}\0${commit}\0${variant}`;
   const cached = releases.get(cacheKey);
   if (cached) return cached.release;
   const running = inflight.get(cacheKey);
   if (running) return running;
-  const next = build(project, commit, variant, store, options.archiveLimit)
+  const next = run()
     .then((release) => {
       // A release with a reason can be transient (a compile read that failed).
       // Only complete releases are cached; an over-limit tree is one.
@@ -700,7 +994,9 @@ export function toDescriptor(
   const mode: ConfigMode = 'follow-base';
   const format = options.format ?? CONFIG_RELEASE_FORMAT_V3;
   const agent_repoint = options.agentRepoint ?? null;
-  const { archive_reason, tools_only, deferred, ...wire } = release;
+  const { archive_reason, tools_only, deferred, ...internal } = release;
+  // A volume release: the version id stays in `source_version`, and `source_commit` carries the stand-in.
+  const wire = internal.source_version ? { ...internal, source_commit: volumeSourceCommit(internal.source_version) } : internal;
   if (!options.repositoryAccess && !tools_only && !release.release_id) {
     // Not built (the tree threads were busy, the agent's files are over the
     // cap, a read failed): no release, not a governance-only one. A null ID
@@ -744,5 +1040,6 @@ export function __clearConfigReleaseCachesForTests(): void {
   releases.clear();
   inflight.clear();
   archiveBytes.clear();
+  volumeOutcomes.clear();
   __clearOverLimitMemoForTests();
 }

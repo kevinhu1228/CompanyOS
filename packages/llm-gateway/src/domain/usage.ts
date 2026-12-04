@@ -37,6 +37,9 @@ export interface UsageEvent extends TokenCounts {
   // The host's recordUsage hook reconciles this against `finalCost` (top up
   // the remainder, or refund the unused portion) instead of a flat deduct.
   billingHoldUsd?: number;
+  // The admission's budget entry (AuthedPrincipal.budgetReservationId): the
+  // host releases exactly this request's in-flight budget reservation.
+  budgetReservationId?: string;
   // The upstream that served the request, when `provider`/`model` carry the
   // public identity instead (UpstreamDescriptor.publicProvider). Staff-only:
   // hosts must never show it to customers.

@@ -2,7 +2,13 @@ import type { FeatureFlagView } from '@kortix/sdk';
 import { describe, expect, test } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-import { DEFAULT_EXPERIMENTAL_COPY, ExperimentalTabView, filterFeatures, localizeFeatureFlag } from './experimental-tab';
+import {
+  DEFAULT_EXPERIMENTAL_COPY,
+  ExperimentalTabView,
+  filterFeatures,
+  localizeFeatureFlag,
+  sortFeatures,
+} from './experimental-tab';
 
 const betaFeature: FeatureFlagView = {
   key: 'agent_teams',
@@ -79,11 +85,16 @@ describe('ExperimentalTabView', () => {
     expect(out).not.toContain('>Stable<');
   });
 
-  test('rows render in the same order as the features array', () => {
+  test('one list in name order, every flag treated alike, the warning said once with the on-count', () => {
+    const wip = { ...betaFeature, key: 'goals', name: 'Alpha Goals', wip: true, enabled: false } as FeatureFlagView;
     const out = renderToStaticMarkup(
-      <ExperimentalTabView features={[betaFeature, experimentalFeature]} />,
+      <ExperimentalTabView features={[experimentalFeature, wip, betaFeature]} />,
     );
+    expect(out.indexOf('Alpha Goals')).toBeLessThan(out.indexOf('Meta Agent'));
     expect(out.indexOf('Meta Agent')).toBeLessThan(out.indexOf('Monitors'));
+    expect(out.split('Not recommended yet').length - 1).toBe(1);
+    expect(out).not.toContain('Work in progress');
+    expect(out).toContain('1 of 3 on');
   });
 
   test('a feature switch reflects its enabled state via aria-checked', () => {
@@ -171,21 +182,20 @@ describe('ExperimentalTabView', () => {
     expect(out).not.toContain('Meta Agent');
   });
 
-  test('each row states whether it is a default or a project override', () => {
-    // Ported from `main`'s `feature-flags-view.test.ts`. `overridden` reports
-    // WHETHER the project set a choice, not what the default was.
+  test('only a flag this workspace changed carries an origin line', () => {
+    // `overridden` reports WHETHER the project set a choice, not what the
+    // default was. A flag that follows the default says nothing: its switch
+    // already shows the state.
     const overridden = renderToStaticMarkup(<ExperimentalTabView features={[betaFeature]} />);
     expect(overridden).toContain('Overridden for this workspace');
 
-    const inherited = renderToStaticMarkup(
-      <ExperimentalTabView features={[experimentalFeature]} />,
-    );
-    expect(inherited).toContain('Default off');
-    expect(
-      renderToStaticMarkup(
-        <ExperimentalTabView features={[{ ...experimentalFeature, enabled: true }]} />,
-      ),
-    ).toContain('Default on');
+    for (const enabled of [false, true]) {
+      const inherited = renderToStaticMarkup(
+        <ExperimentalTabView features={[{ ...experimentalFeature, enabled }]} />,
+      );
+      expect(inherited).not.toContain('Default off');
+      expect(inherited).not.toContain('Default on');
+    }
   });
 
   test('an overridden row names the platform default and offers a reset; an inherited row does not', () => {
@@ -220,7 +230,7 @@ describe('ExperimentalTabView', () => {
       const out = renderToStaticMarkup(
         <ExperimentalTabView features={[{ ...betaFeature, enabled, default_enabled: enabled }]} canManage />,
       );
-      expect(out).toContain(label);
+      expect(out).not.toContain(label);
       expect(out).not.toContain('Overridden for this workspace');
       expect(out).not.toContain('Reset to default');
     }
@@ -323,6 +333,17 @@ describe('ExperimentalTabView — search', () => {
     const out = renderToStaticMarkup(<ExperimentalTabView features={[]} query="   " />);
     expect(out).toContain('No experimental features');
     expect(out).not.toContain('No matches for');
+  });
+});
+
+describe('sortFeatures', () => {
+  test('name order only, never by on/off, so a flipped switch keeps its row in place', () => {
+    for (const enabled of [false, true]) {
+      expect(sortFeatures([{ ...experimentalFeature, enabled }, betaFeature]).map((f) => f.name)).toEqual([
+        'Meta Agent',
+        'Monitors',
+      ]);
+    }
   });
 });
 

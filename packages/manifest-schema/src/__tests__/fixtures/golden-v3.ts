@@ -37,7 +37,7 @@ extensions:
 agents:
   assistant:
     description: The project's main agent.
-    mode: primary
+    primary: true
     model: kortix/glm-5.3-flash
     prompt_file: agents/assistant.md
     permission:
@@ -56,7 +56,6 @@ agents:
     kortix_permissions: [project.session.start]
   researcher:
     description: Looks up an account's history.
-    mode: subagent
     prompt: You research accounts. Never edit files.
     permission:
       edit: deny

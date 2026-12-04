@@ -8,6 +8,7 @@
 import { afterEach, expect, mock, test } from 'bun:test';
 import React, { act } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { qk } from '@kortix/sdk/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { Window } from 'happy-dom';
 
@@ -61,13 +62,15 @@ mock.module('@kortix/ui/internal/hooks/projects/use-new-project-session', () => 
 let channelsOn = false;
 // The `sidebar_rail` flag: the desktop icon rail.
 let railOn = false;
+// The `agent_rail` flag: the rail of My Kortix, the primary agents, the shared pages and Customize.
+let agentRailOn = false;
 // Every other flag: a project that turned on every other experiment.
 let otherFlagsOn = false;
 const realSdkReact = await import('@kortix/sdk/react');
 mock.module('@kortix/sdk/react', () => ({
   ...realSdkReact,
   useFeatureFlag: (_projectId: string, key: string) => ({
-    enabled: key === 'chat' ? channelsOn : key === 'sidebar_rail' ? railOn : otherFlagsOn,
+    enabled: key === 'chat' ? channelsOn : key === 'sidebar_rail' ? railOn : key === 'agent_rail' ? agentRailOn : otherFlagsOn,
     isLoading: false,
   }),
   useProjectSpaces: () => ({
@@ -104,6 +107,7 @@ mock.module('@kortix/ui/internal/hooks/projects/new-session-guard', () => ({
 }));
 mock.module('@kortix/ui/internal/stores/billing-account-context', () => ({
   useBillingAccountId: () => 'synthetic-account',
+  useBillingAccountResolved: () => true,
 }));
 mock.module('@kortix/ui/workspace/sidebar/project-session-list', () => ({
   ProjectSessionList: ({ secondary }: { secondary?: boolean }) =>
@@ -172,7 +176,7 @@ function MobileOpenHarness({ projectId }: { projectId: string }) {
   );
 }
 
-async function mountSidebar(width: number) {
+async function mountSidebar(width: number, seed?: (client: QueryClient) => void) {
   (win as unknown as { innerWidth: number }).innerWidth = width;
   const raw = win.document.createElement('div');
   container = raw;
@@ -180,6 +184,7 @@ async function mountSidebar(width: number) {
   root = createRoot(raw as unknown as Parameters<typeof createRoot>[0]);
   const mobile = width < 768;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  seed?.(queryClient);
   await act(async () => {
     root!.render(
       // The channels nav's permission probe reads a QueryClient.
@@ -206,6 +211,7 @@ afterEach(async () => {
   }
   channelsOn = false;
   railOn = false;
+  agentRailOn = false;
   otherFlagsOn = false;
   newSessionCalls = 0;
   reviewAccess = { settled: true, tabs: ['review'] };
@@ -457,4 +463,36 @@ test('with chat on, Review is one row: first in the Spaces list, not again in th
   const links = reviewLinks();
   expect(links).toHaveLength(1);
   expect(links[0]!.textContent).toBe('spaces.review3');
+});
+
+test('agent_rail on, desktop: the rail lists My Kortix, the primary agents and the shared pages; an agent shows its settings under New session', async () => {
+  agentRailOn = true;
+  const agent = (name: string, extra: Record<string, unknown> = {}) => ({ name, path: `agents/${name}.md`, description: null, mode: null, ...extra });
+  await mountSidebar(1280, (client) => {
+    client.setQueryData(qk.project.detail('synthetic-project'), {
+      config: {
+        default_agent: 'mykortix',
+        agents: [agent('mykortix', { primary: true, platform: true }), agent('support', { primary: true }), agent('helper', { mode: 'subagent' })],
+      },
+    });
+  });
+  const rail = document.querySelector('nav[aria-label="navigation"]');
+  const labels = [...(rail?.querySelectorAll('button') ?? [])].map((b) => b.getAttribute('aria-label'));
+  // My Kortix, then the primary agents. A non-primary agent is not on the rail.
+  expect(labels.slice(0, 2)).toEqual(['My Kortix', 'Support']);
+  expect(labels).not.toContain('Helper');
+  // The shared pages are rail links of their own, whatever the panel shows.
+  expect(linkedHrefs(rail)).toContain('/workspaces/synthetic-project/sessions');
+  // My Kortix is the first place: New session and its sessions, no settings (it has no page).
+  const panel = () => document.querySelector('[data-slot="sidebar-inner"]');
+  expect(linkedHrefs(panel())).toContain('/workspaces/synthetic-project?new=1');
+  expect(linkedHrefs(panel())).not.toContain('/workspaces/synthetic-project/admin/agents/support?tab=triggers');
+  // Support: four settings rows right under New session; the rest open in the More menu beside the panel.
+  await act(async () => rail?.querySelector<HTMLButtonElement>('button[aria-label="Support"]')?.click());
+  expect(linkedHrefs(panel())).toContain('/workspaces/synthetic-project/admin/agents/support?tab=triggers');
+  expect(linkedHrefs(document.body)).not.toContain('/workspaces/synthetic-project/admin/agents/support?tab=basics');
+  const more = [...(panel()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find((b) => b.textContent?.trim() === 'more');
+  expect(more).toBeDefined();
+  await act(async () => more?.click());
+  expect(linkedHrefs(document.body)).toContain('/workspaces/synthetic-project/admin/agents/support?tab=basics');
 });

@@ -1,24 +1,34 @@
 /**
- * App events: an App of the project POSTs named events, and every enabled
- * `type: app` trigger naming that App gets one row in the monitor event log.
- * Everything after the append (rate limits, suppression, dedup, the drain,
- * filter, prompt, session) is the monitor path, unchanged
- * (./monitor-ingest.ts, ./monitor-observer.ts).
+ * App events: an App of the project POSTs named events, and each is a
+ * workspace event `app.<app>.<event>` (deduplicated by the App's own id). The
+ * router (projects/events/match.ts) matches it to every enabled `type: app`
+ * trigger on the App: the event rate limit, the trigger's filter and the loop
+ * guard apply there; the runs fire from the handler-run queue.
  *
- * An event that no enabled trigger listens to is kept too, as an `unmatched`
- * row (slug `''`, status `skipped`): the App's event log then shows that the
- * App posted and why nothing ran. Unmatched rows never fire, and they do not
- * spend the event's id: a trigger added later still fires on a retry.
+ * An event no trigger listens to is in the log all the same: the App's event
+ * log shows it as `unmatched`, and the POST answer says why nothing ran.
  */
-import { apps, projectMonitorEvents, projectTriggerRuntime } from '@kortix/db';
-import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { apps, projectTriggerRuntime } from '@kortix/db';
+import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { createHash, randomUUID } from 'node:crypto';
+import { chargeEventUsage, EventQuotaError, EVENT_EMIT_DAILY_BYTES, EVENT_EMIT_DAILY_MAX, eventUsage } from '../../events/log';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { isUuid } from '../../shared/validate';
-import { MONITOR_INGEST_MAX_EVENTS, MONITOR_RATE_WINDOW_MS, truncateMonitorLine, type ParsedMonitorEvent } from './monitor-events';
-import { type MonitorIngestResult, ingestMonitorEvents } from './monitor-ingest';
+import { emit } from '../events/emit';
+import { queueHandlerRuns, type HandlerRun } from '../events/handler-runs';
+import { appEvent, typeSegment } from '../events/producers';
+import { appEventPayload, appRateSkip, appTriggerMatches, logEventPayload, logTriggerMatches, type AppEventData, type Handler } from '../events/match';
+import type { WorkspaceEvent } from '../../events/envelope';
+import { hearsApp, hearsAppSql, hearsOnlyKortix } from './app-trigger-rows';
+import { appEventTypeGlob } from './app-event-types';
+import type { GitTriggerSpec } from '../trigger-types';
+import { APP_PLATFORM_EVENTS, isAppPlatformEventName, type AppPlatformEventName } from './app-platform-events';
+import { MONITOR_INGEST_MAX_EVENTS, truncateMonitorLine } from './monitor-events';
+import { triggerFilterMatches } from './trigger-payload';
 import { clearTriggerAlert } from './trigger-alerts';
+
+export { APP_PLATFORM_EVENTS };
 
 export interface AppEventInput {
   name: string;
@@ -37,26 +47,9 @@ const EVENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 const HEARTBEAT_EVENT_NAME = 'kortix.heartbeat';
 const RESERVED_PREFIX = 'kortix.';
 
-/**
- * Events Kortix writes about an App, so an agent can repair it:
- * - `kortix.app.silent`: a trigger's `expect_event_within` passed with no event;
- * - `kortix.app.recovered`: the App posted again, or its machine runs again;
- * - `kortix.app.crashed`: an always-on App's process stopped 3 times in an hour.
- * One reaches only a `type: app` trigger whose event is that exact name
- * (`on: { event: kortix.app.silent, app: <slug> }`), never `event: "*"`, and
- * it never counts as the App posting.
- */
-const APP_PLATFORM_EVENTS = ['kortix.app.silent', 'kortix.app.recovered', 'kortix.app.crashed'] as const;
-type AppPlatformEventName = (typeof APP_PLATFORM_EVENTS)[number];
-
 export function isAppPlatformEvent(name: string): name is AppPlatformEventName {
-  return (APP_PLATFORM_EVENTS as readonly string[]).includes(name);
+  return isAppPlatformEventName(name);
 }
-
-/** The slug of an `unmatched` row: no trigger slug is empty. */
-const UNMATCHED_SLUG = '';
-/** Unmatched events kept per App in a trailing hour. Past it they are counted, not stored. */
-export const UNMATCHED_KEPT_PER_HOUR = 60;
 
 /**
  * Validate a POST body: one event object, or `{ events: [...] }`. With
@@ -103,23 +96,16 @@ export function asTestEvents(events: readonly AppEventInput[]): AppEventInput[] 
   }));
 }
 
-/** The stored line of one event; a test event carries `test: true` (the prompt reads it as `event.test`). */
-function eventLine(event: AppEventInput, test: boolean): Record<string, unknown> {
-  const line = truncateMonitorLine({ name: event.name, data: event.data ?? {}, ...(event.id ? { id: event.id } : {}), ...(test ? { test: true } : {}) });
-  // A truncated line is `{raw, truncated}`: a test event keeps its mark (the TEST preamble, the log and the
-  // silence check read it). It fits the envelope room truncateMonitorLine reserves.
-  return test ? { ...line, test: true } : line;
-}
-
-/** A dedup key from the App's event id: 52 bits, so it fits the bigint `seq` as a JS number. */
-function eventSeq(id: string): number {
-  return Number.parseInt(createHash('sha256').update(id).digest('hex').slice(0, 13), 16);
-}
-
-export interface AppEventIngestResult extends MonitorIngestResult {
+export interface AppEventIngestResult {
+  /** Handler runs queued. */
+  accepted: number;
+  /** Events the App sent before (the same id): nothing new was queued. */
+  deduped: number;
+  /** Runs the event rate limit held. */
+  suppressed: number;
   /** Enabled triggers that name the App. */
   triggers: number;
-  /** Events no enabled trigger listens to (kept as `unmatched`, up to the hourly bound). */
+  /** Events no enabled trigger ran: in the log, shown as `unmatched` in the App's event log. */
   unmatched: number;
   /** `kortix.heartbeat` events: counted as heard, never stored. */
   heartbeats?: number;
@@ -127,12 +113,89 @@ export interface AppEventIngestResult extends MonitorIngestResult {
   hint?: string;
 }
 
-/** Why an event matched no trigger, for the log row and the POST answer. */
-function unmatchedReason(appSlug: string, disabledSlugs: readonly string[]): string {
-  if (disabledSlugs.length > 0) {
-    return `every trigger on App "${appSlug}" is disabled (${disabledSlugs.join(', ')}): enable one to run it`;
+/** The triggers that hear an App: a `type: app` one naming it, or an Event trigger on `app.<slug>.…` (app-trigger-rows.ts). */
+async function appTriggers(projectId: string, appSlug: string): Promise<Array<{ spec: GitTriggerSpec; enabled: boolean; alertSource: string | null }>> {
+  const rows = await db
+    .select({ enabled: projectTriggerRuntime.enabled, scheduleSpec: projectTriggerRuntime.scheduleSpec, alertSource: projectTriggerRuntime.alertSource })
+    .from(projectTriggerRuntime)
+    .where(and(eq(projectTriggerRuntime.projectId, projectId), hearsAppSql(appSlug)));
+  return rows
+    .map((row) => ({ spec: row.scheduleSpec as unknown as GitTriggerSpec, enabled: row.enabled !== false, alertSource: row.alertSource ?? null }))
+    .filter((row) => hearsApp(row.spec, appSlug));
+}
+
+/** The event data of an App event: what the App sent, bounded at 8 KiB like before. */
+function appEventData(appSlug: string, event: AppEventInput, test: boolean, platform = false): AppEventData {
+  const line = truncateMonitorLine({ data: event.data ?? {} });
+  return {
+    app: appSlug,
+    name: event.name,
+    payload: line.truncated ? { _truncated: true, raw: line.raw } : (event.data ?? {}),
+    id: event.id ?? null,
+    ...(test ? { test: true } : {}),
+    ...(platform ? { platform: true } : {}),
+  };
+}
+
+/**
+ * What a test event gives one trigger, or null when the trigger does not hear
+ * it: a `type: app` trigger gets its App payload; an Event trigger matches the
+ * event's type (`app.<slug>.<name>`) and gets the payload a real one would.
+ */
+function testRunPayload(spec: GitTriggerSpec, appId: string, event: AppEventData, now: Date): Record<string, unknown> | null {
+  if (spec.type === 'app') return appTriggerMatches(spec, event) ? appEventPayload(spec, event, now) : null;
+  const logged = {
+    id: event.id ?? `test-${randomUUID()}`, position: 0, cursor: '', type: appEventTypeGlob(event.app, event.name), source: `app:${appId}`, subject: event.app,
+    time: now.toISOString(), data: event as unknown as Record<string, unknown>, actor: { type: 'app' as const, id: appId }, session_id: null,
+    caused_by: null, root_id: null, depth: 0, audience: null,
+  } as unknown as WorkspaceEvent;
+  return logTriggerMatches(spec, logged) ? logEventPayload(spec, logged, now) : null;
+}
+
+/**
+ * A test event (`POST …/events/test`) checks the wiring: it queues runs of the
+ * App's triggers (only `only` when given) and never enters the log, so a real
+ * event with the same id still fires later.
+ */
+async function queueTestRuns(projectId: string, appId: string, triggers: readonly GitTriggerSpec[], data: AppEventData[], now: Date): Promise<number> {
+  // A test is held to what a real event is: the App trigger's event rate, the
+  // workspace's daily quota of custom events and its byte budget (EventQuotaError past either: 429).
+  const handlers = new Map<string, Handler>(triggers.map((spec) => [spec.slug, { spec, suppressedUntil: null, suppressionCount: null }]));
+  const day = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const runs: HandlerRun[] = [];
+  for (const event of data) {
+    for (const spec of triggers) {
+      const built = testRunPayload(spec, appId, event, now);
+      if (!built) continue;
+      if (!triggerFilterMatches(spec, built)) continue;
+      // The App's id, not its slug, names whose test run it is: a re-created slug never reads it.
+      // The App's id names whose test run it is: a re-created slug never reads it.
+      const payload = { ...built, app: { ...((built.app as Record<string, unknown> | undefined) ?? { slug: event.app }), id: appId } };
+      // One slot per trigger and test event id a day: a resend returns the stored run.
+      const key = createHash('sha256').update(`${spec.slug}\0${event.id ?? randomUUID()}`).digest('hex').slice(0, 40);
+      const skip = await appRateSkip(projectId, handlers.get(spec.slug)!, now);
+      runs.push({ spec, source: 'app', payload, eventId: null, skip, slot: { revision: `app:test:${key}`, scheduledFor: day } });
+    }
   }
-  return `no trigger listens to App "${appSlug}": add one with kortix triggers add <slug> --type app --app ${appSlug} --prompt "…" --apply`;
+  if (runs.length === 0) return 0;
+  const usage = await eventUsage(projectId, now.toISOString().slice(0, 10));
+  if (usage.customCount + runs.length > EVENT_EMIT_DAILY_MAX) {
+    throw new EventQuotaError(`this workspace recorded ${EVENT_EMIT_DAILY_MAX} custom events today (UTC): the quota resets at 00:00 UTC`);
+  }
+  if (usage.bytes >= EVENT_EMIT_DAILY_BYTES) {
+    throw new EventQuotaError('this workspace spent its daily event and run byte budget (UTC): the budget resets at 00:00 UTC');
+  }
+  const rows = await queueHandlerRuns(projectId, runs, now);
+  // A resend returns its stored run, written by an earlier call: only a run this call wrote counts.
+  chargeEventUsage(projectId, { customCount: rows.filter((row) => row.createdAt.getTime() === now.getTime()).length }, now);
+  return rows.filter((run) => run.status === 'queued').length;
+}
+
+function unmatchedReason(appSlug: string, disabled: readonly string[]): string {
+  if (disabled.length > 0) {
+    return `every trigger on App "${appSlug}" is disabled (${disabled.join(', ')}): enable one to run it`;
+  }
+  return `no trigger listens to App "${appSlug}": add one with kortix triggers add <slug> --type log --event "app.${typeSegment(appSlug)}.*" --prompt "…" --apply`;
 }
 
 export async function ingestAppEvents(input: {
@@ -147,54 +210,53 @@ export async function ingestAppEvents(input: {
   now?: Date;
 }): Promise<AppEventIngestResult> {
   const now = input.now ?? new Date();
-  const rows = await db
-    .select({
-      slug: projectTriggerRuntime.slug,
-      enabled: projectTriggerRuntime.enabled,
-      scheduleSpec: projectTriggerRuntime.scheduleSpec,
-      alertSource: projectTriggerRuntime.alertSource,
-    })
-    .from(projectTriggerRuntime)
-    .where(and(eq(projectTriggerRuntime.projectId, input.projectId), eq(projectTriggerRuntime.triggerType, 'app')));
-  // A trigger on a kortix.app.* name hears only Kortix (emitAppPlatformEvent): an App's own event never matches it.
-  const named = rows.filter((row) => {
-    const spec = row.scheduleSpec as { app?: string; filter?: Record<string, unknown> | null } | null;
-    const event = spec?.filter?.['event.name'];
-    return spec?.app === input.appSlug && !(typeof event === 'string' && isAppPlatformEvent(event));
-  });
-  const slugs = named.filter((row) => row.enabled !== false && (!input.only || row.slug === input.only)).map((row) => row.slug);
+  const named = (await appTriggers(input.projectId, input.appSlug))
+    // A trigger on a kortix.app.* name hears only Kortix (emitAppPlatformEvent): an App's own event never matches it.
+    .filter((row) => !hearsOnlyKortix(row.spec));
+  const live = named.filter((row) => row.enabled && (!input.only || row.spec.slug === input.only));
+  const slugs = live.map((row) => row.spec.slug);
   const heartbeats = input.events.filter((event) => event.name === HEARTBEAT_EVENT_NAME).length;
-  if (heartbeats > 0) {
-    const events = input.events.filter((event) => event.name !== HEARTBEAT_EVENT_NAME);
-    const rest = events.length > 0 ? await ingestAppEvents({ ...input, events }) : null;
-    if (!rest && input.test !== true && slugs.length > 0) {
-      const silent = named.filter((row) => row.enabled !== false && row.alertSource === 'silence').map((row) => row.slug);
-      await markAppTriggersHeard(input.projectId, input.appSlug, slugs, silent, now);
-    }
-    return { ...(rest ?? { accepted: 0, deduped: 0, suppressed: 0, triggers: slugs.length, unmatched: 0 }), heartbeats };
-  }
-  if (slugs.length === 0) {
-    const reason = input.only
-      ? `trigger "${input.only}" does not listen to App "${input.appSlug}", or it is disabled: kortix triggers ls`
-      : unmatchedReason(input.appSlug, named.map((row) => row.slug));
-    const kept = await keepUnmatchedEvents({ ...input, test: input.test === true, now, reason });
-    return { accepted: 0, deduped: kept.deduped, suppressed: 0, triggers: 0, unmatched: input.events.length, hint: reason };
-  }
+  const events = input.events.filter((event) => event.name !== HEARTBEAT_EVENT_NAME);
+  const result: AppEventIngestResult = { accepted: 0, deduped: 0, suppressed: 0, triggers: slugs.length, unmatched: 0, ...(heartbeats > 0 ? { heartbeats } : {}) };
 
-  const parsed: ParsedMonitorEvent[] = input.events.flatMap((event) => {
-    // An event without an id is never deduplicated: each POST is a new event.
-    const seq = eventSeq(event.id ?? randomUUID());
-    const line = eventLine(event, input.test === true);
-    return slugs.map((slug) => ({ slug, seq, kind: 'event' as const, line, emittedAt: now }));
-  });
-  const result = await ingestMonitorEvents({ projectId: input.projectId, boxEpoch: `app:${input.appId}`, events: parsed, now });
-  // The App is alive: a deduplicated event counts (a watcher posts the same
-  // content id while nothing changes). A test event is not the App speaking.
-  if (input.test !== true) {
-    const silent = named.filter((row) => row.enabled !== false && row.alertSource === 'silence').map((row) => row.slug);
+  if (input.test === true) {
+    result.accepted = await queueTestRuns(input.projectId, input.appId, live.map((row) => row.spec), events.map((event) => appEventData(input.appSlug, event, true)), now);
+    result.unmatched = result.accepted === 0 ? events.length : 0;
+  } else if (events.length > 0) {
+    // An App's events are its own content: they count against the workspace's daily quota, as
+    // custom emits do (EventQuotaError past it; the route answers 429).
+    const emitted = await emit(
+      input.projectId,
+      events.map((event) => ({
+        event: appEvent({ appSlug: input.appSlug, appId: input.appId, name: event.name, id: event.id ?? null, data: event.data, eventData: appEventData(input.appSlug, event, false) }),
+      })),
+      { now, quota: true },
+    );
+    for (const item of emitted) {
+      if (item.event.deduped) {
+        result.deduped += 1;
+        continue;
+      }
+      if (item.runs.length === 0) result.unmatched += 1;
+      for (const run of item.runs) {
+        if (run.status === 'queued') result.accepted += 1;
+        else if (run.lastError?.startsWith('event rate limit')) result.suppressed += 1;
+      }
+    }
+  }
+  if (result.unmatched > 0) {
+    result.hint = input.only
+      ? `trigger "${input.only}" does not listen to App "${input.appSlug}", or it is disabled: kortix triggers ls`
+      : unmatchedReason(input.appSlug, named.filter((row) => !row.enabled).map((row) => row.spec.slug));
+  }
+  // The App is alive: a heartbeat or any event, a deduplicated one too (a
+  // watcher posts the same content id while nothing changes). A test event is
+  // not the App speaking.
+  if (input.test !== true && slugs.length > 0 && (heartbeats > 0 || events.length > 0)) {
+    const silent = live.filter((row) => row.alertSource === 'silence').map((row) => row.spec.slug);
     await markAppTriggersHeard(input.projectId, input.appSlug, slugs, silent, now);
   }
-  return { ...result, triggers: slugs.length, unmatched: 0 };
+  return result;
 }
 
 /**
@@ -221,18 +283,14 @@ async function markAppTriggersHeard(projectId: string, appSlug: string, slugs: r
   }
 }
 
-interface AppPlatformEventResult extends MonitorIngestResult {
-  /** Enabled triggers whose event is this exact name. */
-  triggers: number;
-  /** 1 when no trigger listens (kept as `unmatched`, so the App's log still shows it). */
-  unmatched: number;
+interface AppPlatformEventResult extends AppEventIngestResult {
   hint?: string;
 }
 
 /**
- * Write a platform event (`APP_PLATFORM_EVENTS`) to the App's log: one row per
- * enabled trigger whose event is this exact name, then the usual limits and
- * drain. With none, one `unmatched` row records it. It never stamps
+ * Kortix's word about an App (`kortix.app.crashed|silent|recovered`): an
+ * event `app.<app>.crashed|silent|recovered` with Kortix as its source. It
+ * reaches only a trigger whose event is that exact name, and never stamps
  * `last_event_at`: Kortix speaking about the App is not the App speaking.
  * `id` makes one episode one event. Never throws; null when the App is gone.
  */
@@ -256,95 +314,42 @@ export async function emitAppPlatformEvent(input: {
       .where(and(eq(apps.projectId, input.projectId), eq(apps.slug, input.appSlug), isNull(apps.deletedAt)))
       .limit(1);
     if (!app) return null;
-    const rows = await db
-      .select({ slug: projectTriggerRuntime.slug, enabled: projectTriggerRuntime.enabled, scheduleSpec: projectTriggerRuntime.scheduleSpec })
-      .from(projectTriggerRuntime)
-      .where(and(eq(projectTriggerRuntime.projectId, input.projectId), eq(projectTriggerRuntime.triggerType, 'app')));
-    const slugs = rows
-      .filter((row) => {
-        const spec = row.scheduleSpec as { app?: string; filter?: Record<string, unknown> | null } | null;
-        return row.enabled !== false && spec?.app === input.appSlug && spec.filter?.['event.name'] === input.name
-          && (!input.only || row.slug === input.only);
-      })
-      .map((row) => row.slug);
     const event: AppEventInput = { name: input.name, data: input.data, id: input.id };
-    if (slugs.length === 0) {
-      const hint = input.only
+    const data = appEventData(input.appSlug, event, input.test === true, true);
+    const triggers = (await appTriggers(input.projectId, input.appSlug)).filter(
+      (row) => row.enabled && row.spec.filter?.['event.name'] === input.name && (!input.only || row.spec.slug === input.only),
+    );
+    const result: AppPlatformEventResult = { accepted: 0, deduped: 0, suppressed: 0, triggers: triggers.length, unmatched: 0 };
+    if (input.test === true) {
+      result.accepted = await queueTestRuns(input.projectId, app.appId, triggers.map((row) => row.spec), [data], now);
+    } else {
+      const [item] = await emit(
+        input.projectId,
+        [{
+          event: {
+            ...appEvent({ appSlug: input.appSlug, appId: app.appId, name: input.name.replace(/^kortix\.app\./, ''), id: input.id, data: input.data, eventData: data }),
+            source: 'kortix',
+            actor: { type: 'system' },
+          },
+        }],
+        { now },
+      );
+      if (item?.event.deduped) result.deduped = 1;
+      result.accepted = item?.runs.filter((run) => run.status === 'queued').length ?? 0;
+    }
+    if (result.accepted === 0 && result.deduped === 0) {
+      result.unmatched = 1;
+      result.hint = input.only
         ? `trigger "${input.only}" does not listen to ${input.name} on App "${input.appSlug}", or it is disabled: kortix triggers ls`
         : `no trigger listens to ${input.name} on App "${input.appSlug}": add one with on: { event: ${input.name}, app: ${input.appSlug} } to start a repair agent`;
-      const kept = await keepUnmatchedEvents({ projectId: input.projectId, appId: app.appId, events: [event], test: input.test === true, now, reason: hint });
-      return { accepted: 0, deduped: kept.deduped, suppressed: 0, triggers: 0, unmatched: 1, hint };
     }
-    const line = { ...eventLine(event, input.test === true), platform: true };
-    const result = await ingestMonitorEvents({
-      projectId: input.projectId,
-      boxEpoch: `app:${app.appId}`,
-      events: slugs.map((slug) => ({ slug, seq: eventSeq(input.id), kind: 'event' as const, line, emittedAt: now })),
-      now,
-    });
-    return { ...result, triggers: slugs.length, unmatched: 0 };
+    return result;
   } catch (error) {
+    // A test past the daily quota is the caller's answer (429), not a failed write.
+    if (error instanceof EventQuotaError) throw error;
     logger.warn('[app-events] platform event failed', { projectId: input.projectId, app: input.appSlug, name: input.name, error: String(error) });
     return null;
   }
-}
-
-/**
- * Store events no trigger listens to as `unmatched` rows, at most
- * {@link UNMATCHED_KEPT_PER_HOUR} per App per hour: they are evidence for the
- * log, not work, so a chatty App must not grow the table without bound.
- */
-async function keepUnmatchedEvents(input: {
-  projectId: string;
-  appId: string;
-  events: readonly AppEventInput[];
-  test: boolean;
-  now: Date;
-  reason: string;
-}): Promise<{ kept: number; deduped: number }> {
-  const boxEpoch = `app:${input.appId}`;
-  const [window] = await db
-    .select({ count: sql<number>`count(*)` })
-    .from(projectMonitorEvents)
-    .where(
-      and(
-        eq(projectMonitorEvents.projectId, input.projectId),
-        eq(projectMonitorEvents.slug, UNMATCHED_SLUG),
-        eq(projectMonitorEvents.boxEpoch, boxEpoch),
-        gte(projectMonitorEvents.ingestedAt, new Date(input.now.getTime() - MONITOR_RATE_WINDOW_MS)),
-      ),
-    );
-  let room = UNMATCHED_KEPT_PER_HOUR - Number(window?.count ?? 0);
-  let kept = 0;
-  let deduped = 0;
-  for (const event of input.events) {
-    if (room <= 0) break;
-    const inserted = await db
-      .insert(projectMonitorEvents)
-      .values({
-        projectId: input.projectId,
-        slug: UNMATCHED_SLUG,
-        boxEpoch,
-        seq: eventSeq(event.id ?? randomUUID()),
-        kind: 'event',
-        line: eventLine(event, input.test),
-        emittedAt: input.now,
-        ingestedAt: input.now,
-        status: 'skipped',
-        lastError: input.reason,
-      })
-      .onConflictDoNothing({
-        target: [projectMonitorEvents.projectId, projectMonitorEvents.slug, projectMonitorEvents.boxEpoch, projectMonitorEvents.seq],
-      })
-      .returning({ eventId: projectMonitorEvents.eventId });
-    if (inserted[0]) {
-      kept += 1;
-      room -= 1;
-    } else {
-      deduped += 1;
-    }
-  }
-  return { kept, deduped };
 }
 
 // ─── The App's event log (read) ─────────────────────────────────────────────
@@ -377,32 +382,42 @@ export interface AppEventLogEntry {
   fired_at: string | null;
 }
 
-type LogRow = Pick<
-  typeof projectMonitorEvents.$inferSelect,
-  'eventId' | 'slug' | 'line' | 'status' | 'lastError' | 'sessionId' | 'attempts' | 'emittedAt' | 'ingestedAt' | 'firedAt'
->;
+interface LogRow {
+  log_id: string;
+  slug: string | null;
+  data: Record<string, unknown> | null;
+  status: AppEventLogStatus;
+  reason: string | null;
+  session_id: string | null;
+  attempts: number;
+  emitted_at: Date | string;
+  received_at: Date | string;
+  fired_at: Date | string | null;
+}
 
-/** A stored row → the API shape. Pure. */
+const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
+
+/** A log row → the API shape. Pure. */
 function appEventLogEntry(row: LogRow): AppEventLogEntry {
-  const line = row.line ?? {};
-  const truncated = line.truncated === true;
-  const unmatched = row.slug === UNMATCHED_SLUG;
+  const data = row.data ?? {};
+  const payload = data.payload && typeof data.payload === 'object' && !Array.isArray(data.payload) ? (data.payload as Record<string, unknown>) : null;
+  const truncated = payload?._truncated === true;
   return {
-    log_id: row.eventId,
-    name: typeof line.name === 'string' ? line.name : null,
-    id: typeof line.id === 'string' ? line.id : null,
-    data: !truncated && line.data && typeof line.data === 'object' && !Array.isArray(line.data) ? (line.data as Record<string, unknown>) : null,
+    log_id: row.log_id,
+    name: typeof data.name === 'string' ? data.name : null,
+    id: typeof data.id === 'string' ? data.id : null,
+    data: truncated ? null : payload,
     truncated,
-    raw: truncated && typeof line.raw === 'string' ? line.raw : null,
-    test: line.test === true,
-    trigger: unmatched ? null : row.slug,
-    status: unmatched ? 'unmatched' : (row.status as AppEventLogStatus),
-    reason: row.status === 'fired' ? null : (row.lastError ?? null),
-    session_id: row.sessionId ?? null,
+    raw: truncated && typeof payload?.raw === 'string' ? payload.raw : null,
+    test: data.test === true,
+    trigger: row.slug,
+    status: row.status,
+    reason: row.status === 'fired' || row.status === 'pending' ? null : row.reason,
+    session_id: row.session_id,
     attempts: row.attempts,
-    emitted_at: row.emittedAt.toISOString(),
-    received_at: row.ingestedAt.toISOString(),
-    fired_at: row.firedAt ? row.firedAt.toISOString() : null,
+    emitted_at: iso(row.emitted_at),
+    received_at: iso(row.received_at),
+    fired_at: row.fired_at ? iso(row.fired_at) : null,
   };
 }
 
@@ -418,7 +433,12 @@ export function decodeAppEventCursor(cursor: string): { receivedAt: Date; logId:
   return { receivedAt, logId };
 }
 
-/** Newest first. `trigger` narrows to one trigger; `status` to one outcome. */
+/**
+ * The App's event log, newest first: each event as each trigger handled it
+ * (one row per run), an event no trigger ran as one `unmatched` row, and the
+ * test events sent to check the wiring (runs with no event). `trigger`
+ * narrows to one trigger; `status` to one outcome.
+ */
 export async function listAppEventLog(input: {
   projectId: string;
   appId: string;
@@ -428,45 +448,58 @@ export async function listAppEventLog(input: {
   trigger?: string;
   /** The App's own id for the event (a test event's starts with `test-`). */
   eventId?: string;
+  /** The sessions of these ids the reader may open: a run of any other session is left out, as run history leaves it out. */
+  visibleSessions?: (sessionIds: string[]) => Promise<{ has(sessionId: string): boolean }>;
 }): Promise<{ events: AppEventLogEntry[]; next_cursor: string | null }> {
-  const filters = [
-    eq(projectMonitorEvents.projectId, input.projectId),
-    eq(projectMonitorEvents.boxEpoch, `app:${input.appId}`),
-  ];
-  if (input.status === 'unmatched') filters.push(eq(projectMonitorEvents.slug, UNMATCHED_SLUG));
-  else if (input.status) filters.push(eq(projectMonitorEvents.status, input.status), ne(projectMonitorEvents.slug, UNMATCHED_SLUG));
-  if (input.trigger) filters.push(eq(projectMonitorEvents.slug, input.trigger));
-  if (input.eventId) filters.push(sql`${projectMonitorEvents.line}->>'id' = ${input.eventId}`);
+  const [app] = await db.select({ slug: apps.slug }).from(apps).where(and(eq(apps.projectId, input.projectId), eq(apps.appId, input.appId))).limit(1);
+  if (!app) return { events: [], next_cursor: null };
+  const status = sql`case
+      when x.execution_id is null then 'unmatched'
+      when x.status in ('queued', 'running') then 'pending'
+      when x.status in ('succeeded', 'requeued') then 'fired'
+      when x.status = 'skipped' and x.last_error like 'event rate limit%' then 'suppressed'
+      when x.status = 'skipped' then 'skipped'
+      else 'failed' end`;
+  const filters = [sql`true`];
+  if (input.status) filters.push(sql`l.status = ${input.status}`);
+  if (input.trigger) filters.push(sql`l.slug = ${input.trigger}`);
+  if (input.eventId) filters.push(sql`l.data->>'id' = ${input.eventId}`);
   if (input.cursor) {
-    const { receivedAt, logId } = input.cursor;
-    filters.push(
-      or(
-        lt(projectMonitorEvents.ingestedAt, receivedAt),
-        and(eq(projectMonitorEvents.ingestedAt, receivedAt), lt(projectMonitorEvents.eventId, logId)),
-      )!,
-    );
+    const at = input.cursor.receivedAt.toISOString();
+    filters.push(sql`(l.received_at < ${at}::timestamptz or (l.received_at = ${at}::timestamptz and l.log_id < ${input.cursor.logId}::uuid))`);
   }
-  const rows = await db
-    .select({
-      eventId: projectMonitorEvents.eventId,
-      slug: projectMonitorEvents.slug,
-      line: projectMonitorEvents.line,
-      status: projectMonitorEvents.status,
-      lastError: projectMonitorEvents.lastError,
-      sessionId: projectMonitorEvents.sessionId,
-      attempts: projectMonitorEvents.attempts,
-      emittedAt: projectMonitorEvents.emittedAt,
-      ingestedAt: projectMonitorEvents.ingestedAt,
-      firedAt: projectMonitorEvents.firedAt,
-    })
-    .from(projectMonitorEvents)
-    .where(and(...filters))
-    .orderBy(desc(projectMonitorEvents.ingestedAt), desc(projectMonitorEvents.eventId))
-    .limit(input.limit + 1);
-  const page = rows.slice(0, input.limit);
+  const rows = (await db.execute(sql`
+    with l as (
+      select coalesce(x.execution_id, e.event_id) as log_id, x.slug, e.data, ${status} as status,
+             x.last_error as reason, x.session_id, coalesce(x.attempts, 0) as attempts,
+             e.occurred_at as emitted_at, e.recorded_at as received_at,
+             case when x.status in ('succeeded', 'requeued') then x.completed_at end as fired_at
+        from kortix.workspace_events e
+        left join kortix.project_trigger_executions x on x.project_id = e.project_id and x.event_id = e.event_id
+       where e.project_id = ${input.projectId}
+         and e.type like ${`app.${typeSegment(app.slug)}.%`}
+         and e.audience @> ARRAY[${`app:${input.appId}`}]::text[]
+      union all
+      -- A test run keeps the App event under event: its id, name and data (an App trigger's and an Event trigger's alike).
+      select x.execution_id, x.slug, x.payload->'event' || jsonb_build_object('payload', x.payload->'event'->'data'), ${status},
+             x.last_error, x.session_id, x.attempts, x.created_at, x.created_at,
+             case when x.status in ('succeeded', 'requeued') then x.completed_at end
+        from kortix.project_trigger_executions x
+       where x.project_id = ${input.projectId} and x.source = 'app' and x.event_id is null
+         and x.payload->'app'->>'id' = ${input.appId}
+    )
+    select * from l where ${sql.join(filters, sql` and `)}
+    order by l.received_at desc, l.log_id desc
+    limit ${input.limit + 1}`)) as unknown as LogRow[];
+  const visible = input.visibleSessions ? await input.visibleSessions(rows.flatMap((row) => (row.session_id ? [row.session_id] : []))) : null;
+  const page = rows.slice(0, input.limit).filter((row) => !visible || !row.session_id || visible.has(row.session_id));
   const last = page.at(-1);
+  // Why an event ran nothing, from the App's triggers as they are now.
+  const unmatched = page.some((row) => row.status === 'unmatched')
+    ? unmatchedReason(app.slug, (await appTriggers(input.projectId, app.slug)).filter((row) => !row.enabled).map((row) => row.spec.slug))
+    : null;
   return {
-    events: page.map(appEventLogEntry),
-    next_cursor: rows.length > input.limit && last ? encodeAppEventCursor({ receivedAt: last.ingestedAt, logId: last.eventId }) : null,
+    events: page.map((row) => appEventLogEntry(row.status === 'unmatched' ? { ...row, reason: unmatched } : row)),
+    next_cursor: rows.length > input.limit && last ? encodeAppEventCursor({ receivedAt: new Date(last.received_at), logId: last.log_id }) : null,
   };
 }

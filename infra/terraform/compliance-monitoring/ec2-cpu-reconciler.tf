@@ -64,6 +64,7 @@ data "aws_iam_policy_document" "ec2_cpu_reconciler" {
     resources = [
       "arn:aws:cloudwatch:eu-west-2:${local.account_id}:alarm:kortix-alb-*",
       "arn:aws:cloudwatch:us-east-2:${local.account_id}:alarm:kortix-alb-*",
+      "arn:aws:cloudwatch:eu-central-1:${local.account_id}:alarm:kortix-alb-*",
     ]
   }
 
@@ -76,6 +77,7 @@ data "aws_iam_policy_document" "ec2_cpu_reconciler" {
     resources = [
       "arn:aws:cloudwatch:eu-west-2:${local.account_id}:alarm:compliance-*",
       "arn:aws:cloudwatch:us-east-2:${local.account_id}:alarm:compliance-*",
+      "arn:aws:cloudwatch:eu-central-1:${local.account_id}:alarm:compliance-*",
     ]
   }
 
@@ -86,6 +88,7 @@ data "aws_iam_policy_document" "ec2_cpu_reconciler" {
       "${aws_cloudwatch_log_group.euw2_ec2_cpu_reconciler.arn}:*",
       "${aws_cloudwatch_log_group.euw2_alb_alarm_reconciler.arn}:*",
       "${aws_cloudwatch_log_group.use2_alb_alarm_reconciler.arn}:*",
+      "${aws_cloudwatch_log_group.euc1_alb_alarm_reconciler.arn}:*",
     ]
   }
 

@@ -15,7 +15,7 @@ environments:
 agents:
   engineer:
     description: "The Software Factory: files tickets from every source, works each ticket into a verified pull request, reviews, merges and measures."
-    mode: primary
+    primary: true
     prompt_file: agents/engineer.md
     skills: [software-factory, kortix-cli, kortix-connectors]
     secrets: "*"

@@ -47,6 +47,7 @@ import { db } from '../../shared/db';
 import { loadGitProjectRow } from './project-git-row';
 import { DEFAULT_AGENT_SENTINEL, grantFromLoadedAgents, isLaunchableAgentName, loadProjectAgents, type LoadedAgents } from '../agents';
 import { type MirrorRefresh, existingProjectMirrorPath, runGitCapture } from '../git/mirror';
+import { VOLUME_VERSION_ID } from '../config-source/volume';
 import {
   agentGrantDiffers,
   isAgentLaunchableForProject,
@@ -193,12 +194,17 @@ export function remintDecisionFor(
  * Is `older` an ancestor of `newer` in this project's mirror? Answers `false`
  * when either commit is unknown to the mirror or the mirror is absent, so an
  * unanswerable question never blocks a genuine change.
+ *
+ * Answers `false` with no git call when either id is a config volume version
+ * id (`vc_…`): a grant read from the config volume carries one, and the
+ * volume's head is in Postgres, so its read is never stale.
  */
 async function isAncestorInMirror(
   projectId: string,
   older: string,
   newer: string,
 ): Promise<boolean> {
+  if (VOLUME_VERSION_ID.test(older) || VOLUME_VERSION_ID.test(newer)) return false;
   const repoPath = existingProjectMirrorPath({
     projectId,
     repoUrl: '',
@@ -269,6 +275,7 @@ async function myKortixEnabled(projectId: string): Promise<boolean> {
             repoUrl: project.repoUrl ?? '',
             defaultBranch: project.defaultBranch,
             manifestPath: project.manifestPath,
+            metadata: project.metadata,
           },
           { forceRefresh: 'tip-proof', rethrowReadErrors: true },
         )
@@ -294,6 +301,7 @@ export async function agentLaunchableInProject(
       repoUrl: project?.repoUrl ?? '',
       defaultBranch: project?.defaultBranch,
       manifestPath: project?.manifestPath,
+      metadata: project?.metadata,
       agentName,
     });
   } catch {
@@ -316,6 +324,7 @@ async function resolveCurrentGrant(input: {
       repoUrl: project?.repoUrl ?? '',
       defaultBranch: project?.defaultBranch,
       manifestPath: project?.manifestPath,
+      metadata: project?.metadata,
       sessionAgent: input.sessionAgent,
       sessionId: input.sessionId,
       requestedAgent: input.runningAgent,
@@ -552,6 +561,7 @@ export async function reconcileStoredSessionAgentGrant(input: {
           defaultBranch: project.defaultBranch,
           manifestPath: project.manifestPath,
           gitAuthToken: null,
+          metadata: project.metadata,
         },
         // Runs on EVERY connector call: the tip proof bounds the remote reads
         // to one per refresh interval, and a manifest commit handled by another

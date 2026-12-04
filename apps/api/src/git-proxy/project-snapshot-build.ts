@@ -13,6 +13,7 @@ import { ensureTreeContents, refreshMirror, runGit } from '../projects/git/mirro
 import type { GitBackedProject } from '../projects/git/types';
 import { normalizeSnapshotRef, PROJECT_SNAPSHOT_MARKER_PATH, type ProjectSnapshotMarker } from './project-snapshot-shared';
 import { PROJECT_SNAPSHOT_FORMAT, PROJECT_SNAPSHOT_ARCHIVE_CONTENT_TYPE, PROJECT_SNAPSHOT_BLOBS_CONTENT_TYPE, getObjectText, headObject, projectSnapshotBlobsKey, projectSnapshotManifestKey, projectSnapshotTreeKey, projectSnapshotObjectPrefix, putObjectIfAbsent, type ProjectSnapshotManifest, type ProjectSnapshotRepository } from './project-snapshot-store';
+import { traceGitCall } from '../lib/git-trace';
 
 // ── Build ───────────────────────────────────────────────────────────────────
 
@@ -78,6 +79,7 @@ function spawnGit(
   timeoutMs = 120_000,
 ): Promise<{ stdout: string }> {
   return new Promise((resolve, reject) => {
+    traceGitCall(args, cwd);
     const child = spawn('git', args, {
       cwd,
       env: childProcessEnv({ GIT_TERMINAL_PROMPT: '0' }),

@@ -1,4 +1,5 @@
 import { asLegacyWorkspaceRoute } from '@kortix/shared/workspace-routes';
+import { isPhoneAudioPath, upgradePhoneAudioWs, upgradePhoneMediaWs } from './channels/phone/media';
 import { config } from './config';
 import { getRequestUrl } from './lib/request-url';
 import { runInboundAudit } from './shared/audit-edge';
@@ -27,6 +28,9 @@ import {
  * it lands). These carry SSE and long-lived upstream bodies, so they need the
  * same `server.timeout(req, 0)` treatment as /v1/p/ and /v1/llm-gateway.
  */
+/** `GET /v1/{projects|workspaces}/:id/events/stream`. */
+const EVENT_STREAM_PATH = /^\/v1\/(?:projects|workspaces)\/[^/]+\/events\/stream$/;
+
 const SECRET_RELAY_PATH = /^\/v1\/projects\/[^/]+\/secrets\/[^/]+\/relay(?:\/|$)/;
 
 /**
@@ -104,6 +108,16 @@ export async function dispatchInbound(
     return upgradeChromeWs(req, server);
   }
 
+  // Telnyx's live call audio: the token names the call (channels/phone/media.ts).
+  if (isWsUpgrade && url.pathname === '/v1/phone/media') {
+    return upgradePhoneMediaWs(req, url, server);
+  }
+
+  // A socket-mode call's audio_url: the token names the call (channels/phone/media.ts).
+  if (isWsUpgrade && isPhoneAudioPath(url.pathname)) {
+    return upgradePhoneAudioWs(req, url, server);
+  }
+
   // ── Preview WebSocket proxy ─────────────────────────────────────────
   // Path-based preview upgrades (`/v1/p/{sandboxId}/{port}/...`) — today the
   // xterm PTY terminal. Authenticate via the `?token=` query param (browsers
@@ -140,6 +154,11 @@ function applyStreamTimeouts(req: Request, url: URL, server: any): void {
   // Covers BOTH the internal `/v1/llm-gateway` prefix used by cloud sandboxes
   // and `/v1/llm`, the documented public path — which was unguarded.
   if (url.pathname.startsWith('/v1/llm')) {
+    server.timeout(req, 0);
+  }
+
+  // The event log's live tail (projects/routes/events.ts) holds the socket open between events.
+  if (EVENT_STREAM_PATH.test(url.pathname)) {
     server.timeout(req, 0);
   }
 }

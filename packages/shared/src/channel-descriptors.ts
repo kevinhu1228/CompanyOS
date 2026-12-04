@@ -8,7 +8,7 @@
  */
 
 /** The `platform` of a `channel` connector. The order is the manifest schema's enum order. */
-export const CHANNEL_PLATFORM_IDS = ['slack', 'teams', 'email', 'telegram', 'discord'] as const;
+export const CHANNEL_PLATFORM_IDS = ['slack', 'teams', 'email', 'telegram', 'discord', 'phone'] as const;
 export type ChannelPlatformId = (typeof CHANNEL_PLATFORM_IDS)[number];
 
 interface ChannelDescriptor {
@@ -87,6 +87,16 @@ export const CHANNELS = {
       idsPlaceholder: '123456789012345678, 876543210987654321',
       idInputMode: 'numeric',
     },
+  },
+  phone: {
+    label: 'Phone',
+    envelope: 'Phone',
+    catalog: {
+      domain: 'phone.kortix',
+      description: 'Give the agent a phone number: people text and call it, and it texts and calls back.',
+    },
+    // One text message holds 1,600 characters before carriers split it into parts.
+    messageChars: 1600,
   },
 } as const satisfies Record<ChannelPlatformId, ChannelDescriptor>;
 

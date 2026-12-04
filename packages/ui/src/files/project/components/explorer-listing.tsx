@@ -123,6 +123,8 @@ export interface DriveListingProps {
   readOnly?: boolean;
   /** Folders that cannot be renamed, cut or deleted (see `ExplorerCapabilities.fixedAt`). */
   isFixed?: (path: string) => boolean;
+  /** Folders that are drives (see `ExplorerCapabilities.driveAt`): listed first, apart, as drives. */
+  isDrive?: (path: string) => boolean;
   /** Paths still uploading. */
   uploadingPaths?: ReadonlySet<string>;
 }

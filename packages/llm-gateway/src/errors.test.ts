@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { UpstreamHttpError, isUnknownParameterRejection, looksLikeTerminalAuthFailure } from './errors';
+import { UpstreamHttpError, isUnknownParameterRejection, looksLikeTerminalAuthFailure, resolutionErrorStatus } from './errors';
 
 // Defect (2026-07-17, live-confirmed): an invalid upstream key retried 11+
 // times over 2+ minutes with no error ever surfacing to the session — a
@@ -47,5 +47,13 @@ describe('isUnknownParameterRejection — an upstream refusing ONE parameter, no
     expect(isUnknownParameterRejection(new UpstreamHttpError(400, 'context window exceeded', 'p'), 'reasoning_effort')).toBe(false);
     expect(isUnknownParameterRejection(new UpstreamHttpError(500, bedrockBody, 'p'), 'reasoning_effort')).toBe(false);
     expect(isUnknownParameterRejection(new Error(bedrockBody), 'reasoning_effort')).toBe(false);
+  });
+});
+
+describe('resolutionErrorStatus', () => {
+  test('a resting pool is 429, every other refusal 400', () => {
+    expect(resolutionErrorStatus('provider_pool_rate_limited')).toBe(429);
+    expect(resolutionErrorStatus('provider_disabled')).toBe(400);
+    expect(resolutionErrorStatus(undefined)).toBe(400);
   });
 });

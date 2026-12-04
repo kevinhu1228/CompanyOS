@@ -194,6 +194,15 @@ resource "aws_route_table" "public" {
     Platform    = lookup(var.tags, "Platform", "network")
     Tier        = "public"
   }
+  # GuardDuty Runtime Monitoring (ECS Fargate agent management) adds its own
+  # routes (target "GuardDuty", 169.254.170.248/29 and fd00:ec2:6d00::/64) to
+  # every route table of a VPC it covers; the Frankfurt VPCs have them. Terraform
+  # cannot declare that target, so a plan would delete them and cut the agents
+  # off. Routes are create-only here. To change a route in code, drop this
+  # ignore for that one apply, and check GuardDuty coverage afterwards.
+  lifecycle {
+    ignore_changes = [route]
+  }
 }
 
 resource "aws_route_table_association" "public" {
@@ -250,6 +259,15 @@ resource "aws_route_table" "private" {
     Service     = lookup(var.tags, "Service", var.name)
     Platform    = lookup(var.tags, "Platform", "network")
     Tier        = "private"
+  }
+  # GuardDuty Runtime Monitoring (ECS Fargate agent management) adds its own
+  # routes (target "GuardDuty", 169.254.170.248/29 and fd00:ec2:6d00::/64) to
+  # every route table of a VPC it covers; the Frankfurt VPCs have them. Terraform
+  # cannot declare that target, so a plan would delete them and cut the agents
+  # off. Routes are create-only here. To change a route in code, drop this
+  # ignore for that one apply, and check GuardDuty coverage afterwards.
+  lifecycle {
+    ignore_changes = [route]
   }
 }
 
@@ -358,6 +376,15 @@ resource "aws_route_table" "egress" {
     Service     = lookup(var.tags, "Service", var.name)
     Platform    = lookup(var.tags, "Platform", "network")
     Tier        = "egress"
+  }
+  # GuardDuty Runtime Monitoring (ECS Fargate agent management) adds its own
+  # routes (target "GuardDuty", 169.254.170.248/29 and fd00:ec2:6d00::/64) to
+  # every route table of a VPC it covers; the Frankfurt VPCs have them. Terraform
+  # cannot declare that target, so a plan would delete them and cut the agents
+  # off. Routes are create-only here. To change a route in code, drop this
+  # ignore for that one apply, and check GuardDuty coverage afterwards.
+  lifecycle {
+    ignore_changes = [route]
   }
 }
 

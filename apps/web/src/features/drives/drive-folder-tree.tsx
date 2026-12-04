@@ -8,10 +8,12 @@ import { Button } from '@kortix/ui/button';
 import { Home } from '@kortix/ui/internal/icons/home';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { cn } from '@kortix/ui';
-import { CaretRightIcon, FolderSimpleIcon, HardDriveIcon, HashIcon, UsersIcon } from '@phosphor-icons/react';
-import { type ComponentType, type ReactNode, useCallback, useEffect, useState } from 'react';
+import { CaretRightIcon, FolderSimpleIcon, HardDriveIcon, HardDrivesIcon, HashIcon, UserIcon } from '@phosphor-icons/react';
+import { type ComponentType, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useTranslations } from '@/i18n/use-translations';
+
+import { driveFolderTest, useHeldDrives } from './drive-explorer-source';
 
 const USERS = '/Users';
 
@@ -81,7 +83,8 @@ export function DriveFolderTree({
   const sharedOn = !!drive.sharedDrives;
   const shared = sharedOn ? (drive.sharedWithMe ?? []) : [];
   const admin = sharedOn && drive.access === 'manage';
-  const tree = { drive, current: path, expanded, leaves, onToggle: toggle, onLeaf: markLeaf, onOpen };
+  const isDrive = useMemo(() => driveFolderTest(drive.sharedWithMe), [drive.sharedWithMe]);
+  const tree = { drive, isDrive, current: path, expanded, leaves, onToggle: toggle, onLeaf: markLeaf, onOpen };
 
   return (
     <nav aria-label={t('folderTree')} className="border-border hidden w-64 shrink-0 space-y-4 overflow-y-auto border-r p-2 md:block">
@@ -104,7 +107,7 @@ export function DriveFolderTree({
         <section className="space-y-1">
           <p className="text-muted-foreground px-2 text-xs">{t('allFiles')}</p>
           <ul role="tree" aria-label={t('allFiles')} className="space-y-0.5">
-            <TreeRow {...tree} path="/" name={rootLabel} icon={HardDriveIcon}>
+            <TreeRow {...tree} path="/" name={rootLabel} icon={HardDrivesIcon}>
               <TreeChildren {...tree} parent="/" />
             </TreeRow>
           </ul>
@@ -136,6 +139,8 @@ function PlaceRow({ icon: Icon, label, active, onClick }: { icon: Glyph; label: 
 
 interface TreeProps {
   drive: Drive;
+  /** The folder is a drive of its own (see `driveFolderTest`). */
+  isDrive: (path: string) => boolean;
   current: string;
   expanded: ReadonlySet<string>;
   leaves: ReadonlySet<string>;
@@ -148,25 +153,34 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
   const t = useTranslations('drives');
   const { drive, onLeaf } = tree;
   const list = useDriveFolder(drive.driveId, parent);
+  // The top lists drives only: a holder (`/Users`, …) gives way to the drives it holds.
+  const held = useHeldDrives(drive.driveId, parent === '/' ? list.data?.entries : undefined);
+  const listed = parent === '/' ? held.entries : list.data?.entries;
   const openFileWithList = useFilesStore((s) => s.openFileWithList);
   const selectedFilePath = useFilesStore((s) => s.selectedFilePath);
-  const entries = (list.data?.entries ?? [])
+  const entries = (listed ?? [])
     .filter((e) => !e.name.startsWith('.'))
-    .sort((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name));
-  const loaded = list.isSuccess && !list.isFetching;
+    // Drives, then folders, then files: as the grid and the list order them.
+    .sort(
+      (a, b) =>
+        Number(b.type === 'dir') - Number(a.type === 'dir') ||
+        Number(tree.isDrive(b.path)) - Number(tree.isDrive(a.path)) ||
+        a.name.localeCompare(b.name),
+    );
+  const loaded = list.isSuccess && !list.isFetching && !!listed;
   const files = entries.filter((e) => e.type !== 'dir').map((e) => e.path);
   // Loading and failed refreshes never turn an unknown folder into a leaf.
   useEffect(() => {
     onLeaf(parent, loaded && entries.length === 0);
   }, [loaded, entries.length, parent, onLeaf]);
-  if (list.isLoading) {
+  if (list.isLoading || (list.isSuccess && !listed && !held.error)) {
     return (
       <li className="py-1 pl-6">
         <Skeleton className="h-5 w-3/4 rounded-sm" />
       </li>
     );
   }
-  if (list.isError) {
+  if (list.isError || held.error) {
     return (
       <li>
         <ErrorState size="sm" title={t('loadError')} action={<Button variant="outline" size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>} />
@@ -193,7 +207,7 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
         }
         const mine = e.path === drive.personalFolder;
         const channel = e.name.startsWith('#');
-        const icon: Glyph = mine ? Home : e.path === USERS ? UsersIcon : channel ? HashIcon : FolderSimpleIcon;
+        const icon = folderGlyph(e.path, { mine, channel, drive: tree.isDrive(e.path) });
         return (
           <TreeRow key={e.path} {...tree} path={e.path} name={mine ? t('treeYou', { name: e.name }) : channel ? e.name.slice(1) : e.name} icon={icon}>
             <TreeChildren {...tree} parent={e.path} />
@@ -202,6 +216,14 @@ function TreeChildren({ parent, ...tree }: TreeProps & { parent: string }) {
       })}
     </>
   );
+}
+
+/** Your own folder, people, a channel, a person's drive, a drive, or a folder. */
+function folderGlyph(path: string, is: { mine: boolean; channel: boolean; drive: boolean }): Glyph {
+  if (is.mine) return Home;
+  if (is.channel) return HashIcon;
+  if (is.drive) return path.startsWith(`${USERS}/`) ? UserIcon : HardDriveIcon;
+  return FolderSimpleIcon;
 }
 
 function TreeRow({

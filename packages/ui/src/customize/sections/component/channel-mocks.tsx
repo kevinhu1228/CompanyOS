@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * The previews beside the Email, Telegram, Discord and Computer heroes
+ * The previews beside the Email, Telegram, Discord, Phone and Computer heroes
  * (`channel-hero-frame.tsx`), drawn like the Slack and Teams ones: a glimpse
  * of the place the agent shows up, with one person asking and the agent
  * answering. Decorative: the hero's heading and lede say it in words.
  */
 
-import { EnvelopeSimpleIcon, HashIcon, PaperPlaneTiltIcon, TerminalWindowIcon } from '@phosphor-icons/react';
+import { ChatCircleTextIcon, EnvelopeSimpleIcon, HashIcon, PaperPlaneTiltIcon, TerminalWindowIcon } from '@phosphor-icons/react';
 import type { CSSProperties } from 'react';
 
 import { useTranslations } from '../../../i18n';
@@ -159,6 +159,34 @@ export function ComputerTerminalMock() {
             {line.text}
           </p>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** A text conversation on the workspace's number: Maya texts, the agent texts back. Neutral: a phone number is no brand. */
+export function PhoneTextMock() {
+  const t = useTranslations('connectorPages');
+  return (
+    <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex items-center gap-2.5 border-b px-5 py-3">
+        <span className="bg-muted flex size-7 items-center justify-center rounded-full">
+          <ChatCircleTextIcon className="text-muted-foreground size-3.5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-foreground text-sm font-semibold">{t('mockPhoneContact')}</p>
+          <p className="text-muted-foreground text-xs tabular-nums">+1 415 555 0123</p>
+        </div>
+      </div>
+      <div className="flex flex-1 flex-col justify-end gap-2.5 px-5 py-4 text-sm">
+        <p className="text-foreground bg-muted max-w-[80%] rounded-lg rounded-bl-xs px-3 py-2 text-pretty">{t('mockPhoneAsk')}</p>
+        <p className="bg-primary text-primary-foreground ms-auto max-w-[80%] rounded-lg rounded-br-xs px-3 py-2 text-pretty">
+          {t('mockPhoneReply')}
+        </p>
+      </div>
+      <div className="mx-5 mb-4 flex h-9 items-center justify-between rounded-full border px-3">
+        <span className="bg-muted h-2 w-28 rounded-full" />
+        <PaperPlaneTiltIcon className="text-muted-foreground size-4 shrink-0" />
       </div>
     </div>
   );

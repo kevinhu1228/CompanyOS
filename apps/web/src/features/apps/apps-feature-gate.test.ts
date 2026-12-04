@@ -40,6 +40,7 @@ mock.module('next/navigation', () => ({
   useParams: () => ({ id: projectId }),
   usePathname: () => `/workspaces/${projectId}/apps`,
   useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: () => {}, replace: () => {}, prefetch: () => {}, back: () => {} }),
 }));
 const realUiProvider = { ...(await import('@kortix/ui/providers/ui-provider')) };
 mock.module('@kortix/ui/providers/ui-provider', () => ({
@@ -127,12 +128,14 @@ async function mountAppsPage(queryClient: QueryClient) {
 }
 
 /** A flagless project's cache: its row, and whichever inventories `seed` lists. */
-function projectCache(seed: { apps?: []; artifacts?: Artifact[] }) {
+function projectCache(seed: { apps?: []; artifacts?: Artifact[] }, experimental: Record<string, boolean> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  queryClient.setQueryData(qk.project.detail(projectId), { project: { project_id: projectId, experimental: {} } });
-  queryClient.setQueryData(qk.project.summary(projectId), { project_id: projectId, experimental: {} });
+  queryClient.setQueryData(qk.project.detail(projectId), { project: { project_id: projectId, experimental } });
+  queryClient.setQueryData(qk.project.summary(projectId), { project_id: projectId, experimental });
   if (seed.apps) queryClient.setQueryData(qk.project.apps(projectId), seed.apps);
   if (seed.artifacts) queryClient.setQueryData(qk.project.artifactList(projectId, JSON.stringify({ scope: 'all', limit: 200 })), seed.artifacts);
+  // A project that lists artifacts has folders for them; none here.
+  queryClient.setQueryData([...qk.project.artifacts(projectId), 'folders'], []);
   return queryClient;
 }
 
@@ -151,21 +154,49 @@ test('a reader denied App read still sees the artifacts they may read', async ()
   failing.apps = 403;
   const host = await mountAppsPage(projectCache({ artifacts: [doc] }));
   expect(host.textContent).toContain('Launch plan');
-  expect(host.textContent).not.toContain('Failed to load Apps');
+  expect(host.textContent).not.toContain('Could not load');
 });
 
+// A project without artifacts (the API answers 403) is a library of Apps: the
+// Apps tab only, and the Apps copy when it is empty, never "start a new doc".
 test('a reader denied artifact read still sees the Apps page', async () => {
   failing.artifacts = 403;
   const host = await mountAppsPage(projectCache({ apps: [] }));
-  expect(host.textContent).toContain('Apps you publish will show up here');
-  expect(host.textContent).not.toContain('Failed to load Apps');
+  expect(host.textContent).toContain('No Apps yet');
+  expect(host.textContent).toContain('Apps agents deploy show up here.');
+  expect(host.textContent).not.toContain('start a new doc');
+  expect(host.querySelector('[data-testid="apps-tab-doc"]')).toBeNull();
+  expect(host.textContent).not.toContain('Could not load');
 });
 
+// The flag does not outrank the API: a 403 on artifacts leaves no folders or kind tabs to open.
+test('a reader denied artifact read sees the Apps page with the artifacts flag on', async () => {
+  failing.artifacts = 403;
+  const host = await mountAppsPage(projectCache({ apps: [] }, { artifacts: true }));
+  expect(host.textContent).toContain('No Apps yet');
+  expect(host.querySelector('[data-testid="apps-tab-doc"]')).toBeNull();
+});
+
+// Read revoked after a load: the refetch answers 403, and the cached cards go with the kind tabs.
+test('artifacts a refetch denies leave the library', async () => {
+  const queryClient = projectCache({ apps: [], artifacts: [doc] }, { artifacts: true });
+  const host = await mountAppsPage(queryClient);
+  expect(host.textContent).toContain('Launch plan');
+  failing.artifacts = 403;
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: qk.project.artifacts(projectId) });
+    await new Promise((settle) => setTimeout(settle, 0));
+  });
+  expect(host.textContent).not.toContain('Launch plan');
+  expect(host.querySelector('[data-testid="apps-tab-doc"]')).toBeNull();
+});
+
+// A failed App list says so, and the artifacts that did load stay listed.
 test('an App inventory that fails for another reason still shows the error', async () => {
   failing.apps = 500;
   const host = await mountAppsPage(projectCache({ artifacts: [doc] }));
-  expect(host.textContent).toContain('Failed to load Apps');
-  expect(host.textContent).not.toContain('Launch plan');
+  expect(host.textContent).toContain('Could not load Apps');
+  expect(host.textContent).toContain('Launch plan');
 });
 
 for (const [name, experimental] of [
@@ -180,14 +211,14 @@ for (const [name, experimental] of [
     queryClient.setQueryData(qk.project.apps(projectId), []);
     // The page also lists artifacts: none here.
     queryClient.setQueryData(qk.project.artifactList(projectId, JSON.stringify({ scope: 'all', limit: 200 })), []);
+    queryClient.setQueryData([...qk.project.artifacts(projectId), 'folders'], []);
     const host = await mountAppsPage(queryClient);
+    // One library, one name: the sidebar row and the page both say Library.
     const link = host.querySelector('[data-testid="sidebar"] a');
     expect(link?.getAttribute('href')).toBe(`/workspaces/${projectId}/apps`);
-    expect(link?.textContent).toBe('Apps');
-    expect(host.querySelector('h1')?.textContent).toBe('Apps');
-    expect(host.textContent).toContain('Apps you publish will show up here');
-    expect(host.textContent).toContain('Ask an agent to build one.');
-    expect(host.querySelector('a[href="/docs/developers#apps-reference"]')).not.toBeNull();
+    expect(link?.textContent).toBe('Library');
+    expect(host.querySelector('h1')?.textContent).toBe('Library');
+    expect(host.textContent).toContain('No artifacts yet');
     expect(host.querySelector('[role="switch"], input[type="checkbox"]')).toBeNull();
     expect(host.textContent).not.toMatch(/Enable Apps|Feature flags|Experimental/);
     expect(host.querySelector('a[href*="settings"]')).toBeNull();
@@ -214,54 +245,6 @@ test('Apps sits with Customize in the sidebar, not in the bottom alert group', (
   expect(filesAt).toBeGreaterThan(customizeAt);
   expect(appsAt).toBeGreaterThan(filesAt);
   expect(sidebar.indexOf('<ProjectNavItems')).toBeLessThan(sidebar.indexOf('<ProjectSessionList'));
-});
-
-test('Apps UI is operational only and has no creation action or modal', () => {
-  const view = appsSource();
-
-  expect(view).not.toContain('CreateAppModal');
-  expect(view).not.toContain('New App');
-  expect(view).not.toContain('Create App');
-  expect(view).toContain('kortix apps deploy .');
-  // The preview frame is pooled (app-preview-pool.ts): created once, moved between slots.
-  expect(view).toContain("document.createElement('iframe')");
-  expect(view).toContain('max-w-7xl px-4');
-});
-
-test('the Apps header is the capability tab bar, not a settings masthead', () => {
-  const view = appsSource();
-
-  // The exact bar contract, read off the file that owns it — if the tab row is
-  // ever restyled this fails rather than letting Apps drift into a second
-  // dialect of page chrome.
-  // Apps draws it through `ProjectPageHeader`, the one header the standalone
-  // project pages (Review, Files, Reminders, Apps) share.
-  const header = readFileSync(
-    uiSourcePath('internal/layout/project-page-header.tsx'),
-    'utf8',
-  );
-  expect(header).toContain('export const PROJECT_PAGE_HEADER_CLASS');
-  expect(view).toContain('<ProjectPageHeader');
-
-  // `CustomizeSectionWrapper` is the settings-section shell: an 80px centred
-  // masthead that scrolls away with the content. Apps is an operational grid
-  // and owns a pinned bar instead.
-  expect(view).not.toContain('CustomizeSectionWrapper');
-  expect(view).not.toContain('showSidebarToggleButton');
-
-  // One sidebar opener for every view — the shared `SidebarToggle`, in flow,
-  // never a second copy absolutely positioned at top-2 left-2 over the macOS
-  // traffic lights. The rule and the control are both pinned in
-  // workspace/project-layout/sidebar-toggle.test.ts.
-  expect(header).toContain('<SidebarToggle />');
-  expect(view).not.toContain('sidebarOpenerLabel');
-  expect(view).not.toContain('placement="floating"');
-  expect(view).not.toContain('absolute top-2 left-2');
-
-  // The bar pins only because this box has a definite height; every ancestor
-  // is `min-h-*` or `flex-1 overflow-hidden`, so without it the window scrolls
-  // and takes the bar with it.
-  expect(view).toContain('flex h-svh flex-col overflow-hidden');
 });
 
 test('an App card shows the App, not a stock glyph standing in for it', () => {
@@ -428,51 +411,4 @@ test('internal infrastructure names are not shown to App owners', () => {
   // printed on every version row where the age should have been.
   expect(view).not.toContain('deployment.hosting_provider');
   expect(view).toContain('relativeTime(deployment.created_at)');
-});
-
-test('the Apps grid is a gallery: bordered thumbnails, captions hanging below', () => {
-  const view = appsSource();
-  const card = view.slice(
-    view.indexOf('function AppCard('),
-    view.indexOf("\n'use client';", view.indexOf('function AppCard(')),
-  );
-
-  // The grid and the skeleton read the SAME chosen ladder, so nothing reflows
-  // when data lands under a non-default choice. The skeleton takes it as a
-  // prop; the grid reads the state directly.
-  expect(view).toContain("cn('grid gap-6', APP_GRID_COLUMN_OPTIONS[gridColumns].grid)");
-  expect(view).toContain("cn('grid gap-6', APP_GRID_COLUMN_OPTIONS[columns].grid)");
-  expect(view).toContain('<AppGridSkeleton columns={gridColumns} />');
-  // The 3-or-4 control is back (2026-08-31) after a three-way density picker
-  // was removed. The thing that made the old one wrong was three options and no
-  // sane default, so what has to hold is the DEFAULT, not the absence.
-  expect(view).toContain('export const APP_GRID_DEFAULT_COLUMNS: AppGridColumns = 3;');
-  expect(view).not.toContain('AppGridDensity');
-
-  // The gallery column is also the grid's measuring box. A `@lg/apps:` variant
-  // with no `@container/apps` ancestor compiles and then never matches, so the
-  // grid would silently stay one column forever.
-  // `px-4 md:px-8` — the gutter is the one thing here that may key off the
-  // VIEWPORT rather than the container: it is this element's own padding, and
-  // this element IS `@container/apps`, so it cannot query itself. The column
-  // ladder inside it stays container-based.
-  expect(view).toContain('max-w-7xl flex-col px-4 py-6 pb-20 md:px-8');
-  expect(view).not.toContain('max-w-5xl flex-col');
-  expect(view).toContain('APP_GRID_CONTAINER,');
-  expect(view).toContain("export const APP_GRID_CONTAINER = '@container/apps';");
-
-  // The thumbnail is the only bordered surface; the caption is page text under
-  // it, not the inside of a panel. The old card was one `bg-popover` panel with
-  // the text inside it under a divider.
-  expect(card).toContain('relative overflow-hidden rounded-lg border');
-  expect(card).not.toContain('bg-popover');
-  expect(card).not.toContain('border-b');
-  expect(card).toContain('className="mt-3 flex items-center gap-2"');
-
-  // One card button, plus the agent-scope caption button that sits beside the
-  // grant checkbox as a sibling, never inside the card button: a hover
-  // overflow button inside the card button would be invalid HTML and a nested
-  // hit area.
-  expect(card.match(/<button/g)).toHaveLength(2);
-  expect(card).not.toContain('DropdownMenu');
 });

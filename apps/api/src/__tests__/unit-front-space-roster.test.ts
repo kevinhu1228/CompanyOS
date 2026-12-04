@@ -6,16 +6,13 @@ import { describe, expect, test } from 'bun:test';
 import { spaceRosterAllows, spaceRowAgents } from '../projects/lib/front-thread';
 
 describe('spaceRowAgents', () => {
-  test('a channel returns its agents in order, the first is the default', () => {
-    expect(spaceRowAgents({ kind: 'channel', agents: ['worker', 'writer'], dmAgentName: null })).toEqual(['worker', 'writer']);
+  test('a channel has no agents of its own: an empty list', () => {
+    expect(spaceRowAgents({ kind: 'channel', dmAgentName: null })).toEqual([]);
   });
 
-  test('a channel with no agents returns an empty list', () => {
-    expect(spaceRowAgents({ kind: 'channel', agents: null, dmAgentName: null })).toEqual([]);
-  });
-
-  test('the person\'s own space leads with My Kortix, then its agents, without a duplicate', () => {
-    expect(spaceRowAgents({ kind: 'dm', agents: ['worker', 'mykortix'], dmAgentName: 'mykortix' })).toEqual(['mykortix', 'worker']);
+  test("the person's own space has its agent, else My Kortix", () => {
+    expect(spaceRowAgents({ kind: 'dm', dmAgentName: 'worker' })).toEqual(['worker']);
+    expect(spaceRowAgents({ kind: 'dm', dmAgentName: null })).toEqual(['mykortix']);
   });
 });
 

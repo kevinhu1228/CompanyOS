@@ -20,9 +20,12 @@ import {
   ingestAppEvents,
   isAppPlatformEvent,
   listAppEventLog,
+  loadVisibleSessionsForList,
   parseAppEventsBody,
   projectsApp,
 } from '../projects/surface';
+import { callerKortixSessionId } from '../middleware/caller-session';
+import { EventQuotaError } from '../events/log';
 import { readJsonObject } from '../shared/http-body';
 import { authorizedProject, visibleApp } from './route-access';
 import { appEventRateLimited } from '../middleware/rate-limit';
@@ -114,7 +117,11 @@ export function registerAppEventLogRoutes(): void {
       }
       const cursor = query.cursor ? decodeAppEventCursor(query.cursor) : null;
       if (query.cursor && !cursor) return c.json({ error: 'cursor is not a next_cursor of this list' }, 400);
-      const page = await listAppEventLog({ projectId, appId, limit, cursor, status: query.status, trigger: query.trigger, eventId: query.id });
+      const binding = callerKortixSessionId(c);
+      const page = await listAppEventLog({
+        projectId, appId, limit, cursor, status: query.status, trigger: query.trigger, eventId: query.id,
+        visibleSessions: (ids) => loadVisibleSessionsForList(loaded, ids, binding, binding, { triggerReaderRead: true, personRead: true }),
+      });
       return c.json(page, 200);
     },
   );
@@ -167,14 +174,20 @@ export function registerAppEventLogRoutes(): void {
         totals.unmatched += part.unmatched;
         if (part.hint && !totals.hints.includes(part.hint)) totals.hints.push(part.hint);
       };
-      if (appEvents.length > 0) add(await ingestAppEvents({ projectId, appId, appSlug: app.slug, events: appEvents, test: true, only }));
-      for (const event of platform) {
-        const result = await emitAppPlatformEvent({
-          projectId, appSlug: app.slug, name: event.name as Parameters<typeof emitAppPlatformEvent>[0]['name'],
-          id: event.id!, data: event.data ?? {}, test: true, only,
-        });
-        if (!result) return c.json({ error: 'Could not write the test event. Retry.' }, 503);
-        add(result);
+      try {
+        if (appEvents.length > 0) add(await ingestAppEvents({ projectId, appId, appSlug: app.slug, events: appEvents, test: true, only }));
+        for (const event of platform) {
+          const result = await emitAppPlatformEvent({
+            projectId, appSlug: app.slug, name: event.name as Parameters<typeof emitAppPlatformEvent>[0]['name'],
+            id: event.id!, data: event.data ?? {}, test: true, only,
+          });
+          if (!result) return c.json({ error: 'Could not write the test event. Retry.' }, 503);
+          add(result);
+        }
+      } catch (error) {
+        // A test run counts as a custom event: past the workspace's daily quota, nothing is queued.
+        if (error instanceof EventQuotaError) return c.json({ error: error.message, code: 'event_quota' }, 429);
+        throw error;
       }
       const { hints, ...counts } = totals;
       return c.json({ ...counts, ...(hints.length > 0 ? { hint: hints.join(' ') } : {}), ids: events.map((event) => event.id!) }, 202);

@@ -327,6 +327,7 @@ export async function myKortixSessionGrant(
       defaultBranch: project.defaultBranch,
       manifestPath: project.manifestPath ?? 'kortix.yaml',
       gitAuthToken: null,
+      ...(project.metadata === undefined ? {} : { metadata: project.metadata }),
     },
     // The resolver's own option: a load that does not come back — a git
     // blip, an unresolvable ref, a broken `imports:` — THROWS instead of
@@ -359,6 +360,8 @@ type MyKortixProjectGitContext = {
   /** Absent/empty: no manifest can be read, so nothing can be in repair mode. */
   defaultBranch: string | null | undefined;
   manifestPath: string | null | undefined;
+  /** The project row's `metadata`, when the caller read it: the config store decides the `config_volume` flag from it with no query. */
+  metadata?: unknown;
 };
 
 /** The list a person allowed for this colleague session. Null: none (any other session). */

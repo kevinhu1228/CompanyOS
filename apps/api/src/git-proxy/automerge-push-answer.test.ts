@@ -1,10 +1,12 @@
 /**
- * The push answer and the auto-merge hook, driven by a real `git push`
- * through the real Hono proxy app to a fake upstream (as in
+ * The push answer, the pushed-tip record and the auto-merge hook, driven by a
+ * real `git push` through the real Hono proxy app to a fake upstream (as in
  * receive-pack-gate.test.ts). With the project flag `change_request_automerge`
- * off, a session's push passes the upstream answer through untouched and the
- * hook is not called; with it on, the hook runs once the answer ended. In both
- * cases the client gets the upstream's bytes.
+ * off, a session's push passes the upstream answer through untouched, records
+ * nothing and calls no hook. With it on, a ref the upstream reports `ok` is
+ * recorded on the session before the answer ends, then the hook runs; a ref
+ * it refuses records nothing and calls no hook, and so does a record that
+ * fails. In every case the client gets the upstream's bytes.
  */
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -20,6 +22,11 @@ let projectMetadata: Record<string, unknown> = {};
 let hookCalls = 0;
 let upstreamAnswer: Uint8Array<ArrayBuffer> | null = null;
 let proxyAnswer: Uint8Array<ArrayBuffer> | null = null;
+/** The upstream refuses every ref (`ng`), as a hook or a lost race would. */
+let upstreamRefuses = false;
+/** Each record the proxy wrote, and whether the hook had run when it did. */
+let records: Array<{ sessionId: string; branch: string; oldSha: string; newSha: string; hookCallsBefore: number }> = [];
+let recordFails = false;
 
 const realProjects = await import('../projects');
 mock.module('../projects', () => ({
@@ -38,6 +45,11 @@ mock.module('../projects/surface', () => ({
   autoMergeAfterPush: async () => {
     hookCalls += 1;
     return [];
+  },
+  recordSessionBranchMove: async (input: { sessionId: string; branch: string; oldSha: string; newSha: string }) => {
+    if (recordFails) throw new Error('the record write failed');
+    records.push({ sessionId: input.sessionId, branch: input.branch, oldSha: input.oldSha, newSha: input.newSha, hookCallsBefore: hookCalls });
+    return { recorded: true, marked: false };
   },
 }));
 const realActor = await import('../iam/actor');
@@ -65,7 +77,7 @@ beforeAll(async () => {
       }
       const body = Buffer.from(await req.arrayBuffer()).toString('latin1');
       const refs = [...body.matchAll(/[0-9a-f]{40} [0-9a-f]{40} (refs\/[^\0\n]+)/g)].map((m) => m[1]!);
-      const inner = pkt('unpack ok\n') + refs.map((r) => pkt(`ok ${r}\n`)).join('') + '0000';
+      const inner = pkt('unpack ok\n') + refs.map((r) => pkt(upstreamRefuses ? `ng ${r} declined\n` : `ok ${r}\n`)).join('') + '0000';
       upstreamAnswer = new Uint8Array(
         Buffer.concat([
           Buffer.from((Buffer.byteLength(inner) + 5).toString(16).padStart(4, '0') + '\x01', 'latin1'),
@@ -107,6 +119,9 @@ beforeEach(() => {
   hookCalls = 0;
   upstreamAnswer = null;
   proxyAnswer = null;
+  upstreamRefuses = false;
+  records = [];
+  recordFails = false;
   __resetGitProxyMemosForTests();
 });
 
@@ -129,21 +144,51 @@ async function pushSessionBranch(): Promise<{ code: number; output: string }> {
 /** Lets a fire-and-forget hook started on the answer's end run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test('flag off: the hook is not called and the answer is the upstream bytes', async () => {
+const FLAG_ON = { experimental: { change_request_automerge: true } };
+const ZERO = '0'.repeat(40);
+
+test('flag off: nothing is recorded, the hook is not called and the answer is the upstream bytes', async () => {
   projectMetadata = {};
   const { code, output } = await pushSessionBranch();
   expect(code, output).toBe(0);
   await settle();
+  expect(records).toEqual([]);
   expect(hookCalls).toBe(0);
   expect(upstreamAnswer).not.toBeNull();
   expect(Buffer.from(proxyAnswer!).equals(Buffer.from(upstreamAnswer!))).toBe(true);
 });
 
-test('flag on: the hook runs once after the answer ended, and the answer is the upstream bytes', async () => {
-  projectMetadata = { experimental: { change_request_automerge: true } };
+test('flag on: the accepted tip is recorded before the answer ends, then the hook runs once; the answer is the upstream bytes', async () => {
+  projectMetadata = FLAG_ON;
+  const { code, output } = await pushSessionBranch();
+  expect(code, output).toBe(0);
+  // Recorded before git got the answer's end: no wait needed.
+  expect(records).toHaveLength(1);
+  expect(records[0]).toMatchObject({ sessionId: SESSION_ID, branch: SESSION_ID, oldSha: ZERO, hookCallsBefore: 0 });
+  expect(records[0]!.newSha).toMatch(/^[0-9a-f]{40}$/);
+  await settle();
+  expect(hookCalls).toBe(1);
+  expect(Buffer.from(proxyAnswer!).equals(Buffer.from(upstreamAnswer!))).toBe(true);
+});
+
+test('flag on: a ref the upstream refuses records nothing and calls no hook; the answer is the upstream bytes', async () => {
+  projectMetadata = FLAG_ON;
+  upstreamRefuses = true;
+  const { code, output } = await pushSessionBranch();
+  expect(code).not.toBe(0);
+  expect(output).toContain('declined');
+  await settle();
+  expect(records).toEqual([]);
+  expect(hookCalls).toBe(0);
+  expect(Buffer.from(proxyAnswer!).equals(Buffer.from(upstreamAnswer!))).toBe(true);
+});
+
+test('flag on: a record that fails calls no hook, and the push still answers with the upstream bytes', async () => {
+  projectMetadata = FLAG_ON;
+  recordFails = true;
   const { code, output } = await pushSessionBranch();
   expect(code, output).toBe(0);
   await settle();
-  expect(hookCalls).toBe(1);
+  expect(hookCalls).toBe(0);
   expect(Buffer.from(proxyAnswer!).equals(Buffer.from(upstreamAnswer!))).toBe(true);
 });

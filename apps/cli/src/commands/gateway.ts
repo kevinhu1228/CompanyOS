@@ -50,8 +50,11 @@ Spend:
   budget set --limit <usd> [flags]  Upsert a budget. Shown in credits; --limit
                                     takes USD (1 credit = $0.01): --limit 20
                                     = 2,000 credits.
-    --scope workspace|member  --user <id>  --period day|week|month
-    --action block|warn
+    --scope workspace|member|agent|group  --user <id>  --agent <name>
+    --group <groupId>  --period day|week|month  --action block|warn
+                                    Every budget that applies binds; the
+                                    narrowest (agent, member, group,
+                                    workspace) is checked first.
   budget rm <budgetId>              Remove a budget.
 
 Access:
@@ -311,7 +314,15 @@ async function gatewayBudget(rest: string[], opts: CtxOpts, json: boolean): Prom
       if (data.budgets?.length) {
         process.stdout.write(`\n  ${C.dim}BUDGETS${C.reset}\n`);
         for (const b of data.budgets) {
-          const who = b.scope === 'member' ? ` ${C.dim}user=${b.subject_user_id}${C.reset}` : '';
+          const subject =
+            b.scope === 'member'
+              ? `user=${b.subject_user_id}`
+              : b.scope === 'agent'
+                ? `agent=${b.subject_agent_name}`
+                : b.scope === 'group'
+                  ? `group=${b.subject_group_name ?? b.subject_group_id}`
+                  : '';
+          const who = subject ? ` ${C.dim}${subject}${C.reset}` : '';
           // The spend in the budget's own period: what the gateway checks (KRTX-1725).
           const spent = typeof b.spent_usd === 'number' ? `${creditAmount(b.spent_usd)} of ` : '';
           const reset = b.resets_at ? ` ${C.dim}resets ${b.resets_at}${C.reset}` : '';
@@ -328,12 +339,16 @@ async function gatewayBudget(rest: string[], opts: CtxOpts, json: boolean): Prom
     if (action === 'set') {
       let scope: string | undefined;
       let user: string | undefined;
+      let agent: string | undefined;
+      let group: string | undefined;
       let limit: string | undefined;
       let period: string | undefined;
       let actionFlag: string | undefined;
       try {
         scope = fromWorkspaceAlias(takeFlagValue(rest, ['--scope']));
         user = takeFlagValue(rest, ['--user']);
+        agent = takeFlagValue(rest, ['--agent']);
+        group = takeFlagValue(rest, ['--group']);
         limit = takeFlagValue(rest, ['--limit']);
         period = takeFlagValue(rest, ['--period']);
         actionFlag = takeFlagValue(rest, ['--action']);
@@ -342,11 +357,13 @@ async function gatewayBudget(rest: string[], opts: CtxOpts, json: boolean): Prom
       }
       if (!limit) return fail('--limit <usd> is required');
       const body: Record<string, unknown> = {
-        scope: scope ?? (user ? 'member' : 'project'),
+        scope: scope ?? (user ? 'member' : agent ? 'agent' : group ? 'group' : 'project'),
         limit_usd: Number(limit),
         ...(period ? { period } : {}),
         ...(actionFlag ? { action: actionFlag } : {}),
         ...(user ? { subject_user_id: user } : {}),
+        ...(agent ? { subject_agent_name: agent } : {}),
+        ...(group ? { subject_group_id: group } : {}),
       };
       await ctx.client.put(base, body);
       process.stdout.write(

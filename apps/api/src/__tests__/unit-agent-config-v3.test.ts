@@ -30,7 +30,7 @@ extensions:
 agents:
   support:
     description: Answers tickets.
-    mode: primary
+    primary: true
     model: kortix/glm-5.3-flash
     prompt_file: agents/support.md
     permission:
@@ -45,7 +45,6 @@ agents:
     kortix_permissions: [project.session.start]
     tools: all
   researcher:
-    mode: subagent
     prompt: You research accounts.
     tools: all
 `;
@@ -69,8 +68,8 @@ describe('agentConfigViewV3', () => {
     const view = agentConfigViewV3(block(manifest().raw, 'support'), 'Be kind.\n');
 
     expect(view.behavior).toEqual({
+      primary: true,
       description: 'Answers tickets.',
-      mode: 'primary',
       model: 'kortix/glm-5.3-flash',
       permission: { bash: 'ask' },
       prompt: 'Be kind.\n',
@@ -92,7 +91,7 @@ describe('agentConfigViewV3', () => {
   test('an inline prompt is the behavior prompt and no file is served', () => {
     const view = agentConfigViewV3(block(manifest().raw, 'researcher'), null);
 
-    expect(view.behavior).toEqual({ mode: 'subagent', prompt: 'You research accounts.' });
+    expect(view.behavior).toEqual({ prompt: 'You research accounts.' });
     expect(view.governance.file).toBeUndefined();
   });
 
@@ -102,15 +101,15 @@ describe('applyAgentConfigV3', () => {
   test('writes behavior into the YAML block and the prompt into the existing prompt_file', () => {
     const applied = applyAgentConfigV3(manifest(), 'support', {
       governance: { file: 'agents/support.md', skills: 'all', connectors: ['github'], secrets: ['STRIPE_KEY'] },
-      behavior: { description: 'Answers tickets fast.', mode: 'primary', temperature: 0.2, prompt: 'Be brief.\n' },
+      behavior: { description: 'Answers tickets fast.', primary: true, temperature: 0.2, prompt: 'Be brief.\n' },
     });
 
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
     expect(applied.promptWrite).toEqual({ path: 'agents/support.md', content: 'Be brief.\n' });
     expect(block(applied.raw, 'support')).toEqual({
+      primary: true,
       description: 'Answers tickets fast.',
-      mode: 'primary',
       temperature: 0.2,
       prompt_file: 'agents/support.md',
       skills: '*',
@@ -163,13 +162,13 @@ describe('applyAgentConfigV3', () => {
   test('an inline prompt stays inline', () => {
     const applied = applyAgentConfigV3(manifest(), 'researcher', {
       governance: {},
-      behavior: { mode: 'subagent', prompt: 'You research accounts and cite sources.' },
+      behavior: { prompt: 'You research accounts and cite sources.' },
     });
 
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
     expect(applied.promptWrite).toBeNull();
-    expect(block(applied.raw, 'researcher')).toEqual({ mode: 'subagent', prompt: 'You research accounts and cite sources.' });
+    expect(block(applied.raw, 'researcher')).toEqual({ prompt: 'You research accounts and cite sources.' });
   });
 
   test('a new agent with a prompt gets agents/<name>.md as its prompt file', () => {
@@ -181,15 +180,16 @@ describe('applyAgentConfigV3', () => {
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
     expect(applied.promptWrite).toEqual({ path: 'agents/writer.md', content: 'You write.\n' });
-    expect(block(applied.raw, 'writer')).toEqual({ mode: 'all', prompt_file: 'agents/writer.md', skills: ['triage'] });
+    // An old client's `mode: all` maps to no `primary`, and `mode` is never written.
+    expect(block(applied.raw, 'writer')).toEqual({ prompt_file: 'agents/writer.md', skills: ['triage'] });
   });
 
   test('clearing an inline prompt removes the key', () => {
-    const applied = applyAgentConfigV3(manifest(), 'researcher', { governance: {}, behavior: { mode: 'subagent' } });
+    const applied = applyAgentConfigV3(manifest(), 'researcher', { governance: {}, behavior: {} });
 
     expect(applied.ok).toBe(true);
     if (!applied.ok) return;
-    expect(block(applied.raw, 'researcher')).toEqual({ mode: 'subagent' });
+    expect(block(applied.raw, 'researcher')).toEqual({});
   });
 
   test('a v3 grant sent as none clears it', () => {
@@ -247,6 +247,38 @@ describe('applyAgentConfigV3', () => {
     expect(applied.error).toContain('agents.support.extensions');
   });
 
+  test('primary: true writes `primary: true` and drops the deprecated `mode` and `hidden`; false deletes the key', () => {
+    // A file read without the deprecation rewrite still holds the old keys.
+    const old = manifest();
+    Object.assign(block(old.raw, 'researcher'), { mode: 'subagent', hidden: true });
+    const promoted = applyAgentConfigV3(old, 'researcher', { governance: {}, behavior: { primary: true, prompt: 'You research accounts.' } });
+    if (!promoted.ok) throw new Error(promoted.error);
+    expect(block(promoted.raw, 'researcher')).toEqual({ primary: true, prompt: 'You research accounts.' });
+
+    const demoted = applyAgentConfigV3(manifest(), 'support', { governance: {}, behavior: { primary: false } });
+    if (!demoted.ok) throw new Error(demoted.error);
+    expect(block(demoted.raw, 'support')).not.toHaveProperty('primary');
+  });
+
+  test('an old client: `mode: primary` maps to `primary: true`; a body with neither keeps the agent\'s; a governance edit migrates `mode`', () => {
+    const mapped = applyAgentConfigV3(manifest(), 'researcher', { governance: {}, behavior: { mode: 'primary', prompt: 'R.' } });
+    if (!mapped.ok) throw new Error(mapped.error);
+    expect(block(mapped.raw, 'researcher')).toEqual({ primary: true, prompt: 'R.' });
+
+    const kept = applyAgentConfigV3(manifest(), 'support', { governance: {}, behavior: { description: 'Answers.' } });
+    if (!kept.ok) throw new Error(kept.error);
+    expect(block(kept.raw, 'support').primary).toBe(true);
+
+    const old = manifest();
+    const support = block(old.raw, 'support');
+    delete support.primary;
+    support.mode = 'primary';
+    const touched = applyAgentConfigV3(old, 'support', { governance: { connectors: 'all' } });
+    if (!touched.ok) throw new Error(touched.error);
+    expect(block(touched.raw, 'support')).toMatchObject({ primary: true });
+    expect(block(touched.raw, 'support')).not.toHaveProperty('mode');
+  });
+
   test('a v2-only behavior key is refused', () => {
     const applied = applyAgentConfigV3(manifest(), 'support', {
       governance: {},
@@ -275,7 +307,7 @@ describe('the v2 writers accept a v3 manifest', () => {
 
     expect(granted).toMatchObject({ ok: true, alreadyGranted: false });
     if (!granted.ok) return;
-    expect(block(granted.raw, 'researcher')).toEqual({ mode: 'subagent', prompt: 'You research accounts.', tools: 'all', secrets: ['HELPDESK_TOKEN'] });
+    expect(block(granted.raw, 'researcher')).toEqual({ prompt: 'You research accounts.', tools: 'all', secrets: ['HELPDESK_TOKEN'] });
   });
 });
 
@@ -287,7 +319,7 @@ describe('synthesizeBlankManifest', () => {
     expect(validateManifest(synthesized.raw).issues.filter((issue) => issue.severity === 'error')).toEqual([]);
     expect(serializeManifest(synthesized)).not.toContain('kortix_version');
     expect(block(synthesized.raw, 'worker')).toMatchObject({
-      mode: 'primary',
+      primary: true,
       skills: '*',
       connectors: '*',
       secrets: '*',

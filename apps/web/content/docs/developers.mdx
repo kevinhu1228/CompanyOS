@@ -640,7 +640,7 @@ A grant that names `project.cr.open` or `project.cr.merge` counts as `project.gi
 | Command | Does |
 | --- | --- |
 | `kortix cr ls [--status <s>] [--limit <n>] [--cursor <c>]` | Lists change requests, newest first. `<s>` is `open` (default), `merged`, `closed` or `all`. With `--limit` or `--cursor` it prints one page of at most `<n>` (default 50); `--json` adds `next_cursor`. An unknown flag exits `2`. |
-| `kortix cr show <cr> [--json]` | Shows one change request and the one outcome line: merged, merged automatically, or waiting for a person with the cause. While a check of the request runs, it waits for the result (up to 20 s). `--json` prints the request, the merge preview and the URL. |
+| `kortix cr show <cr> [--json]` | Shows one change request and the one outcome line: merged (by a person or automatically), not merged with what the author fixes, not merged yet (checked again on the next push), or waiting for a person with the cause. While a check of the request runs, it waits for the result (up to 20 s). `--json` prints the request, the merge preview and the URL. |
 | `kortix cr diff <cr>` | Prints the unified diff. |
 | `kortix cr open --head <branch> --title <t> [--base <branch>] [--description <t>] [--json]` | Opens a change request and prints the outcome line (what happens to it next). `--json` prints what `cr show --json` prints. Aliases: `--from`, `--into`, `--body`. |
 | `kortix cr merge-preview <cr>` | Shows whether it can merge, and the conflicts. |
@@ -906,7 +906,7 @@ kortix validate --scopes                         # every grantable kortix_permis
 - an agent or command `prompt_file` that does not exist;
 - a `skills` folder with no `SKILL.md`, or a `SKILL.md` whose frontmatter `name:` is not the skill name;
 - a `tools` module or an `extensions.<name>.pi` repository path that does not exist;
-- an agent `connectors` or `connectors_required` slug that `connectors` does not declare (`kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram` and `computer` always count as declared);
+- an agent `connectors` or `connectors_required` slug that `connectors` does not declare (`kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_phone` and `computer` always count as declared);
 - an agent `secrets` name or a trigger `secret_env` that `env` does not declare.
 
 They warn when the files in Git exceed 512 MiB, or when one file reaches 10 MiB.
@@ -973,6 +973,9 @@ Each row still validates. `kortix validate --fix` writes the replacement with th
 | `legacy-format` | A `kortix_version: 2` file, or a `kortix.toml` | The converted files: run `kortix validate --fix` (see [Older formats](#older-formats)). |
 | `drop-kortix-version` | `kortix_version: 3` | Nothing: delete the line. |
 | `tools-explicit` | An agent without `tools` (it gets every tool) | `tools: "*"`, or the list of tools it needs |
+| `agent-mode-primary` | `mode: primary` | `primary: true` |
+| `agent-mode` | Any other agent `mode` | Delete the line; every agent can be started. |
+| `agent-hidden` | An agent’s `hidden` | Delete the line; only `primary: true` shows an agent up front. |
 | `agent-disable` | `disable: true` | `enabled: false` |
 | `agent-env` | An agent's `env` | `secrets` |
 | `agent-kortix-cli` | `kortix_cli` | `kortix_permissions` |
@@ -1060,7 +1063,7 @@ approvals:
 agents:
   support:
     description: Answers help desk tickets.
-    mode: primary
+    primary: true
     prompt_file: agents/support.md
     permission:
       bash:
@@ -1076,7 +1079,6 @@ agents:
     kortix_permissions: [project.session.read, project.gitops.read, project.gitops.push]
   researcher:
     description: Looks up an order's history. Never edits files.
-    mode: subagent
     prompt: You research orders and report what you find. Never edit files.
     permission:
       edit: deny
@@ -1160,7 +1162,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | --- | --- | --- | --- |
 | `imports` | list | — | YAML files or folders whose collections merge into this file. See [imports](#imports). |
 | `config_validator` | string | — | Required validator command for platform config writes. Runs the base commit policy in an authenticated caller-owned running project sandbox, never in the API process. The base manifest selects the command and program; KORTIX_CANDIDATE_ROOT points to the complete candidate tree that the policy must read. Session-bound callers use only their own session. Platform writes cannot change or remove an existing config_validator. While enabled, platform writes may edit only existing manifest source files; policy scripts, dependencies, new imports and other repository files require a reviewed Git change. A missing sandbox, timeout or nonzero exit refuses the write with manifest_invalid. The sandbox is the workspace trust boundary: the command can access that sandbox, not only its cleared environment. No sandbox is created or started for a config write. |
-| `default_agent` | string | — | The agent a session or trigger runs when it names none, and the agent My Kortix starts when it names none. A declared agent that is enabled and whose `mode` is `primary` or `all`, or `mykortix` when `builtin_agents.my_kortix` is true. Omitted: My Kortix when it is on. |
+| `default_agent` | string | — | The agent a session or trigger runs when it names none, and the agent My Kortix starts when it names none. A declared, enabled agent, or `mykortix` when `builtin_agents.my_kortix` is true. Omitted: My Kortix when it is on. |
 | `trigger_session_readers` | map | — | Shared additive reader default for newly created trigger sessions. Existing sharing and IAM are unchanged. No implicit backfill. |
 | `project` | map | — | `name`: the project's name. A push that changes it renames the project, and a rename in Kortix commits it here. `description`: text for people who read the repository. |
 | `env` | map | — | The secret names the project expects. Values live in Secrets, never in this file. See [env keys](#env-keys). |
@@ -1186,15 +1188,14 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `title` | string | the key in sentence case | The agent's name as people read it, e.g. "GitHub PR reviewer". The key under `agents` stays its id: sessions, triggers and @-mentions use the key. |
+| `primary` | boolean | `false` | Show this agent up front: in the sidebar and the composer's agent list. Add it only for agents people talk to directly. Nothing else differs: every agent can be started by people, triggers, channels, Apps and other agents. `kortix validate` warns past 7 enabled primary agents. |
 | `description` | string | — | What the agent does. An agent that may start it as a subagent reads it to choose. |
 | `model` | string | the project default | `provider/model`. See [Models](/docs/guide#models). |
-| `mode` | `primary`, `subagent`, `all` | `all` | `primary`: people and triggers run it; no agent starts it. `subagent`: only another agent starts it; agent pickers hide it. `all`: both. |
 | `variant` | string | — | The model's reasoning level: `minimal`, `low`, `medium`, `high`, `xhigh` or `max`, when the model offers it. |
 | `temperature` | number | the model's | Sampling temperature. A model that refuses a custom temperature ignores it. |
 | `top_p` | number | the model's | Nucleus sampling. |
 | `steps` | integer, 1 or more | no limit | Model requests in one run. The request that reaches the limit gets no tools, so the model answers. |
 | `color` | string or `primary`, `secondary`, `accent`, `success`, `warning`, `error`, `info` | — | Accepted. Sessions do not use it. |
-| `hidden` | boolean | `false` | `true`: agent pickers do not list the agent. |
 | `options` | map | — | Accepted. Sessions do not use it. |
 | `permission` | `ask`, `allow`, `deny` or map | `allow` | Which tool calls run, ask a person, or never run: `allow`, `ask` or `deny` (`"*"` and `all` also mean `allow`). `skill` and `task` belong to `skills` and `subagents`. See [Permission rules](#permission-rules). |
 | `prompt` | string | — | The system prompt. Set `prompt` or `prompt_file`, not both. Not with `run`. |
@@ -1206,7 +1207,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `context` | `record`, `summary` | `record` | What happens when the session's context fills. `record`: the agent continues at once in a fresh context and searches the session's full record, word for word, when it needs a detail; nothing is summarized. `summary`: a model call writes a summary of the conversation and the agent continues from it. |
 | `tools` | grant | `"*"` | The tools the agent may call: built-in tools, Kortix tools and registered tools. `"*"` (quoted; `all` is its alias) is every tool, `none` is none. A list allows only those. `{ exclude: [bash] }` allows every tool but those. |
 | `skills` | grant or map | — | Registered skills and Kortix skills the agent may load. `{ exclude: [...] }` grants every one but those. "*" (every name; alias `all`), "none" (default), a list of names, or `{ exclude: [names] }` for every name but those. |
-| `subagents` | grant | `none` | Agents this agent may start with the `agent` tool (alias `task`): declared, enabled, `mode` `subagent` or `all`, and not itself. A subagent cannot start another subagent. |
+| `subagents` | grant | `none` | Agents this agent may start with the `agent` tool (alias `task`): declared, enabled, and not itself. A subagent cannot start another subagent. |
 | `commands` | grant | `none` | Registered commands the agent runs. |
 | `extensions` | grant or map | — | Registered extensions that a session of the agent loads. `{ exclude: [...] }` grants every one but those. "*" (every name; alias `all`), "none" (default), a list of names, or `{ exclude: [names] }` for every name but those. |
 | `connectors` | grant | `none` | Connector slugs the agent may call. |
@@ -1300,17 +1301,18 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `max_runs_per_hour` | integer, 1 or more | `60` | Runs the trigger starts in any 60 minutes. |
 | `max_runs_per_day` | integer, 1 or more | — | Runs the trigger starts in a UTC day. |
 | `max_lateness` | string | — | Schedules only, `60s` or more. A missed fire later than this does not run. |
-| `expect_event_within` | string | — | App events only, `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it. |
+| `expect_event_within` | string | — | On one App's events (`on: { event: app.<slug>.… }`), `5m` or more. No event for this long tells the trigger's watchers once; the next event clears it. |
 | `overlap` | `skip`, `allow` | `skip` for a schedule, `allow` for others | `skip` holds a fire while the previous run is active. With `run.session: reuse`, `pinned` or `keyed`: while the previous prompt still waits in that session. |
-| `on` | map | required | What fires the trigger: a schedule (`cron`, `every` or `at`), a webhook, or an App event. |
+| `on` | map | required | What fires the trigger: a schedule (`cron`, `every` or `at`), a webhook, a connector event, an App event, or any event of the workspace event log (`event` alone). |
 | `on.cron` | string | — | A 6-field cron expression, seconds first: `"0 0 9 * * 1"` is 09:00 every Monday. A trigger fires at most once every 60 seconds. |
 | `on.timezone` | string | `UTC` | An IANA time zone for `cron` and `at`. |
 | `on.every` | string | — | A fixed period: an integer and `s`, `m`, `h` or `d`, at least `60s`. |
 | `on.at` | string | — | One fire at an ISO-8601 time, such as `2026-06-01T09:00:00Z`. |
 | `on.webhook` | map | — | Fire on a signed request to the trigger's webhook URL. |
 | `on.webhook.secret` | string | required | The name of the secret that signs requests to the trigger's webhook. |
-| `on.event` | string | — | With `on.app`: the App event name, or `"*"` for every event. |
-| `on.app` | string | — | The App's slug. The trigger fires on that App's events. |
+| `on.event` | string | — | Older form, still accepted: with `on.app`, the App event name or `"*"`. Write `on: { event: app.<slug>.<name> }` instead. |
+| `on.app` | string | — | Older form, still accepted: the App's slug. Write `on: { event: app.<slug>.* }` instead. |
+| `on.subject` | string | — | Only events about this subject (a thread, a session, a goal), or a glob. |
 | `run` | map | required | What a fire runs: an agent turn, or a call to an App. `prompt` is required unless `app` is set or the agent is a program agent (`agents.<name>.run`), whose input defaults to the payload. |
 | `run.agent` | string | `default_agent`. A program agent (`agents.<name>.run`) runs its command with the prompt as input | A declared agent. |
 | `run.prompt` | string | — | The first message of the run, as a template over the fire payload. `{{ body.order.id }}` is one value (an object renders as JSON); `{{ payload }}` is the whole payload as JSON. Roots: `trigger` and `fired_at` always; `body` and `headers` for a webhook; `event` for an event or App trigger; `change_request` for a change request; `source`, `actor` and `message` for a manual fire. A program agent reads the rendered prompt on stdin; omitted, it reads the whole payload as JSON. Required unless `run.app` is set or the agent is a program agent. |
@@ -1323,7 +1325,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `run.path` | string | — | With `run.app`: the request path. Starts with `/`. |
 | `run.method` | `POST`, `GET` | — | With `run.app`: the request method. |
 | `run.payload` | map | — | With `run.app`: the request body. With an agent: static input merged under each fire's payload (the fire's own keys win), so `{{ payload }}` and a program agent's stdin carry it. At most 64 KiB. |
-| `type` | `cron`, `webhook`, `app`, `change_request` | — | Required in the flat form: the trigger without `on` and `run`. `type` next to `on` is an error. |
+| `type` | `cron`, `webhook`, `app`, `change_request`, `log` | — | Required in the flat form: the trigger without `on` and `run`. `type` next to `on` is an error. |
 | `agent` | string | — | Flat form of `run.agent`. |
 | `session_mode` | `fresh`, `reuse`, `pinned`, `keyed` | — | Flat form of `run.session`. |
 | `capacity_fallback_models` | list | — | Flat form of `run.capacity_fallback_models`: the same explicit Claude exhaustion-only fallback policy. |
@@ -1335,7 +1337,10 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 | `run_at` | string | — | Flat form of `on.at`, with `type: cron`. |
 | `timezone` | string | — | Flat form of `on.timezone`. |
 | `secret_env` | string | — | Flat form of `on.webhook.secret`, with `type: webhook`. |
-| `app` | string | — | Flat form of `on.app`, with `type: app`. |
+| `events` | list | — | Flat form of `on.event` without a connector or App, with `type: log`. |
+| `event_source` | string | — | Flat form of `on.source`, with `type: log`. |
+| `event_subject` | string | — | Flat form of `on.subject`, with `type: log`. |
+| `app` | string | — | Older form of an Event trigger on an App's events, with `type: app`. Write `on: { event: app.<slug>.<name> }` instead; it still runs. |
 | `target` | map | — | Flat form of `run.app`, `run.path`, `run.method` and `run.payload`: `{ app, path, method, payload }`. |
 | `every` | string | — | Flat form of `on.every`, with `type: cron`. |
 
@@ -1343,7 +1348,7 @@ The workspace registers what exists. Each agent enables what it uses, by name. A
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `slug` | string | required | Unique. Lowercase letters, digits, `-` and `_`, at most 128 characters. `kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_discord` and `computer` are reserved for the built-in connectors. |
+| `slug` | string | required | Unique. Lowercase letters, digits, `-` and `_`, at most 128 characters. `kortix_slack`, `kortix_teams`, `kortix_email`, `kortix_telegram`, `kortix_discord`, `kortix_phone` and `computer` are reserved for the built-in connectors. |
 | `name` | string | the slug | The label. |
 | `enabled` | boolean | `true` | `false`: the connector is off. |
 | `provider` | `pipedream`, `composio`, `mcp`, `openapi`, `postman`, `graphql`, `http`, `channel` | required | How Kortix reaches the app or API. Kortix writes the `channel` entry when you connect a channel. |
@@ -1714,7 +1719,7 @@ A result that arrives later must wake the session that waits for it. Every agent
 - **One line to the person:** "I'll check for replies every 3 hours until 14 Nov, or until all 12 answer."
 - **Each fire** checks, acts and reports what changed. When the condition holds or the end date passes, the agent removes every loop and trigger it set (`kortix loops rm`, `kortix triggers rm`).
 - **The session that can check owns the wake-up.** A background child that sent the emails sets its own loop. Each later turn of that child, a loop fire included, delivers one notice to its parent, so My Kortix hears every check.
-- **Session event triggers** are runtime triggers whose target is the session (`--session`, the default inside one). Sources: `cr-merged`, `webhook`, `event` (a connector), `app`. A fire arrives as `[REMINDER trigger.<id> — … trigger (<source>) …]`; a loop fire as `[REMINDER reminder.<id> — …]`. Neither is a user message.
+- **Session event triggers** are runtime triggers whose target is the session (`--session`, the default inside one). Sources: `webhook`, `event` (a connector), and any workspace event through `log` (`--on log --event "<type or glob>"`). `--on app --app <slug>` and `--on cr-merged --cr <number>` are shortcuts for the Event source on `app.<slug>.*` and `change_request.merged`. A fire arrives as `[REMINDER trigger.<id> — … trigger (<source>) …]`; a loop fire as `[REMINDER reminder.<id> — …]`. Neither is a user message.
 - **App events are the 24/7 watcher.** An App runs apart from every session: an `every` trigger calls it (no session, no model), it posts an App event only when the source changed, and a session trigger (`--on app`) or a `kortix.yaml` trigger wakes the agent. An event `id` built from the content makes an unchanged source fire nothing: Kortix accepts each `id` once per trigger for 30 days. See [Triggers and App events](#triggers-and-app-events).
 - **Loops off.** `403 feature_disabled` means the workspace turned Loops off (flag `reminders`). The agent says so and uses a one-off `at` trigger meanwhile.
 
@@ -2356,6 +2361,7 @@ Every command prints its subcommands and flags with `kortix <command> --help`, o
 | `cr <subcommand>` | Change requests: list, show, diff, open, merge, request changes, close and reopen. | [Git](/docs/developers#git) |
 | `review <subcommand>` | The review inbox: change requests, held connector calls and submitted outputs. | [Git](/docs/developers#git) |
 | `triggers <subcommand>` | Every trigger, `kortix.yaml` and runtime: `ls` lists both, `add` writes `kortix.yaml` (with `--on`, `--session` or `--runtime` it creates a runtime trigger), `fire`, `enable`, `disable`, `run`, `pause`, `resume` and `rm` take a slug or a runtime id. | [Triggers](/docs/guide#triggers) |
+| `events <subcommand>` | The workspace event log, every occurrence in order: `ls`, `show`, `types`, `emit` a custom event, `tail` new events, `claim` and `release` work, and `watch` (emit an event when a command ends or a check passes). | [Triggers](/docs/guide#triggers) |
 | `loops <subcommand>` | A schedule into one session (a loop: a trigger that wakes the session that created it). `kortix loop "…" --in 24h` adds one. Alias: `reminders`. | [Triggers](/docs/guide#triggers) |
 | `chrome <subcommand>` | Inside a session: drive the person's own Chrome through the Kortix extension (`use`, `release`, `ls`, `status`). | [Kortix in Chrome](/docs/connect/chrome) |
 | `artifacts <subcommand>` | Publish, save, share and list docs and pages from Drive, and read their versions. | [Artifact commands](#artifact-commands) |
@@ -2766,7 +2772,7 @@ permanently, so a script written against them keeps working.
 | `GET /v1/workspaces/:workspaceId` | `GET /v1/projects/:projectId` | Different routes. The canonical record adds a top-level `role`, `state`, `split_pending`, `deletion_scheduled_for` and the `workspace` settings block. |
 | `PATCH /v1/workspaces/:workspaceId` | `PATCH /v1/projects/:projectId` | Different routes. The canonical update takes `name`, `icon`, `icon_glyph`, `default_branch`, `manifest_path` and `secret_default_strategy`, and answers `400 workspace_setting_read_only` for a key of the settings block, with `field` and `writer` (the route that writes it). |
 | `/v1/workspaces/:workspaceId/<sub-path>` | `/v1/projects/:projectId/<sub-path>` | The same handler: sessions, secrets, connectors, triggers, files, Apps, … |
-| `/v1/workspaces/:workspaceId/<family>` | `/v1/accounts/:accountId/<family>` | The same handler for `members`, `invites`, `iam`, `audit`, `tokens`, `branding`, `capture`, `automations`, `secret-resources`, `subscription-connections`, `top-up-requests`, `leave`. `GET …/audit` is the workspace log, not the project slice. |
+| `/v1/workspaces/:workspaceId/<family>` | `/v1/accounts/:accountId/<family>` | The same handler for `members`, `invites`, `iam`, `audit`, `tokens`, `branding`, `capture`, `automations`, `data-boundary`, `secret-resources`, `subscription-connections`, `top-up-requests`, `leave`. `GET …/audit` is the workspace log, not the project slice. |
 | `/v1/me[/…]` · `/v1/invites[/…]` | `/v1/accounts/me[/…]` · `/v1/account-invites[/…]` | The same handler. |
 | `/v1/connectors/workspaces/:workspaceId/…` · `/scim/v2/workspaces/:workspaceId/…` | `/v1/connectors/projects/:projectId/…` · `/scim/v2/accounts/:accountId/…` | The same handler. |
 | `GET /v1/workspaces/:workspaceId/audit/events` | `GET /v1/projects/:projectId/audit` | The same handler: the project audit slice. `GET /v1/workspaces/:workspaceId/audit` is the workspace audit log. |
@@ -2854,6 +2860,7 @@ These are the codes clients branch on most. The linked section explains each fix
 | `workspace_setting_read_only` | `400` | `PATCH /v1/workspaces/:id` named a workspace setting. `field` and `writer` (the route that writes it) are in the body. | The `writer` route. |
 | `workspace_ambiguous` | `409` | A legacy account key names several workspaces (an account the split has not reached). | Name the workspace id. |
 | `no_workspace` | `409` | You belong to no workspace yet. | `POST /v1/workspaces`, or accept an invite. |
+| `invalid_data_boundary` | `400` | A workspace create sent a `data_boundary` other than `'eu'` or `null`, or a provision into an existing account sent one. | Send `'eu'`, `null`, or omit it. Turn an existing workspace's switch on with `PATCH /v1/accounts/:id/data-boundary`. |
 | `new_workspace_requires_person` | `403` | An API key, a service account, a workspace key, an OAuth token bound to one workspace or an App viewer token tried to create a workspace. | Sign in, use a personal key, or reconnect the OAuth app and choose **All my workspaces**. |
 | `account_creation_restricted` | `403` | The deployment lets only its admin create workspaces. | Ask an admin for an invite. |
 | `request_deadline` | `503` | A request ran past the API's 25-second processing limit. | Retry the read. Check the state before you repeat a write. |
@@ -3274,6 +3281,14 @@ prints it on the `shown` row.
 with `display` replaces it whole, and `{}` restores the defaults. An unknown
 key (the keys are `listed`, `preview`, `parent`, `space` and `agent`), a `preview` other than `live` or `none`, or a malformed `parent` answers
 `400`.
+
+The same `PATCH` with `folder_id` files the App in a folder of the Artifacts
+library, the folders that artifacts use (`GET /v1/workspaces/<workspace_id>/artifacts/folders`).
+`null` moves it back to the root. A folder of another workspace answers
+`404 folder_not_found`. A folder is grouping only: it never changes who may
+open the App, `kortix.yaml` does not hold it, and a deploy never moves the App.
+Filing needs `project.app.write`, like any App update. Deleting a folder moves
+its Apps and artifacts up one level.
 
 <Callout type="warning">
 Never put access settings, passwords or member ids in `kortix.yaml`. Set them
@@ -3696,7 +3711,7 @@ An App can start agents, and triggers can call it.
 
 | You want | Use |
 |---|---|
-| An agent to run when the App sees something | The App posts an App event to `$KORTIX_APP_EVENTS_URL` with `Authorization: Bearer $KORTIX_APP_TOKEN`. A trigger with `on: { event, app }` picks the agent. See [App events](/docs/guide#triggers). |
+| An agent to run when the App sees something | The App posts an App event to `$KORTIX_APP_EVENTS_URL` with `Authorization: Bearer $KORTIX_APP_TOKEN`. Kortix records it as the workspace event `app.<slug>.<name>`; an Event trigger on it (`on: { event: app.<slug>.<name> }`, or `app.<slug>.*` for every name) picks the agent. Its prompt reads `{{ event.data.<field> }}` (what the App posted), `{{ event.name }}` and `{{ app.slug }}`. The older `on: { event, app }` still runs. See [App events](/docs/guide#triggers). |
 | The App called on a schedule or an event | A trigger with `run: { app, path, method, payload }`. Kortix wakes an on-demand App and sends the request. No session, no model. See [Call an App](/docs/guide#triggers). |
 | The App to call itself later | `POST /v1/workspaces/<workspace_id>/apps/<app_id>/runs` with the App token: `run_after` or `run_at`. See [Call an App](/docs/guide#triggers). |
 
@@ -3745,9 +3760,9 @@ waits up to 60 s for the outcome and exits `0` only when a trigger fired.
 `trigger` (CLI `--trigger <slug>`) sends the test to that one trigger, so a
 test of one automation starts no other on the same event.
 
-**Know when a watcher stops.** Add `expect_event_within` (5m to 30d) to the
-App trigger: `on: { event: status.changed, app: status-watch }` plus
-`expect_event_within: 30m`, or `kortix triggers add … --expect-event-within
+**Know when a watcher stops.** Add `expect_event_within` (5m to 30d) to an
+Event trigger on the App's events: `on: { event: app.status-watch.status.changed }`
+plus `expect_event_within: 30m`, or `kortix triggers add … --expect-event-within
 30m`. It watches the App, not one event name: when the App posts nothing at
 all for that long, the trigger's watchers get one "automation failed" notice;
 the App's next post sends "recovered". Every post counts, whatever its name,
@@ -3758,12 +3773,14 @@ sees no change still counts as alive. A test event does not count.
 `kortix.app.silent` when a silence alert opens (`data.trigger`,
 `data.last_heard_at`), `kortix.app.crashed` when an always-on App stopped 3
 times in an hour and Kortix stopped restarting it, and `kortix.app.recovered`
-when the App posts again or runs again. Each reaches only a trigger whose event
-is that exact name, never `event: "*"`, and none counts as the App posting:
+when the App posts again or runs again. They are recorded as
+`app.<slug>.silent`, `app.<slug>.crashed` and `app.<slug>.recovered`. Each
+reaches only a trigger that names that exact type, never `app.<slug>.*`, and
+none counts as the App posting:
 
 ```yaml
 - slug: status-watch-repair
-  on: { event: kortix.app.silent, app: status-watch }
+  on: { event: app.status-watch.silent }
   run: { prompt: "status-watch went quiet. Read kortix apps logs status-watch, fix it, deploy again." }
 ```
 
@@ -4542,6 +4559,7 @@ Set these with `kortix self-host env set`. Each row says what the variable turns
 | `DISCORD_APPLICATION_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_CLIENT_SECRET`, `DISCORD_BOT_TOKEN`; optional `DISCORD_REDIRECT_URI` | **Add to Discord** with your own Discord application. In the Discord Developer Portal, create the app, turn on **Requires OAuth2 Code Grant**, and add `<api>/v1/webhooks/discord/oauth/callback` as an OAuth2 redirect. Store the bot token and the client secret, then run `apps/api/scripts/discord-app-setup.ts` (steps in its header): it checks the portal settings, writes the application ID and public key, and, once the API runs with them, sets the Interactions Endpoint URL to `<api>/v1/webhooks/discord`. Without all four values, Discord shows as not set up. `DISCORD_MESSAGE_CONTENT=true` (with the **Message Content** intent turned on for the application) lets every message in a Kortix thread reach the agent; without it, a thread message must mention the app. When Discord refuses the intent, Kortix logs an error and runs without it: mentions and direct messages keep working. Discord requires verification for an application in 100 servers or more; Kortix logs a warning from 75. See [Channels](/docs/guide#channels). |
 | `KORTIX_CAPTURE_STORE=external`, `KORTIX_CAPTURE_S3_BUCKET`, `KORTIX_CAPTURE_S3_REGION`, `KORTIX_CAPTURE_STS_ROLE_ARN` | Keeps [Kortix Capture](/docs/capture) recordings in your own S3 bucket instead of the bundled `capture-store`. Devices upload straight to the bucket. The API assumes the role and gives each device credentials for its own folder. You create the bucket. For a non-AWS store, also set `KORTIX_CAPTURE_S3_ENDPOINT`, `KORTIX_CAPTURE_STS_ENDPOINT`, `KORTIX_CAPTURE_S3_PUBLIC_ENDPOINT`, `KORTIX_CAPTURE_S3_FORCE_PATH_STYLE=true` and the key pair `KORTIX_CAPTURE_S3_ACCESS_KEY_ID` and `KORTIX_CAPTURE_S3_SECRET_ACCESS_KEY`. Without the bucket or the role, a device gets `503` `capture_credentials_unavailable`. Run `kortix self-host start` after you set them. |
 | `RESEND_API_KEY` | Transactional email through Resend. |
+| `TELNYX_API_KEY` | [Phone numbers](/docs/guide#phone) on your own Telnyx account. With the key alone, the server finds or creates its messaging profile and Call Control app (`kortix-<host>`) at start and points them at `<KORTIX_URL>/v1/webhooks/phone/telnyx`. A self-hosted server charges no credits: Telnyx bills you. Workspaces can also bring their own Telnyx key per number. |
 | `TUNNEL_ENABLED` | Default `true`. `false` turns off [computers](/docs/guide#computers): `/v1/tunnel/*` answers `503` `tunnel_disabled`. |
 | `PLATINUM_API_KEY` | Required. Sessions, App machines and volumes, and Drive (`/drives`). |
 
@@ -6386,6 +6404,7 @@ A workspace is one account and its one project. Its id is `workspace_id`, always
 - `input` takes the name and the repository fields below except `account_id`. `POST /v1/workspaces` with an `account_id` answers `400` `new_workspace_with_account_id`.
 - With `onEvent`, it streams the same request (`Accept: text/event-stream`) and reports the phases `validating`, `creating_repository`, `registering` and `seeding`; the last frame is `{type: "done", project, workspace}`. On React Native, omit `onEvent`.
 - On an older API it sends `new_workspace: true` to `POST /v1/projects/provision` instead.
+- `data_boundary: 'eu'` starts the workspace inside the EU data boundary: its sandboxes and Files are created in the EU, and Composio and Pipedream connectors are refused. Omit it, or send `null`, for a workspace without it. Any other value answers `400` `invalid_data_boundary` and creates nothing. The audit log records `account.data_boundary.enable`. The CLI is `kortix workspaces create <name> --eu-data-boundary`.
 - `403` `account_creation_restricted`: the deployment lets only its admin create accounts. Ask an admin for an invite.
 - `403` `new_workspace_requires_person`: only a signed-in person, a personal key or an OAuth app granted **All my workspaces** creates a workspace, never an API key, a service account, a workspace key, an OAuth token bound to one workspace or an App viewer token.
 
@@ -6727,7 +6746,7 @@ The `executionId` of a held call from code is `ConnectorApprovalPendingError.exe
 
 ### Message the workspace's agents
 
-Experimental, behind the workspace flag `channels`. The agent directory lists the agents from `kortix.yaml` that a person can message, each in their own chat. Every agent except `mode: subagent` ones is listed. An agent's chat is the person's DM space with the agent, and each message in it starts a thread, which is one session.
+Experimental, behind the workspace flag `channels`. The agent directory lists the agents from `kortix.yaml` that a person can message, each in their own chat. It lists the `primary: true` agents and the default agent. An agent's chat is the person's DM space with the agent, and each message in it starts a thread, which is one session.
 
 ```ts
 const directory = kortix.workspace(workspaceId).agentDirectory;
@@ -8703,8 +8722,9 @@ Arguments, `HeadlessAuthError` codes and limits are in [Sign users in headlessly
 | `invites(accountId)` · `cancelInvite(accountId, inviteId)` · `resendInvite(accountId, inviteId)` | Pending invites. |
 | `tokens.list(accountId?, { mine? })` · `tokens.create({ accountId?, name, expiresAt?, projectId? })` · `tokens.revoke(tokenId, accountId?)` | Personal access keys (`kortix_pat_…`). `mine: true` lists only the caller's keys. `projectId` binds the key to one workspace. |
 | `connectedApps.list()` · `connectedApps.revoke(…)` | OAuth and MCP clients the person approved, across all accounts. Route `/oauth/grants`. |
-| `secretResources.list` · `.create` · `.rotate` · `.retry` · `.verify` · `.remove` · `.grant` · `.revoke` · `.setAccess` | Workspace-level provider secrets and the workspaces that may use them. `create` and `rotate` check a provider API key against its provider with one cheap call; `verify` checks it again. Each row carries `verification` (`verified`, `invalid` or `unknown`, with the provider's message). |
+| `secretResources.list` · `.create` · `.rotate` · `.retry` · `.update` · `.verify` · `.remove` · `.grant` · `.revoke` · `.setAccess` | Workspace-level provider secrets and the workspaces that may use them. `create` and `rotate` check a provider API key against its provider with one cheap call; `verify` checks it again. Each row carries `verification` (`verified`, `invalid` or `unknown`, with the provider's message). `update({ paused })` pauses or resumes one account: the gateway skips a paused one. `update({ usage_limit_percent })` (1–99, `null` clears) stops a ChatGPT or Claude login while a plan window is at that share, until the window resets. Each row carries `paused_at`, `paused_by` and `usage_limit_percent`. |
 | `subscriptions.list(accountId, projectId)` · `.usage(accountId, secretId, projectId, storage)` | Read subscription usage for named accounts and existing ChatGPT logins. `storage` identifies `account_resource` or `project`; credentials stay in their original store. |
+| `dataBoundary.get(accountId)` · `.set(accountId, 'eu' \| null)` · `.deleteSessions(accountId)` | The EU data boundary: `boundary`, each part of the account's data with `state` (`in_eu`, `blocked`, `open`, or `depends` for a part that stays usable while the boundary is on and whose data goes where its service puts it: AI models, chat channels, web search, dictation and push notifications), and the `blockers` to remove before it can turn on. `get(id, { showErrors: false })` reads it without the host's error toast. `set` needs `account.write` and rejects with `409 data_boundary_blocked` while blockers remain. A `sandbox` blocker carries `count`, the sessions it covers; `deleteSessions` deletes them (restorable for 30 days) and resolves `{deleted, not_allowed, failed, status}`, at most 200 per call. A feature the boundary refuses answers `403 {code: 'data_boundary', feature}`; `isDataBoundaryRefusal(body)` recognises it. |
 | `branding.get(accountId)` · `.update(accountId, { app_name })` · `.uploadAsset(accountId, kind, file)` · `.removeAsset(accountId, kind)` · `.reset(accountId)` | Organization branding. `kind`: `logo`, `icon`, `favicon`, `logo_dark`, `icon_dark`, `favicon_dark`. |
 | `audit.log(accountId, filters?)` · `audit.export(accountId, { format: 'csv' \| 'jsonl', …filters })` | The audit log, filtered by workspace, session, actor, source, outcome, request, resource, action or time · the same events as a file. |
 | `audit.activity(accountId, { since?, until?, projectId?, actor?, client?, actorType?, credentialKind? })` | Activity per UTC day: per user, the active days, distinct active hours and events. `client: 'browser'` keeps only a person in a web page. |

@@ -135,7 +135,7 @@ export function registerArtifactFolderRoutes() {
         summary:
           method === "patch"
             ? "Rename a gallery folder, change its icon, or move it into another folder"
-            : "Delete a gallery folder; its subfolders and artifacts move up one level",
+            : "Delete a gallery folder; its subfolders, artifacts and Apps move up one level",
         ...auth,
         request: {
           params: FolderParams,

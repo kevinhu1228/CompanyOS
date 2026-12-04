@@ -350,6 +350,7 @@ export function SessionFilterMenu({
     discord: sectionLabels.discord,
     teams: sectionLabels.teams,
     email: sectionLabels.email,
+    phone: sectionLabels.phone,
     schedule: sectionLabels.schedule,
     webhook: sectionLabels.webhook,
     event: sectionLabels.event,

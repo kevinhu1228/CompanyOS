@@ -286,6 +286,46 @@ function rewriteToEnvironments(doc: Document): string[] {
 
 export const DEPRECATIONS: readonly Deprecation[] = [
   {
+    id: 'agent-mode-primary',
+    since: '2026-12-02',
+    summary: '`mode` is replaced by `primary: true`. Write `primary: true` instead.',
+    apply: (doc) =>
+      agentBlocks(doc).flatMap(([name, block]) => {
+        if (block.toJSON().mode !== 'primary') return [];
+        const pair = pairOf(block, 'mode')!;
+        // In place: the line keeps its position and comments. An explicit `primary` wins over the old line.
+        if (block.has('primary')) deleteKeepingComments(block, 'mode', 'primary');
+        else {
+          (pair.key as Scalar).value = 'primary';
+          pair.value = doc.createNode(true);
+        }
+        return [`agents.${name}.mode`];
+      }),
+  },
+  {
+    id: 'agent-mode',
+    since: '2026-12-02',
+    summary:
+      '`mode` is replaced by `primary: true`. Delete this line: an agent without `primary: true` is not shown up front, and every agent can be started by people, triggers, channels and other agents.',
+    apply: (doc) =>
+      agentBlocks(doc).flatMap(([name, block]) => {
+        if (!block.has('mode')) return [];
+        deleteKeepingComments(block, 'mode');
+        return [`agents.${name}.mode`];
+      }),
+  },
+  {
+    id: 'agent-hidden',
+    since: '2026-12-02',
+    summary: '`hidden` changes nothing: an agent without `primary: true` is not shown up front. Delete this line.',
+    apply: (doc) =>
+      agentBlocks(doc).flatMap(([name, block]) => {
+        if (!block.has('hidden')) return [];
+        deleteKeepingComments(block, 'hidden');
+        return [`agents.${name}.hidden`];
+      }),
+  },
+  {
     id: 'drop-kortix-version',
     since: '2026-10-30',
     summary: '`kortix_version` is obsolete: the format has no version. Delete the line.',

@@ -27,6 +27,7 @@ function chain(result: () => unknown[] | Promise<unknown[]>): any {
 }
 
 mock.module('../shared/db', () => ({
+  afterDbCommit: () => false,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   hasDatabase: true,
   db: {

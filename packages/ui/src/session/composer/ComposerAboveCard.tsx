@@ -14,9 +14,9 @@ import { SmoothHeight } from './smooth-height';
 
 /**
  * The notice bar while an ask is docked: a square middle row of the muted
- * tray, between the ask and the card.
+ * tray, between the ask and the card. It carries the tray's side borders only.
  */
-const DOCKED_MIDDLE_LAYER_CLASS = 'rounded-none border-0';
+const DOCKED_MIDDLE_LAYER_CLASS = 'rounded-none border-y-0';
 
 /**
  * The composer's stack ABOVE the card: the `'above'` `/` dock anchor, the
@@ -31,8 +31,6 @@ export interface ComposerAboveCardDerived {
   quotes: ComposerQuote[];
   quoteListLabels: { count: string; expand: string; collapse: string; remove: string };
   handleRemoveQuote: (id: string) => void;
-  /** Inside a space: the ask about an agent the last message named from outside it (`menus/space-mentions.ts`). */
-  spaceAsk?: ReactNode;
 }
 
 export type ComposerAboveCardProps = SessionChatInputProps & ComposerAboveCardDerived;
@@ -42,7 +40,6 @@ export function ComposerAboveCard({
   quotes,
   quoteListLabels,
   handleRemoveQuote,
-  spaceAsk = null,
   aboveSlot,
   inputSlot,
   notice = null,
@@ -92,8 +89,6 @@ export function ComposerAboveCard({
       />
     </div>
 
-    {spaceAsk ? <div className="mb-2 w-full">{spaceAsk}</div> : null}
-
     {/* The queued messages: their own card, under the reply quotes. */}
     {aboveSlot && <div className="mb-2 w-full empty:hidden">{aboveSlot}</div>}
 
@@ -133,7 +128,8 @@ export function ComposerAboveCard({
               COMPOSER_INPUT_SLOT_CLASS,
               // Docked: this strip is the top of the tray around the card
               // (`COMPOSER_DOCK_TRAY_BOTTOM_CLASS` in `ComposerCard` is the rest).
-              questionActive && 'border-0 pt-0.5 pb-0',
+              // It keeps its top and side borders, so the tray reads as one box.
+              questionActive && 'pt-0.5 pb-0',
             )}
           >
             {inputSlot}
@@ -148,7 +144,7 @@ export function ComposerAboveCard({
             // wrapper's sibling rule). Under a docked question it also
             // carries the side ring.
             className={cn(
-              'bg-sidebar border-border flex w-full items-center gap-2 rounded-t-xl border border-b-0 px-3 py-1.5',
+              'bg-card border-border flex w-full items-center gap-2 rounded-t-xl border border-b-0 px-3 py-1.5',
               questionActive && DOCKED_MIDDLE_LAYER_CLASS,
             )}
           >

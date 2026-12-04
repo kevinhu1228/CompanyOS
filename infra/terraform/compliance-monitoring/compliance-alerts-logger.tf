@@ -46,9 +46,12 @@ resource "aws_iam_role" "compliance_alerts_logger" {
 
 data "aws_iam_policy_document" "compliance_alerts_logger" {
   statement {
-    sid       = "WriteFunctionLogs"
-    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.use2_compliance_alerts_logger.arn}:*"]
+    sid     = "WriteFunctionLogs"
+    actions = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = [
+      "${aws_cloudwatch_log_group.use2_compliance_alerts_logger.arn}:*",
+      "${aws_cloudwatch_log_group.euc1_compliance_alerts_logger.arn}:*",
+    ]
   }
 
   statement {

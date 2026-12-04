@@ -199,3 +199,10 @@ test('connector_not_shared names the agent, the remedy, and never a sign-in link
   const sessionOnly = String(connectorDenialBody('connector_not_shared', { connector: 'gmail' }).hint);
   expect(sessionOnly).toContain('this session');
 });
+
+test('Kortix Vault is reachable by every agent without a grant: each caller reaches only its own vault', () => {
+  for (const slug of ['kortix-vault', 'kortix_vault', 'kortix-agent-authenticator']) {
+    expect(principalMayUseConnector({ agentGrant: { ...narrow, connectors: [] } }, slug)).toBe(true);
+  }
+  expect(principalMayUseConnector({ agentGrant: { ...narrow, connectors: [] } }, 'kortix-vault-2')).toBe(false);
+});

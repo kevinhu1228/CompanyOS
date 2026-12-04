@@ -14,7 +14,9 @@ import { logger } from '../../lib/logger';
 import { exponentialBackoffMs } from '../../shared/backoff';
 import { endComputeSession } from '../../billing/services/compute-metering';
 import { classifySandboxProvisioningFailure } from '../../platform/services/sandbox-provisioning-error';
+import { accountDataBoundary } from '../../accounts/data-boundary';
 import { withProjectGitAuth } from '../lib/git';
+import { EU_BOUNDARY_SANDBOX_PROVIDER } from '../lib/provider-precedence';
 import { type ProjectRow } from '../lib/serializers';
 import { allocateSessionRuntime } from '../lib/session-runtime-allocator';
 import { refreshSessionRepositoryAccess } from '../lib/session-repository-access';
@@ -65,8 +67,22 @@ export async function allocateRuntimeOnOpen(
   /** Extra keys for the new sandbox row (an ephemeral wake carries its create attempt). */
   extraRuntimeMetadata?: Record<string, unknown>,
 ): Promise<void> {
-  const providerName = session.sandboxProvider as SandboxProviderName;
-  if (!(config.ALLOWED_SANDBOX_PROVIDERS as readonly string[]).includes(providerName)) return;
+  const allowedProviders = config.ALLOWED_SANDBOX_PROVIDERS as readonly string[];
+  let providerName = session.sandboxProvider as SandboxProviderName;
+  if (
+    providerName !== EU_BOUNDARY_SANDBOX_PROVIDER &&
+    allowedProviders.includes(EU_BOUNDARY_SANDBOX_PROVIDER) &&
+    (await accountDataBoundary(loaded.row.accountId))
+  ) {
+    // Inside the EU data boundary a box starts only on Platinum in the EU. The
+    // provider the session stored is its old box's (a session from before the
+    // switch, or one restored from Recently deleted), not a choice made now:
+    // the new box starts on Platinum, and the session records it. A request
+    // that names another provider is still refused (session-create.ts).
+    providerName = EU_BOUNDARY_SANDBOX_PROVIDER;
+    await db.update(projectSessions).set({ sandboxProvider: providerName }).where(eq(projectSessions.sessionId, sessionId));
+  }
+  if (!allowedProviders.includes(providerName)) return;
   if (sandboxCallbackUnreachableReason()) return;
   await transitionSession('provision', sessionId, { error: null });
   // A new box takes its env and image from the agent's grant of NOW, both ways.
@@ -121,6 +137,7 @@ export async function allocateRuntimeOnOpen(
         sessionModel,
         defaultBranch: loaded.row.defaultBranch,
         manifestPath: loaded.row.manifestPath,
+        projectMetadata: loaded.row.metadata,
         repositoryAccess,
       }),
     resolveGitProject: async () => withProjectGitAuth(loaded.row),

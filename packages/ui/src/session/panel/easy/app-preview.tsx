@@ -32,7 +32,7 @@ import { usePreviewFrameUrl } from '../../../internal/hooks/use-preview-frame-ur
 import { useIsMobile } from '../../../internal/hooks';
 import { track } from '../../../lib/telemetry';
 import { focusWithoutScroll } from '../../../internal/lib/utils/focus-without-scroll';
-import { parseLocalhostUrl, toInternalUrl } from '@kortix/sdk';
+import { parseLocalhostUrl, proxyLocalhostUrl, toInternalUrl } from '@kortix/sdk';
 import { useBrowserRecentsStore } from '../../../internal/stores/browser-recents-store';
 import { type CreateSessionPublicShareInput, probePreviewPort } from '@kortix/sdk';
 import { useRuntimeConnectionStore } from '@kortix/sdk/react';
@@ -116,9 +116,12 @@ export function AppPreview({
   onClose,
   onSendToAgent,
   historyKey,
+  sandboxId,
 }: {
   /** The internal sandbox URL the agent handed over, e.g. http://localhost:3000. */
   url: string;
+  /** The box `url`'s localhost is in, when it is not this session's (a Bot task's own box). */
+  sandboxId?: string;
   /** Keeps the page and its Back/Forward across remounts (a switch to
    *  Terminal and back), per session. See `frame-history.ts`. */
   historyKey?: string;
@@ -140,7 +143,12 @@ export function AppPreview({
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   // The app runs on localhost *inside the sandbox*, which the browser cannot
   // reach. The proxy is what makes it openable at all.
-  const { proxyUrl } = useSandboxProxy();
+  const { proxyUrl: proxyActive, subdomainOpts } = useSandboxProxy();
+  const proxyUrl = useCallback(
+    (target: string | undefined) =>
+      sandboxId ? proxyLocalhostUrl(target, { ...subdomainOpts, sandboxId }) : proxyActive(target),
+    [sandboxId, subdomainOpts, proxyActive],
+  );
 
   // History of internal (localhost) URLs. Back/forward are real, not decorative:
   // the frame's own navigations land here through the preview bridge (D-05).

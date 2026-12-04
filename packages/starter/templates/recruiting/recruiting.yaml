@@ -15,7 +15,7 @@ environments:
 agents:
   recruiting:
     description: "The Recruiting Factory: screens every applicant and referral against the role rubric, drafts interview kits, scheduling and candidate updates, keeps the pipeline clean. A person decides every step and sends every message."
-    mode: primary
+    primary: true
     prompt_file: agents/recruiting.md
     skills:
       - recruiting-loop

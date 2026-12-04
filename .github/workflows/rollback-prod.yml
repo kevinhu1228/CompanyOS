@@ -9,14 +9,14 @@ name: Rollback Production
 #
 # WHAT IT ROLLS (each surface independently — a surface with no :vX.Y.Z artifact
 # is SKIPPED, never forced into a broken state):
-#   * BACKEND api (ECS): rolls `kortix-prod` to the immutable release image
+#   * BACKEND api (ECS): rolls `kortix-prod-euc1` to the immutable release image
 #     with `--process-role all`: the api tasks run the scheduled jobs. Once that
-#     rollout is stable, ecs-deploy.sh scales `kortix-prod-worker` to 0.
+#     rollout is stable, ecs-deploy.sh scales `kortix-prod-euc1-worker` to 0.
 #   * The WORKER (ECS) is never rolled here. A rollback must start at once and
 #     must stop a bad worker, not wait up to 17 min for a worker roll that may
 #     crash-loop. The next normal release (deploy-prod.yml) rolls the worker and
 #     switches the api back to KORTIX_PROCESS_ROLE=web.
-#   * BACKEND gateway (ECS): rolls `kortix-prod-gateway` — BUT only if a
+#   * BACKEND gateway (ECS): rolls `kortix-prod-euc1-gateway` — BUT only if a
 #     :X.Y.Z gateway image exists (the gateway entered prod at v0.9.72, so older
 #     targets have no gateway image; it's left untouched rather than pointed at a
 #     missing tag).
@@ -183,7 +183,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
           role-to-assume: arn:aws:iam::935064898258:role/kortix-gha-ecs-deploy-prod
-          aws-region: eu-west-2
+          aws-region: eu-central-1
 
       - name: Backend — roll ECS services to vTARGET images
         if: steps.plan.outputs.roll_api == 'yes' || steps.plan.outputs.roll_gw == 'yes'
@@ -199,7 +199,7 @@ jobs:
           # worker may be the only process that can take the leader lease).
           if [ "$ROLL_API" = yes ]; then
             bash infra/scripts/ecs-deploy.sh \
-              prod \
+              prod-euc1 \
               "kortix/kortix-api:${TARGET}" \
               --version "${TARGET}" \
               --database-migrated \
@@ -207,7 +207,7 @@ jobs:
           fi
           if [ "$ROLL_GW" = yes ]; then
             bash infra/scripts/ecs-deploy.sh \
-              prod \
+              prod-euc1 \
               "kortix/kortix-gateway:${TARGET}" \
               --service gateway \
               --version "${TARGET}" \

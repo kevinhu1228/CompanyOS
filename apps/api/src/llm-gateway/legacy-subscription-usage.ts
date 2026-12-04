@@ -32,6 +32,10 @@ export interface LegacySubscriptionConnection {
   status: 'ok' | 'undecryptable';
   /** A login is never checked like a provider API key. */
   verification: null;
+  /** A legacy login has no pause or usage limit: it is moved to a named account first. */
+  paused_at: null;
+  paused_by: null;
+  usage_limit_percent: null;
   storage: LegacySubscriptionStorage;
 }
 type FetchImpl = (input: string, init: RequestInit) => Promise<Response>;
@@ -51,7 +55,8 @@ function metadata(input: Principal, storage: LegacySubscriptionStorage, secretId
     provider_id: 'codex', name: 'CODEX_AUTH_JSON',
     consumer: 'llm_gateway', strategy: 'broker', active: true, cooldown_until: null, needs_reauth_at: null,
     usage: null, provider_account: null, created_by: '', created_at: updatedAt.toISOString(), updated_at: updatedAt.toISOString(),
-    granted_user_ids: [], can_use: true, status, verification: null, storage };
+    granted_user_ids: [], can_use: true, status, verification: null,
+    paused_at: null, paused_by: null, usage_limit_percent: null, storage };
 }
 
 export async function listLegacySubscriptionConnections(input: Principal): Promise<LegacySubscriptionConnection[]> {

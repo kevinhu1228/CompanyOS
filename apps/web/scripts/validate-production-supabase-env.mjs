@@ -2,7 +2,7 @@
 
 import { pathToFileURL } from 'node:url';
 
-export const EXPECTED_PRODUCTION_SUPABASE_PROJECT_REF = 'jbriwassebxdwoieikga';
+export const EXPECTED_PRODUCTION_SUPABASE_PROJECT_REF = 'tajhveyfoylbislwqwpi';
 export const EXPECTED_PRODUCTION_SUPABASE_URL = 'https://supa.kortix.com';
 export const EXPECTED_PRODUCTION_BACKEND_URL = 'https://api.kortix.com/v1';
 

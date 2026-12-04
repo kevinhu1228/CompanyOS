@@ -35,7 +35,7 @@ export function useAgentAccess(projectId: string) {
   const grants = useMemo(() => manifestAgentGrants(config?.manifest_raw), [config?.manifest_raw]);
   const agents = useMemo(() => {
     const names = new Set(Object.keys(grants));
-    for (const agent of config?.agents ?? []) if (!agent.hidden) names.add(agent.name);
+    for (const agent of config?.agents ?? []) names.add(agent.name);
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [grants, config?.agents]);
 

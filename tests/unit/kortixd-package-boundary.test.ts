@@ -27,7 +27,7 @@ const IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)['
 const LITERAL = /['"`]([^'"`\n]+)['"`]/g;
 
 function trackedSources(): string[] {
-  return execFileSync('git', ['ls-files'], { cwd: REPO_ROOT, encoding: 'utf8' })
+  return execFileSync('git', ['ls-files'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\n')
     .filter((file) => SOURCE.test(file) && !file.includes('node_modules/'));
 }

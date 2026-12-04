@@ -48,18 +48,20 @@ import { useLocale, useTranslations } from '../../../../i18n';
  * Every member cap has a row and a named alert, also when its member spent
  * nothing this month: the budget carries `subject_email`.
  *
- * ## No per-GROUP cap
+ * ## Agent and group caps (KRTX-1843)
  *
- * `gateway_budget_scope` is `('project','member')` in the database
- * (`packages/db/src/schema/kortix.ts:2808`) and in the route body schema
- * (`apps/api/src/projects/routes/gateway.ts:565`), and `gateway_budgets` has
- * no `subject_group_id` column. Account groups exist elsewhere
- * (`kortix.account_groups` + `project_group_grants`) but nothing in the budget
- * path references them. A group cap is backend work, not a control this file
- * may invent — see the handover notes.
+ * Under the member caps sit two more panels of the same rows: one per agent
+ * (every session that runs it) and one per account group (its members'
+ * spend, summed). Every cap that applies to a request binds; the gateway
+ * checks the narrowest first (agent, member, group, workspace) and its
+ * refusal names that cap. The panel says so in one line.
+ *
+ * An agent or group without a cap has no spend figure here: the API meters
+ * spend per budget, so an uncapped row reads `—`, never a false 0.
  */
 
 import { type ReactNode, useState } from 'react';
+import { RobotIcon, UsersThreeIcon } from '@phosphor-icons/react';
 
 import { Button } from '../../../../primitives/button';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription} from '../../../../primitives/alert';
@@ -82,6 +84,7 @@ import {
   useDeleteGatewayBudget,
   useGatewayBudgets,
   useSetGatewayBudget,
+  useVisibleAgents,
 } from '@kortix/sdk/react';
 import type { GatewayBudgetRow, GatewayMemberSpend } from '@kortix/sdk';
 import { cn } from '../../../../internal/lib/utils';
@@ -179,7 +182,34 @@ const BUDGET_LINE = {
 } as const;
 
 type EditTarget =
-  { scope: 'project' } | { scope: 'member'; subjectUserId: string; email: string | null };
+  | { scope: 'project' }
+  | { scope: 'member'; subjectUserId: string; email: string | null }
+  | { scope: 'agent'; agentName: string }
+  | { scope: 'group'; groupId: string; name: string };
+
+/** One agent or group row: its subject, its name and its cap, if any. */
+interface SubjectRow {
+  id: string;
+  label: string;
+  budget: GatewayBudgetRow | null;
+}
+
+/** The subject fields of a budget write for this target. */
+function budgetSubject(target: EditTarget) {
+  if (target.scope === 'member') return { scope: target.scope, subject_user_id: target.subjectUserId };
+  if (target.scope === 'agent') return { scope: target.scope, subject_agent_name: target.agentName };
+  if (target.scope === 'group') return { scope: target.scope, subject_group_id: target.groupId };
+  return { scope: target.scope };
+}
+
+/** True when `budget` caps the target's subject. */
+function capsTarget(budget: GatewayBudgetRow, target: EditTarget): boolean {
+  if (budget.scope !== target.scope) return false;
+  if (target.scope === 'member') return budget.subject_user_id === target.subjectUserId;
+  if (target.scope === 'agent') return budget.subject_agent_name === target.agentName;
+  if (target.scope === 'group') return budget.subject_group_id === target.groupId;
+  return true;
+}
 
 /**
  * The whole budget feature as one Costs section: a title row with the budget
@@ -199,6 +229,7 @@ export function GatewayBudgetSection({
   const locale = useLocale();
   const credits = (usd: number) => fmtCredits(usd, locale);
   const { data } = useGatewayBudgets(projectId);
+  const agents = useVisibleAgents({ projectId });
   const setBudget = useSetGatewayBudget(projectId);
   const delBudget = useDeleteGatewayBudget(projectId);
   const [editing, setEditing] = useState<EditTarget | null>(null);
@@ -224,6 +255,23 @@ export function GatewayBudgetSection({
   const projectSpend = projectBudget ? spendOf(projectBudget) : null;
   const memberBudget = (uid: string | null): GatewayBudgetRow | null =>
     budgets.find((b) => b.scope === 'member' && b.subject_user_id === uid) ?? null;
+  // Every project agent, and every capped agent the config no longer lists.
+  const agentBudgets = budgets.filter((b) => b.scope === 'agent' && b.subject_agent_name);
+  const agentRows: SubjectRow[] = [
+    ...agents.map((a) => ({ id: a.name, label: a.title ?? a.name })),
+    ...agentBudgets
+      .filter((b) => !agents.some((a) => a.name === b.subject_agent_name))
+      .map((b) => ({ id: b.subject_agent_name ?? '', label: b.subject_agent_name ?? '' })),
+  ].map((row) => ({ ...row, budget: agentBudgets.find((b) => b.subject_agent_name === row.id) ?? null }));
+  // The account's groups (listed for a manager), and every capped group.
+  const groupBudgets = budgets.filter((b) => b.scope === 'group' && b.subject_group_id);
+  const groupRows: SubjectRow[] = [
+    ...(data?.groups ?? []).map((g) => ({ id: g.group_id, label: g.name })),
+    ...groupBudgets
+      .filter((b) => !(data?.groups ?? []).some((g) => g.group_id === b.subject_group_id))
+      .map((b) => ({ id: b.subject_group_id ?? '', label: b.subject_group_name ?? tI18nComplete.raw('text239ee7bae236') })),
+  ].map((row) => ({ ...row, budget: groupBudgets.find((b) => b.subject_group_id === row.id) ?? null }));
+  const hasGranularCaps = budgets.some((b) => b.scope !== 'project');
 
   const remove = (budgetId: string) =>
     delBudget.mutate(budgetId, {
@@ -241,8 +289,12 @@ export function GatewayBudgetSection({
       const label =
         b.scope === 'project'
           ? tI18nComplete.raw('text985959785319')
-          : (rows.find((m) => m.user_id === b.subject_user_id)?.email ??
-            tI18nComplete.raw('text239ee7bae236'));
+          : b.scope === 'agent'
+            ? (agentRows.find((a) => a.id === b.subject_agent_name)?.label ?? b.subject_agent_name ?? '')
+            : b.scope === 'group'
+              ? (b.subject_group_name ?? tI18nComplete.raw('text239ee7bae236'))
+              : (rows.find((m) => m.user_id === b.subject_user_id)?.email ??
+                tI18nComplete.raw('text239ee7bae236'));
       return [{ budget: b, label, pct: spend.pct }];
     })
     .sort((a, b) => b.pct - a.pct);
@@ -351,21 +403,49 @@ export function GatewayBudgetSection({
         </>
       )}
 
+      {agentRows.length > 0 && (
+        <SubjectCaps
+          title={t('agentCaps')}
+          hint={t('agentCapsHint')}
+          panel="agent"
+          rows={agentRows}
+          leading={<RobotIcon className="text-muted-foreground size-4" />}
+          spendOf={spendOf}
+          canWrite={canWrite}
+          onSetCap={(row) => setEditing({ scope: 'agent', agentName: row.id })}
+          onRemove={remove}
+        />
+      )}
+
+      {groupRows.length > 0 && (
+        <SubjectCaps
+          title={t('groupCaps')}
+          hint={t('groupCapsHint')}
+          panel="group"
+          rows={groupRows}
+          leading={<UsersThreeIcon className="text-muted-foreground size-4" />}
+          spendOf={spendOf}
+          canWrite={canWrite}
+          onSetCap={(row) => setEditing({ scope: 'group', groupId: row.id, name: row.label })}
+          onRemove={remove}
+        />
+      )}
+
+      {hasGranularCaps && (
+        <p className="text-muted-foreground pt-1 text-xs text-pretty" data-gateway-cap-order="">
+          {t('capsCompose')}
+        </p>
+      )}
+
       {editing && (
         <BudgetDialog
           target={editing}
-          existing={
-            editing.scope === 'project' ? projectBudget : memberBudget(editing.subjectUserId)
-          }
+          existing={budgets.find((b) => capsTarget(b, editing)) ?? null}
           saving={setBudget.isPending}
           onClose={() => setEditing(null)}
           onSave={(input) =>
             setBudget.mutate(
-              {
-                scope: editing.scope,
-                subject_user_id: editing.scope === 'member' ? editing.subjectUserId : null,
-                ...input,
-              },
+              { ...budgetSubject(editing), ...input },
               {
                 onSuccess: () => {
                   successToast(tI18nComplete.raw('text27593c2cec19'));
@@ -408,19 +488,117 @@ export function MemberRow({
   onRemove: (id: string) => void;
 }) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
+  return (
+    <CapRow
+      leading={<UserAvatar email={member.email ?? ''} size="sm" />}
+      label={member.email ?? tI18nComplete.raw('text29824c5acaf8')}
+      amount={budget && spend ? spend.spent : member.cost}
+      budget={budget}
+      spend={spend}
+      canWrite={canWrite}
+      onSetCap={onSetCap}
+      onRemove={onRemove}
+      rowAttr={{ 'data-member-row': '' }}
+    />
+  );
+}
+
+/**
+ * One panel of agent or group caps, in the member caps' shape: a header line,
+ * then one row per subject. An uncapped subject has no spend figure.
+ */
+function SubjectCaps({
+  title,
+  hint,
+  panel,
+  rows,
+  leading,
+  spendOf,
+  canWrite,
+  onSetCap,
+  onRemove,
+}: {
+  title: string;
+  hint: string;
+  panel: 'agent' | 'group';
+  rows: SubjectRow[];
+  leading: ReactNode;
+  spendOf: (budget: GatewayBudgetRow) => PeriodSpend | null;
+  canWrite: boolean;
+  onSetCap: (row: SubjectRow) => void;
+  onRemove: (id: string) => void;
+}) {
+  return (
+    <>
+      <div className="text-muted-foreground flex items-baseline justify-between gap-3 pt-3 text-xs">
+        <span>{title}</span>
+        <span>{hint}</span>
+      </div>
+      <div
+        className="border-border bg-surface flex flex-col rounded-md border px-4 pb-1"
+        data-gateway-subject-caps={panel}
+      >
+        {rows.map((row) => {
+          const spend = row.budget ? spendOf(row.budget) : null;
+          return (
+            <CapRow
+              key={row.id}
+              leading={<span className="flex size-6 shrink-0 items-center justify-center">{leading}</span>}
+              label={row.label}
+              amount={spend ? spend.spent : null}
+              budget={row.budget}
+              spend={spend}
+              canWrite={canWrite}
+              onSetCap={() => onSetCap(row)}
+              onRemove={onRemove}
+              rowAttr={{ 'data-subject-row': row.id }}
+            />
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/**
+ * One subject's spend and cap on one row: a member, an agent or a group. With
+ * a cap, a meter and "N% of cap"; without one, "No cap". `amount` null is a
+ * spend this panel does not know, shown as `—`.
+ */
+function CapRow({
+  leading,
+  label,
+  amount,
+  budget,
+  spend,
+  canWrite,
+  onSetCap,
+  onRemove,
+  rowAttr,
+}: {
+  leading: ReactNode;
+  label: string;
+  amount: number | null;
+  budget: GatewayBudgetRow | null;
+  spend: PeriodSpend | null;
+  canWrite: boolean;
+  onSetCap: () => void;
+  onRemove: (id: string) => void;
+  rowAttr: Record<`data-${string}`, string>;
+}) {
+  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('gatewayCosts');
   const locale = useLocale();
   const credits = (usd: number) => fmtCredits(usd, locale);
-  const label = member.email ?? tI18nComplete.raw('text29824c5acaf8');
   return (
     <div
       className="border-border flex min-h-12 items-center gap-3 border-b py-1.5 last:border-b-0"
-      data-member-row=""
+      {...rowAttr}
     >
-      <UserAvatar email={member.email ?? ''} size="sm" />
+      {leading}
       <span className="text-foreground min-w-0 flex-1 truncate text-xs">{label}</span>
       <span className="text-foreground w-20 shrink-0 text-right text-xs tabular-nums">
-        {credits(budget && spend ? spend.spent : member.cost)}
+        {amount === null ? '—' : credits(amount)}
       </span>
       {budget ? (
         <div className="hidden w-48 shrink-0 items-center gap-3 sm:flex">
@@ -519,12 +697,20 @@ function BudgetDialog({
           <ModalTitle>
             {target.scope === 'project'
               ? tI18nComplete.raw('textedfb4ed7afaf')
-              : tI18nComplete.raw('text10dbcac3bc2c')}
+              : target.scope === 'agent'
+                ? tBudgets('agentCap')
+                : target.scope === 'group'
+                  ? tBudgets('groupCap')
+                  : tI18nComplete.raw('text10dbcac3bc2c')}
           </ModalTitle>
           <ModalDescription>
-            {target.scope === 'project' || !target.email
-              ? tBudgets('capWorkspace')
-              : tBudgets('capMember', { who: target.email })}
+            {target.scope === 'agent'
+              ? tBudgets('capAgent', { who: target.agentName })
+              : target.scope === 'group'
+                ? tBudgets('capGroup', { who: target.name })
+                : target.scope === 'member' && target.email
+                  ? tBudgets('capMember', { who: target.email })
+                  : tBudgets('capWorkspace')}
           </ModalDescription>
         </ModalHeader>
         <ModalBody className="space-y-4">

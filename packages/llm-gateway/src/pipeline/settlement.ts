@@ -21,7 +21,7 @@ import { type StreamObservation } from './streaming';
 import { createTraceEmitter } from './trace';
 
 import type { HandlerRuntime } from './chat-shared';
-import { EMPTY_USAGE, identity, streamErrorTraceStatus } from './chat-shared';
+import { EMPTY_USAGE, identity, refundHold, streamErrorTraceStatus } from './chat-shared';
 interface SettlementInput {
   hooks: HandlerRuntime['hooks'];
   logger: HandlerRuntime['logger'];
@@ -155,8 +155,12 @@ export function createSettlement(input: SettlementInput, current: () => Settleme
         streaming,
         requestId: id,
         ...(principal.billingHold ? { billingHoldUsd: principal.billingHold.amountUsd } : {}),
+        budgetReservationId: principal.budgetReservationId,
         ...(estimated ? { usageEstimated: true } : {}),
       });
+    } else {
+      // A free answer charges nothing, but its budget entry is still released.
+      refundHold(hooks, principal, logger);
     }
     const shownStreamError =
       streamError && served.publicProvider ? publicStreamError(streamError) : streamError;

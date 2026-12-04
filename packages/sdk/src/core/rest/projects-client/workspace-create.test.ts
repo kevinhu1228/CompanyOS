@@ -69,6 +69,15 @@ describe('createWorkspace', () => {
     expect((created as unknown as Record<string, unknown>).workspace).toBeUndefined();
   });
 
+  test("data_boundary 'eu' is sent with the create: the workspace starts inside the EU data boundary", async () => {
+    const { calls, fetchImpl } = recordingFetch(() => Response.json(served, { status: 201 }));
+    configure(fetchImpl);
+
+    await createWorkspace({ name: 'Acme', data_boundary: 'eu' });
+
+    expect(calls[0]!.body).toMatchObject({ name: 'Acme', data_boundary: 'eu' });
+  });
+
   test('an account_id smuggled past the type is dropped, never sent', async () => {
     const { calls, fetchImpl } = recordingFetch(() => Response.json(served, { status: 201 }));
     configure(fetchImpl);

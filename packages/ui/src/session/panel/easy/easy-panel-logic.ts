@@ -55,7 +55,7 @@ export function quickBrowserOutput(
    * always opened on the first running app — the right surface showing the
    * wrong page.
    */
-  target?: { url?: string; title?: string },
+  target?: { url?: string; title?: string; sandboxId?: string },
 ): OutputItem {
   // An artifact's app link opens as the artifact (the browser cannot frame the Kortix app).
   if (target?.url && parseArtifactUrl(target.url)) {
@@ -66,6 +66,7 @@ export function quickBrowserOutput(
     name: target?.title || 'Browser',
     kind: 'app',
     url: target?.url || apps[0]?.url || '',
+    ...(target?.url && target.sandboxId ? { sandboxId: target.sandboxId } : {}),
   };
 }
 

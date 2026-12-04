@@ -19,6 +19,9 @@ export const INTERNAL_SESSION_TITLE_KEY_NAME = 'internal-session-title';
 /** The same kind of one-call key, for one automatic Space memory update (`projects/lib/space-memory-update`). Deleted after the call. */
 export const INTERNAL_SPACE_MEMORY_KEY_NAME = 'internal-space-memory';
 
+/** The same kind of one-call key, for the summary of one Bot chat handoff (`projects/lib/bots/handoff.ts`). Deleted after the call. */
+export const INTERNAL_BOT_HANDOFF_KEY_NAME = 'internal-bot-handoff';
+
 export interface CreatedGatewayKey {
   key_id: string;
   name: string;

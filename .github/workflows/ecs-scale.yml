@@ -11,20 +11,21 @@ on:
   workflow_dispatch:
     inputs:
       cluster:
-        description: "ECS cluster name, e.g. kortix-staging-euw2"
+        description: "ECS cluster name, e.g. kortix-staging-euc1"
         required: true
         type: string
       service:
-        description: "ECS service name, e.g. kortix-staging-euw2, kortix-staging-euw2-gateway or kortix-staging-euw2-worker (the worker lives in the API cluster)"
+        description: "ECS service name, e.g. kortix-staging-euc1, kortix-staging-euc1-gateway or kortix-staging-euc1-worker (the worker lives in the API cluster)"
         required: true
         type: string
       desired_count:
         description: "New desired task count"
         required: true
         type: number
-      # No default: dev runs in us-east-2, staging and prod in eu-west-2.
+      # No default: dev, staging and prod run in eu-central-1; the London and Ohio
+      # stacks stay until they are destroyed, and the dev web app runs in us-east-2.
       region:
-        description: "AWS region: us-east-2 (dev) or eu-west-2 (staging, prod)"
+        description: "AWS region: eu-central-1 (dev, staging, prod), us-east-2 (dev web, old dev), eu-west-2 (old staging, old prod)"
         required: true
         type: string
 

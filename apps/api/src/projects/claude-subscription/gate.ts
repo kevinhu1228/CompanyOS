@@ -11,6 +11,7 @@ import { projectSessions } from '@kortix/db';
 import { db } from '../../shared/db';
 import { CLAUDE_SUBSCRIPTION_REQUIRED_MESSAGE, isClaudeAgentModelRef, type ClaudeSubscriptionMissing } from '../../llm-gateway/resolution/claude-agent';
 import { claudeCredentialProblem } from '../../claude-subscription/accounts';
+import { AccountsHeldError } from '../../secrets/accounts-held-error';
 import { resolveSessionPersonalOwner } from '../lib/personal-resources';
 
 export { CLAUDE_SUBSCRIPTION_REQUIRED, CLAUDE_SUBSCRIPTION_REQUIRED_MESSAGE, claudeSubscriptionRequiredBody, type ClaudeSubscriptionMissing } from '../../llm-gateway/resolution/claude-agent';
@@ -62,7 +63,9 @@ export async function missingClaudeSubscription(input: {
   // named: a Space-shared private session still resolves its creator's private
   // accounts until a turn binds the prompter, and those are not the caller's to see.
   const nameable = personalUserId === null || personalUserId === input.userId;
-  const message = problem.code === 'provider_not_connected' || !nameable
+  // Paused or at their usage limit: the accounts are connected, so say so, but only about
+  // accounts the caller may see. Another member's pause, limit and reset time stay theirs.
+  const message = !nameable || (problem.code === 'provider_not_connected' && !(problem instanceof AccountsHeldError))
     ? CLAUDE_SUBSCRIPTION_REQUIRED_MESSAGE
     : `${problem.message} ${problem.suggestion}`;
   return { model: input.model, message };

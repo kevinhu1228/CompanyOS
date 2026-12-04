@@ -52,6 +52,11 @@ import { reviewHref } from '../../internal/lib/capability-tab-routes';
 import { SettingsReturnTracker, SidebarDrill } from './sidebar-drill';
 import { WorkspaceSettingsRailPublisher, type WorkspaceSettingsRailHost } from '../admin/workspace-settings-rail';
 import { ProjectRail } from './project-rail';
+import { AgentRail } from './agent-rail/agent-rail';
+import { AgentPlacePanel, PlaceTitle, useAgentComposer } from './agent-rail/place-panels';
+import { useRailPlace } from './agent-rail/use-rail-place';
+import type { RailPlace } from './agent-rail/place';
+import { newSessionHref } from '../../lib/routes';
 import { SpaceFormModal } from '../session-spaces/space-form-modal';
 import { isProjectAdminPath } from '../../internal/layout/project-capability-nav';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -68,7 +73,7 @@ const modSymbol = isMac ? '⌘' : 'Ctrl';
  * Workspace pages with a centered bottom composer: home, one session (not the
  * Sessions list), and `/setup`, whose modal opens over home with its banner.
  */
-const CENTERED_COMPOSER_ROUTE = /\/workspaces\/[^/]+(?:\/setup|\/sessions\/[^/]+(?:\/.*)?)?\/?$/;
+const CENTERED_COMPOSER_ROUTE = /\/workspaces\/[^/]+(?:\/setup|\/sessions\/[^/]+(?:\/.*)?|\/bot(?:\/[^/]+)?)?\/?$/;
 /** Workspace pages whose composer runs to the right edge: chat, DMs, channels, Spaces. */
 const FULL_COMPOSER_ROUTE = /\/workspaces\/[^/]+\/(?:c|chat|dm|spaces)(?:\/.*)?$/;
 export function ProjectSidebar({
@@ -108,8 +113,8 @@ export function ProjectSidebar({
    */
   menu?: ReactNode;
 }) {
-  const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('sidebar');
+  const tLibrary = useTranslations('appsList');
   const tCommon = useTranslations('common');
   const { state, setOpenMobile, toggleSidebar, peek } = useSidebar();
   const isExpanded = state === 'expanded';
@@ -119,7 +124,15 @@ export function ProjectSidebar({
   // The icon rail (`sidebar_rail`), desktop only. Off, or on a phone, the
   // sidebar is the one without a rail: every `railed` branch below falls through.
   const railFlag = useFeatureFlag(projectId, 'sidebar_rail').enabled;
-  const railed = !isMobile && railFlag;
+  // The agent rail (`agent_rail`): the rail lists the primary agents, the shared
+  // pages and Customize; the panel shows one agent or workspace settings. It
+  // takes over `sidebar_rail`.
+  const agentRailFlag = useFeatureFlag(projectId, 'agent_rail').enabled;
+  const agentRail = !isMobile && agentRailFlag;
+  const railed = !isMobile && (railFlag || agentRail);
+  const railPlace = useRailPlace(projectId);
+  // Collapsed, a hover on a rail place peeks the panel on that place.
+  const [peekPlace, setPeekPlace] = useState<RailPlace | null>(null);
   // With the rail, the panel shows the sessions, or workspace settings by the route.
   const settingsOpen = isProjectAdminPath(pathname);
   // Hovered on the rail: the hovered item picks the list, not the route. Collapsed, the
@@ -135,7 +148,7 @@ export function ProjectSidebar({
   const spacesHref = groupsOn ? (uiRoutes().sessionSpaces?.(projectId) ?? null) : null;
   const spacesOpen = !!spacesHref && !!pathname && (pathname === spacesHref || pathname.startsWith(`${spacesHref}/`));
   const showingSpaces = railed && !showingSettings && (peeking ? peekSection === 'spaces' : spacesOpen);
-  // Apps (with the artifacts), Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
+  // Bots, Apps (with the artifacts), Goals (rail only): the panel lists the page's items on that page, or while its rail icon is hovered.
   const showingPage: RailPanelPage | null =
     railed && !showingSettings && !showingSpaces
       ? peeking
@@ -143,7 +156,13 @@ export function ProjectSidebar({
         : railPanelPageOf(projectId, pathname)
       : null;
   const pageLabel =
-    showingPage === 'apps' ? tI18nComplete.raw('text89dd748442c1') : showingPage === 'goals' ? t('goals') : '';
+    showingPage === 'bots'
+      ? t('iconRail.bot')
+      : showingPage === 'apps'
+        ? tLibrary('library')
+        : showingPage === 'goals'
+          ? t('goals')
+          : '';
   // New space, from the Spaces title row (rail only).
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   // Chat on, rail: the panel shows the chats or the sessions.
@@ -158,6 +177,28 @@ export function ProjectSidebar({
   // The Sessions title row's right edge (rail only): the session list draws its view options button there.
   const [sessionsFilterSlot, setSessionsFilterSlot] = useState<HTMLDivElement | null>(null);
   const router = useUiRouter();
+  const openAgentComposer = useAgentComposer(projectId);
+  const shownPlace = agentRail && peek && !isExpanded && peekPlace ? peekPlace : railPlace.place;
+  const { choose: choosePlace } = railPlace;
+  // A rail click: the panel shows the place; an agent also opens its new-session composer.
+  const pickPlace = useCallback(
+    (next: RailPlace) => {
+      choosePlace(next);
+      setPeekPlace(null);
+      if (next.kind !== 'agent') return;
+      openAgentComposer(next.name);
+      router.push(newSessionHref(projectId));
+    },
+    [choosePlace, openAgentComposer, router, projectId],
+  );
+  // The agent rail has no agent picker in the composer: on the home (the new-session
+  // composer), the composer's agent is the agent whose sidebar is open.
+  const onHome = !!pathname && pathname.replace(/\/$/, '').endsWith(`/workspaces/${projectId}`);
+  const homeAgent = agentRail && onHome && railPlace.place.kind === 'agent' ? railPlace.place.name : null;
+  useEffect(() => {
+    if (homeAgent) openAgentComposer(homeAgent);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per agent shown on the home, not per render
+  }, [homeAgent]);
   const tGroups = useTranslations('sidebar.sessionGroups');
   // Mounted outside <Sidebar>: the mobile sheet unmounts its content on close.
   const [computerConnectOpen, setComputerConnectOpen] = useState(false);
@@ -267,7 +308,17 @@ export function ProjectSidebar({
       collapsible="offcanvas"
       variant="inset"
       rail={
-        railed ? (
+        agentRail ? (
+          <AgentRail
+            projectId={projectId}
+            place={railPlace.place}
+            onPick={pickPlace}
+            onPeek={setPeekPlace}
+            onOpenSearch={onOpenSearch ? handleOpenSearch : undefined}
+            help={help}
+            workspace={menu}
+          />
+        ) : railed ? (
           <ProjectRail
             projectId={projectId}
             onOpenSearch={onOpenSearch ? handleOpenSearch : undefined}
@@ -316,7 +367,14 @@ export function ProjectSidebar({
               !peek && 'kx-titlebar-row kx-titlebar-band-height kx-project-sidebar-titlebar',
             )}
           >
-            {chat && !showingSettings && !showingSpaces && !showingPage ? (
+            {agentRail ? (
+              <>
+                <PlaceTitle projectId={projectId} place={shownPlace} />
+                {shownPlace.kind === 'agent' ? (
+                  <div ref={setSessionsFilterSlot} className="-mr-1.75 flex shrink-0 items-center" />
+                ) : null}
+              </>
+            ) : chat && !showingSettings && !showingSpaces && !showingPage ? (
               // Chat on: two views of the panel, the chats and the sessions.
               <Tabs value={chatTab} onValueChange={(value) => setChatTab(value as 'chat' | 'sessions')} className="min-w-0 flex-1">
                 {/* `-ml-2.5` cancels the first trigger's `px-2.5`: its label starts on the list's label edge. */}
@@ -334,7 +392,7 @@ export function ProjectSidebar({
                 {showingSettings ? t('customize') : showingSpaces ? tGroups('heading') : showingPage ? pageLabel : t('sessions')}
               </span>
             )}
-            {showingSettings ? null : showingPage ? (
+            {agentRail || showingSettings ? null : showingPage ? (
               // The page itself, then create one, at the row's right edge.
               <RailPageActions projectId={projectId} page={showingPage} label={pageLabel} />
             ) : showingSpaces ? (
@@ -495,9 +553,20 @@ export function ProjectSidebar({
           projectId={projectId}
           onNavigate={handleDrilledNavigate}
           hideBack={railed}
-          drilledOverride={peekOverride}
+          drilledOverride={agentRail ? shownPlace.kind === 'project' : peekOverride}
           instant={railed}
         >
+          {agentRail ? (
+            shownPlace.kind === 'agent' ? (
+              <AgentPlacePanel
+                projectId={projectId}
+                agentName={shownPlace.name}
+                filterSlot={sessionsFilterSlot}
+                onNavigate={handleDrilledNavigate}
+              />
+            ) : null
+          ) : (
+          <>
           <SidebarGroup className="py-0">
             <SidebarMenu>
               {chat || showingSpaces || showingPage ? null : (
@@ -562,6 +631,8 @@ export function ProjectSidebar({
               />
             )}
           </SidebarGroup>
+          </>
+          )}
 
           <SidebarGroup className="mt-auto">
             <SidebarMenu className="gap-1">
@@ -582,7 +653,8 @@ export function ProjectSidebar({
           the navigation. `pl-2.5` puts its glyph on the rows' icon lane above. */}
       {railed ? (
         // With the rail, Help is on the rail and the workspace switcher sits at the panel's foot.
-        menu ? <SidebarFooter className="pt-0">{menu}</SidebarFooter> : null
+        // With the agent rail, the switcher is the rail's first item instead.
+        menu && !agentRail ? <SidebarFooter className="pt-0">{menu}</SidebarFooter> : null
       ) : help ? (
         <SidebarFooter className="flex-row pt-0 pl-2.5">{help}</SidebarFooter>
       ) : null}

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { LEAVE_AT_PERCENT, headroom, routeAccounts } from './account-routing';
+import { LEAVE_AT_PERCENT, accountHold, headroom, routeAccounts } from './account-routing';
 
 const NOW = Date.parse('2026-11-04T16:00:00Z');
 const later = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
@@ -97,5 +97,55 @@ describe('routeAccounts: a session stays on its account until that account runs 
 
   test('nothing ready: no order, no pin', () => {
     expect(routeAccounts([], 'a', NOW)).toEqual({ ordered: [], pin: undefined });
+  });
+});
+
+describe('accountHold: a paused account, or one at the usage limit set on it, does not serve', () => {
+  test('a paused account is held with no end, whatever its usage', () => {
+    expect(accountHold({ pausedAt: new Date(NOW), usageLimitPercent: null, usage: usage(0) }, NOW)).toEqual({ kind: 'paused' });
+    expect(accountHold({ pausedAt: new Date(NOW), usageLimitPercent: 50, usage: usage(90) }, NOW)).toEqual({ kind: 'paused' });
+  });
+
+  test('no limit, or every open plan window below it: not held', () => {
+    expect(accountHold({ pausedAt: null, usageLimitPercent: null, usage: usage(99, 99) }, NOW)).toBeNull();
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 80, usage: usage(79, 50) }, NOW)).toBeNull();
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: null }, NOW)).toBeNull();
+  });
+
+  test('a plan window at the limit holds the account until the last window at the limit resets', () => {
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: usage(50, 10) }, NOW))
+      .toEqual({ kind: 'limit', untilMs: Date.parse(later(2)) });
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 80, usage: usage(90, 85) }, NOW))
+      .toEqual({ kind: 'limit', untilMs: Date.parse(later(100)) });
+  });
+
+  test('a window that already reset counts as empty: the account serves again by itself', () => {
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: usage(90, 10, { resetHours: -1 }) }, NOW)).toBeNull();
+  });
+
+  test('a display-only window (extra usage, code review, a ChatGPT model) never holds the account', () => {
+    const base = usage(10, 10);
+    const withExtras = { ...base, windows: [...base.windows,
+      { id: 'extra_usage', window_minutes: null, used_percent: 100, resets_at: null },
+      { id: 'code_review_weekly', window_minutes: 10080, used_percent: 100, resets_at: later(10) },
+      { id: 'model_gpt_5_3_codex_spark_five_hour', window_minutes: 300, used_percent: 97, resets_at: later(1) },
+    ] };
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: withExtras }, NOW)).toBeNull();
+  });
+
+  test("a model's own weekly window never holds the whole account; the plan's weekly does", () => {
+    const base = usage(10, 10);
+    const opus = { ...base, windows: [...base.windows,
+      { id: 'seven_day_opus', window_minutes: 10080, used_percent: 95, resets_at: later(10) },
+      { id: '7d_sonnet', window_minutes: null, used_percent: 95, resets_at: later(10) },
+    ] };
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: opus }, NOW)).toBeNull();
+    const apps = { ...base, windows: [...base.windows, { id: 'seven_day_oauth_apps', window_minutes: 10080, used_percent: 60, resets_at: later(10) }] };
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 50, usage: apps }, NOW)).toEqual({ kind: 'limit', untilMs: Date.parse(later(10)) });
+  });
+
+  test('a window at the limit with no reset time holds the account with no known end', () => {
+    const noReset = { ...usage(0), windows: [{ id: 'weekly', window_minutes: 10080, used_percent: 70, resets_at: null }] };
+    expect(accountHold({ pausedAt: null, usageLimitPercent: 60, usage: noReset }, NOW)).toEqual({ kind: 'limit', untilMs: null });
   });
 });

@@ -78,9 +78,9 @@ export function ConnectorAccounts({
 }: ConnectorAccountsProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const isManagedProvider = isManagedConnectorProvider(connector.provider);
-  // Email's accounts are inboxes (ConnectionsList's `isEmail` branch); Slack and
-  // Teams are one install each.
-  const isChannel = connector.provider === 'channel' && connector.platform !== 'email';
+  // Email's accounts are inboxes and phone's are numbers (ConnectionsList's
+  // `isEmail` and `isPhone` branches); Slack and Teams are one install each.
+  const isChannel = connector.provider === 'channel' && connector.platform !== 'email' && connector.platform !== 'phone';
   const showRoster =
     isManagedProvider && canManageConnections && connector.authorizationStrategy === 'user';
 

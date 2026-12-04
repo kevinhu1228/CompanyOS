@@ -26,6 +26,12 @@ provider "aws" {
   region = "us-east-2"
 }
 
+# Frankfurt: the EU stacks after the London/Ohio move (euc1-security.tf).
+provider "aws" {
+  alias  = "euc1"
+  region = "eu-central-1"
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {

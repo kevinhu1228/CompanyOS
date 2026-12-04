@@ -83,7 +83,7 @@ const INBOX = {
 const PRIVATE_INBOX = { ...INBOX, connection_id: 'conn_2', inbox_id: 'inb_2', email: 'me@kortixmail.com', label: 'me@kortixmail.com', owner_type: 'member', owner_id: 'u1', is_default: true };
 
 function startServer(
-  opts: { emailEnabled?: boolean; failTeams?: boolean; connected?: boolean; managedEmail?: boolean } = {},
+  opts: { emailEnabled?: boolean; failTeams?: boolean; connected?: boolean; managedEmail?: boolean; phoneNumbers?: Record<string, unknown>[] } = {},
 ): string {
   const emailEnabled = opts.emailEnabled ?? true;
   const managedEmail = opts.managedEmail ?? true;
@@ -113,6 +113,13 @@ function startServer(
           enabled: emailEnabled,
           managed_available: managedEmail,
         });
+      }
+      if (p === '/channels/phone/numbers' && req.method === 'GET') {
+        return Response.json({ numbers: opts.phoneNumbers ?? [], enabled: Boolean(opts.phoneNumbers), available: true });
+      }
+      const phone = opts.phoneNumbers?.find((n) => p === `/channels/phone/numbers/${n.connection_id}`);
+      if (phone && req.method === 'PATCH') {
+        return Response.json({ ...phone, voice: (body as { voice?: unknown }).voice });
       }
       if (p === '/channels/email/installation' && req.method === 'GET') {
         return Response.json(emailEnabled ? EMAIL_INSTALL : null);
@@ -243,6 +250,7 @@ describe('kortix channels — email, bindings, teams disconnect', () => {
       expect(result.stdout).toMatch(/slack\s+not connected/i);
       expect(result.stdout).toMatch(/teams\s+not connected/i);
       expect(result.stdout).toMatch(/email\s+off/i);
+      expect(result.stdout).toContain('phone    off (kortix workspaces features enable phone_channel)');
     }
   });
 
@@ -296,8 +304,46 @@ describe('kortix channels — email, bindings, teams disconnect', () => {
     expect(r.stdout).toContain('email policy');
     expect(r.stdout).toContain('bindings [ls]');
     expect(r.stdout).toContain('bind <bindingId>');
-    expect(r.stdout).not.toContain('voice');
+    expect(r.stdout).toContain('phone add [<+number>]');
+    expect(r.stdout).toContain('kortix connectors show kortix_phone.<action>');
+    // The removed `voice` subcommand stays out (no line starts with it); `voicemail` is a phone call mode, and
+    // `--voice-*` are `phone set` options.
+    expect(r.stdout).not.toMatch(/^\s+voice\b/m);
+    expect(r.stdout).toContain('--voice-greeting <text>');
     expect(r.stdout).toContain('project.connector.write');
+  });
+
+  test('phone set --voice-* PATCHes only the call voice fields named, and prints them', async () => {
+    const number = {
+      connection_id: 'conn_phone',
+      phone_number: '+14155550123',
+      label: 'Front desk',
+      country: 'US',
+      type: 'local',
+      share: 'project',
+      is_default: true,
+      agent_name: null,
+      sender_policy: { mode: 'allow_all', allowed_numbers: [] },
+      inbound_calls: 'agent',
+      forward_to: null,
+      outbound: 'replies_only',
+      greeting: null,
+      voice: null,
+      created_at: '2026-01-01T00:00:00.000Z',
+    };
+    const config = writeConfig(startServer({ phoneNumbers: [number] }));
+    const r = await runCli(
+      ['channels', 'phone', 'set', '415 555 0123', '--voice-language', 'de', '--voice', 'Ashley', '--voice-name', 'Ava', '--voice-greeting', 'Danke für Ihren Anruf.', '--voice-style=', '--project', PROJECT],
+      config,
+    );
+    expect(r.code).toBe(0);
+    expect(calls.find((c) => c.method === 'PATCH')).toEqual({
+      method: 'PATCH',
+      path: `/v1/workspaces/${PROJECT}/channels/phone/numbers/conn_phone`,
+      query: '',
+      body: { voice: { language: 'de', voice: 'Ashley', name: 'Ava', style: null, greeting: 'Danke für Ihren Anruf.' } },
+    });
+    expect(r.stdout).toContain('Ava · Ashley · de · "Danke für Ihren Anruf."');
   });
 
   test('disconnect --platform teams DELETEs the Teams installation', async () => {

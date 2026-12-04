@@ -945,10 +945,10 @@ fetches it again after each turn. Images carry no catalog file.
 pi-only: `KORTIX_PI_STATE_DIR`.
 
 `KORTIX_AGENT_NAME` (else the config's `default_agent`) is the session's
-agent. A prompt that picks a primary agent of the compiled config runs its
+agent. A prompt that picks an enabled agent of the compiled config runs its
 turn on that agent: its prompt, permission policy, tool switches, sampling and
 variant, and its `model` when the prompt names none. A prompt that picks none
-runs on the session's agent. A pick of a subagent, a disabled
+runs on the session's agent. A pick of a disabled
 agent or an unknown name is logged and runs on the session's agent. pi
 packages and extensions stay the ones the session booted with.
 
@@ -1036,7 +1036,7 @@ session. Every rule below holds for the working tree and for a config release.
   tool modules they may call (apps/api `toolsRelease`). pi scans no `skills/` folder. The agent's
   `permission.skill` allowlist still hides every skill it does not grant.
 - **Subagents.** A kortix.yaml set has no built-in `general` or `explore`. The `agent` tool offers
-  only declared, enabled agents with `mode` `subagent` or `all` that the
+  every declared, enabled agent (any `mode`) other than the caller that the
   calling agent's `permission.task` rule does not deny. The rule's subject is
   `subagent_type`, so a call to a denied name is refused before it runs.
   The tool also takes an inline ephemeral agent (no manifest entry): its
@@ -1094,7 +1094,11 @@ API's) is ignored: the release manifest records `config_dir: null`.
   clone`. `lifecycle.start()` waits for the config only: the desired release
   (downloaded from the S3 project snapshot, else the API archive), then the
   last release this box proved (`current.json`), then the image default
-  (managed skills and the provisioned governance). Readiness has no
+  (managed skills and the provisioned governance). A release built from a
+  config volume version (descriptor `source_version`, `vc_…`) comes from disk
+  or its archive only, never from the snapshot or git: its `source_commit` is
+  a stand-in, not a commit. The box boots it with the Git proxy unreachable,
+  and the session notice names the version. Readiness has no
   repository gate. `/workspace` is read as config only when the box has no
   Kortix API, or an API from before config releases graduated answers
   `403 feature_disabled`. `sandbox.on_boot` reads `kortix.yaml` from the
@@ -1116,7 +1120,8 @@ API's) is ignored: the release manifest records `config_dir: null`.
   owns the governance, a `/kortix/env` push of `KORTIX_COMPILED_AGENT_CONFIG`
   is dropped. The session notice (`/tmp/kortix/config-release.md`) is part of
   pi's system prompt while a release runs. It is rewritten only when its text
-  changes: the commit, the agent re-point, or the kortix.yaml issues.
+  changes: the commit or the config version, the agent re-point, or the
+  kortix.yaml issues.
 - **Discovery.** pi discovers nothing (`.pi/{extensions,skills,prompts}`,
   `.agents/skills`), in the release or in `/workspace`. On the image default a
   `./` pi package does not load.
@@ -1128,8 +1133,8 @@ Boot marks: `git-identity`, `proxy-up`, `llm-proxy-started`, `initial-turn-claim
 `config-release-published` (the release the API published and signed at
 session create, `KORTIX_CONFIG_RELEASE`: read from the store, no API call) or
 `config-release-fetched` (the descriptor route answered),
-`config-release-<disk|snapshot|archive|git>`,
-`config-release-proven`, `pi-ready`, `initial-prompt-delivered`,
+`config-release-<disk|snapshot|archive|git>` (a config volume release:
+`disk` or `archive` only), `config-release-proven`, `pi-ready`, `initial-prompt-delivered`,
 `initial-turn-accepted`, `runtime-ready`. The box clones no repository, so
 no boot mark names one. `/kortix/health` has no `repo_required`,
 `repo_ready` or `workspace_provider` field.
@@ -1343,8 +1348,8 @@ own wire transcript served by `/session` (the root and its children),
 `/kortix/runtime/messages/:id`, and persisted in the root's dump so `task_id`
 resumes it after a restart. A call picks one of two sources. A named
 `subagent_type`: `general` (all workspace and Kortix tools), `explore`
-(`bash`/`read`/`glob`/`grep`), and every compiled agent with `mode: subagent`
-or `all`; a kortix.yaml set (`schema: 3`) has only the declared agents. The calling agent's
+(`bash`/`read`/`glob`/`grep`), and every enabled compiled agent but the caller, whatever
+its `mode`; a kortix.yaml set (`schema: 3`) has only the declared agents. The calling agent's
 `permission.task` rule (subject: `subagent_type`) removes a denied type from
 the list and refuses a call to it. Or an inline ephemeral agent `agent: {
 instructions, model?, tools?, description? }`, defined on the fly with no
@@ -1763,7 +1768,8 @@ outside `src/harness/`. It depends only on `src/lib/` and knows nothing about
 any harness. It reads the S3 project snapshot through
 `src/lib/project-snapshot/` into its own directory. It never reads
 `/workspace` (`obtainRelease`: disk, snapshot, archive, git; the archive
-first from the published release's signed store URL). The harness composes
+first from the published release's signed store URL; a config volume release:
+disk, archive). The harness composes
 it. No workspace provider exists: the daemon never clones the project
 repository.
 

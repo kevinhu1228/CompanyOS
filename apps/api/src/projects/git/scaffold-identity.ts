@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { buildStarterFiles, DEFAULT_STARTER_TEMPLATE_ID } from '../starter';
+import { traceGitCall } from '../../lib/git-trace';
 
 const execFileAsync = promisify(execFile);
 
@@ -49,8 +50,10 @@ async function computeScaffoldIdentity(): Promise<ScaffoldIdentity> {
       await writeFile(full, f.content, 'utf8');
     }
     const env = { ...process.env, ...PINNED_GIT_ENV };
-    const g = async (args: string[]) =>
-      (await execFileAsync('git', args, { cwd: work, env, timeout: 60_000 })).stdout.trim();
+    const g = async (args: string[]) => {
+      traceGitCall(args, work);
+      return (await execFileAsync('git', args, { cwd: work, env, timeout: 60_000 })).stdout.trim();
+    };
     await g(['init', '-q', '-b', 'main']);
     await g(['config', 'user.name', 'Kortix']);
     await g(['config', 'user.email', 'noreply@kortix.ai']);

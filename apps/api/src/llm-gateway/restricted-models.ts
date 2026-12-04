@@ -12,6 +12,8 @@
  * PR #3798 (owner's call, 2026-11-27: never on for everyone).
  */
 export const RESTRICTED_MANAGED_MODEL_IDS: readonly string[] = [
+  // Retired (its picks move to the abliterated DeepSeek), and kept here so it
+  // can never be served unrestricted should Platinum list it again.
   'kimi-k3.1-pro-abliterated',
   'deepseek-v4.1-flash-abliterated',
 ];

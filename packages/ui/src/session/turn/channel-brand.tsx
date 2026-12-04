@@ -1,6 +1,6 @@
 'use client';
 
-import { ChatCircleIcon } from '@phosphor-icons/react';
+import { ChatCircleIcon, PhoneIcon } from '@phosphor-icons/react';
 import { Discord, DISCORD_BLURPLE } from '../../internal/icons/discord';
 import { Email } from '../../internal/icons/email';
 import { MicrosoftTeams } from '../../internal/icons/microsoft-teams';
@@ -27,6 +27,7 @@ export const CHANNEL_BRAND_COLOR: Record<ChannelPlatform, string | undefined> = 
   Teams: '#5B5FC7',
   Email: undefined,
   Discord: DISCORD_BLURPLE,
+  Phone: undefined,
 };
 
 const TELEGRAM_PATH =
@@ -49,6 +50,7 @@ export function ChannelBrandMark({
   if (platform === 'Slack') return <Slack className={className} />;
   if (platform === 'Email') return <Email className={className} />;
   if (platform === 'Discord') return <Discord className={className} />;
+  if (platform === 'Phone') return <PhoneIcon className={className} aria-hidden="true" />;
   if (platform !== 'Telegram') return <ChatCircleIcon className={className} aria-hidden="true" />;
   return (
     <svg className={className} viewBox="0 0 24 24" fill={CHANNEL_BRAND_COLOR.Telegram} aria-hidden="true">
@@ -61,5 +63,6 @@ export function ChannelBrandMark({
 export function channelPlatformLabel(platform: ChannelPlatform, tI18nComplete: UiTranslator): string {
   if (platform === 'Teams') return tI18nComplete.raw('texta7b52b269a23');
   if (platform === 'Email') return tI18nComplete.raw('text969ccbd3cf63');
+  if (platform === 'Phone') return tI18nComplete.raw('textPhoneChannel');
   return platform;
 }

@@ -5,7 +5,7 @@
 import type { ToolAnnotations } from '../google/tool';
 import type { AccountState } from './state';
 
-export { DESTRUCTIVE, READ, WRITE, ToolInputError, optInt, optStr, reqStr, s, i, schema, strList, strs } from '../google/tool';
+export { DESTRUCTIVE, READ, WRITE, ToolInputError, b, optInt, optStr, reqStr, s, i, schema, strList, strs } from '../google/tool';
 
 export interface AgentToolContext<D> {
   /** The account's state, decrypted from its credential. */

@@ -12,7 +12,6 @@ import { runWithContext } from '../../../lib/request-context';
 const errorLines: Array<{ message: string; context: Record<string, unknown> | undefined }> = [];
 const refunds: string[] = [];
 let authMode: 'kortix-key' | 'own-key' = 'kortix-key';
-
 mock.module('../../../config', () => ({
   config: { KORTIX_BILLING_INTERNAL_ENABLED: true },
 }));

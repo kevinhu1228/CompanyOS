@@ -61,6 +61,8 @@ async function foreignKeysInto(client: pg.Client, parent: string, column: string
        join pg_attribute r on r.attrelid = c.confrelid and r.attnum = c.confkey[1]
       where c.contype = 'f' and c.confrelid = $1::regclass and r.attname = $2
         and cardinality(c.conkey) = 1
+        -- A partition inherits its parent's key under the parent's name; the parent's key is the one to check.
+        and c.conparentid = 0
       order by 1, 2, 3`,
     [parent, column],
   );

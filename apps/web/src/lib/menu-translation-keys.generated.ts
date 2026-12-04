@@ -1,5 +1,8 @@
 // Generated from the user-visible labels and search terms in menu-registry.ts.
 export const MENU_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
+  'Bots': 'textf17c0acbd8e5',
+  'bots bot assistant teammate chat point of contact': 'textb9956d5895ce',
+  'Spaces': 'text077a293d1263',
   'Inbox': 'text94835ea2fcf7',
   'Workspace settings': 'text2590cd62a747',
   'workspace settings organizations teams manage': 'text276261b1e03d',
@@ -8,6 +11,9 @@ export const MENU_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
   'Workspace · Audit log': 'texte5fd643538b9',
   'Workspace · Billing': 'text3b664be41417',
   'Workspace · Branding': 'textd54cae0781a0',
+  'Workspace · Legal': 'text56b85b1967c1',
+  'dpa data processing addendum agreement gdpr legal contract sign signature privacy':
+    'text0d26fd7a76f6',
   'Workspace · Git': 'text2ab4735ae008',
   'Workspace · Groups': 'text98d66b217a42',
   'Workspace · Identity': 'texta9af71008fda',

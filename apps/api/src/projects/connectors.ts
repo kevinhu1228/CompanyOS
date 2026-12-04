@@ -54,6 +54,7 @@ import {
 import { normalizeConditions } from '../connectors/policy';
 import { isValidSecretName } from './secrets';
 import { MANIFEST_FILENAME, type ParsedManifest } from './triggers';
+import { reservedKortixAgentSlugRefusal } from '../connectors/kortix-agent/host';
 
 export type ConnectorProvider = ManifestConnectorProvider | 'computer';
 const PROVIDERS: readonly ConnectorProvider[] = [
@@ -87,6 +88,7 @@ export const SLACK_RESERVED_SLUG = channelConnectorSlug('slack');
 export const RESERVED_CONNECTOR_SLUGS = new Set<string>([
   'slack',
   'email',
+  'phone',
   ...Object.keys(RESERVED_SLUG_PROVIDERS),
 ]);
 
@@ -372,6 +374,9 @@ function parseConnectorEntry(
   // The public `slack` NAME stays parseable here (so existing manifests don't
   // break) but is blocked at the CRUD layer and hidden from the list once the
   // channel exists.
+  // Kortix Vault's slugs: only its own URL, so a gate can trust them (every agent may call it).
+  const vaultRefusal = reservedKortixAgentSlugRefusal(slug, provider, provider === 'mcp' && typeof row.url === 'string' ? row.url.trim() : null);
+  if (vaultRefusal) return err(slug, vaultRefusal, filename);
   const reservedProvider = RESERVED_SLUG_PROVIDERS[slug];
   if (reservedProvider && provider !== reservedProvider) {
     return err(

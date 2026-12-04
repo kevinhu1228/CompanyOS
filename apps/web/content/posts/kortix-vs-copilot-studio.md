@@ -49,7 +49,7 @@ Kortix answers that question with a different object. A Kortix workspace is back
 agents:
   worker:
     description: "General-purpose worker: coding, research, writing, ops and data work, done end to end in its own sandbox."
-    mode: primary
+    primary: true
     permission: allow
     prompt_file: agents/worker.md
     tools: "*"

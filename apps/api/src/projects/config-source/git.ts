@@ -7,7 +7,7 @@
  * git call and no SQL.
  */
 import { manifestCandidatePaths } from '@kortix/manifest-schema';
-import { listRepoFiles, readManifestFromRepo, readRepoFile, resolveCommitSha } from '../git';
+import { listRepoFiles, prefetchRepoFiles, readManifestFromRepo, readRepoFile, readRepoFileBytes, resolveCommitSha } from '../git';
 import { GitFileRevisionConflictError, commitMultipleFilesToBranch } from '../git/commit-writer';
 import { normalizeTreePath } from '../git/mirror';
 import type { GitBackedProject } from '../git/types';
@@ -39,7 +39,7 @@ import {
  */
 export type ConfigStoreProject = ProjectRow | GitBackedProject;
 
-type AuthResolver = (row: ProjectRow) => Promise<GitBackedProject>;
+export type AuthResolver = (row: ProjectRow) => Promise<GitBackedProject>;
 
 /** A row is a `ProjectRow` (not a bare `GitBackedProject`) when it carries `accountId`. */
 function isProjectRow(project: ConfigStoreProject): project is ProjectRow {
@@ -55,7 +55,7 @@ function hasResolvedGitAuth(project: ProjectRow): boolean {
  * The authed git project, resolved on first use and then shared by every
  * method. A failed resolution is not kept: the next call resolves again.
  */
-function lazyGitProject(project: ConfigStoreProject, resolveAuth: AuthResolver): () => Promise<GitBackedProject> {
+export function lazyGitProject(project: ConfigStoreProject, resolveAuth: AuthResolver): () => Promise<GitBackedProject> {
   if (!isProjectRow(project) || hasResolvedGitAuth(project)) {
     const ready = Promise.resolve<GitBackedProject>(project);
     return () => ready;
@@ -112,9 +112,19 @@ export function gitConfigSource(project: ConfigStoreProject, resolveAuth: AuthRe
   const git = lazyGitProject(project, resolveAuth);
   return {
     head: async () => resolveCommitSha(await git()),
+    prefetchFiles: async (paths, opts) => {
+      const at = versionAt(opts?.at);
+      await prefetchRepoFiles(await git(), paths, at);
+    },
     readFile: async (path, opts) => {
       const at = versionAt(opts?.at);
       return readRepoFile(await git(), path, at);
+    },
+    readFileBytes: async (path, opts) => {
+      const at = versionAt(opts?.at);
+      const bytes = await readRepoFileBytes(await git(), path, at);
+      // A plain Uint8Array over the same memory, as the volume store returns.
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     },
     readTree: async (opts) => {
       const at = versionAt(opts?.at);

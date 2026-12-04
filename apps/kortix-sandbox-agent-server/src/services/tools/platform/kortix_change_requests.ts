@@ -30,8 +30,8 @@ interface ChangeRequestRow {
   closed_at?: string | null
   /** `'auto'` when the request merged by itself. Absent otherwise and on an older API. */
   merge_mode?: 'manual' | 'auto'
-  /** What auto-merge did with it: merged, or held with `code`, `reason` and `retryable`. Absent when it did not run. */
-  auto_merge?: { status: 'merged' | 'held'; code: string | null; reason: string | null; retryable?: boolean; [key: string]: unknown }
+  /** What auto-merge did with it: merged, held with `code`, `reason` and `retryable`, or checking (a check runs now). Absent when it did not run. */
+  auto_merge?: { status: 'merged' | 'held' | 'checking'; code: string | null; reason: string | null; retryable?: boolean; [key: string]: unknown }
 }
 
 /** `kortix cr show --json`: the request, and for an open one whether it can merge. */

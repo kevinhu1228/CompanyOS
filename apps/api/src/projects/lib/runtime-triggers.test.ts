@@ -79,8 +79,8 @@ describe('changeRequestMatches', () => {
 
 describe('parseRuntimeTriggerBody', () => {
   test('a target is required: session or agent, not both', () => {
-    expect(parseRuntimeTriggerBody({ prompt: 'x', source: { type: 'webhook', secret_env: 'S' } }, NOW)).toEqual({ error: 'target is required: { session_id } or { agent }' });
-    expect(parseRuntimeTriggerBody({ prompt: 'x', source: { type: 'webhook', secret_env: 'S' }, target: { session_id: SESSION, agent: 'a' } }, NOW)).toEqual({ error: 'target takes session_id or agent, not both' });
+    expect(parseRuntimeTriggerBody({ prompt: 'x', source: { type: 'webhook', secret_env: 'S' } }, NOW)).toEqual({ error: 'target is required: { session_id }, { agent } or { app, path?, method? }' });
+    expect(parseRuntimeTriggerBody({ prompt: 'x', source: { type: 'webhook', secret_env: 'S' }, target: { session_id: SESSION, agent: 'a' } }, NOW)).toEqual({ error: 'target takes one of session_id, agent or app' });
   });
 
   test('schedule into a session parses with the loop rules (5 min floor)', () => {
@@ -97,7 +97,7 @@ describe('parseRuntimeTriggerBody', () => {
 
   test('an unknown source type is refused', () => {
     expect(parseRuntimeTriggerBody({ prompt: 'x', source: { type: 'email' }, target: { agent: 'a' } }, NOW)).toEqual({
-      error: 'source.type must be one of schedule, webhook, event, app, change_request',
+      error: 'source.type must be one of schedule, webhook, event, app, change_request, log',
     });
   });
 });

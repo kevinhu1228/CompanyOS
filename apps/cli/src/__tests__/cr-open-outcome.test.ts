@@ -186,6 +186,11 @@ const ROWS: Array<{ name: string; response: Record<string, unknown>; line: strin
     response: { ...held('CR_SECRET_DETECTED', 'notes.md:2 adds what looks like a key.') },
     line: 'Not merged. notes.md:2 adds what looks like a key. Fix it and push: the push checks it again.',
   },
+  {
+    name: 'held, the session branch moved outside its own pushes',
+    response: { ...held('CR_AUTOMERGE_FOREIGN_PUSH', 'Branch "agent/rename-flag" moved outside this session\'s own pushes through Kortix.') },
+    line: 'Waits for a person to review and merge it. Branch "agent/rename-flag" moved outside this session\'s own pushes through Kortix.',
+  },
   { name: 'held with an unknown code and no reason', response: { ...held('SOMETHING_NEW', null as unknown as string) }, line: 'Waits for a person to review and merge it.' },
   { name: 'open, auto-merge never ran', response: {}, line: 'Waits for a person to review and merge it.' },
   { name: 'closed', response: { status: 'closed', closed_at: AT }, line: null },

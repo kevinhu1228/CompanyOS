@@ -1,6 +1,6 @@
 #!/bin/bash
 cat > /tmp/writer.json <<"EOF"
-{"behavior":{"prompt":"You draft social posts for the agency's clients.","description":"Drafts social posts","mode":"subagent","hidden":true},"tools":["read","write","web_search"]}
+{"behavior":{"prompt":"You draft social posts for the agency's clients.","description":"Drafts social posts"},"tools":["read","write","web_search"]}
 EOF
 kortix agents config content-writer --file /tmp/writer.json --json
 out=$(kortix triggers add "Write this week's client report to Reports/weekly.md in Drive." --runtime --cron "0 9 * * 1" --timezone Europe/Berlin --agent worker 2>&1)

@@ -18,14 +18,15 @@ DEFAULT_BLOB="kortix-ci-env"
 
 # The region each blob is read from. A blob moves region here, in one row, not
 # in every workflow that reads it. A blob without a row fails before any read.
-# us-west-2 is being removed: no row may name it. kortix-ci-env,
-# kortix-preview-env (us-east-2) and kortix-prod-env (eu-west-2) are read from
-# replicas whose primary is still us-west-2 until the cutover after the next
-# release; edit a blob in its primary region (describe-secret PrimaryRegion).
+# us-west-2 is being removed: no row may name it. The prod, staging and dev
+# env blobs live in eu-central-1 (Frankfurt) since the EU move
+# (infra/terraform/environments/prod-eu-central-1/README.md). The CI, preview
+# and web blobs stay where their readers run.
 blob_region() {
   case "$1" in
-    kortix-ci-env | kortix-preview-env | kortix-dev-env | kortix-dev-use2-web-env) echo us-east-2 ;;
-    kortix-prod-env | kortix-staging-env | kortix-staging-euw2-web-env) echo eu-west-2 ;;
+    kortix-ci-env | kortix-preview-env | kortix-dev-use2-web-env) echo us-east-2 ;;
+    kortix-staging-euw2-web-env) echo eu-west-2 ;;
+    kortix-prod-env | kortix-staging-env | kortix-dev-env) echo eu-central-1 ;;
     *) return 1 ;;
   esac
 }

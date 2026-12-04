@@ -232,7 +232,7 @@ export function frontCall(input: FrontCallInput, router: FrontRouter): FrontCall
 
 /**
  * The project agents a front may route to, from a `/detail` response: every
- * enabled agent a picker offers, except platform agents (My Kortix is the
+ * enabled agent, except platform agents (My Kortix is the
  * default and always listed first). Null when the response has no agent list.
  */
 export function frontAgentsFromDetail(detail: unknown): FrontAgent[] | null {
@@ -241,7 +241,7 @@ export function frontAgentsFromDetail(detail: unknown): FrontAgent[] | null {
   const agents: FrontAgent[] = []
   for (const entry of config.agents as Array<Record<string, unknown>>) {
     if (!entry || typeof entry.name !== 'string' || !entry.name.trim()) continue
-    if (entry.enabled === false || entry.hidden === true || entry.platform === true) continue
+    if (entry.enabled === false || entry.platform === true) continue
     if (entry.name.toLowerCase() === FRONT_DEFAULT_AGENT) continue
     const description = typeof entry.description === 'string' ? entry.description.replace(/\s+/g, ' ').trim() : ''
     agents.push({ name: entry.name, ...(description ? { description } : {}), ...(entry.name === config.default_agent ? { isDefault: true } : {}) })

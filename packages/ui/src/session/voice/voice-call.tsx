@@ -32,7 +32,7 @@ export function AgentCallButton({ projectId, agentName }: { projectId: string; a
   if (!enabled) return null;
   const call = async () => {
     // The same gate as Start session: no session the account cannot run.
-    if (platformConfig().billingEnabled && !billingLoading && !canRun) return void openUpgradeDialog({ reason: 'subscription_required', accountId });
+    if (platformConfig().billingEnabled && !billingLoading && !canRun) return void openUpgradeDialog({ reason: 'subscription_required', accountId, trigger: 'voice_call' });
     const sessionId = randomUUID();
     markSessionFresh(sessionId);
     useVoiceCallStore.getState().place({ projectId, sessionId, agent: agentName });

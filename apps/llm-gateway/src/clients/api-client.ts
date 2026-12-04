@@ -36,7 +36,7 @@ export interface ApiClient {
   claudeRefused: NonNullable<ClaudeCodeHooks['claudeRefused']>;
   claudeForbidden: NonNullable<ClaudeCodeHooks['claudeForbidden']>;
   assertBillingActive: (accountId: string) => Promise<{ holdUsd?: number } | void>;
-  assertBudget: (principal: AuthedPrincipal) => Promise<void>;
+  assertBudget: (principal: AuthedPrincipal) => Promise<string | undefined>;
   recordUsage: (event: UsageEvent) => Promise<void>;
   /** The Idempotency-Key replay shared by every gateway replica (KRTX-4612). */
   getReplay: (key: string) => Promise<ReplayedResponse | null>;
@@ -255,7 +255,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
     assertBudget: async (principal) => {
       // Admission evaluates 'block' budgets only. The API evaluates 'warn'
       // budgets after it writes the request's trace row (persistGatewayTrace).
-      const result = await post<{ exceeded: boolean; message?: string }>(
+      const result = await post<{ exceeded: boolean; message?: string; reservationId?: string }>(
         '/internal/gateway/budget-check',
         { principal },
         RETRY_SLOW,
@@ -263,6 +263,7 @@ export function createApiClient(opts: ApiClientOptions): ApiClient {
       if (result.exceeded) {
         throw new Error(result.message ?? 'Budget exceeded');
       }
+      return result.reservationId;
     },
 
     recordUsage: async (event) => {

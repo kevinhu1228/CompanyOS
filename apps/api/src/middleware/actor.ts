@@ -6,6 +6,7 @@
  */
 import type { Context } from 'hono';
 import { tokenCredential, type Actor, type TokenBinding } from '../iam/actor';
+import { callerKortixSessionId } from './caller-session';
 import { requestClientIp } from './client-ip';
 import { enforceSessionPolicy } from './session-gate';
 
@@ -133,4 +134,19 @@ export async function actorOf(c: Context, accountId: string): Promise<Actor> {
   // run beside the actor build so it adds no depth.
   const [actor] = await Promise.all([actorFor(c, accountId), enforceSessionPolicy(c, accountId)]);
   return actor ?? { userId: '', accountId, credential: { kind: 'jwt' }, ctx: {} };
+}
+
+/**
+ * The person behind this request, for a product analytics event: a browser
+ * sign-in, or a personal token outside any session. Null for an agent's
+ * session token, an API key, a service account or an OAuth app, so automation
+ * never counts as a person's activity (product-analytics skill, rule 8). The
+ * same rule as `personUserId` for project routes.
+ */
+export function personRequestUserId(c: Context, actor: Actor): string | null {
+  const authType = c.get('authType') as string | undefined;
+  if (!actor.userId) return null;
+  if (authType === 'supabase' && actor.credential.kind === 'jwt') return actor.userId;
+  if (authType === 'pat' && actor.credential.kind === 'pat' && !callerKortixSessionId(c)) return actor.userId;
+  return null;
 }

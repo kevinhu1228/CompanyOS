@@ -11,28 +11,42 @@ import {
   setWorkspaceOnboardingProfile,
   type AdminConnector,
   type KortixProject,
-  type OnboardingCompanySize,
   type OnboardingProfile,
   type OnboardingUseCase,
 } from "@kortix/sdk";
-import { contract, FRESHNESS, qk } from "@kortix/sdk/react";
-import { ArrowLeftIcon, ArrowRightIcon, KeyIcon } from "@phosphor-icons/react";
+import { contract, FRESHNESS, qk, useTeamsInstall } from "@kortix/sdk/react";
+import {
+  ArrowRightIcon,
+  CalculatorIcon,
+  CodeIcon,
+  DotsThreeIcon,
+  HandshakeIcon,
+  type Icon,
+  KeyIcon,
+  LifebuoyIcon,
+  MegaphoneIcon,
+  PenNibIcon,
+  RocketLaunchIcon,
+  UsersThreeIcon,
+} from "@phosphor-icons/react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
-import { ConnectorBrowse } from "../../customize/connectors/catalog/connector-browse";
+import { POPULAR_SECTION } from "../../customize/connectors/catalog/connector-categories";
 import { useCatalog } from "../../customize/connectors/catalog/use-catalog";
-import { connectedCatalogKeys, type CatalogEntry } from "../../customize/connectors/catalog/catalog-entry";
+import { catalogEntryFromDiscover, type CatalogEntry } from "../../customize/connectors/catalog/catalog-entry";
 import { appHref, appRefFromEntry } from "../../customize/connectors/connector-routes";
 import { useTranslations } from "../../i18n";
-import { Rise } from "../../internal/auth/auth-primitives";
+import { StepNav } from "../../internal/auth/auth-primitives";
 import { ConnectorLogo } from "../../internal/connector-logo/connector-logo";
+import { MicrosoftTeams } from "../../internal/icons/microsoft-teams";
+import { Slack } from "../../internal/icons/slack";
 import { SolidCheckIcon } from "../../internal/icons/solid-check-icon";
 import { cn } from "../../internal/lib/utils";
 import { Alert, AlertActions, AlertDescription } from "../../primitives/alert";
 import { Button } from "../../primitives/button";
-import { Field, FieldLabel } from "../../primitives/field";
-import { Input } from "../../primitives/input";
+import { Dialog, DialogPopup, DialogPortal } from "../../primitives/dialog";
+import { KortixLogo } from "../../primitives/kortix-logo";
 import Loading from "../../primitives/loading";
 import { Skeleton } from "../../primitives/skeleton";
 import { UiLink } from "../../providers/ui-provider";
@@ -45,16 +59,18 @@ import {
   connectApp,
   connectionSlugFor,
 } from "../projects/onboarding/connect-app";
-import { OnboardingArt } from "./onboarding-art";
 import {
-  ONBOARDING_STEPS,
-  companySizes,
   firstOnboardingStep,
-  hasSavedProfile,
-  normalizeDomain,
+  forgetSignupChannel,
+  onboardingAppIds,
+  pickOnboardingApps,
   profileToSave,
+  readOnboardingProfile,
+  readOnboardingChat,
   useCases,
+  visibleOnboardingSteps,
   type OnboardingApp,
+  type OnboardingChat,
   type OnboardingStep,
 } from "./workspace-onboarding-steps";
 
@@ -86,12 +102,26 @@ function WorkspaceOnboardingWizardState({
   onFinished: () => void;
 }) {
   const t = useTranslations("workspaceOnboarding");
-  const savedProfile = readProfile(project);
+  const savedProfile = readOnboardingProfile(project);
   const [step, setStep] = useState<OnboardingStep>(() =>
     firstOnboardingStep(savedProfile),
   );
-  const index = ONBOARDING_STEPS.indexOf(step);
+  // The team chat `/signup` heard about. The browser holds it, so the server
+  // render reads none and the client fills it in.
+  const chat = useSyncExternalStore(noSubscription, readOnboardingChat, noChat);
+
+  const models = useWorkspaceModels(projectId);
+  const apps = useWorkspaceApps(projectId);
+  const finish = useFinish(projectId, onFinished);
+
+  const steps = visibleOnboardingSteps({
+    current: step,
+    modelReady: models.ready > 0,
+    chat,
+  });
+  const index = steps.indexOf(step);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
   const moved = useRef(false);
   useEffect(() => {
     if (moved.current) headingRef.current?.focus();
@@ -100,230 +130,230 @@ function WorkspaceOnboardingWizardState({
     moved.current = true;
     setStep(next);
   };
-  const back = index > 0 ? () => go(ONBOARDING_STEPS[index - 1]) : undefined;
-  const next = () =>
-    go(ONBOARDING_STEPS[Math.min(index + 1, ONBOARDING_STEPS.length - 1)]);
+  const progress = (current: number) =>
+    t("progress", { current: current + 1, total: steps.length });
+  const next = () => go(steps[Math.min(index + 1, steps.length - 1)]);
 
-  const [selectedApps, setSelectedApps] = useState<CatalogEntry[]>([]);
-  const models = useWorkspaceModels(projectId);
-  const apps = useWorkspaceApps(projectId);
+  // The model step can be reached before the model read lands: a saved
+  // profile resumes on it, and a profile save that started before the read
+  // advances with the step list of that moment. The first time the step shows
+  // with the read settled, a runnable model skips it. A model connected later,
+  // on the step, shows as ready and waits for Continue.
+  const [modelChecked, setModelChecked] = useState(false);
+  if (!modelChecked && step === "model" && !models.loading) {
+    setModelChecked(true);
+    if (models.ready > 0) setStep(chat ? "chat" : "apps");
+  }
+
+  const chatName = chat === "teams" ? t("chat.teams") : "Slack";
+  const title =
+    step === "chat" ? t("chat.title", { channel: chatName }) : t(`${step}.title`);
+  // The question says enough on its own; the other steps say why they ask.
+  const description = step === "profile" ? null : t(`${step}.description`);
 
   return (
-    <div
-      className="relative z-10 flex min-h-0 flex-1 flex-col overflow-y-auto"
-      data-testid="workspace-onboarding"
-    >
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-6 pt-16 pb-16">
-        <div className="flex items-center gap-3">
-          <div
-            role="progressbar"
-            aria-label={t("progress", {
-              current: index + 1,
-              total: ONBOARDING_STEPS.length,
-            })}
-            aria-valuemin={1}
-            aria-valuemax={ONBOARDING_STEPS.length}
-            aria-valuenow={index + 1}
-            className="bg-muted h-1 flex-1 overflow-hidden rounded-full"
-          >
-            <div
-              className="bg-foreground h-full w-full origin-left transition-transform duration-moderate ease-out motion-reduce:transition-none"
-              style={{
-                transform: `scaleX(${(index + 1) / ONBOARDING_STEPS.length})`,
-              }}
+    // A full-screen modal over the whole app: setup is the one thing to do,
+    // so nothing else (sidebar, composer) competes with it. It closes only by
+    // finishing; Escape and outside clicks do nothing.
+    <Dialog open modal>
+      <DialogPortal>
+        <DialogPopup
+          aria-labelledby={headingId}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+          onOpenAutoFocus={(event) => event.preventDefault()}
+          className="bg-background fixed inset-0 z-50 flex flex-col overflow-y-auto outline-none"
+          data-testid="workspace-onboarding"
+        >
+          <header className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-5">
+            <KortixLogo size={20} variant="icon" className="text-foreground" />
+            <StepNav
+              className="w-40 sm:w-56"
+              current={index}
+              total={steps.length}
+              label={progress(index)}
+              stepLabel={progress}
+              onSelect={(target) => go(steps[target])}
+              disabled={finish.busy}
             />
-          </div>
-          <span className="text-muted-foreground text-xs tabular-nums">
-            {index + 1}/{ONBOARDING_STEPS.length}
-          </span>
+          </header>
+          {/* The step sits in the middle of the screen; a long step scrolls
+              the whole modal instead of pushing the header off. */}
+          <main className="flex flex-1 flex-col items-center justify-center px-6 pt-6 pb-20">
+            <div className="flex w-full max-w-md flex-col">
+              <h1
+                id={headingId}
+                ref={headingRef}
+                tabIndex={-1}
+                className="text-foreground text-center text-2xl font-medium tracking-tight text-balance outline-none"
+              >
+                {title}
+              </h1>
+              {description ? (
+                <p className="text-muted-foreground mt-2 text-center text-sm text-pretty">
+                  {description}
+                </p>
+              ) : null}
+        <div className="mt-8">
+          {step === "profile" ? (
+            <ProfileStep
+              projectId={projectId}
+              saved={savedProfile}
+              onSaved={next}
+            />
+          ) : step === "model" ? (
+            <ModelStep projectId={projectId} models={models} onNext={next} />
+          ) : step === "chat" ? (
+            <ChatStep
+              projectId={projectId}
+              chat={chat ?? "slack"}
+              apps={apps}
+              onNext={next}
+            />
+          ) : (
+            <AppsStep
+              projectId={projectId}
+              useCase={savedProfile.use_case}
+              apps={apps}
+              finish={finish}
+            />
+          )}
         </div>
-
-        <div className="flex flex-1 flex-col justify-center py-10">
-          <Rise key={step}>
-            <OnboardingArt
-              kind={
-                step === "profile"
-                  ? "workspace"
-                  : (step === "apps" || step === "setup")
-                    ? "tools"
-                    : step
-              }
-              label={t("art.workspace")}
-              detail={t("art.shared")}
-            />
-            <h1
-              ref={headingRef}
-              tabIndex={-1}
-              className="text-foreground text-2xl font-medium tracking-tight text-balance outline-none"
-            >
-              {t(`${step}.title`)}
-            </h1>
-            <p className="text-muted-foreground mt-2 text-sm text-pretty">
-              {t(`${step}.description`)}
-            </p>
-            <div className="mt-8">
-              {step === "profile" ? (
-                <ProfileStep
-                  projectId={projectId}
-                  saved={savedProfile}
-                  onSaved={next}
-                  onBack={back}
-                />
-              ) : step === "model" ? (
-                <ModelStep
-                  projectId={projectId}
-                  models={models}
-                  onNext={next}
-                  onBack={back}
-                />
-              ) : step === "apps" ? (
-                <AppsStep
-                  projectId={projectId}
-                  apps={apps}
-                  selected={selectedApps}
-                  onSelected={setSelectedApps}
-                  onNext={() => go(selectedApps.length ? "setup" : "finish")}
-                  onBack={back}
-                />
-              ) : step === "setup" ? (
-                <AppsStep projectId={projectId} apps={apps} selected={selectedApps}
-                  onSelected={setSelectedApps} setup onNext={next} onBack={back} />
-              ) : (
-                <FinishStep
-                  projectId={projectId}
-                  profileSaved={hasSavedProfile(savedProfile)}
-                  models={models}
-                  apps={apps}
-                  onFinished={onFinished}
-                  onBack={() => go(selectedApps.length ? "setup" : "apps")}
-                />
-              )}
             </div>
-          </Rise>
-        </div>
-      </div>
-    </div>
+          </main>
+        </DialogPopup>
+      </DialogPortal>
+    </Dialog>
   );
 }
 
-function readProfile(project: KortixProject): OnboardingProfile {
-  const metadata = project.metadata as
-    { onboarding?: OnboardingProfile } | null | undefined;
-  return metadata?.onboarding ?? {};
+/** The stored chat never changes while the wizard is open. */
+const noSubscription = () => () => {};
+const noChat = (): OnboardingChat | null => null;
+
+type FinishView = {
+  run: () => Promise<void>;
+  busy: boolean;
+  error: string | null;
+};
+
+/**
+ * Stamps the workspace onboarded, then opens it. Waited for: the wizard leaves
+ * only once the server holds the stamp, so a refused write keeps the person on
+ * the step with the reason.
+ */
+function useFinish(projectId: string, onFinished: () => void): FinishView {
+  const t = useTranslations("workspaceOnboarding");
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const updated = await setWorkspaceOnboardingComplete(projectId, true);
+      await queryClient.cancelQueries({
+        queryKey: qk.project.summary(projectId),
+      });
+      queryClient.setQueryData(qk.project.summary(projectId), updated);
+      forgetSignupChannel();
+      onFinished();
+    } catch (cause) {
+      setError(t("finish.failed", { reason: errorText(cause) }));
+      setBusy(false);
+    }
+  };
+  return { run, busy, error };
 }
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The step's footer: Back on the left, the forward action filling the rest. */
-function StepFooter({
-  onBack,
-  busy = false,
+/**
+ * A step's actions, stacked: the one forward action full width, a quiet
+ * secondary (Skip) under it. Back lives in the step navigation above the
+ * heading, never here.
+ */
+function StepActions({
   children,
+  className,
 }: {
-  onBack?: () => void;
-  /** A write is in flight: leaving the step now would race its answer. */
-  busy?: boolean;
   children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("mt-8 flex flex-col items-center gap-2", className)}>
+      {children}
+    </div>
+  );
+}
+
+/** The quiet way past an optional step. */
+function SkipButton({
+  onClick,
+  disabled = false,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
 }) {
   const t = useTranslations("workspaceOnboarding");
   return (
-    <div className="mt-8 flex items-center gap-2">
-      {onBack ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="lg"
-          className="hit-area-y-1 gap-1.5"
-          disabled={busy}
-          onClick={onBack}
-        >
-          <ArrowLeftIcon className="size-4 shrink-0" />
-          {t("back")}
-        </Button>
-      ) : null}
-      <div className="flex flex-1 justify-end gap-2">{children}</div>
-    </div>
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="text-muted-foreground hover:text-foreground hit-area-2 no-underline hover:no-underline"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {t("skip")}
+    </Button>
   );
 }
 
-/** A single-choice chip group: one tab stop, native buttons, the choice in `aria-pressed`. */
-function ChoiceChips<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: ReadonlyArray<{ id: T; label: string }>;
-  value: T | undefined;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          aria-pressed={value === option.id}
-          onClick={() => onChange(option.id)}
-          className={cn(
-            // 44px tap target on a phone, the dense chip from `sm` up.
-            "bg-popover text-foreground hover:bg-accent h-12 rounded-md border px-3 text-sm transition-colors duration-fast sm:h-8",
-            value === option.id && "border-foreground",
-          )}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  );
-}
+/** Each use case's mark in the one-click list. */
+const USE_CASE_ICONS: Record<OnboardingUseCase, Icon> = {
+  founder: RocketLaunchIcon,
+  engineering: CodeIcon,
+  product_design: PenNibIcon,
+  sales: HandshakeIcon,
+  marketing: MegaphoneIcon,
+  support: LifebuoyIcon,
+  finance_ops: CalculatorIcon,
+  hr_recruiting: UsersThreeIcon,
+  other: DotsThreeIcon,
+};
 
+/**
+ * One question, one click: the pick is saved and the wizard moves on. The
+ * answer is saved with the workspace; skipping is fine.
+ */
 function ProfileStep({
   projectId,
   saved,
   onSaved,
-  onBack,
 }: {
   projectId: string;
   saved: OnboardingProfile;
   onSaved: () => void;
-  onBack?: () => void;
 }) {
   const t = useTranslations("workspaceOnboarding");
   const queryClient = useQueryClient();
-  const [useCase, setUseCase] = useState<OnboardingUseCase | undefined>(
-    saved.use_case,
-  );
-  const [note, setNote] = useState(saved.use_case_note ?? "");
-  const [size, setSize] = useState<OnboardingCompanySize | undefined>(
-    saved.company_size,
-  );
-  const [domain, setDomain] = useState(saved.company_domain ?? "");
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState<OnboardingUseCase | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const profile = profileToSave({
-    use_case: useCase,
-    use_case_note: note,
-    company_size: size,
-    company_domain: domain,
-  });
-  const empty = Object.keys(profile).length === 0;
-
-  const save = async () => {
-    if (empty) {
-      onSaved();
-      return;
-    }
-    setSaving(true);
+  const pick = async (useCase: OnboardingUseCase) => {
+    if (saving) return;
+    setSaving(useCase);
     setError(null);
     try {
       // The answer is saved before the step moves on, and the cache takes the
       // server's copy, so a reload resumes from what the server holds.
-      const updated = await setWorkspaceOnboardingProfile(projectId, profile);
+      const updated = await setWorkspaceOnboardingProfile(
+        projectId,
+        profileToSave({ use_case: useCase, use_case_note: "", company_domain: "" }),
+      );
       // A read already in flight would land after this and put the old row back.
       await queryClient.cancelQueries({
         queryKey: qk.project.summary(projectId),
@@ -333,82 +363,52 @@ function ProfileStep({
     } catch (cause) {
       setError(t("profile.saveFailed", { reason: errorText(cause) }));
     } finally {
-      setSaving(false);
+      setSaving(null);
     }
   };
 
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        void save();
-      }}
-      className="flex flex-col gap-6"
-    >
-      <Field>
-        <FieldLabel>{t("profile.useCase")}</FieldLabel>
-        <ChoiceChips
-          label={t("profile.useCase")}
-          options={useCases.map((id) => ({ id, label: t(`useCases.${id}`) }))}
-          value={useCase}
-          onChange={setUseCase}
-        />
-        {useCase === "other" ? (
-          <Input
-            aria-label={t("profile.useCaseNote")}
-            placeholder={t("profile.useCaseNote")}
-            value={note}
-            maxLength={120}
-            onChange={(event) => setNote(event.target.value)}
-            className="mt-2"
-          />
-        ) : null}
-      </Field>
-      <Field>
-        <FieldLabel>{t("profile.size")}</FieldLabel>
-        <ChoiceChips
-          label={t("profile.size")}
-          options={companySizes.map((id) => ({
-            id,
-            label: t("profile.sizeOption", { size: id }),
-          }))}
-          value={size}
-          onChange={setSize}
-        />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor="workspace-onboarding-domain">
-          {t("profile.domain")}
-        </FieldLabel>
-        <Input
-          id="workspace-onboarding-domain"
-          placeholder={t("profile.domainPlaceholder")}
-          inputMode="url"
-          autoComplete="url"
-          value={domain}
-          onChange={(event) => setDomain(event.target.value)}
-          onBlur={() => setDomain((value) => normalizeDomain(value))}
-        />
-      </Field>
+    <div className="flex flex-col gap-4">
+      <div
+        role="group"
+        aria-label={t("profile.title")}
+        className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+      >
+        {useCases.map((id) => {
+          const Mark = USE_CASE_ICONS[id];
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={saved.use_case === id}
+              aria-busy={saving === id || undefined}
+              disabled={saving !== null}
+              onClick={() => void pick(id)}
+              className={cn(
+                "bg-popover text-foreground hover:bg-accent flex h-12 items-center gap-3 rounded-md border px-4 text-left text-sm transition-colors duration-fast disabled:opacity-60",
+                "focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none",
+                saved.use_case === id && "border-foreground",
+              )}
+            >
+              {saving === id ? (
+                <Loading className="size-4 shrink-0" />
+              ) : (
+                <Mark className="text-muted-foreground size-4 shrink-0" />
+              )}
+              <span className="min-w-0 truncate">{t(`useCases.${id}`)}</span>
+            </button>
+          );
+        })}
+      </div>
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>{error}</AlertDescription>
         </Alert>
       ) : null}
-      <StepFooter onBack={onBack} busy={saving}>
-        <Button
-          type="submit"
-          size="lg"
-          disabled={saving}
-          aria-busy={saving || undefined}
-          className="hit-area-y-1 gap-1.5"
-        >
-          {saving ? <Loading className="size-4 shrink-0" /> : null}
-          {empty ? t("skip") : t("continue")}
-          {saving ? null : <ArrowRightIcon className="size-4 shrink-0" />}
-        </Button>
-      </StepFooter>
-    </form>
+      <StepActions>
+        <SkipButton disabled={saving !== null} onClick={onSaved} />
+      </StepActions>
+    </div>
   );
 }
 
@@ -451,12 +451,10 @@ function ModelStep({
   projectId,
   models,
   onNext,
-  onBack,
 }: {
   projectId: string;
   models: ModelsView;
   onNext: () => void;
-  onBack?: () => void;
 }) {
   const t = useTranslations("workspaceOnboarding");
   const { openConnectProvider, modal } = useModelConnectionGate(undefined, {
@@ -509,18 +507,117 @@ function ModelStep({
           </Button>
         </>
       )}
-      <StepFooter onBack={onBack}>
-        <Button
-          type="button"
-          size="lg"
-          className="hit-area-y-1 gap-1.5"
-          onClick={onNext}
-        >
-          {models.ready > 0 ? t("continue") : t("skip")}
-          <ArrowRightIcon className="size-4 shrink-0" />
-        </Button>
-      </StepFooter>
+      <StepActions>
+        {models.ready > 0 ? (
+          <Button
+            type="button"
+            size="lg"
+            className="hit-area-y-1 w-full gap-1.5"
+            onClick={onNext}
+          >
+            {t("continue")}
+            <ArrowRightIcon className="size-4 shrink-0" />
+          </Button>
+        ) : (
+          <SkipButton onClick={onNext} />
+        )}
+      </StepActions>
     </div>
+  );
+}
+
+/** A Teams install the bot can answer in: published, or one that never publishes. */
+function teamsLive(
+  install: { publishState?: string | null } | null | undefined,
+): boolean {
+  return Boolean(install) && (install?.publishState == null || install.publishState === "published");
+}
+
+/**
+ * The team chat `/signup` was told about. Adding Kortix to it is the step's
+ * one main action; the install runs in a new tab, and the step reads the
+ * server's install when the person comes back, so a skipped step never reads
+ * "Connected".
+ */
+function ChatStep({
+  projectId,
+  chat,
+  apps,
+  onNext,
+}: {
+  projectId: string;
+  chat: OnboardingChat;
+  apps: AppsView;
+  onNext: () => void;
+}) {
+  const t = useTranslations("workspaceOnboarding");
+  const teams = useTeamsInstall(chat === "teams" ? projectId : null);
+  const refetchTeams = teams.refetch;
+  useEffect(() => {
+    if (chat !== "teams") return;
+    const onFocus = () => void refetchTeams();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [chat, refetchTeams]);
+
+  const done = chat === "slack" ? apps.slackInstalled : teamsLive(teams.data);
+  const brand = chat === "teams" ? "Teams" : "Slack";
+  // Slack's one-click install where this server has the Slack app; otherwise
+  // the Channels page, which holds every other way to connect.
+  const installUrl = chat === "slack" ? apps.slackInstallUrl : null;
+  const label = installUrl
+    ? t("chat.add", { channel: brand })
+    : t("chat.setUp", { channel: brand });
+  const Mark = chat === "teams" ? MicrosoftTeams : Slack;
+  const name = chat === "teams" ? t("chat.teams") : "Slack";
+
+  if (done) {
+    return (
+      <>
+        <ul>
+          <AppRow
+            logo={
+              <span aria-hidden className="flex size-8 shrink-0 items-center justify-center">
+                <Mark className="size-5" />
+              </span>
+            }
+            name={name}
+            meta={t("chat.meta")}
+            done
+            action={null}
+          />
+        </ul>
+        <StepActions>
+          <Button type="button" size="lg" className="hit-area-y-1 w-full gap-1.5" onClick={onNext}>
+            {t("continue")}
+            <ArrowRightIcon className="size-4 shrink-0" />
+          </Button>
+        </StepActions>
+      </>
+    );
+  }
+
+  return (
+    <StepActions className="mt-0">
+      <Button asChild size="lg" className="hit-area-y-1 w-full gap-2">
+        {installUrl ? (
+          <a href={installUrl} target="_blank" rel="noopener noreferrer">
+            <Mark className="size-4 shrink-0" />
+            {label}
+          </a>
+        ) : (
+          <UiLink
+            href={`/workspaces/${projectId}/admin/connectors?scope=channels`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Mark className="size-4 shrink-0" />
+            {label}
+          </UiLink>
+        )}
+      </Button>
+      <SkipButton onClick={onNext} />
+    </StepActions>
   );
 }
 
@@ -530,7 +627,6 @@ type AppsView = {
   connectors: AdminConnector[];
   slackInstalled: boolean;
   slackInstallUrl: string | null;
-  connected: number;
   refresh: () => void;
 };
 
@@ -545,6 +641,9 @@ function useWorkspaceApps(projectId: string): AppsView {
   const slackInstall = useQuery({
     queryKey: ["channels", "slack-install", projectId],
     queryFn: () => getSlackInstallation(projectId),
+    // The install runs in another tab: the return to this one must read it,
+    // whatever the host's default staleness.
+    staleTime: 0,
     refetchOnWindowFocus: true,
   });
   const slackMode = useQuery({
@@ -553,8 +652,6 @@ function useWorkspaceApps(projectId: string): AppsView {
   });
   const connectors = connectorsQuery.data?.connectors ?? [];
   const slackInstalled = Boolean(slackInstall.data);
-  const connectedApps = new Set(connectors.filter((connector) => connectorState(connector) === "connected").map((connector) => connector.name.trim().toLowerCase()));
-  if (slackInstalled) connectedApps.add("slack");
   return {
     loading: connectorsQuery.isLoading || slackInstall.isLoading,
     failed: connectorsQuery.isError || slackInstall.isError,
@@ -563,7 +660,6 @@ function useWorkspaceApps(projectId: string): AppsView {
     slackInstallUrl: slackMode.data?.oauth_available
       ? slackMode.data.install_url
       : null,
-    connected: connectedApps.size,
     refresh: () => {
       void connectorsQuery.refetch();
       void slackInstall.refetch();
@@ -582,37 +678,63 @@ function connectorState(
     : "needs_account";
 }
 
-function AppsStep({ projectId, apps, selected, onSelected, setup = false, onNext, onBack }: {
+/** Team chats have their own step (from `/signup`) and their own page: never a tool row. */
+const CHAT_APPS = new Set(["slack", "microsoft-teams", "microsoftteams", "teams", "telegram", "discord", "whatsapp"]);
+/** How many apps the step offers. More is one link away. */
+const APP_COUNT = 6;
+
+/**
+ * The apps of the use case the person chose on the first step, then the
+ * catalogue's popular ones, each connected in place from its own row. A row
+ * reads "Connected" only from the server's installed profile of that app,
+ * matched by kind, never from a profile that only shares its name.
+ */
+function AppsStep({ projectId, useCase, apps, finish }: {
   projectId: string;
+  /** The first step's answer. Without one the step lists the popular apps. */
+  useCase: OnboardingUseCase | undefined;
   apps: AppsView;
-  selected: CatalogEntry[];
-  onSelected: (entries: CatalogEntry[]) => void;
-  setup?: boolean;
-  onNext: () => void;
-  onBack?: () => void;
+  /** The step's one forward action opens the workspace through this. */
+  finish: FinishView;
 }) {
   const t = useTranslations("workspaceOnboarding");
-  const [search, setSearch] = useState("");
-  const catalog = useCatalog(projectId, search, { enabled: !setup });
+  const catalog = useCatalog(projectId, "", { enabled: true });
+  const popular = catalog.sections.find((section) => section.key === POPULAR_SECTION)?.items;
+  // An app the catalogue does not serve to this workspace drops out, and a
+  // popular app takes its row.
+  const forUseCase = useQueries({
+    queries: onboardingAppIds(useCase).map((id) => ({
+      queryKey: ["onboarding-app", projectId, id],
+      queryFn: () => getDiscoverConnector(projectId, id),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+  });
+  const loading = catalog.isLoading || forUseCase.some((query) => query.isPending);
+  const offered = (entries: CatalogEntry[]) =>
+    entries
+      .filter((entry) => entry.connector.kind !== "kortix" && !CHAT_APPS.has(entry.slug.toLowerCase()))
+      .map((entry) => ({ id: entry.key, entry }));
+  const shown = pickOnboardingApps(
+    offered(forUseCase.flatMap((query) => (query.data?.item ? [catalogEntryFromDiscover(query.data.item)] : []))),
+    offered(popular?.length ? popular : catalog.entries),
+    APP_COUNT,
+  ).map(({ entry }) => entry);
   const installedDetails = useQueries({
-    queries: selected.map((entry) => ({
+    queries: shown.map((entry) => ({
       queryKey: ["onboarding-installed", projectId, entry.connector.id, apps.connectors],
       queryFn: () => getDiscoverConnector(projectId, entry.connector.id),
-      enabled: setup && entry.connector.kind !== "kortix",
       staleTime: 0,
     })),
   });
-  const selectedKeys = new Set(selected.map((entry) => entry.key));
-  const toggle = (entry: CatalogEntry) => onSelected(selectedKeys.has(entry.key)
-    ? selected.filter((item) => item.key !== entry.key) : [...selected, entry]);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [failures, setFailures] = useState<Record<string, string>>({});
   // The connector slug a first attempt chose, so a retry reuses the connector
   // it created instead of adding a second one.
   const chosenSlugs = useRef<Record<string, string>>({});
 
-  // The server's installed profiles of a selected app (refreshed by
-  // connector changes), matched by kind: never a profile that only shares its name.
+  // The server's installed profiles of an app (refreshed by connector
+  // changes), matched by kind: never a profile that only shares its name.
   const installedConnectors = (entry: CatalogEntry, index: number) => {
     const installed = installedDetails[index]?.data?.installed ?? entry.connector.installed ?? [];
     return apps.connectors.filter((connector) =>
@@ -654,60 +776,104 @@ function AppsStep({ projectId, apps, selected, onSelected, setup = false, onNext
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      {apps.failed ? <Alert variant="destructive"><AlertDescription>{t("apps.readFailed")}</AlertDescription>
-        <AlertActions><Button onClick={apps.refresh} variant="outline">{t("tryAgain")}</Button></AlertActions></Alert> : null}
-      {!setup ? <>
-        <Input aria-label={t("apps.search")} placeholder={t("apps.search")}
-          value={search} onChange={(event) => setSearch(event.target.value)} />
-        <div className="max-h-96 overflow-y-auto rounded-md border p-3">
-        <ConnectorBrowse state={catalog} connectedKeys={connectedCatalogKeys(apps.connectors)}
-          hrefFor={(entry) => appHref(projectId, appRefFromEntry(entry))}
-          install={{ ready: !apps.loading, canWrite: false, pendingKey: null, onInstall: () => {} }}
-          selection={{ keys: selectedKeys, onToggle: toggle }}
-          emptyTitle={t("apps.noResults")} emptyDescription={t("apps.more")} />
+    <>
+      {apps.failed || catalog.isError ? (
+        <Alert variant="destructive" className="mb-4">
+          <AlertDescription>{t("apps.readFailed")}</AlertDescription>
+          <AlertActions>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                apps.refresh();
+                catalog.refetch();
+              }}
+            >
+              {t("tryAgain")}
+            </Button>
+          </AlertActions>
+        </Alert>
+      ) : null}
+      {loading ? (
+        <div aria-label={t("apps.loading")} className="flex flex-col gap-2">
+          {Array.from({ length: APP_COUNT }, (_, position) => (
+            <Skeleton key={position} className="h-14 w-full" />
+          ))}
         </div>
-      </> : <ul className="flex flex-col gap-3">
-        {selected.map((entry, index) => {
-          const app = entry.connector.composio ?? entry;
-          const managed = entry.connector.kind === "composio";
-          const slack = entry.connector.kind === "kortix" && entry.slug === "slack";
-          const installed = installedConnectors(entry, index);
-          const done = slack ? apps.slackInstalled
-            : installed.some((connector) => connectorState(connector) === "connected");
-          return <AppRow key={entry.key} name={entry.name} meta={entry.description ?? entry.name}
-            logo={<ConnectorLogo source={{ icon: entry.icon }} size="md" />}
-            done={done} error={failures[app.slug]}
-            action={managed ? <Button type="button" variant="outline" size="sm"
-              disabled={connecting !== null} aria-busy={connecting === app.slug || undefined}
-              aria-label={t("apps.connectName", { name: entry.name })} onClick={() => connect(app, installed[0])}>
-              {connecting === app.slug ? <Loading className="size-4 shrink-0" /> : null}{t("apps.connect")}
-            </Button> : <Button asChild variant="outline" size="sm"><UiLink target="_blank" rel="noopener noreferrer"
-              href={slack && apps.slackInstallUrl ? apps.slackInstallUrl : appHref(projectId, appRefFromEntry(entry))}>
-              {t("apps.connect")}</UiLink></Button>} />;
-        })}
-      </ul>}
-      <p className="text-muted-foreground text-xs text-pretty">
-        {t("apps.more")}{" "}
-        <UiLink
-          href={`/workspaces/${projectId}/admin/connectors`}
-          className="text-foreground underline underline-offset-2"
-        >
-          {t("apps.browse")}
-        </UiLink>
-      </p>
-      <StepFooter onBack={onBack}>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {shown.map((entry, index) => {
+            const app = entry.connector.composio ?? entry;
+            const managed = entry.connector.kind === "composio";
+            const installed = installedConnectors(entry, index);
+            const done = installed.some((connector) => connectorState(connector) === "connected");
+            return (
+              <AppRow
+                key={entry.key}
+                name={entry.name}
+                meta={entry.description ?? ""}
+                logo={<ConnectorLogo source={{ icon: entry.icon }} size="md" />}
+                done={done}
+                error={failures[app.slug]}
+                action={
+                  managed ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={connecting !== null}
+                      aria-busy={connecting === app.slug || undefined}
+                      aria-label={t("apps.connectName", { name: entry.name })}
+                      onClick={() => connect(app, installed[0])}
+                    >
+                      {connecting === app.slug ? <Loading className="size-4 shrink-0" /> : null}
+                      {t("apps.connect")}
+                    </Button>
+                  ) : (
+                    <Button asChild variant="outline" size="sm">
+                      <UiLink
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={t("apps.connectName", { name: entry.name })}
+                        href={appHref(projectId, appRefFromEntry(entry))}
+                      >
+                        {t("apps.connect")}
+                      </UiLink>
+                    </Button>
+                  )
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
+      <UiLink
+        href={`/workspaces/${projectId}/admin/connectors`}
+        className="text-muted-foreground hover:text-foreground mx-auto mt-4 block w-fit text-sm transition-colors duration-fast"
+      >
+        {t("apps.browse")}
+      </UiLink>
+      {finish.error ? (
+        <Alert variant="destructive" className="mt-4">
+          <AlertDescription>{finish.error}</AlertDescription>
+        </Alert>
+      ) : null}
+      <StepActions>
         <Button
           type="button"
           size="lg"
-          className="hit-area-y-1 gap-1.5"
-          onClick={onNext}
+          className="hit-area-y-1 w-full gap-1.5"
+          disabled={finish.busy}
+          aria-busy={finish.busy || undefined}
+          onClick={() => void finish.run()}
         >
-          {setup || selected.length > 0 ? t("continue") : t("skip")}
-          <ArrowRightIcon className="size-4 shrink-0" />
+          {finish.busy ? <Loading className="size-4 shrink-0" /> : null}
+          {t("finish.cta")}
+          {finish.busy ? null : <ArrowRightIcon className="size-4 shrink-0" />}
         </Button>
-      </StepFooter>
-    </div>
+      </StepActions>
+    </>
   );
 }
 
@@ -728,20 +894,22 @@ function AppRow({
 }) {
   const t = useTranslations("workspaceOnboarding");
   return (
-    <li className="bg-popover flex min-h-20 items-center gap-3 rounded-md border px-4 py-4">
+    <li className="bg-popover flex items-center gap-3 rounded-lg border px-3 py-2.5">
       {logo}
       <div className="flex min-w-0 flex-1 flex-col">
-        <span className="text-foreground truncate text-sm">{name}</span>
-        <span
-          role={error ? "alert" : undefined}
-          className={cn(
-            "text-pretty text-xs",
-            error ? "text-kortix-red" : "text-muted-foreground",
-          )}
-          title={error}
-        >
-          {error ?? meta}
-        </span>
+        <span className="text-foreground truncate text-sm font-medium">{name}</span>
+        {error || meta ? (
+          <span
+            role={error ? "alert" : undefined}
+            className={cn(
+              "truncate text-xs",
+              error ? "text-kortix-red" : "text-muted-foreground",
+            )}
+            title={error ?? meta}
+          >
+            {error ?? meta}
+          </span>
+        ) : null}
       </div>
       {done ? (
         <span role="status" className="text-muted-foreground flex shrink-0 items-center gap-1.5 text-xs">
@@ -764,114 +932,5 @@ function StatusMark({ done }: { done: boolean }) {
       aria-hidden
       className="border-muted-foreground size-4 shrink-0 rounded-full border border-dashed"
     />
-  );
-}
-
-function FinishStep({
-  projectId,
-  profileSaved,
-  models,
-  apps,
-  onFinished,
-  onBack,
-}: {
-  projectId: string;
-  profileSaved: boolean;
-  models: ModelsView;
-  apps: AppsView;
-  onFinished: () => void;
-  onBack?: () => void;
-}) {
-  const t = useTranslations("workspaceOnboarding");
-  const queryClient = useQueryClient();
-  const [finishing, setFinishing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const finish = async () => {
-    setFinishing(true);
-    setError(null);
-    try {
-      // Waited for: the wizard leaves only once the server holds the stamp,
-      // so a refused write keeps the person here with the reason.
-      const updated = await setWorkspaceOnboardingComplete(projectId, true);
-      await queryClient.cancelQueries({
-        queryKey: qk.project.summary(projectId),
-      });
-      queryClient.setQueryData(qk.project.summary(projectId), updated);
-      onFinished();
-    } catch (cause) {
-      setError(t("finish.failed", { reason: errorText(cause) }));
-      setFinishing(false);
-    }
-  };
-
-  const rows = [
-    {
-      key: "profile",
-      done: profileSaved,
-      label: profileSaved
-        ? t("finish.profileSaved")
-        : t("finish.profileSkipped"),
-    },
-    {
-      key: "model",
-      done: models.ready > 0,
-      label:
-        models.ready > 0
-          ? t("model.ready", { count: models.ready })
-          : t("finish.modelMissing"),
-    },
-    {
-      key: "apps",
-      done: apps.connected > 0,
-      label:
-        apps.connected > 0
-          ? t("finish.appsConnected", { count: apps.connected })
-          : t("finish.appsSkipped"),
-    },
-  ];
-
-  return (
-    <div className="flex flex-col gap-5">
-      <ul className="bg-popover divide-border divide-y rounded-md border">
-        {rows.map((row) => (
-          <li
-            key={row.key}
-            className="flex items-center gap-3 px-3 py-3 text-sm"
-          >
-            <StatusMark done={row.done} />
-            <span
-              className={row.done ? "text-foreground" : "text-muted-foreground"}
-            >
-              {row.label}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {models.ready === 0 && !models.loading ? (
-        <Alert variant="warning">
-          <AlertDescription>{t("finish.modelWarning")}</AlertDescription>
-        </Alert>
-      ) : null}
-      {error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      ) : null}
-      <StepFooter onBack={onBack} busy={finishing}>
-        <Button
-          type="button"
-          size="lg"
-          className="hit-area-y-1 gap-1.5"
-          disabled={finishing}
-          aria-busy={finishing || undefined}
-          onClick={() => void finish()}
-        >
-          {finishing ? <Loading className="size-4 shrink-0" /> : null}
-          {t("finish.cta")}
-          {finishing ? null : <ArrowRightIcon className="size-4 shrink-0" />}
-        </Button>
-      </StepFooter>
-    </div>
   );
 }

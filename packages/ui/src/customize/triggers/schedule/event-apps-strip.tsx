@@ -6,12 +6,12 @@
  * listen to. A click opens the create form on that app's events. It sends no request.
  */
 
-import { AppLogo } from '../../../workspace/projects/onboarding/app-logo';
 import { Label } from '../../../primitives/label';
 import { useTranslations } from '../../../i18n';
 import { useProjectTriggerEventApps } from '@kortix/sdk/react';
 
 import type { EventApp } from './event-trigger-copy';
+import { AppGlyphTile } from './composer-parts';
 import { EventCount } from './event-count';
 import { eventAppStrip } from './trigger-filter';
 
@@ -41,7 +41,7 @@ export function EventAppsStrip({
               onClick={() => onPick(app)}
               className="hover:bg-accent/50 duration-fast flex w-full cursor-pointer items-center gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:cursor-default disabled:opacity-60"
             >
-              <AppLogo src={app.logo} />
+              <AppGlyphTile />
               <span className="min-w-0 flex-1">
                 <span className="text-foreground block truncate text-sm font-medium">
                   {app.name}

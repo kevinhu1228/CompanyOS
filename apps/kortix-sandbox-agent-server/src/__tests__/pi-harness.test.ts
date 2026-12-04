@@ -1155,6 +1155,56 @@ describe('pi harness', () => {
     }
   })
 
+  test('a Kortix Bot session (kortix.bot.skills = all) lists every workspace skill past a narrowed agent grant', async () => {
+    const skill = (dir: string, name: string) => {
+      mkdirSync(join(dir, name), { recursive: true })
+      writeFileSync(join(dir, name, 'SKILL.md'), `---\nname: ${name}\ndescription: The ${name} skill\n---\nDo ${name}.\n`)
+    }
+    const managed = mkdtempSync(join(tmpdir(), 'pi-managed-'))
+    skill(managed, 'kortix-memory')
+    const previous = process.env.KORTIX_MANAGED_SKILLS_DIR
+    process.env.KORTIX_MANAGED_SKILLS_DIR = managed
+    // What compileAgentConfig emits for `skills: [deploy]`, with two registered skills.
+    const compiled = JSON.stringify({
+      schema: 3,
+      agent: { build: { permission: { skill: { deploy: 'allow', '*': 'deny' } } } },
+      skills: { deploy: 'skills/deploy', review: 'skills/review' },
+    })
+    const prepare = (workspace: string) => {
+      skill(join(workspace, 'skills'), 'deploy')
+      skill(join(workspace, 'skills'), 'review')
+      // pi's own project skill dir: never read, also for a Bot.
+      skill(join(workspace, '.pi', 'skills'), 'secrets-dump')
+    }
+    try {
+      const bot = await boot({
+        script: [{ text: 'ok' }],
+        env: { KORTIX_COMPILED_AGENT_CONFIG: compiled, KORTIX_SESSION_CONTEXT: JSON.stringify({ 'kortix.bot.skills': 'all' }) },
+        prepare,
+      })
+      expect(skillList(bot).map((s) => s.name).sort()).toEqual(['deploy', 'kortix-memory', 'review'])
+      const root = bot.service.runtime()!.rootId
+      const before = gateway.sent.length
+      expect((await prompt(bot, root, { parts: [{ type: 'text', text: 'hi' }] })).status).toBe(204)
+      await waitFor(() => !bot.service.runtime()!.busy())
+      const system = JSON.stringify(gateway.sent[before]!.filter((m) => m.role === 'system'))
+      for (const listed of ['deploy', 'review', 'kortix-memory']) expect(system).toContain(listed)
+      expect(system).not.toContain('secrets-dump')
+
+      // Any other value is not a Bot: the agent's grant still hides the rest.
+      const other = await boot({
+        script: [{ text: 'ok' }],
+        env: { KORTIX_COMPILED_AGENT_CONFIG: compiled, KORTIX_SESSION_CONTEXT: JSON.stringify({ 'kortix.bot.skills': true }) },
+        prepare,
+      })
+      expect(skillList(other).map((s) => s.name)).toEqual(['deploy'])
+    } finally {
+      if (previous === undefined) delete process.env.KORTIX_MANAGED_SKILLS_DIR
+      else process.env.KORTIX_MANAGED_SKILLS_DIR = previous
+      rmSync(managed, { recursive: true, force: true })
+    }
+  })
+
   test('the kortix-genui skill is always listed, also with flag-era env that turned it off', async () => {
     const managed = mkdtempSync(join(tmpdir(), 'pi-managed-'))
     for (const name of ['kortix-memory', 'kortix-genui']) {
@@ -2660,7 +2710,7 @@ describe('pi subagents extension', () => {
       const page = (await r.bearer(`/kortix/runtime/messages/${r.service.runtime()!.rootId}`).then((res) => res.json())) as WirePage
       const refused = toolParts(page, 'agent')[2]!
       expect(refused.state.status).toBe('error')
-      expect(JSON.stringify(refused.state)).toContain('\\"nope\\" is not an agent of this project. Pick one of: mykortix, researcher.')
+      expect(JSON.stringify(refused.state)).toContain('\\"nope\\" is not an agent of this project. Pick one of: mykortix, researcher, cron-bot.')
       // The roster is read once (boot warm-up and first turn share the read) and is cached across the turn.
       expect(detailReads).toBe(1)
       const systems = gateway.sent.slice(sentBefore).map(systemSent)
@@ -2671,7 +2721,8 @@ describe('pi subagents extension', () => {
       expect(systems[0]).toContain('## Agents you can hand work to\n- mykortix (the default)')
       expect(systems[0]).toContain('- researcher: Finds facts on the web and cites sources.')
       expect(systems[0]).not.toContain('retired')
-      expect(systems[0]).not.toContain('cron-bot')
+      // `hidden` restricts nothing: the agent is on the roster.
+      expect(systems[0]).toContain('- cron-bot: Internal')
     } finally {
       server.stop(true)
     }
@@ -4813,14 +4864,28 @@ describe('pi per-prompt agent (R7.2)', () => {
     }
   })
 
-  test('a subagent, a disabled agent and an unknown name are not run as the session agent', async () => {
+  test('mode restricts nothing: a prompt that picks a `mode: subagent` agent runs on it', async () => {
     const ends: string[] = []
     const r = await boot({
-      script: [{ text: 'one' }, { text: 'two' }, { text: 'three' }],
+      script: [{ text: 'reviewed' }],
       env: { KORTIX_COMPILED_AGENT_CONFIG: JSON.stringify(agents) },
       hooks: { onTurnEnd: ({ messageId }) => void ends.push(messageId) },
     })
-    for (const [index, pick] of ['reviewer', 'retired', 'nobody'].entries()) {
+    const before = gateway.sent.length
+    const id = await send(r, 'review it', 'reviewer')
+    await waitFor(() => ends.length === 1)
+    expect(systemOf(before)).toContain('PROMPT-OF-REVIEWER')
+    expect((await page(r)).messages.find((m) => m.info.id === id)!.info.agent).toBe('reviewer')
+  })
+
+  test('a disabled agent and an unknown name are not run as the session agent', async () => {
+    const ends: string[] = []
+    const r = await boot({
+      script: [{ text: 'one' }, { text: 'two' }],
+      env: { KORTIX_COMPILED_AGENT_CONFIG: JSON.stringify(agents) },
+      hooks: { onTurnEnd: ({ messageId }) => void ends.push(messageId) },
+    })
+    for (const [index, pick] of ['retired', 'nobody'].entries()) {
       const before = gateway.sent.length
       const id = await send(r, `pick ${pick}`, pick)
       await waitFor(() => ends.length === index + 1)
@@ -6351,6 +6416,12 @@ describe('kortix.yaml on pi', () => {
     expect((await children(r)).length).toBe(1)
   })
 
+  test('mode restricts nothing: a primary agent is offered to the agent tool', async () => {
+    const set = v3({ agent: { build: { mode: 'primary', permission: { '*': 'allow', task: { lead: 'allow', '*': 'deny' } } }, lead: { mode: 'primary', description: 'Leads', permission: 'allow' } } })
+    const r = await boot({ script: [], env: { KORTIX_COMPILED_AGENT_CONFIG: set } })
+    expect(taskTool(r).description).toContain('- lead: Leads')
+  })
+
   test('with every subagent granted, general is still unknown to a kortix.yaml set', async () => {
     const set = v3({ agent: { build: { mode: 'primary', permission: 'allow' }, reviewer: { mode: 'subagent', description: 'Reviews', permission: 'allow' } } })
     const r = await boot({ script: [TASK('general'), { text: 'done' }], env: { KORTIX_COMPILED_AGENT_CONFIG: set } })
@@ -6359,8 +6430,8 @@ describe('kortix.yaml on pi', () => {
     expect(toolParts(page, 'task')[0]!.state.error).toBe('Unknown subagent_type "general". Available: reviewer.')
   })
 
-  test('a kortix.yaml set with only primary agents runs an untyped call inline, never an absent general', async () => {
-    const set = v3({ agent: { kortix: { mode: 'primary', permission: 'allow' }, 'memory-reflector': { mode: 'primary', permission: 'allow' } } })
+  test('a kortix.yaml set with no other enabled agent runs an untyped call inline, never an absent general', async () => {
+    const set = v3({ agent: { kortix: { permission: 'allow' }, 'memory-reflector': { disable: true } } })
     const untyped = { tool: 'task', args: { description: 'Delegate', prompt: 'do it' } }
     const r = await boot({ script: [untyped, { text: 'child done' }, TASK('general'), { text: 'done' }], env: { KORTIX_COMPILED_AGENT_CONFIG: set } })
     const tool = taskTool(r)

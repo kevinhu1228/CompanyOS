@@ -38,6 +38,7 @@ import {
   serializeConnection,
 } from '../lib/connection-view';
 import { workspaceIdParam } from '../../shared/route-params';
+import { assertNoAccountDataBoundary } from '../../accounts/data-boundary-core';
 
 /**
  * The owner/admin roster shape is narrower than Connection.
@@ -420,6 +421,10 @@ export function registerConnectionsRoutes(): void {
           409,
         );
       }
+      // Composio and Pipedream run in the United States (accounts/data-boundary.ts).
+      if (connector.providerType === 'composio' || connector.providerType === 'pipedream') {
+        await assertNoAccountDataBoundary(loaded.row.accountId, 'connectors');
+      }
       // No connector-level gate: every connector can hold both a shared project
       // account and each member's own private one. Refusing here is what left a
       // former `user`-strategy connector with no connect flow at all.
@@ -537,6 +542,10 @@ export function registerConnectionsRoutes(): void {
           { error: 'Computer accounts are added by pairing a computer (POST /projects/{projectId}/computers)' },
           409,
         );
+      }
+      // Composio and Pipedream run in the United States (accounts/data-boundary.ts).
+      if (connector.providerType === 'composio' || connector.providerType === 'pipedream') {
+        await assertNoAccountDataBoundary(loaded.row.accountId, 'connectors');
       }
       const normalizedOwnerId = ownerType === 'project' ? null : ownerId;
       if (

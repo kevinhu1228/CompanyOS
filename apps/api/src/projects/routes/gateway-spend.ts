@@ -4,6 +4,9 @@ import { createRoute, z } from '@hono/zod-openapi';
 import { gatewayBudgets, gatewayRequestLogs } from '@kortix/db';
 import { db } from '../../shared/db';
 import { budgetSpends, monthToDateGatewaySpend } from '../../llm-gateway/budgets';
+import { groupRows, groupsForMemberRows } from '../../iam/group-read';
+import { actorOf, type Actor } from '../../iam/actor';
+import { visibleDirectory } from '../../iam/directory-visibility';
 import { auth, errors, json } from '../../openapi';
 import { PROJECT_ACTIONS } from '../../iam/actions';
 import {
@@ -28,6 +31,15 @@ import {
   totalSpendSql,
 } from '../../shared/llm-spend';
 import { workspaceIdParam } from '../../shared/route-params';
+
+/**
+ * The account groups a budget manager may see and cap: every group with the
+ * account's `group.read`, else only their own (iam/directory-visibility.ts).
+ */
+async function cappableGroups(actor: Actor, userId: string) {
+  const { groupIds } = await visibleDirectory(actor);
+  return groupIds === null ? groupRows({ accountId: actor.accountId }) : groupsForMemberRows(actor.accountId, userId);
+}
 
 export function registerGatewaySpendRoutes(): void {
   projectsApp.openapi(
@@ -361,10 +373,15 @@ export function registerGatewaySpendRoutes(): void {
       );
 
       const now = new Date();
-      // A non-manager reads the project budget and their own member budget
-      // and spend row, never another member's id, email or spend.
+      // A non-manager reads the project budget, the agent budgets, their own
+      // member budget, the budgets of their own groups and their own spend
+      // row, never another member's id, email or spend, nor another group.
       const { full } = await projectReadView(c, loaded);
-      const budgets = await db
+      const groups = full
+        ? await cappableGroups(await actorOf(c, loaded.row.accountId), loaded.userId)
+        : await groupsForMemberRows(loaded.row.accountId, loaded.userId);
+      const groupNames = new Map(groups.map((g) => [g.groupId, g.name]));
+      const rows = await db
         .select()
         .from(gatewayBudgets)
         .where(
@@ -375,6 +392,7 @@ export function registerGatewaySpendRoutes(): void {
               : sql`(${gatewayBudgets.subjectUserId} is null or ${gatewayBudgets.subjectUserId} = ${loaded.userId})`,
           ),
         );
+      const budgets = rows.filter((b) => b.scope !== 'group' || (!!b.subjectGroupId && groupNames.has(b.subjectGroupId)));
 
       const { project: projectSpend, members: memberRows } = await monthToDateGatewaySpend(
         projectId,
@@ -402,6 +420,9 @@ export function registerGatewaySpendRoutes(): void {
           scope: b.scope,
           subject_user_id: b.subjectUserId,
           subject_email: b.subjectUserId ? (emails.get(b.subjectUserId) ?? null) : null,
+          subject_agent_name: b.subjectAgentName,
+          subject_group_id: b.subjectGroupId,
+          subject_group_name: b.subjectGroupId ? (groupNames.get(b.subjectGroupId) ?? null) : null,
           limit_usd: Number(b.limitUsd),
           period: b.period,
           action: b.action,
@@ -416,6 +437,8 @@ export function registerGatewaySpendRoutes(): void {
           cost: r.cost,
           tokens: r.tokens,
         })),
+        // The account's groups a manager can cap; empty for anyone else.
+        groups: full ? groups.map((g) => ({ group_id: g.groupId, name: g.name })) : [],
       });
     },
   );
@@ -433,8 +456,12 @@ export function registerGatewaySpendRoutes(): void {
           content: {
             'application/json': {
               schema: z.object({
-                scope: z.enum(['project', 'member']),
+                scope: z.enum(['project', 'member', 'agent', 'group']),
                 subject_user_id: z.string().nullable().optional(),
+                /** scope 'agent': the agent whose sessions the budget caps. */
+                subject_agent_name: z.string().trim().min(1).max(128).nullable().optional(),
+                /** scope 'group': an account group of this project's account. */
+                subject_group_id: z.string().uuid().nullable().optional(),
                 limit_usd: z.number().positive(),
                 period: z.enum(['day', 'week', 'month']).optional(),
                 action: z.enum(['block', 'warn']).optional(),
@@ -459,14 +486,24 @@ export function registerGatewaySpendRoutes(): void {
         return c.json({ error: 'You do not have permission to set budgets' }, 403);
       }
 
-      const body = await c.req.json();
-      const scope = body.scope as 'project' | 'member';
+      const body = c.req.valid('json');
+      const scope = body.scope;
       const subjectUserId = scope === 'member' ? (body.subject_user_id ?? null) : null;
+      const subjectAgentName = scope === 'agent' ? (body.subject_agent_name ?? null) : null;
+      const subjectGroupId = scope === 'group' ? (body.subject_group_id ?? null) : null;
       if (scope === 'member' && !subjectUserId) {
         return c.json({ error: 'subject_user_id is required for a member budget' }, 400);
       }
-      const period = (body.period ?? 'month') as 'day' | 'week' | 'month';
-      const action = (body.action ?? 'block') as 'block' | 'warn';
+      if (scope === 'agent' && !subjectAgentName) {
+        return c.json({ error: 'subject_agent_name is required for an agent budget' }, 400);
+      }
+      if (scope === 'group') {
+        if (!subjectGroupId) return c.json({ error: 'subject_group_id is required for a group budget' }, 400);
+        const groups = await cappableGroups(await actorOf(c, loaded.row.accountId), loaded.userId);
+        if (!groups.some((g) => g.groupId === subjectGroupId)) return c.json({ error: "subject_group_id is not a group of this project's account" }, 400);
+      }
+      const period = body.period ?? 'month';
+      const action = body.action ?? 'block';
       const limit = String(body.limit_usd);
 
       const existing = await db
@@ -479,6 +516,8 @@ export function registerGatewaySpendRoutes(): void {
             subjectUserId
               ? eq(gatewayBudgets.subjectUserId, subjectUserId)
               : sql`${gatewayBudgets.subjectUserId} is null`,
+            subjectAgentName ? eq(gatewayBudgets.subjectAgentName, subjectAgentName) : undefined,
+            subjectGroupId ? eq(gatewayBudgets.subjectGroupId, subjectGroupId) : undefined,
           ),
         )
         .limit(1);
@@ -493,6 +532,8 @@ export function registerGatewaySpendRoutes(): void {
           projectId,
           scope,
           subjectUserId,
+          subjectAgentName,
+          subjectGroupId,
           limitUsd: limit,
           period,
           action,

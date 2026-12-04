@@ -12,6 +12,7 @@ mock.module('@kortix/sdk/react', () => ({
   useGatewayBudgets: () => ({ data: undefined }),
   useSetGatewayBudget: () => ({ mutate() {} }),
   useDeleteGatewayBudget: () => ({ mutate() {} }),
+  useVisibleAgents: () => [],
   qk: { project: { sessions: () => ['sessions'] } },
   contract: () => ({}),
 }));

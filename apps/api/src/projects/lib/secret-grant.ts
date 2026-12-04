@@ -221,6 +221,10 @@ export interface SessionSecretGrantInput {
    *  grant is unrestricted — the documented back-compat path, NOT a failure. */
   defaultBranch: string | null | undefined;
   manifestPath: string | null | undefined;
+  /** The project row's `metadata`, when the caller read it: the config store
+   *  then decides the `config_volume` flag with no query. Omitted: one query
+   *  per manifest read while the flag is available. */
+  metadata?: unknown;
   /** The agent this session is bound to (`project_sessions.agent_name`). */
   sessionAgent: string;
   /** The session itself: a My Kortix colleague's allowed list is read by it (colleague-access.ts). */
@@ -280,6 +284,8 @@ export async function isAgentLaunchableForProject(input: {
   repoUrl: string;
   defaultBranch: string | null | undefined;
   manifestPath: string | null | undefined;
+  /** As `SessionSecretGrantInput.metadata`. */
+  metadata?: unknown;
   agentName: string;
 }): Promise<boolean> {
   // No git context means no manifest and no per-agent governance: unchanged.
@@ -292,6 +298,7 @@ export async function isAgentLaunchableForProject(input: {
         defaultBranch: input.defaultBranch as string,
         manifestPath: input.manifestPath ?? 'kortix.yaml',
         gitAuthToken: null,
+        ...withProjectMetadata(input),
       },
       { rethrowReadErrors: true, forceRefresh },
     );
@@ -302,6 +309,16 @@ export async function isAgentLaunchableForProject(input: {
   } catch {
     return false;
   }
+}
+
+/**
+ * The row's `metadata` for the config store, only when the caller read it. A
+ * `metadata` key decides the `config_volume` flag (`configSourceFor`), so an
+ * absent value must not become the key: it would read every project as the
+ * platform default.
+ */
+function withProjectMetadata(input: { metadata?: unknown }): { metadata?: unknown } {
+  return input.metadata === undefined ? {} : { metadata: input.metadata };
 }
 
 async function loadGrantForRunningAgent(
@@ -326,6 +343,7 @@ async function loadGrantForRunningAgent(
         defaultBranch: input.defaultBranch,
         manifestPath: input.manifestPath ?? 'kortix.yaml',
         gitAuthToken: null,
+        ...withProjectMetadata(input),
       },
       { rethrowReadErrors: true, forceRefresh: input.forceRefresh },
     );

@@ -346,6 +346,14 @@ async function changesFromBase(repoPath: string, mergeBase: string, tip: string)
   return new Map(parseRawDiff(listed.stdout).map((change) => [change.path, change]));
 }
 
+/** The paths a merge of `headSha` changes: its changes since the merge base, or every path when there is none. */
+async function mergedPaths(repoPath: string, mergeBase: string | null, headSha: string): Promise<string[]> {
+  await ensureCommitTrees(repoPath, mergeBase ? [mergeBase, headSha] : [headSha]);
+  if (mergeBase) return [...(await changesFromBase(repoPath, mergeBase, headSha)).keys()];
+  const listed = await runGit(['ls-tree', '-r', '-z', '--name-only', headSha], repoPath, false);
+  return listed.stdout.split('\0').filter(Boolean);
+}
+
 /**
  * Make the files `git merge-tree` reads present on a partial store
  * (object-store.ts): the trees of the three commits, and the blobs of every
@@ -486,6 +494,13 @@ export async function mergeBranches(
   if (baseShaBefore === headSha) {
     throw new Error('Branches already point at the same commit');
   }
+  // A workspace served from its config volume refuses a merge into its default
+  // branch that changes a config path (409 `served_from_config_volume`). The
+  // change set is read only then: flag off costs no git call.
+  // Dynamic import: `projects/lib` imports this module.
+  const { assertNoServedConfigPaths, volumeServedWriteRule } = await import('../lib/config-volume-head');
+  const rule = await volumeServedWriteRule(project, baseRef);
+  if (rule) assertNoServedConfigPaths(rule, await mergedPaths(repoPath, mergeBase, headSha));
 
   // Fast-forward: just advance base to head and push.
   if (mergeBase === baseShaBefore) {

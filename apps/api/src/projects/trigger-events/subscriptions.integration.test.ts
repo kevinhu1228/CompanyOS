@@ -44,7 +44,7 @@ mock.module('../lib/triggers', () => ({
     if (kind === 'account_state')
       return { status: 'failed', error: 'No usable model for this account. Connect a provider key or upgrade the plan, then fire again.', errorCode: 'no_usable_model', retryable: false };
     if (kind === 'throws') throw new Error('sandbox unavailable');
-    return { status: 'fired', sessionId: 'sess_synthetic', deduped: kind === 'deduped' };
+    return { status: 'fired', deduped: kind === 'deduped' };
   },
 }));
 

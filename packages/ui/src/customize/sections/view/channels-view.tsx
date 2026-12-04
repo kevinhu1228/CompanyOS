@@ -114,6 +114,7 @@ import { DiscordChannelRow } from '../component/discord-channel-row';
 import { SlackChannelMock, SlackConnectCard } from '../component/slack-connect-card';
 import { ChannelHeroLayoutProvider } from '../component/channel-hero-frame';
 import { EmailHero } from '../../connectors/detail/email-inboxes';
+import { PhoneHero } from '../../connectors/detail/phone-numbers';
 import { ChannelBrandMark } from '../../../session/turn/channel-brand';
 import {
   type ChannelModelKey,
@@ -195,7 +196,10 @@ export function ChannelsSection({ projectId, platform }: { projectId: string; pl
   // no surface, and its inboxes are never read (EmailHero is not mounted).
   const emailFlag = useFeatureFlag(projectId, 'email_channel');
   const emailEnabled = emailFlag.enabled;
-  const loading = loadingInstall || loadingMode || emailFlag.isLoading;
+  // Phone numbers (Telnyx) are experimental behind `phone_channel`, like email.
+  const phoneFlag = useFeatureFlag(projectId, 'phone_channel');
+  const phoneEnabled = phoneFlag.enabled;
+  const loading = loadingInstall || loadingMode || emailFlag.isLoading || phoneFlag.isLoading;
   const tPages = useTranslations('connectorPages');
   const oauthInstallUrl = mode?.oauth_available ? mode.install_url : null;
   const canWrite =
@@ -217,7 +221,10 @@ export function ChannelsSection({ projectId, platform }: { projectId: string; pl
   const health = useChannelDeliveryHealth(projectId).data;
   const platforms: ChannelPlatform[] = platform
     ? [platform]
-    : failingFirst(CHANNEL_PLATFORM_IDS.filter((pf) => pf !== 'email' || emailEnabled), health);
+    : failingFirst(
+        CHANNEL_PLATFORM_IDS.filter((pf) => (pf !== 'email' || emailEnabled) && (pf !== 'phone' || phoneEnabled)),
+        health,
+      );
   // The Kortix tab also holds the computer, where this deployment can pair one
   // (the machine list answers 503 where computers are off).
   const computersEnabled = useTunnelConnections({ refetchInterval: false }).isSuccess;
@@ -259,6 +266,9 @@ export function ChannelsSection({ projectId, platform }: { projectId: string; pl
       case 'email':
         // Each inbox is an account on `kortix_email`: the hero counts them, Manage lists them.
         return <EmailHero projectId={projectId} canWrite={canWrite} />;
+      case 'phone':
+        // Each number is an account on `kortix_phone`: the hero counts them, Manage lists them.
+        return <PhoneHero projectId={projectId} canWrite={canWrite} />;
       case 'telegram':
         return <TelegramChannelRow projectId={projectId} canWrite={canWrite} />;
       case 'discord': {
@@ -286,6 +296,17 @@ export function ChannelsSection({ projectId, platform }: { projectId: string; pl
         featureKey="email_channel"
         featureName={tPages('emailGateName')}
         description={tPages('emailGateDescription')}
+      />
+    );
+  }
+
+  // The Phone page with the flag off: the standard flag-off screen, with its enable action.
+  if (platform === 'phone' && !phoneFlag.isLoading && !phoneEnabled) {
+    return (
+      <FeatureGateScreen
+        featureKey="phone_channel"
+        featureName={tPages('phoneGateName')}
+        description={tPages('phoneGateDescription')}
       />
     );
   }

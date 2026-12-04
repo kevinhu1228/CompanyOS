@@ -34,6 +34,7 @@ import { runPermissions } from './commands/permissions.ts';
 import { runProjects } from './commands/projects.ts';
 import { runProviders } from './commands/providers.ts';
 import { runReminders } from './commands/reminders.ts';
+import { runEvents } from './commands/events.ts';
 import { runGoals } from './commands/goals.ts';
 import { runEvals } from './commands/evals.ts';
 import { runCalendar } from './commands/calendar.ts';
@@ -266,6 +267,7 @@ const COMMAND_HANDLERS: Record<string, RootCommandHandler> = {
   // Hidden alias, not in the command table: the name `automations` had before Triggers won. Its `add` was runtime.
   automations: (rest) => runTriggers(rest[0] === 'add' || rest[0] === 'create' ? [...rest, '--runtime'] : rest),
   triggers: (rest) => runTriggers(rest),
+  events: (rest) => runEvents(rest),
   loops: (rest) => runReminders(rest),
   reminders: (rest) => runReminders(rest),
   chrome: (rest) => runChrome(rest),

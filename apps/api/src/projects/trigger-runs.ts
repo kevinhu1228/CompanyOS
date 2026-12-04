@@ -123,6 +123,7 @@ export function serializeTriggerRun({ row }: Pick<RunRow, 'row'>, costUsd: numbe
     session_id: row.sessionId,
     command_id: row.commandId,
     replay_of: row.replayOf,
+    event_id: row.eventId ?? null,
     payload_verified: row.payloadVerified,
     payload: redactRunPayload(row.payload) as Record<string, unknown>,
     scheduled_for: row.scheduledFor.toISOString(),

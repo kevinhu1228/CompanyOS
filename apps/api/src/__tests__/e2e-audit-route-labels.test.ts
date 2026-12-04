@@ -395,6 +395,25 @@ describe("a route label's events stand in for the request row", () => {
     return app;
   }
 
+  test('a role grant keeps only the emitted event on success, but keeps refused request rows', async () => {
+    for (const prefix of ['accounts', 'workspaces']) {
+      for (const succeeds of [true, false]) {
+        const status = succeeds ? 200 : 409;
+        auditRows = [];
+        const app = new Hono();
+        app.use('*', auditApiRequest);
+        app.post(`/v1/${prefix}/:workspaceId/iam/assignments`, async (c) => {
+          await recordAuditEvent({ action: 'iam.assignment.granted', resourceType: 'iam_assignment', resourceId: 'assignment-test' });
+          return c.json({ ok: status === 200 }, status);
+        });
+        await app.request(`/v1/${prefix}/test-workspace/iam/assignments`, { method: 'POST' });
+        expect(auditRows.map((row) => row.action)).toEqual(
+          status === 200 ? ['iam.assignment.granted'] : ['iam.assignment.granted', 'iam.assignment.grant'],
+        );
+      }
+    }
+  });
+
   test('the label names the request and lists the event its handler records', () => {
     const strategy = label('PUT', strategyRoute);
     expect(strategy.action).not.toBe('secret.strategy.changed');

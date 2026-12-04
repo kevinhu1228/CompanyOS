@@ -27,6 +27,9 @@ mock.module('../../llm-gateway/models/served-managed-models', () => ({
   servedManagedModels: () => [],
   platformVisionModelId: () => '',
 }));
+// The account's EU data boundary: none, without a database read.
+const boundaryCore = await import('../../accounts/data-boundary-core');
+mock.module('../../accounts/data-boundary-core', () => ({ ...boundaryCore, accountDataBoundary: async () => null }));
 const projectAccess = await import('../../repositories/project-model-access');
 mock.module('../../repositories/project-model-access', () => ({
   ...projectAccess,

@@ -21,7 +21,7 @@ const isDeep = (key: string) => {
 };
 
 function importedSpecifiers(): Map<string, string[]> {
-  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO_ROOT, encoding: 'utf8' })
+  const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\n')
     .filter((file) => /\.(tsx?|mts|mjs|cjs|js)$/.test(file) && !file.startsWith('packages/ui/dist/'));
   const found = new Map<string, string[]>();

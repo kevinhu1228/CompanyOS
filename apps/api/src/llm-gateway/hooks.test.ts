@@ -1,9 +1,13 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { tierGrantsAllModels } from '../billing/services/tiers';
 let accountTier = 'credits';
+// A test sets it to make the account's tier read fail.
+let tierFails = false;
 let billingCalls = 0;
 let budgetCalls = 0;
 let budgetActions: Array<string | undefined> = [];
+// What the block budget check answers; a test sets an exhausted budget.
+let budgetVerdict: { exceeded: boolean; message?: string; reservationId?: string } = { exceeded: false };
 
 // authorizeRequest() is the standalone/out-of-process gateway's combined
 // auth+billing+budget RPC (backs POST /internal/gateway/authorize). Before the
@@ -33,9 +37,15 @@ mock.module('../config', () => ({
   ),
 }));
 
+// The account's EU data boundary: none, without a database read.
+const boundaryCore = await import('../accounts/data-boundary-core');
+mock.module('../accounts/data-boundary-core', () => ({ ...boundaryCore, accountDataBoundary: async () => null }));
 mock.module('../billing/services/entitlements', () => ({
   accountHasEntitlement: async () => false,
-  getCachedAccountTier: async () => accountTier,
+  getCachedAccountTier: async () => {
+    if (tierFails) throw new Error('tier read failed');
+    return accountTier;
+  },
   // Mirrors the real resolver's tier-derived default (no operator override in
   // these fixtures). Uses the REAL tiers helper so 'none' vs managed-model
   // tier semantics can't drift from production.
@@ -82,6 +92,8 @@ mock.module('../repositories/account-tokens', () => ({
 // The order of the trace row write and the budget checks, per test.
 let calls: string[] = [];
 let budgetReleases = 0;
+// The arguments of the last budget release.
+let lastRelease: unknown[] = [];
 
 // Settlement stops at the usage write, after it names the row's route.
 mock.module('../shared/usage-events', () => ({
@@ -106,9 +118,12 @@ mock.module('./budgets', () => ({
     budgetCalls += 1;
     budgetActions.push(action);
     calls.push(`checkBudget ${action ?? 'block'}`);
-    return { exceeded: false };
+    return action === 'warn' ? { exceeded: false } : budgetVerdict;
   },
-  releaseBudgetReservation: () => { budgetReleases += 1; },
+  releaseBudgetReservation: (...args: unknown[]) => {
+    budgetReleases += 1;
+    lastRelease = args;
+  },
 }));
 
 // A minimal stand-in for the real `BillingGateError` (HTTPException + `.reason`)
@@ -150,6 +165,7 @@ describe('authorizeRequest — billing 402 carries the real reason, not a hardco
     billingCalls = 0;
     budgetCalls = 0;
     billingThrow = null;
+    budgetVerdict = { exceeded: false };
   });
 
   test.each([
@@ -208,6 +224,82 @@ describe('authorizeRequest — billing 402 carries the real reason, not a hardco
     expect(result.ok).toBe(true);
     expect(billingCalls).toBe(0);
     if (result.ok) expect(result.principal.billingHold).toBeUndefined();
+  });
+});
+
+// KRTX-1843: how the gateway budgets compose with the account's credits. Both
+// bind: budget headroom never admits a request the credit gate refuses, and
+// funded credits never admit a request an exhausted budget refuses.
+describe('authorizeRequest — budgets and the credit gate both bind (KRTX-1843)', () => {
+  beforeEach(() => {
+    accountTier = 'credits';
+    billingCalls = 0;
+    budgetCalls = 0;
+    billingThrow = null;
+    budgetVerdict = { exceeded: false };
+  });
+  afterEach(() => {
+    budgetVerdict = { exceeded: false };
+  });
+
+  test('out of credits refuses with the credit reason, whatever budget headroom is left', async () => {
+    billingThrow = () => {
+      throw new BillingGateError('insufficient_credits', 0, 'Out of credits. Top up to continue.', 'acct-1');
+    };
+    const result = await authorizeRequest('good');
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errorCode).toBe('insufficient_credits');
+  });
+
+  test('an exhausted budget refuses a funded account, naming the budget', async () => {
+    budgetVerdict = { exceeded: true, message: "The Design group's gateway budget is exhausted." };
+    const result = await authorizeRequest('good');
+    expect(billingCalls).toBe(1);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(402);
+      expect(result.errorCode).toBe('budget_exceeded');
+      expect(result.message).toBe("The Design group's gateway budget is exhausted.");
+    }
+  });
+
+  test("an admitted request's principal carries its budget entry, and its settlement releases that entry", async () => {
+    budgetVerdict = { exceeded: false, reservationId: 'entry-1' };
+    const result = await authorizeRequest('good', { deferBilling: true });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.principal.budgetReservationId).toBe('entry-1');
+    const event = { accountId: 'acct-1', actorUserId: 'user-1', projectId: 'proj-1', sessionId: 'session-1', provider: 'openai', model: 'm', promptTokens: 1, completionTokens: 1, cachedTokens: 0, cacheWriteTokens: 0, upstreamCost: 0, finalCost: 0, billingMode: 'none' as const, streaming: false, requestId: 'req-entry', budgetReservationId: 'entry-1' };
+    await recordGatewayUsage(event).catch(() => {});
+    expect(lastRelease).toEqual(['proj-1', 'user-1', 'session-1', 'entry-1']);
+  });
+
+  test('a zero-hold refusal event releases its budget entry and writes no usage row', async () => {
+    calls = [];
+    const event = { accountId: 'acct-1', actorUserId: 'user-1', projectId: 'proj-1', sessionId: 'session-1', provider: '', model: 'unknown', promptTokens: 0, completionTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, upstreamCost: 0, finalCost: 0, billingMode: 'none' as const, streaming: false, requestId: 'req-refused', billingHoldUsd: 0, budgetReservationId: 'entry-2' };
+    await recordGatewayUsage(event);
+    expect(lastRelease).toEqual(['proj-1', 'user-1', 'session-1', 'entry-2']);
+    expect(calls.filter((call) => call.startsWith('usage row'))).toEqual([]);
+  });
+
+  test('a new gateway whose tier read fails releases the budget entry its parallel check took', async () => {
+    budgetVerdict = { exceeded: false, reservationId: 'entry-3' };
+    lastRelease = [];
+    tierFails = true;
+    try {
+      await expect(authorizeRequest('good', { deferBilling: true })).rejects.toThrow('tier read failed');
+    } finally {
+      tierFails = false;
+    }
+    await Promise.resolve();
+    expect(lastRelease).toEqual(['proj-1', 'user-1', undefined, 'entry-3']);
+  });
+
+  test('a new gateway refuses an exhausted budget before the deferred credit hold', async () => {
+    budgetVerdict = { exceeded: true, message: "The researcher agent's gateway budget is exhausted." };
+    const result = await authorizeRequest('good', { deferBilling: true });
+    expect(billingCalls).toBe(0);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errorCode).toBe('budget_exceeded');
   });
 });
 

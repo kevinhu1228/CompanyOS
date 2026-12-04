@@ -103,6 +103,9 @@ export function sandboxCallbackUnreachableReason(): string | null {
 // user-facing paths and must not pay a fresh network round-trip on every call.
 const TUNNEL_PROBE_TTL_MS = 30_000;
 const TUNNEL_PROBE_TIMEOUT_MS = 3_000;
+// A new quick-tunnel hostname can take ~80 s to resolve (2026-12-03), so "restart" is wrong advice for a young tunnel.
+const TUNNEL_RETRY_ADVICE =
+  'A new tunnel can take up to about 2 minutes to resolve on this machine: wait and retry. Restart the dev stack (`pnpm dev`) only if it still fails after that.';
 let tunnelProbe: { base: string; reason: string | null; at: number } | null = null;
 
 /** Test seam: drop the cached verdict so a test can force a fresh probe. */
@@ -144,13 +147,13 @@ export async function sandboxCallbackDeadTunnelReason(
       reason =
         `The dev tunnel at ${config.KORTIX_URL} answered ${res.status} to a health probe. ` +
         `Cloud sandboxes cannot call back to this API through it, so a new sandbox would ` +
-        `boot but never become ready. Restart the dev stack (\`pnpm dev\`) to mint a fresh tunnel.`;
+        `boot but never become ready. ${TUNNEL_RETRY_ADVICE}`;
     }
   } catch {
     reason =
       `The dev tunnel at ${config.KORTIX_URL} is not answering. Cloud sandboxes cannot ` +
       `call back to this API through it, so a new sandbox would boot but never become ` +
-      `ready. Restart the dev stack (\`pnpm dev\`) to mint a fresh tunnel.`;
+      `ready. ${TUNNEL_RETRY_ADVICE}`;
   }
   tunnelProbe = { base, reason, at: now };
   return reason;

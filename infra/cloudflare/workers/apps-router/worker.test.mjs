@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import worker, { signAppRequest } from './worker.mjs';
+import worker, { setStartingRetryDelaysForTests, signAppRequest } from './worker.mjs';
 
 const originalFetch = globalThis.fetch;
 const originalCaches = globalThis.caches;
 afterEach(() => {
   globalThis.fetch = originalFetch;
   globalThis.caches = originalCaches;
+  setStartingRetryDelaysForTests(null);
 });
 
 /** caches.default: a Map keyed on the request URL, like the Workers Cache API. */
@@ -253,6 +254,108 @@ describe('Kortix Apps Cloudflare router', () => {
       const response = await get(appA);
       expect(response.status).toBe(200);
       expect(await response.text()).toBe('A');
+    });
+  });
+
+  describe('retry while the App is starting', () => {
+    const app = 'https://prod-docs-0123456789abcdef.apps.kortix.com/assets/app.js';
+    /** The API's answer to a browser sub-resource while it reports the App as starting. */
+    const starting = (status = 503) => Response.json(
+      { error: 'App deployment is starting', code: 'app_starting', status: 'starting' },
+      { status, headers: { 'retry-after': '3', 'cache-control': 'no-store' } },
+    );
+
+    test('retries a GET that got app_starting, re-signed, and returns the App response', async () => {
+      setStartingRetryDelaysForTests([1, 1, 1]);
+      const seen = [];
+      globalThis.fetch = async (request) => {
+        seen.push(request);
+        return seen.length < 3 ? starting(seen.length === 1 ? 503 : 202) : new Response('console.log(1)', { status: 200 });
+      };
+      const request = new Request(app, { headers: { 'sec-fetch-dest': 'script' } });
+      const response = await worker.fetch(request, env);
+
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('console.log(1)');
+      expect(response.headers.get('x-kortix-edge-retries')).toBe('2');
+      expect(seen).toHaveLength(3);
+      for (const forwarded of seen) {
+        const timestamp = forwarded.headers.get('x-kortix-app-timestamp');
+        expect(forwarded.headers.get('x-kortix-app-signature')).toBe(
+          await signAppRequest(request, timestamp, env.PROD_EDGE_SECRET),
+        );
+      }
+    });
+
+    test('returns the last app_starting answer after the final retry', async () => {
+      setStartingRetryDelaysForTests([1, 1]);
+      let calls = 0;
+      globalThis.fetch = async () => { calls += 1; return starting(); };
+      const response = await worker.fetch(new Request(app), env);
+
+      expect(calls).toBe(3);
+      expect(response.status).toBe(503);
+      expect((await response.json()).code).toBe('app_starting');
+      expect(response.headers.get('retry-after')).toBe('3');
+      expect(response.headers.get('x-kortix-edge-retries')).toBe('2');
+    });
+
+    test('retries a GET that Platinum refused for a moment (revocation lookup, transport cap)', async () => {
+      setStartingRetryDelaysForTests([1, 1]);
+      for (const verdict of ['revocation-unavailable', 'edge-transport-overloaded']) {
+        let calls = 0;
+        globalThis.fetch = async () => {
+          calls += 1;
+          return calls === 1
+            ? new Response('Preview access denied', { status: 503, headers: { 'x-pt-edge-verdict': verdict, 'cache-control': 'no-store' } })
+            : new Response('ok', { status: 200 });
+        };
+        const response = await worker.fetch(new Request(app), env);
+        expect(calls).toBe(2);
+        expect(response.status).toBe(200);
+        expect(response.headers.get('x-kortix-edge-retries')).toBe('1');
+      }
+    });
+
+    test('never retries a Platinum verdict that is not transient', async () => {
+      setStartingRetryDelaysForTests([1, 1]);
+      let calls = 0;
+      globalThis.fetch = async () => {
+        calls += 1;
+        return new Response('Preview access denied', { status: 404, headers: { 'x-pt-edge-verdict': 'bad-token' } });
+      };
+      const response = await worker.fetch(new Request(app), env);
+      expect(calls).toBe(1);
+      expect(response.status).toBe(404);
+    });
+
+    test('never retries a write', async () => {
+      setStartingRetryDelaysForTests([1, 1]);
+      let calls = 0;
+      globalThis.fetch = async () => { calls += 1; return starting(); };
+      const response = await worker.fetch(new Request(app, { method: 'POST', body: '{}' }), env);
+
+      expect(calls).toBe(1);
+      expect(response.status).toBe(503);
+      expect(response.headers.get('x-kortix-edge-retries')).toBeNull();
+    });
+
+    test("never retries the App's own 503 or the HTML starting page of a navigation", async () => {
+      setStartingRetryDelaysForTests([1, 1]);
+      const answers = [
+        Response.json({ error: 'maintenance', code: 'app_down' }, { status: 503 }),
+        new Response('Service Unavailable', { status: 503, headers: { 'content-type': 'text/plain' } }),
+        new Response('<!doctype html><title>Starting</title>', {
+          status: 202, headers: { 'content-type': 'text/html; charset=utf-8', 'retry-after': '3' },
+        }),
+      ];
+      for (const answer of answers) {
+        let calls = 0;
+        globalThis.fetch = async () => { calls += 1; return answer.clone(); };
+        const response = await worker.fetch(new Request(app), env);
+        expect(calls).toBe(1);
+        expect(response.status).toBe(answer.status);
+      }
     });
   });
 });

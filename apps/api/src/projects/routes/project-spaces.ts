@@ -129,7 +129,7 @@ async function projectAgentCheck(loaded: LoadedProject): Promise<(name: string) 
  * person (`sessionSpaceEditor`).
  */
 const SESSION_BOUND_CALLER = {
-  error: 'A person creates, joins or changes the visibility of a channel, in the channel list. A session changes a channel\'s name, description, agents and members for its person.',
+  error: 'A person creates, joins or changes the visibility of a channel, in the channel list. A session changes a channel\'s name, description and members for its person.',
   code: 'session_bound_caller',
 } as const;
 
@@ -187,16 +187,6 @@ async function spaceViewer(c: Context<AppEnv>, loaded: LoadedProject): Promise<L
     spaceAccessFor(row.projectId, userId, bound),
   ]);
   return { userId, manager, access };
-}
-
-/** The 400 body for a channel agent list with a repeated name or a name that is not an agent of the project; null when it is valid. */
-async function invalidChannelAgents(loaded: LoadedProject, names: readonly string[]) {
-  const repeated = names.find((name, index) => names.indexOf(name) !== index);
-  if (repeated) return { error: `"${repeated}" is in the list twice.`, code: 'invalid_agents' };
-  if (names.length === 0) return null;
-  const isAgent = await projectAgentCheck(loaded);
-  const unknown = names.find((name) => !isAgent(name));
-  return unknown ? { error: `No agent "${unknown}" in this project.`, code: 'invalid_agents' } : null;
 }
 
 /** Registers every `/spaces` and `/onboarding/channels` route, in dispatch order. */
@@ -335,7 +325,7 @@ function registerSpaceRoutes(): void {
     },
   );
 
-  // PATCH /v1/projects/:projectId/spaces/:spaceId — rename, describe, archive, unarchive, set the agent list.
+  // PATCH /v1/projects/:projectId/spaces/:spaceId — rename, describe, archive, unarchive, make private.
   projectsApp.openapi(
     createRoute({
       method: 'patch',
@@ -346,8 +336,7 @@ function registerSpaceRoutes(): void {
         'Only the channel’s creator or a project manager (`project.members.manage`) may edit it; anyone else gets 403 `forbidden`. ' +
         'A session token (an agent in a thread) may for its person, with that person\'s standing, when the session is filed in the ' +
         'channel or works for a person in it; it may not change `visibility` (403 `session_bound_caller`). ' +
-        'A DM is 400 `dm_not_editable`. `agents` replaces the channel’s agent list (the first is its default): a repeated name or ' +
-        'a name that is not an agent of the project is 400 `invalid_agents`.',
+        'A DM is 400 `dm_not_editable`. `agents` is deprecated: a channel has no agents, so the field is accepted and ignored.',
       ...auth,
       request: {
         params: projectParams.extend({ spaceId: z.string() }),
@@ -368,10 +357,6 @@ function registerSpaceRoutes(): void {
       if (!isUuid(spaceId)) return c.json(SPACE_NOT_FOUND, 404);
       const input = c.req.valid('json');
       if (input.visibility === 'private' && !privateChannelsAvailable()) return c.json(PRIVATE_CHANNELS_UNAVAILABLE, 409);
-      if (input.agents !== undefined) {
-        const invalid = await invalidChannelAgents(loaded, input.agents);
-        if (invalid) return c.json(invalid, 400);
-      }
       const editor = bound ? await sessionSpaceEditor(c, loaded, spaceId) : null;
       if (editor instanceof Response) return editor;
       const viewer = editor?.viewer ?? (await spaceViewer(c, loaded));
@@ -394,8 +379,8 @@ function registerSpaceRoutes(): void {
         void refreshRunningThreadNotes(loaded.row.projectId, spaceId);
       }
       const serialized = serializeSpace(result.space, viewer, await isSpaceMember(result.space, viewer.userId));
-      // A manager outside a private channel gets its name and state, not its description or agents.
-      if (!canSeeSpace(result.space, viewer.access)) return c.json({ ...serialized, description: null, agents: [] }, 200);
+      // A manager outside a private channel gets its name and state, not its description.
+      if (!canSeeSpace(result.space, viewer.access)) return c.json({ ...serialized, description: null }, 200);
       return c.json(serialized, 200);
     },
   );
@@ -618,7 +603,7 @@ function registerSpaceMemberRoutes(): void {
     },
   );
 
-  // GET /v1/projects/:projectId/spaces/:spaceId/activity — who joined, who was added, which agents changed.
+  // GET /v1/projects/:projectId/spaces/:spaceId/activity — who joined, who was added (and legacy agent lines).
   projectsApp.openapi(
     createRoute({
       method: 'get',
@@ -627,8 +612,8 @@ function registerSpaceMemberRoutes(): void {
       summary: 'List a channel’s activity',
       description:
         'The lines a channel’s timeline draws between messages, newest first, at most 200: a person who joined ' +
-        '(`member_joined`), a person someone added (`member_added`, `actor` is who added them), and an agent added ' +
-        'to or removed from the channel (`agent_added`, `agent_removed`). `#general` has no member lines. ' +
+        '(`member_joined`), a person someone added (`member_added`, `actor` is who added them), and, from before channels ' +
+        'dropped agents (2026-11-28), an agent added or removed (`agent_added`, `agent_removed`; none are recorded now). `#general` has no member lines. ' +
         'Anyone who may read the channel may read it. Names are display names, never emails.',
       ...auth,
       request: { params: spaceParams },

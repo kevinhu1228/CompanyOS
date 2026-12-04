@@ -1,0 +1,6 @@
+<h2>Confirm your new email address</h2>
+<!-- Mail scanners open every link before the recipient does. This link opens
+     a page that spends nothing until its button is clicked
+     (apps/web/src/lib/auth/email-link.ts); never link to GoTrue's confirmation URL,
+     which spends the token on GET. -->
+<p><a href="{{ .SiteURL }}/auth/email-link?token_hash={{ .TokenHash }}&type=email_change&redirect_to={{ .RedirectTo }}">Confirm your new email address</a></p>

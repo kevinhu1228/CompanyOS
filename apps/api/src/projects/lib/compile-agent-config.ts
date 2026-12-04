@@ -8,10 +8,36 @@
  * `agents`, `extensions` the agent's list. Only declared agents run.
  *
  * `compileAgentConfig` is pure — no I/O, no DB. The `resolve…ForSession`
- * functions are the I/O half: they read kortix.yaml and the prompt files from
- * git and compile what a running project applies (`usableManifest`): a broken
- * part of the file is turned off or dropped, never fatal, and the errors ride
- * along as `manifest_issues` so the session's agent can fix the file.
+ * functions are the I/O half: they read kortix.yaml and the prompt files at
+ * one ref and compile what a running project applies (`usableManifest`): a
+ * broken part of the file is turned off or dropped, never fatal, and the
+ * errors ride along as `manifest_issues` so the session's agent can fix the
+ * file.
+ *
+ * Where a compile reads (`compileReads`, Config Volume Plan P3.4 and P3.6):
+ * 1. A config volume version id (`vc_…`): the config volume at that version,
+ *    through the config seam (`configSourceFor`). The manifest read is strict:
+ *    an unknown or unreadable version throws and never compiles as a project
+ *    with no manifest. A version with no `kortix.yaml` throws
+ *    `ConfigVolumeNoManifestError`: on git, no manifest compiles no
+ *    governance (every tool, no permission rule), which a volume version must
+ *    never read as. (P0.1 found 2 of 539 active projects with no manifest,
+ *    both on their own repository; P8.5 handles them.) Git keeps its rule.
+ * 2. A commit sha, full or short (7 to 40 lowercase hex characters): git at
+ *    that sha, whatever the flag, with no flag lookup, exactly as before.
+ * 3. A branch name (and a tag, or any other name): the config volume head when the workspace is served from
+ *    its volume (the flag `config_volume` resolves on AND the workspace has a
+ *    volume head). The head id is read once and every file is read at it, so
+ *    one compile sees one version. Otherwise git at the branch, exactly as
+ *    before.
+ * The flag (`configVolumeFlag`, the selector's one rule) costs no query for
+ * a project that carries `metadata` (a `ProjectRow`); for a bare
+ * `GitBackedProject` it costs one query while the flag is available (a
+ * Platinum key, and the switch not `off`). A volume head costs one more
+ * query, only with the flag on. On the volume, each prompt file costs one
+ * query (the volume row) and one Platinum read, at most
+ * `BOUNDED_PROMPT_READS` at a time whatever `maxPromptChars` is: the database
+ * pool holds 6 connections.
  */
 import { createHash } from 'node:crypto';
 import { z } from '@hono/zod-openapi';
@@ -58,6 +84,9 @@ import {
 } from '../git';
 import { manifestIssueSummary } from '../manifest-io';
 import { prefetchRepoFiles } from '../git/files';
+import { configSourceFor, configVolumeFlag, type ConfigSource } from '../config-source';
+import { ConfigVolumeNoManifestError, VOLUME_VERSION_ID } from '../config-source/volume';
+import { readConfigHead } from '../config-volume';
 import { reportedManifestIssues } from './manifest-health';
 
 /**
@@ -71,8 +100,8 @@ type CompiledAgentEntry = CompiledAgent & { permission?: PermissionConfigV2 };
  * The compiled agent set `compileAgentConfig` produces (`CompiledAgentSet`).
  * `model` is the default agent's compiled model, so a session that picked no
  * agent starts on the model its default agent resolves to; omitted when that
- * agent declares none. `default_agent` is omitted when that agent is disabled
- * or a subagent, which cannot run as the primary. `manifest_issues`: the
+ * agent declares none. `default_agent` is omitted when that agent is disabled.
+ * `manifest_issues`: the
  * file's errors, at most `MANIFEST_ISSUE_LIMIT`; omitted when there are none.
  * kortixd lists them in the session's config notice.
  */
@@ -102,8 +131,8 @@ const PROGRAM_AGENT_FALLBACK_PROMPT =
   'This agent runs a program, and this sandbox cannot run program agents yet. Do not call any tool. ' +
   'Reply with exactly this line: "This sandbox cannot run program agents yet. It updates itself within a few minutes: send the message again then."';
 
-/** Behavior keys an agent block copies onto its compiled agent. */
-const BEHAVIOR_KEYS = ['description', 'mode', 'model', 'variant', 'temperature', 'top_p', 'options', 'color', 'steps', 'hidden'] as const;
+/** Behavior keys an agent block copies onto its compiled agent. The deprecated `mode` and `hidden` are not copied. */
+const BEHAVIOR_KEYS = ['description', 'model', 'variant', 'temperature', 'top_p', 'options', 'color', 'steps'] as const;
 
 /** The agent-config editor's wire schema for the `behavior` half of a PUT
  *  body: the behavior keys of an `agents.<name>` block, typed for their real
@@ -111,6 +140,9 @@ const BEHAVIOR_KEYS = ['description', 'mode', 'model', 'variant', 'temperature',
 export const AgentBehaviorConfigSchema = z
   .object({
     description: z.string().max(2000).optional(),
+    /** Show the agent up front (sidebar, composer agent list). `false` deletes the key. */
+    primary: z.boolean().optional(),
+    /** @deprecated Old clients: `primary` maps to `primary: true`, any other mode to `false`. Never written. */
     mode: z.enum(['primary', 'subagent', 'all']).optional(),
     model: z.string().max(200).optional(),
     variant: z.string().max(200).optional(),
@@ -118,6 +150,7 @@ export const AgentBehaviorConfigSchema = z
     top_p: z.number().optional(),
     /** The `.md` BODY (the system prompt text), not a file path. */
     prompt: z.string().max(50_000).optional(),
+    /** @deprecated Changes nothing; never written. */
     hidden: z.boolean().optional(),
     options: z.record(z.string(), z.any()).optional(),
     color: z.string().max(64).optional(),
@@ -294,10 +327,10 @@ function promptText(files: Record<string, string>, path: string, where: string, 
   return null;
 }
 
-/** The declared agents any agent may start as subagents: enabled, mode `subagent` or `all`. */
+/** The declared agents any agent may start as subagents: every enabled agent, whatever its `mode`. */
 function subagentPool(blocks: Record<string, AgentBlockV3>): string[] {
   return Object.entries(blocks)
-    .filter(([, block]) => block.enabled !== false && (block.mode ?? 'all') !== 'primary')
+    .filter(([, block]) => block.enabled !== false)
     .map(([name]) => name);
 }
 
@@ -392,7 +425,7 @@ function compileManifest(
 
   const primary = selected ?? (typeof m.default_agent === 'string' ? m.default_agent : undefined);
   const primaryAgent = primary ? agent[primary] : undefined;
-  const runnable = primaryAgent && !primaryAgent.disable && primaryAgent.mode !== 'subagent';
+  const runnable = primaryAgent && !primaryAgent.disable;
   return {
     schema: 3,
     ...(primaryAgent?.model ? { model: primaryAgent.model } : {}),
@@ -428,7 +461,10 @@ function compileAgent(
   universe: { skills: string[]; subagents: string[]; extensions: string[] },
 ): CompiledAgentEntry {
   if (block.enabled === false) return { disable: true };
-  const out: CompiledAgentEntry = {};
+  // `mode` is the wire's visibility field (the runtime state lists it): `primary`, else `all`.
+  // ponytail: `all`, not omitted, because a daemon built before 2026-12-02 offers only
+  // `subagent`/`all` agents to the agent tool; drop it once no such daemon runs.
+  const out: CompiledAgentEntry = { mode: block.primary === true || block.mode === 'primary' ? 'primary' : 'all' };
   for (const key of BEHAVIOR_KEYS) {
     if (block[key] !== undefined) (out as Record<string, unknown>)[key] = block[key];
   }
@@ -591,7 +627,7 @@ export function manifestPiPackageLists(raw: unknown): unknown[][] {
 async function readUsableManifest(project: GitBackedProject, baseRef?: string | null): Promise<Record<string, unknown> | null> {
   const ref = baseRef?.trim() || project.defaultBranch;
   try {
-    const found = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), ref);
+    const found = await (await compileReads(project, ref)).manifest({});
     if (!found) return null;
     const { parsed, issues } = validateManifest(found.content);
     return usableManifest(parsed, issues);
@@ -705,6 +741,7 @@ async function readPromptFiles(
   overlay: Record<string, string> = {},
   maxPromptChars = Infinity,
 ): Promise<Record<string, string>> {
+  const reads = await compileReads(project, ref);
   const paths = new Set<string>();
   for (const block of [...Object.values(mapOf<{ prompt_file?: unknown }>(raw.agents)), ...Object.values(mapOf<{ prompt_file?: unknown }>(raw.commands))]) {
     if (typeof block?.prompt_file === 'string' && safeAgentFile(block.prompt_file)) paths.add(block.prompt_file);
@@ -714,7 +751,7 @@ async function readPromptFiles(
   // one store run serially — the per-file reads would pay one fetch per file
   // (KRTX-4740: a prompt-heavy project's tick paid 40-260 of them, p95 7.9 s).
   // A converted legacy file (in the overlay) reads without the repo.
-  await prefetchRepoFiles(project, [...paths].filter((path) => overlay[path] === undefined), ref);
+  await reads.prefetch([...paths].filter((path) => overlay[path] === undefined));
   const files: Record<string, string> = {};
   const queue = [...paths];
   let chars = 0;
@@ -724,9 +761,13 @@ async function readPromptFiles(
       let text = overlay[path];
       if (text === undefined) {
         try {
-          text = await readRepoFile(project, path, ref);
+          text = await reads.file(path);
         } catch (err) {
-          if (!isRepoFileNotFoundError(err)) throw err;
+          if (!isRepoFileNotFoundError(err)) {
+            // Nobody waits for the rest: the other lanes stop at their next file.
+            queue.length = 0;
+            throw err;
+          }
           continue;
         }
       }
@@ -738,17 +779,68 @@ async function readPromptFiles(
       files[path] = text;
     }
   };
-  // Unbounded, every file is read at once, as before the bound existed.
-  const lanes = Number.isFinite(maxPromptChars) ? BOUNDED_PROMPT_READS : queue.length;
-  await Promise.all(Array.from({ length: Math.min(lanes, queue.length) }, readNext));
+  await Promise.all(Array.from({ length: reads.lanes(queue.length, maxPromptChars) }, readNext));
   return files;
 }
 
 type ManifestRead = NonNullable<Awaited<ReturnType<typeof readManifestFromRepo>>>;
 
-/** kortix.yaml at `ref` as git holds it, not parsed yet. Null when the project has no manifest file; a git read failure throws. */
-function findManifestForCompile(project: GitBackedProject, ref: string, options: CompileReadOptions): Promise<ManifestRead | null> {
-  return readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), ref, { forceRefresh: options.forceRefresh });
+/** The reads of one compile at one ref. */
+interface CompileReads {
+  /** The manifest file, not parsed yet; null when the version has no manifest file. */
+  manifest(options: Pick<CompileReadOptions, 'forceRefresh'>): Promise<ManifestRead | null>;
+  /** One file's text; throws `RepoFileNotFoundError` when it is not there. */
+  file(path: string): Promise<string>;
+  /** Warm the reads of `paths` (git: one batched fetch; the volume has no batch read). */
+  prefetch(paths: string[]): Promise<void>;
+  /** Prompt files read at once, of `count`, under `maxPromptChars`. */
+  lanes(count: number, maxPromptChars: number): number;
+}
+
+/** The config seam's reads at a config volume version id. `strictRef`: an unknown version throws, never "no manifest". */
+function volumeReads(project: GitBackedProject, source: ConfigSource, at: string): CompileReads {
+  return {
+    // No manifest on the volume fails closed (`ConfigVolumeNoManifestError`): never a compile with no governance.
+    manifest: async () => {
+      const found = await source.readManifestAt(at, { strictRef: true });
+      if (!found) throw new ConfigVolumeNoManifestError(project.projectId, at);
+      return found;
+    },
+    file: (path) => source.readFile(path, { at }),
+    prefetch: async () => {},
+    // Each read costs a query and a provider call: bounded whatever the char bound.
+    lanes: (count) => Math.min(BOUNDED_PROMPT_READS, count),
+  };
+}
+
+/** Git at `ref`, exactly as the compile read before the config seam existed. */
+function gitReads(project: GitBackedProject, ref: string): CompileReads {
+  return {
+    manifest: (options) => readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), ref, { forceRefresh: options.forceRefresh }),
+    file: (path) => readRepoFile(project, path, ref),
+    prefetch: (paths) => prefetchRepoFiles(project, paths, ref),
+    // Unbounded, every file is read at once, as before the bound existed.
+    lanes: (count, maxPromptChars) => Math.min(Number.isFinite(maxPromptChars) ? BOUNDED_PROMPT_READS : count, count),
+  };
+}
+
+/** A commit pin: a full or short sha, 7 to 40 lowercase hex characters. */
+const COMMIT_SHA = /^[0-9a-f]{7,40}$/;
+
+/** A project as the compile takes it: a `ProjectRow` also carries `metadata`, so the flag costs no query. */
+type CompileProject = GitBackedProject & { metadata?: unknown };
+
+/** Where a compile at `ref` reads: see the header. */
+async function compileReads(project: CompileProject, ref: string): Promise<CompileReads> {
+  if (VOLUME_VERSION_ID.test(ref)) return volumeReads(project, configSourceFor(project), ref);
+  if (COMMIT_SHA.test(ref) || !(await configVolumeFlag(project))) return gitReads(project, ref);
+  const head = await readConfigHead(project.projectId);
+  return head ? volumeReads(project, configSourceFor(project), head) : gitReads(project, ref);
+}
+
+/** kortix.yaml at `ref`, not parsed yet. Null when the project has no manifest file; a read failure throws. */
+async function findManifestForCompile(project: GitBackedProject, ref: string, options: CompileReadOptions): Promise<ManifestRead | null> {
+  return (await compileReads(project, ref)).manifest(options);
 }
 
 /**

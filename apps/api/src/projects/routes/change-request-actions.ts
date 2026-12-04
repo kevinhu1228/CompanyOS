@@ -5,6 +5,7 @@ import { agentMayPerform, assertAgentScope, getAgentGrant, isProjectSessionPrinc
 import { refusesSelfMerge } from '../change-request-policy';
 import { mergeChangeRequest } from '../change-request-merge';
 import { actorOf } from '../../iam/actor';
+import { callerKortixSessionId } from '../../middleware/caller-session';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { closeChangeRequest, getCrById, reopenChangeRequest, serializeChangeRequest } from '../change-requests';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
@@ -100,6 +101,7 @@ export function registerChangeRequestActionsRoutes(): void {
           authType: c.get('authType') as string | undefined,
           isSessionPrincipal: isProjectSessionPrincipal(c),
           agentGrant,
+          sessionId: callerKortixSessionId(c),
         },
         project: loaded.row,
         cr,

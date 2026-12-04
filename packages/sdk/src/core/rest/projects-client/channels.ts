@@ -849,9 +849,9 @@ export interface ChannelDeliveryOutcome {
 
 /** A channel install's delivery health (`GET /workspaces/{id}/channels/health`). */
 export interface ChannelDeliveryHealth extends ChannelDeliveryOutcome {
-  /** `slack`, `teams`, `email`, `telegram` or `discord`. */
+  /** `slack`, `teams`, `email`, `telegram`, `discord` or `phone`. */
   platform: string;
-  /** The install's platform id: a Slack team, an email inbox id, a bot id. */
+  /** The install's platform id: a Slack team, an email inbox id, a bot id, a phone number. */
   workspace_id: string;
 }
 
@@ -919,6 +919,179 @@ export async function removeEmailInbox(projectId: string, connectionId: string):
       { showErrors: false },
     ),
     'Failed to remove the email inbox',
+  );
+}
+
+// ── Phone numbers: the accounts of the phone connector (`kortix_phone`) ───────
+
+/**
+ * What a call to the number does: the agent answers, its audio streams to a WebSocket server the agent runs in its
+ * sandbox (`stream`), it waits for a client at the call's `audio_url` (`socket`), it rings another number, it takes a
+ * voicemail, or it is refused.
+ */
+export type PhoneInboundCalls = 'agent' | 'stream' | 'socket' | 'forward' | 'voicemail' | 'reject';
+/** Who the agent may text and call first. `replies_only`: only numbers that texted or called the number. */
+export type PhoneOutbound = 'replies_only' | 'any';
+
+export interface PhoneSenderPolicy {
+  mode: 'allow_all' | 'restricted';
+  /** E.164 numbers whose texts and calls reach the agent when `restricted`. */
+  allowed_numbers: string[];
+}
+
+/**
+ * How the agent sounds on the number's `agent` calls, inbound and placed: the options of the session's voice relay.
+ * A field left out keeps the relay's default. On `UpdatePhoneNumberInput`, a string sets a field, `null` or `''`
+ * clears it, a missing key keeps it, and `voice: null` clears every field.
+ */
+export interface PhoneCallVoice {
+  /** The language the call starts in, e.g. `en`, `de`, `pt-BR`. */
+  language?: string | null;
+  /** A voice id of the speech catalog, e.g. `Ashley`. */
+  voice?: string | null;
+  /** What the assistant calls itself, up to 32 characters. */
+  name?: string | null;
+  /** How it talks: persona and instructions, up to 600 characters. */
+  style?: string | null;
+  /** Its first line, said right after it says it is an AI voice assistant. Up to 300 characters. */
+  greeting?: string | null;
+  /** The agent model of the call, e.g. `kortix/anthropic/claude-haiku-5.5`. */
+  model?: string | null;
+}
+
+/** One phone number of the workspace: an account of the phone connector. */
+export interface PhoneNumber {
+  connection_id: string;
+  /** E.164, e.g. `+14155550123`. */
+  phone_number: string;
+  label: string;
+  country: string;
+  type: 'local' | 'toll_free';
+  /** `me`: only its owner's sessions use it; `project`: the workspace's. */
+  share: 'me' | 'project';
+  is_default: boolean;
+  agent_name: string | null;
+  sender_policy: PhoneSenderPolicy;
+  inbound_calls: PhoneInboundCalls;
+  forward_to: string | null;
+  /** `stream`: the port and path of the agent's WebSocket server in its sandbox. Absent on older servers. */
+  stream_port?: number;
+  stream_path?: string;
+  outbound: PhoneOutbound;
+  greeting: string | null;
+  /** How the agent sounds on the number's agent calls; null: the voice relay's defaults. Absent on older servers. */
+  voice?: PhoneCallVoice | null;
+  /** `kortix`: on Kortix's carrier account, paid from credits; `own`: the workspace's own Telnyx account. Absent on older servers. */
+  carrier_account?: 'kortix' | 'own';
+  created_at: string;
+  delivery?: ChannelDeliveryOutcome;
+}
+
+export interface PhoneNumbersResult {
+  numbers: PhoneNumber[];
+  /**
+   * The workspace has the phone channel (`phone_channel`, an experimental flag).
+   * Off, `numbers` still lists the numbers the workspace holds, so they can be
+   * removed; their texts and calls are ignored.
+   */
+  enabled: boolean;
+  /** The server can sell numbers on its own carrier account. Without it, add numbers with your own Telnyx key. */
+  available: boolean;
+}
+
+/** A number for sale (`GET …/channels/phone/available`). */
+export interface AvailablePhoneNumber {
+  phone_number: string;
+  region: string | null;
+  features: string[];
+  /** USD a month, the carrier's price that workspace credits pay. Absent on older servers. */
+  monthly_cost?: number | null;
+  /** USD once, at purchase. Absent on older servers. */
+  upfront_cost?: number | null;
+}
+
+export interface SearchPhoneNumbersInput {
+  /** ISO country code. Default US. */
+  country?: string;
+  type?: 'local' | 'toll_free';
+  area_code?: string;
+  /** Digits the number contains. */
+  contains?: string;
+  limit?: number;
+}
+
+export interface AddPhoneNumberInput {
+  /** The number to buy (from `searchAvailablePhoneNumbers`), or with `api_key` a number your Telnyx account holds. */
+  phone_number?: string;
+  country?: string;
+  type?: 'local' | 'toll_free';
+  area_code?: string;
+  share?: 'me' | 'project';
+  label?: string;
+  agent_name?: string | null;
+  /** Your own Telnyx API key: the number lives on your Telnyx account, which Telnyx bills directly. */
+  api_key?: string;
+}
+
+export interface UpdatePhoneNumberInput {
+  agent_name?: string | null;
+  sender_policy?: PhoneSenderPolicy;
+  inbound_calls?: PhoneInboundCalls;
+  forward_to?: string | null;
+  /** `stream`: the port (1024–65535, default 8090) and path (default `/`) of the agent's WebSocket server. */
+  stream_port?: number;
+  stream_path?: string;
+  outbound?: PhoneOutbound;
+  greeting?: string | null;
+  /** How the agent sounds on the number's agent calls. Only the fields you pass change; `null` clears every field. */
+  voice?: PhoneCallVoice | null;
+  label?: string;
+}
+
+const phoneBase = (projectId: string) => `/workspaces/${encodeURIComponent(projectId)}/channels/phone`;
+
+/** The numbers you can see, and whether the workspace has the phone channel. */
+export async function listPhoneNumbers(projectId: string): Promise<PhoneNumbersResult> {
+  const data = unwrap(
+    await backendApi.get<Partial<PhoneNumbersResult>>(`${phoneBase(projectId)}/numbers`, { showErrors: false }),
+    'Failed to list phone numbers',
+  );
+  return { numbers: data.numbers ?? [], enabled: data.enabled === true, available: data.available === true };
+}
+
+/** Numbers for sale on the server's carrier account. */
+export async function searchAvailablePhoneNumbers(projectId: string, input: SearchPhoneNumbersInput = {}): Promise<AvailablePhoneNumber[]> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(input)) if (value !== undefined && value !== '') query.set(key, String(value));
+  const qs = query.toString();
+  const data = unwrap(
+    await backendApi.get<{ numbers?: AvailablePhoneNumber[] }>(`${phoneBase(projectId)}/available${qs ? `?${qs}` : ''}`, { showErrors: false }),
+    'Failed to search phone numbers',
+  );
+  return data.numbers ?? [];
+}
+
+/** Buy a number (or attach one of your own Telnyx account with `api_key`): a new account of the phone connector. */
+export async function addPhoneNumber(projectId: string, input: AddPhoneNumberInput): Promise<PhoneNumber> {
+  return unwrap(
+    await backendApi.post<PhoneNumber>(`${phoneBase(projectId)}/numbers`, input, { showErrors: false }),
+    'Failed to add the phone number',
+  );
+}
+
+/** Change a number's agent, who reaches it, what a call does, who it may contact first, or its greeting. */
+export async function updatePhoneNumber(projectId: string, connectionId: string, input: UpdatePhoneNumberInput): Promise<PhoneNumber> {
+  return unwrap(
+    await backendApi.patch<PhoneNumber>(`${phoneBase(projectId)}/numbers/${encodeURIComponent(connectionId)}`, input, { showErrors: false }),
+    'Failed to update the phone number',
+  );
+}
+
+/** Remove a number. One Kortix bought goes back to the carrier; one from your own Telnyx account stays there. */
+export async function removePhoneNumber(projectId: string, connectionId: string): Promise<{ ok: boolean }> {
+  return unwrap(
+    await backendApi.delete<{ ok: boolean }>(`${phoneBase(projectId)}/numbers/${encodeURIComponent(connectionId)}`, { showErrors: false }),
+    'Failed to remove the phone number',
   );
 }
 

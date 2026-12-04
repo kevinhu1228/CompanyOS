@@ -78,6 +78,25 @@ test('an App source into a session carries expect_event_within: the watcher\'s s
   });
 });
 
+test("an Event source on one App's events carries its silence alert, and a filter narrows a merge to one branch", async () => {
+  nextBody = WOKEN;
+  await createRuntimeTrigger('p1', { prompt: 'Handle {{ event.type }}', source: { type: 'log', event: 'app.inbox.*', expect_event_within: '30m' }, target: { agent: 'kortix' } });
+  expect(last().body).toEqual({ prompt: 'Handle {{ event.type }}', source: { type: 'log', event: 'app.inbox.*', expect_event_within: '30m' }, target: { agent: 'kortix' } });
+  await createRuntimeTrigger('p1', { prompt: 'Merged', source: { type: 'log', event: 'change_request.merged', filter: { 'event.data.base_ref': 'main' } }, target: { agent: 'kortix' } });
+  expect((last().body as { source: unknown }).source).toEqual({ type: 'log', event: 'change_request.merged', filter: { 'event.data.base_ref': 'main' } });
+});
+
+test('a handler with an App target runs code on an event: no prompt, the App route', async () => {
+  nextBody = { ...WOKEN, target: { kind: 'app', app: 'orders' }, created_by_session: 's-agent' };
+  const created = await createRuntimeTrigger('p1', {
+    source: { type: 'log', event: 'order.*' },
+    target: { app: 'orders', path: '/placed', method: 'POST' },
+  });
+  expect(last().body).toEqual({ source: { type: 'log', event: 'order.*' }, target: { app: 'orders', path: '/placed', method: 'POST' } });
+  expect(created.target).toEqual({ kind: 'app', app: 'orders' });
+  expect(created.created_by_session).toBe('s-agent');
+});
+
 test('update, run and delete address one runtime trigger by id', async () => {
   await updateRuntimeTrigger('p1', 'trigger.0123456789ab', { enabled: false });
   expect(last()).toMatchObject({ method: 'PATCH', url: 'http://test.local/workspaces/p1/triggers/runtime/trigger.0123456789ab', body: { enabled: false } });

@@ -326,6 +326,10 @@ export function DriveExplorer({
   const isRootPath = currentPath === '/' || currentPath === '.' || currentPath === '';
   const normalizedCurrentPath = isRootPath ? '' : currentPath.replace(/\/$/, '');
   const filesAllowedHere = capabilities.filesAllowedAt?.(currentPath) ?? true;
+  // A folder made here is a drive (Files' top level): the New menu and the
+  // dialog say "New drive". `driveAt` judges a path by where it sits, so any
+  // child name answers for all.
+  const newFolderIsDrive = capabilities.driveAt?.(`${normalizedCurrentPath ? `${normalizedCurrentPath}/` : ''}new`) ?? false;
 
   // Cmd+P search, Escape close (search-capable sources only)
   const searchEnabled = capabilities.search;
@@ -1317,6 +1321,7 @@ export function DriveExplorer({
                 canWrite && filesAllowedHere && capabilities.newFile !== false ? () => setCreateKind('file') : undefined
               }
               onNewFolder={canWrite ? () => setCreateKind('folder') : undefined}
+              newFolderIsDrive={newFolderIsDrive}
             />
           );
           const viewMenu = (
@@ -1499,6 +1504,7 @@ export function DriveExplorer({
                       isDirDownloading={isDirDownloading}
                       readOnly={!canWrite}
                       isFixed={capabilities.fixedAt}
+                      isDrive={capabilities.driveAt}
                       uploadingPaths={uploadingPaths}
                     />
                   ) : (
@@ -1524,6 +1530,7 @@ export function DriveExplorer({
                       isDirDownloading={isDirDownloading}
                       readOnly={!canWrite}
                       isFixed={capabilities.fixedAt}
+                      isDrive={capabilities.driveAt}
                       uploadingPaths={uploadingPaths}
                     />
                   )}
@@ -1544,6 +1551,7 @@ export function DriveExplorer({
                   : undefined
               }
               onNewFolder={canWrite ? () => setCreateKind('folder') : undefined}
+              newFolderIsDrive={newFolderIsDrive}
             />
             {ordered.length > 0 ? (
               <>
@@ -1650,6 +1658,7 @@ export function DriveExplorer({
         }
         isTaken={nameTaken}
         askAudience={!!onTeamFolderCreated && isRootPath}
+        folderIsDrive={newFolderIsDrive}
         onCreate={(kind, name, audience) => void handleCreate(kind, name, audience)}
         onClose={() => setCreateKind(null)}
       />

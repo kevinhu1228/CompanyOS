@@ -174,6 +174,8 @@ interface ProjectSessionListProps {
   spacesOnly?: boolean;
   /** Set (the rail's panel title row, `sidebar_rail`): the view options button draws there, not on the Sessions row. */
   filterSlot?: HTMLElement | null;
+  /** Set (the agent rail, `agent_rail`): only this agent's sessions, pinned ones included. */
+  agent?: string;
   projectId: string;
   /**
    * The list below Channels and Direct messages (`chat` on): closed until the
@@ -228,7 +230,7 @@ function ProjectSessionListSkeleton() {
   );
 }
 
-export function ProjectSessionList({ projectId, secondary = false, hideSpaces = false, spacesOnly = false, filterSlot }: ProjectSessionListProps) {
+export function ProjectSessionList({ projectId, secondary = false, hideSpaces = false, spacesOnly = false, filterSlot, agent }: ProjectSessionListProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
   const t = useTranslations('sidebar');
   const tPinArchive = useTranslations('sidebar.pinArchive');
@@ -302,6 +304,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
     // sections below, each its own paged query.
     parent: 'root',
     startedBy: 'me',
+    agent,
     labels,
     group: groupFilter,
     enabled: listsReady,
@@ -336,6 +339,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   const sharedQuery = useProjectSessions(projectId, {
     parent: 'root',
     startedBy: 'others',
+    agent,
     labels,
     group: groupFilter,
     enabled: listsReady,
@@ -346,6 +350,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   const automatedQuery = useProjectSessions(projectId, {
     parent: 'root',
     startedBy: 'automated',
+    agent,
     labels,
     group: groupFilter,
     enabled: listsReady,
@@ -357,6 +362,7 @@ export function ProjectSessionList({ projectId, secondary = false, hideSpaces = 
   // depth: a pin is the viewer's choice. A pinned row is not repeated below.
   const pinnedQuery = useProjectSessions(projectId, {
     view: 'pinned',
+    agent,
     labels,
     limit: SIDEBAR_PAGE_SIZE,
     refetchOnWindowFocus: true,
@@ -1091,6 +1097,7 @@ function SessionListSection({
     discord: 'discord',
     teams: 'teams',
     email: 'email',
+    phone: 'phone',
     schedule: 'scheduled',
     webhook: 'webhook',
     event: 'event',

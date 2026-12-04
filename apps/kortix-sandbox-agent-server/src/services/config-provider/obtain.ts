@@ -39,6 +39,8 @@ export interface ObtainReleaseInput {
   managedSkillsDir?: string
   /** Test seam for the snapshot transfer. */
   fetchImpl?: typeof fetch
+  /** Test seam for the one-commit Git fetch. */
+  fetchCommit?: typeof fetchCommit
 }
 
 /**
@@ -51,6 +53,12 @@ export interface ObtainReleaseInput {
  *                 through the API.
  *   4. git      — the commit alone (`--depth 1`) from the project remote: a
  *                 tree over the archive cap whose snapshot is not built yet.
+ *
+ * A release built from a config volume version (`source_version`) has no
+ * commit: its `source_commit` is a stand-in, not a git object. Its sources
+ * are disk, then the archive (signed store URL, then the API), and nothing
+ * else: no project snapshot, no git fetch. The box then boots with the
+ * project remote unreachable.
  *
  * The session's `/workspace` checkout is never a source. The config provider
  * and the workspace provider download the same commit in parallel, each into
@@ -66,13 +74,14 @@ export async function obtainRelease(input: ObtainReleaseInput): Promise<{ dir: s
   const shared = { root, manifest, managedSkillsDir: input.managedSkillsDir }
   const reasons: string[] = []
   const done = (transport: ReleaseTransport) => ({ dir, transport })
+  const version = manifest.source_version ?? null
 
   if (existsSync(dir) && (await verifyRelease({ dir, files: manifest.files, configDir: manifest.config_dir, managedSkillsDir: input.managedSkillsDir }))) {
     await writeReleaseManifest(root, manifest)
     return done('disk')
   }
 
-  if (input.snapshot) {
+  if (input.snapshot && !version) {
     const stage = `${dir}.${randomUUID()}.snapshot`
     try {
       await downloadAndExtractProjectSnapshot(
@@ -103,10 +112,25 @@ export async function obtainRelease(input: ObtainReleaseInput): Promise<{ dir: s
   }
 
   if (manifest.archive_url && input.api) {
-    // Any error from here, including `feature_disabled`, is the caller's to read.
-    const archive = await downloadConfigArchive(input.api, manifest.archive_url, { expectedBytes: manifest.archive_bytes })
-    await materializeRelease({ ...shared, archive })
-    return done('archive')
+    try {
+      const archive = await downloadConfigArchive(input.api, manifest.archive_url, { expectedBytes: manifest.archive_bytes })
+      await materializeRelease({ ...shared, archive })
+      return done('archive')
+    } catch (err) {
+      // A git release: any error, including `feature_disabled`, is the caller's to read.
+      // A volume release: every error joins the reasons below, `feature_disabled` too. Its
+      // caller would revert to `/workspace`, which never holds a config volume's files.
+      if (!version) throw err
+      reasons.push(`the API archive did not deliver it: ${(err as Error).message}`)
+    }
+  }
+
+  if (version) {
+    if (!manifest.archive_url) reasons.push('the API sent no archive')
+    else if (!input.api) reasons.push('this box has no API to download the archive from')
+    // No project snapshot and no git fetch: a version is no commit.
+    logger.warn('[boot-config] no source holds the release', { releaseId: manifest.release_id, sourceVersion: version, reasons })
+    throw new Error(`config version ${version}: ${reasons.join('; ')}`)
   }
   if (!input.snapshot) reasons.push('the API has no project snapshot of this commit yet')
   if (!manifest.archive_url) reasons.push('the repository is over the config archive limit, so there is no archive')
@@ -114,7 +138,7 @@ export async function obtainRelease(input: ObtainReleaseInput): Promise<{ dir: s
   if (input.git?.repoUrl) {
     const stage = `${dir}.${randomUUID()}.git`
     try {
-      await fetchCommit(input.git, manifest.source_commit, stage)
+      await (input.fetchCommit ?? fetchCommit)(input.git, manifest.source_commit, stage)
       await materializeReleaseFromTree({ ...shared, source: stage, transport: 'git' })
       return done('git')
     } catch (err) {

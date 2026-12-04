@@ -24,6 +24,11 @@ describe('isSecretKey', () => {
       'private_key',
       'signature',
       'oauth.access_token',
+      // Kortix Vault's secret arguments.
+      'secure_note',
+      'secret_fields',
+      'recovery_codes',
+      'qr_image',
     ]) {
       expect(isSecretKey(key)).toBe(true);
     }

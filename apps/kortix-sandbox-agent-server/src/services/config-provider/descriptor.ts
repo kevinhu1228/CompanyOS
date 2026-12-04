@@ -15,6 +15,8 @@ const HEX64 = /^[0-9a-f]{64}$/
 /** A Git object ID: SHA-1 (40 hex) or SHA-256 (64 hex). */
 const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const ETAG = /^[0-9a-f]{16}$/
+/** A config volume version id: `vc_` and 26 Crockford base32 characters (apps/api `VOLUME_VERSION_ID`). */
+export const VOLUME_VERSION_ID = /^vc_[0-9A-HJKMNP-TV-Z]{26}$/
 const FILE_MODES = ['100644', '100755', '120000'] as const
 
 /**
@@ -72,7 +74,23 @@ const DescriptorSchema = z
     format: z.enum(['config-release-v2', 'config-release-v3']),
     release_id: z.string().regex(HEX64).nullable(),
     mode: z.literal('follow-base'),
+    /**
+     * The commit the release was built from. A release built from a config
+     * volume version carries a stand-in here, not a git object: daemons that
+     * predate `source_version` require a git object id. Plan task P9 removes it.
+     */
     source_commit: z.string().regex(OBJECT_ID).nullable(),
+    /**
+     * Set only on a release built from a config volume version: that
+     * version's id. Every file was read at it. Such a release has one remote
+     * source, its archive (`obtainRelease`): no project snapshot, no git.
+     * Absent from an API that predates config volumes, and from a git release.
+     */
+    source_version: z
+      .string()
+      .regex(VOLUME_VERSION_ID, 'source_version must be a config volume version id')
+      .nullish()
+      .transform((value) => value ?? null),
     config_tree_id: z.string().regex(OBJECT_ID).nullable(),
     archive: z
       .object({

@@ -84,6 +84,8 @@ jobs:
         run: |
           terraform -chdir=infra/terraform/environments/dev-us-east-2 init -backend=false -input=false -no-color
           terraform -chdir=infra/terraform/environments/dev-us-east-2 test -filter=tests/internal_tags.tftest.hcl -no-color
+          terraform -chdir=infra/terraform/environments/dev-eu-central-1 init -backend=false -input=false -no-color
+          terraform -chdir=infra/terraform/environments/dev-eu-central-1 test -filter=tests/internal_tags.tftest.hcl -no-color
       - name: ecs-api scheduled-job worker plan test
         run: |
           terraform -chdir=infra/terraform/modules/ecs-api init -backend=false -input=false -no-color
@@ -218,6 +220,11 @@ jobs:
       fail-fast: false
       matrix:
         root:
+          - infra/terraform/environments/prod-eu-central-1
+          - infra/terraform/environments/staging-eu-central-1
+          - infra/terraform/environments/dev-eu-central-1
+          # London and Ohio stay planned until their stacks are destroyed
+          # (14 days after the EU move).
           - infra/terraform/environments/prod
           - infra/terraform/environments/staging-eu-west-2
           - infra/terraform/environments/dev-us-east-2

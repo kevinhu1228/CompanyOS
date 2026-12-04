@@ -74,6 +74,29 @@ describe('terminal theme catalog', () => {
     }
   });
 
+  // KRTX-5394: a docked ask's tray is `bg-card` because `--sidebar` equals
+  // `--background` in most palettes, which hid the tray. A palette whose card
+  // equals its page would hide it again.
+  test('every palette paints --card apart from --background (the docked ask tray)', () => {
+    const globals = readFileSync(join(import.meta.dir, '../app/globals.css'), 'utf8');
+    const kortix = [...KORTIX_LIGHT_THEME_IDS, ...KORTIX_DARK_THEME_IDS].map((id) => {
+      const start = globals.indexOf(`[data-theme-preview='${id}'] {`);
+      expect(start).toBeGreaterThan(-1);
+      return globals.slice(start, globals.indexOf('}', start));
+    });
+    const blocks = [...kortix, ...TERMINAL_THEMES.map(blockFor)];
+    expect(blocks).toHaveLength(4 + TERMINAL_TOTAL);
+    // `Bun.color` parses each value as CSS does, so `rgb(11 14 20)` and
+    // `#0b0e14` compare as the same color.
+    const color = (block: string, token: string) =>
+      Bun.color(block.match(new RegExp(`${token}:\\s*([^;]+);`))?.[1] ?? '', 'hex');
+    for (const block of blocks) {
+      expect(color(block, '--card')).toBeTruthy();
+      expect(color(block, '--background')).toBeTruthy();
+      expect(color(block, '--card')).not.toBe(color(block, '--background'));
+    }
+  });
+
   test("every block's --background matches the JSON background", () => {
     for (const theme of TERMINAL_THEMES) {
       const block = blockFor(theme);

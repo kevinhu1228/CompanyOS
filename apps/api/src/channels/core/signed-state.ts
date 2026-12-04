@@ -11,7 +11,16 @@ import { config } from '../../config';
  * throws without a key, and verifying answers null: an HMAC keyed with an
  * empty string is one anyone can compute.
  */
-export type ChannelStatePurpose = 'slack-login' | 'teams-login' | 'slack-install' | 'teams-install' | 'discord-install' | 'artifact-view';
+export type ChannelStatePurpose =
+  | 'slack-login'
+  | 'teams-login'
+  | 'slack-install'
+  | 'teams-install'
+  | 'discord-install'
+  | 'artifact-view'
+  | 'phone-media'
+  | 'phone-action'
+  | 'phone-audio';
 
 export interface ChannelStateEnvelope {
   exp: number;

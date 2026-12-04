@@ -17,6 +17,7 @@ const TRIGGER_TOAST_ICON = {
   event: LightningIcon,
   app: AppWindowIcon,
   change_request: GitMergeIcon,
+  log: LightningIcon,
 } as const;
 
 export function triggerToastEntity(

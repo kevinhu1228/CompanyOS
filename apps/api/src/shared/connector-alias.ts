@@ -14,6 +14,7 @@
  */
 const PUBLIC_TO_CANONICAL_CONNECTOR_ALIAS: Readonly<Record<string, string>> = {
   email: 'kortix_email',
+  phone: 'kortix_phone',
   slack: 'kortix_slack',
 };
 

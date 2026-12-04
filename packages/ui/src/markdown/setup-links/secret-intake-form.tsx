@@ -24,7 +24,7 @@ import {
   WarningCircleIcon,
   type Icon,
 } from '@phosphor-icons/react';
-import { Fragment, useEffect, useRef, useState, type ReactElement } from 'react';
+import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
 import {
   classifySetupLinkError,
   describeLinkExpiry,
@@ -324,6 +324,11 @@ export function SecretIntakeForm({
       const previous: SecretSetupLinkLogin = current[name] ?? { username: '', password: '' };
       return { ...current, [name]: { ...previous, ...patch } };
     });
+  // Enter submits the form natively. With several fields it waits for the Save
+  // button: a save retires the link, so half a form must never go.
+  const holdEnter = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && fields.length > 1) e.preventDefault();
+  };
   const footnote = [
     compact
       ? null
@@ -335,8 +340,20 @@ export function SecretIntakeForm({
     .filter(Boolean)
     .join(' ');
 
+  // A real form, so password managers offer to fill, generate and save. The
+  // single-secret name is the credential's username: never the Kortix account.
   return (
-    <div className="space-y-5">
+    <form
+      method="post"
+      className="space-y-5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      {!isLogin && fields.length === 1 ? (
+        <input autoComplete="username" value={fields[0].name} hidden readOnly />
+      ) : null}
       <p className="text-muted-foreground text-xs text-pretty">
         {isLogin
           ? tI18nHardcoded('secretIntakeLogin.delivery', { sites: loginSites.join(', ') })
@@ -378,13 +395,14 @@ export function SecretIntakeForm({
                   id={`login-${f.name}-username`}
                   name={`${f.name}-username`}
                   type="text"
-                  autoComplete="off"
+                  autoComplete="username"
                   spellCheck={false}
                   // 16px below `sm` so iOS Safari does not zoom the page on focus.
                   className="max-sm:text-base"
                   value={logins[f.name]?.username ?? ''}
                   disabled={submitting}
                   onChange={(e) => setLogin(f.name, { username: e.target.value })}
+                  onKeyDown={holdEnter}
                 />
               </div>
               <div className="space-y-2">
@@ -395,7 +413,8 @@ export function SecretIntakeForm({
                   id={`login-${f.name}-password`}
                   name={`${f.name}-password`}
                   type="password"
-                  // Not the Kortix account: keep the browser from filling it in.
+                  // Not the Kortix account: the browser offers no saved password here, only
+                  // generation and a fill the person picks.
                   autoComplete="new-password"
                   spellCheck={false}
                   className="font-mono max-sm:text-base"
@@ -403,9 +422,7 @@ export function SecretIntakeForm({
                   value={logins[f.name]?.password ?? ''}
                   disabled={submitting}
                   onChange={(e) => setLogin(f.name, { password: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && fields.length === 1) void submit();
-                  }}
+                  onKeyDown={holdEnter}
                 />
               </div>
             </Field>
@@ -426,7 +443,7 @@ export function SecretIntakeForm({
               id={`secret-${f.name}`}
               name={f.name}
               type="password"
-              autoComplete="off"
+              autoComplete="new-password"
               spellCheck={false}
               // 16px below `sm` so iOS Safari does not zoom the page on focus.
               className="font-mono max-sm:text-base"
@@ -434,9 +451,7 @@ export function SecretIntakeForm({
               value={values[f.name] ?? ''}
               disabled={submitting}
               onChange={(e) => setValues((v) => ({ ...v, [f.name]: e.target.value }))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && fields.length === 1) void submit();
-              }}
+              onKeyDown={holdEnter}
             />
           </Field>
         ))}
@@ -482,7 +497,7 @@ export function SecretIntakeForm({
             {error}
           </p>
         ) : null}
-        <Button type="button" className="w-full" onClick={submit} disabled={submitting}>
+        <Button type="submit" className="w-full" disabled={submitting}>
           {submitting ? <Loading className="size-4 shrink-0" /> : null}
           {submitting
             ? tI18nHardcoded.raw('i18nComplete.text23e39291d613')
@@ -492,6 +507,6 @@ export function SecretIntakeForm({
           <p className="text-muted-foreground text-center text-xs text-pretty">{footnote}</p>
         ) : null}
       </div>
-    </div>
+    </form>
   );
 }

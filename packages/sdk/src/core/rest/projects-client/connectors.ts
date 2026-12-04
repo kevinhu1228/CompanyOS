@@ -485,7 +485,7 @@ export interface AdminConnector {
     | 'http'
     | 'channel'
     | 'computer';
-  platform?: 'slack' | 'email' | null;
+  platform?: 'slack' | 'email' | 'phone' | null;
   /** Provider icon materialized during connector synchronization. */
   iconUrl?: string | null;
   status: 'active' | 'disabled' | 'needs_auth' | 'error';
@@ -1594,7 +1594,7 @@ export interface ConnectorConfig {
   slug: string;
   name: string;
   provider: AdminConnector['provider'];
-  platform: 'slack' | 'email' | null;
+  platform: 'slack' | 'email' | 'phone' | null;
   credentialMode: 'shared';
   authorizationStrategy: ConnectorAuthorizationStrategy;
   app: string | null;
@@ -1737,7 +1737,7 @@ export interface ConnectorDraftInput {
   provider: AdminConnector['provider'];
   /** Refuse to update an existing slug. The API returns HTTP 409 on conflict. */
   create_only?: boolean;
-  platform?: 'slack' | 'email';
+  platform?: 'slack' | 'email' | 'phone';
   app?: string;
   account?: string;
   url?: string;
@@ -2117,11 +2117,12 @@ export async function listConnectSections(
 export type DiscoverConnectorKind = 'openapi' | 'mcp' | 'graphql' | 'composio' | 'kortix' | 'cli';
 
 /** What a `kortix` entry is: an integration Kortix built itself — a channel
- *  people message the agent in (`slack`, `teams`, `email`, `telegram`) or the
+ *  people message the agent in (`slack`, `teams`, `email`, `telegram`,
+ *  `discord`, `phone`) or the
  *  computer it works on (`computer`). It is set up on its own page, never
  *  through `installDiscoverConnector`. */
 export interface DiscoverKortixApp {
-  app: 'slack' | 'teams' | 'email' | 'telegram' | 'discord' | 'computer';
+  app: 'slack' | 'teams' | 'email' | 'telegram' | 'discord' | 'phone' | 'computer';
 }
 
 export interface DiscoverConnector {

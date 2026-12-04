@@ -40,6 +40,13 @@ async function settle(flush: () => Promise<unknown>): Promise<void> {
   await flush();
 }
 
+/** Settle until the frame shows `text`: a loaded CI runner can need more than one settle. */
+async function settleUntil(flush: () => Promise<unknown>, frame: () => string, text: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  await settle(flush);
+  while (!frame().includes(text) && Date.now() < deadline) await settle(flush);
+}
+
 function render(session: SessionState) {
   seedSessionStore(session);
   // The app always has a query client: a `show` card reads its artifact record through one.
@@ -153,7 +160,7 @@ describe('<Transcript/> step collapsing', () => {
 
   test('three consecutive tool parts collapse to one row', async () => {
     const { captureCharFrame, flush, renderer } = await render(session);
-    await settle(flush);
+    await settleUntil(flush, captureCharFrame, 'FINISHED');
     const frame = captureCharFrame();
     expect(frame).toContain('▸ Completed 3 steps');
     expect(frame).not.toContain('ls -la /workspace');

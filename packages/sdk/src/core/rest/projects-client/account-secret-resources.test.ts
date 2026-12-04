@@ -7,6 +7,7 @@ import {
   getSessionProviderSecretPool, setSessionProviderSecretPool,
   listSessionProviderSecretPools,
   listSubscriptionConnections, refreshSubscriptionConnectionUsage,
+  updateAccountSecretResource,
 } from './account-secret-resources';
 import type { SecretValueStatus } from './secrets';
 import type { AccountKeyVerification } from './account-secret-resources';
@@ -45,6 +46,26 @@ test('retry ends a cooldown with a body-less POST on the secret', async () => {
   expect(calls.map((call) => [call.method, call.url])).toEqual([
     ['POST', 'http://test.local/accounts/account/secret-resources/secret/retry'],
   ]);
+});
+
+test('update pauses, resumes and sets the usage limit with a PATCH that sends only the fields given', async () => {
+  globalThis.fetch = mock(async (url: unknown, init: RequestInit = {}) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET', body: init.body ? JSON.parse(String(init.body)) : null });
+    return new Response(JSON.stringify({
+      secret_id: 'secret', paused_at: '2026-12-03T01:00:00.000Z', paused_by: 'user', usage_limit_percent: 80,
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  const updated = await updateAccountSecretResource('account', 'secret', { paused: true });
+  await updateAccountSecretResource('account', 'secret', { usage_limit_percent: 80 });
+  await updateAccountSecretResource('account', 'secret', { paused: false, usage_limit_percent: null });
+  expect(calls.map((call) => [call.method, call.url, call.body])).toEqual([
+    ['PATCH', 'http://test.local/accounts/account/secret-resources/secret', { paused: true }],
+    ['PATCH', 'http://test.local/accounts/account/secret-resources/secret', { usage_limit_percent: 80 }],
+    ['PATCH', 'http://test.local/accounts/account/secret-resources/secret', { paused: false, usage_limit_percent: null }],
+  ]);
+  expect(updated.paused_at).toBe('2026-12-03T01:00:00.000Z');
+  expect(updated.paused_by).toBe('user');
+  expect(updated.usage_limit_percent).toBe(80);
 });
 
 test('verify checks one saved key with a body-less POST and returns its verification', async () => {

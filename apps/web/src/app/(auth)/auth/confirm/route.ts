@@ -1,3 +1,4 @@
+import { emailLinkPageUrl } from '@/lib/auth/email-link';
 import { resolveAuthRedirectBaseUrl } from '@/lib/auth/return-url';
 import { getServerPublicEnv } from '@/lib/public-env-server';
 import { NextRequest, NextResponse } from 'next/server';
@@ -16,7 +17,10 @@ export function GET(request: NextRequest) {
       !['/auth/callback', '/auth/mobile/callback'].includes(target.pathname)) {
     return new NextResponse('Invalid signup confirmation target', { status: 400 });
   }
-  target.searchParams.set('token_hash', tokenHash);
-  target.searchParams.set('type', 'signup');
-  return NextResponse.redirect(target, { headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  // The confirmation is spent only by the page's button: a mail scanner opens
+  // this link too (lib/auth/email-link.ts).
+  return NextResponse.redirect(
+    emailLinkPageUrl({ origin: target.origin, tokenHash, type: 'signup', redirectTo: target.toString() }),
+    { headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } },
+  );
 }

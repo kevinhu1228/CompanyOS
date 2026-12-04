@@ -30,6 +30,7 @@ import {
 import { propagateProjectSecretsToActiveSandboxes } from '../lib/sandbox-env-sync';
 import { isGatewayManagedEnv } from '../../llm-gateway/sandbox-credentials';
 import { seedProjectDefaultModelOnConnect } from '../../llm-gateway/models/seed-default';
+import { analyticsProviderId } from '../../llm-gateway/models/provider-registry';
 import { verifyAndRecordAccountKey } from '../../llm-gateway/provider-verify';
 import { deleteWorkspaceProviderKeys, writeWorkspaceProviderKey } from '../../secrets/llm-credential-move';
 import { myKortixDeliversHandles, resolveSecretDelivery } from '../../secrets/strategy';
@@ -395,7 +396,7 @@ export function registerSecretsRoutes(): void {
       if (!moved) return null;
       void propagateProjectSecretsToActiveSandboxes(projectId, { refreshModels: true });
       if (moved.created) {
-        capturePersonEvent(c, loaded, projectId, 'provider_configured', { provider: moved.providerId, method: 'api_key' });
+        capturePersonEvent(c, loaded, projectId, 'provider_configured', { provider: analyticsProviderId(moved.providerId), method: 'api_key' });
       }
       // The same check the Models panel's save runs, answered with the save:
       // a key the provider refuses is saved, and the caller says so.
@@ -639,7 +640,8 @@ export function registerSecretsRoutes(): void {
       if (providerKey) {
         // A gateway-managed env var is one of our provider keys (ANTHROPIC_API_KEY → anthropic).
         capturePersonEvent(c, loaded, projectId, 'provider_configured', {
-          provider: name.replace(/_(API_KEY|KEY|TOKEN)$/, '').toLowerCase(),
+          // A custom provider's key name is customer text: it goes as `custom`.
+          provider: analyticsProviderId(name.replace(/_(API_KEY|KEY|TOKEN)$/, '').toLowerCase()),
           method: 'api_key',
         });
       }

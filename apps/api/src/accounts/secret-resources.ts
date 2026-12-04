@@ -7,9 +7,12 @@ import type { AppEnv } from '../types';
 import { auth, errors, json } from '../openapi';
 import { db } from '../shared/db';
 import { accountMemberRow } from '../iam/membership-read';
-import { clearAccountSecretCooldown, encryptAccountSecret, memberMayReadProject, probeAccountSecret, secretUsableInProject } from '../secrets/account-resource';
+import { clearAccountSecretCooldown, encryptAccountSecret, memberMayReadProject, probeAccountSecret, secretReachesOthers, secretUsableInProject, setAccountSecretControls } from '../secrets/account-resource';
 import { ACCOUNT_ACTIONS, actorOf, authorize, PROJECT_ACTIONS } from '../iam';
-import { resolveCatalogUpstream } from '../llm-gateway/models/provider-registry';
+import { personRequestUserId } from '../middleware/actor';
+import { analyticsSource } from '../middleware/analytics-source';
+import { captureProductEvent } from '../shared/product-analytics';
+import { analyticsProviderId, resolveCatalogUpstream } from '../llm-gateway/models/provider-registry';
 import { type KeyVerification, verifyAndRecordAccountKey } from '../llm-gateway/provider-verify';
 import { customProviderSecretName, readCustomProviders } from '../llm-gateway/custom-providers';
 import { isAwsRegion } from '../llm-gateway/resolution/aws-region';
@@ -51,6 +54,17 @@ const View = z.object({
    *  rotate, or on request); null for a key never checked. A Claude login:
    *  `invalid` with Anthropic's words while Anthropic forbids it (403), else null. */
   verification: KeyVerificationSchema.nullable(),
+  /** When a person paused it; null while it serves. The gateway skips a paused account. */
+  paused_at: z.string().nullable(),
+  paused_by: z.string().nullable(),
+  /** A subscription login stops serving while a plan window is at or above this share; null: no limit. */
+  usage_limit_percent: z.number().int().nullable(),
+});
+const Controls = z.object({
+  paused: z.boolean().optional(),
+  usage_limit_percent: z.number().int().min(1).max(99).nullable().optional(),
+}).strict().refine((body) => body.paused !== undefined || body.usage_limit_percent !== undefined, {
+  message: 'Set paused, usage_limit_percent, or both',
 });
 const Create = z.object({
   project_id: z.string().uuid().optional(),
@@ -108,6 +122,9 @@ async function view(row: ResourceRow, actorId: string, projectId?: string) {
           checked_at: row.verifiedAt.toISOString(),
         }
       : null,
+    paused_at: row.pausedAt?.toISOString() ?? null,
+    paused_by: row.pausedBy ?? null,
+    usage_limit_percent: row.usageLimitPercent ?? null,
     can_use: (projectId ?? row.projectId)
       ? secretUsableInProject(row, (projectId ?? row.projectId)!, grants.some((grant) => grant.userId === actorId)) &&
         await memberMayReadProject(row.accountId, (projectId ?? row.projectId)!, actorId)
@@ -288,6 +305,25 @@ export function registerSecretResourceRoutes() {
         ...(verification ? { keyCheck: verification.status } : {}),
       });
     }
+    // The Models dialog saves every provider key here, so this is the
+    // activation funnel's "provider connected" step for keys. Bedrock's region
+    // row is not a key. The key's id makes the event uuid, so a backfill of
+    // older keys never counts one twice.
+    const person = resource.name === BEDROCK_REGION_NAME ? null : personRequestUserId(c, await actorOf(c, accountId));
+    if (person) {
+      captureProductEvent({
+        userId: person,
+        accountId,
+        event: 'provider_configured',
+        dedupeKey: resource.secretId,
+        properties: {
+          ...(resource.projectId ? { project_id: resource.projectId } : {}),
+          provider: analyticsProviderId(body.provider_id),
+          method: 'api_key',
+          source: analyticsSource(c),
+        },
+      });
+    }
     return c.json(await view(withVerification(resource, verification), userId), 201);
   });
 
@@ -373,6 +409,42 @@ export function registerSecretResourceRoutes() {
     const verification = await verifyAndRecordAccountKey(row, userId);
     if (!verification) return c.json({ error: 'Only a provider API key in a workspace can be checked' }, 400);
     return c.json(await view(withVerification(row, verification), userId));
+  });
+
+  // Pause or resume one account, and set or clear its usage limit. The gateway reads both on
+  // every call (`secrets/account-routing.ts` `accountHold`).
+  accountsRouter.openapi(createRoute({
+    method: 'patch', path: '/{workspaceId}/secret-resources/{secretId}', tags: ['secrets'],
+    summary: 'Pause or resume one account, or set its usage limit', ...auth,
+    request: { params: SecretIdParam, body: { content: { 'application/json': { schema: Controls } } } },
+    responses: { 200: json(View, 'Secret metadata with its controls'), ...errors(400, 403, 404) },
+  }), async (c) => {
+    const { secretId } = c.req.valid('param');
+    const accountId = accountIdParam(c);
+    const userId = c.get('userId');
+    const parsed = Controls.safeParse(await readJsonObject(c));
+    if (!parsed.success) return c.json({ error: parsed.error.issues[0]?.message ?? 'Invalid controls' }, 400);
+    const row = await loadSecret(accountId, secretId);
+    if (!row) return c.json({ error: 'Not found' }, 404);
+    if (!(await mayManage(c, accountId, row.createdBy))) return c.json({ error: 'Forbidden' }, 403);
+    // A paused or limited account stops for everyone it serves. When that is more than its
+    // creator, the change is a project secret write, as sharing it is (`PUT …/access`): a
+    // creator demoted or removed from the project keeps no control over the shared account.
+    if (row.projectId) {
+      if (!(await memberMayReadProject(accountId, row.projectId, userId, { mfaAal: c.get('mfaAal') }))) return c.json({ error: 'Forbidden' }, 403);
+      if (await secretReachesOthers(row)) {
+        const verdict = await authorize(await actorOf(c, accountId), PROJECT_ACTIONS.PROJECT_SECRET_WRITE, { type: 'project', id: row.projectId });
+        if (!verdict.allowed) return c.json({ error: 'Workspace secret write access required' }, 403);
+      }
+    }
+    if (parsed.data.usage_limit_percent != null && !SUBSCRIPTION_PROVIDERS.has(row.providerId ?? '')) {
+      return c.json({ error: 'Only a ChatGPT or Claude account reports plan usage, so only it takes a usage limit' }, 400);
+    }
+    const updated = await setAccountSecretControls(row.secretId, accountId, {
+      paused: parsed.data.paused, usageLimitPercent: parsed.data.usage_limit_percent,
+    }, userId);
+    if (!updated) return c.json({ error: 'Not found' }, 404);
+    return c.json(await view(updated, userId));
   });
 
   // An owner's "retry now": a ChatGPT plan's usage can be reset before the reset

@@ -11,9 +11,10 @@
 # Flip a backend live WITHOUT redeploying code:
 #   wrangler secret put / or set the plain-text var ACTIVE_BACKEND in the dash,
 #   e.g. wrangler deploy --env prod --var ACTIVE_BACKEND:eks
-# Values: "ecs-fargate" (EU ECS), "eks" (EKS standby), or "us-east-2" (Ohio
-# ECS). Production stays on "ecs-fargate" until the database cutover. Check
-# the selected value in the Worker binding; responses do not disclose it.
+# Values: "ecs-fargate" (prod London ECS), "eu-west-2" (staging London ECS),
+# "us-east-2" (dev Ohio ECS), "eu-central-1" (Frankfurt ECS, the EU move:
+# infra/terraform/environments/*-eu-central-1), "eks" (retired). Check the
+# selected value in the Worker binding; responses do not disclose it.
 
 # Gateway control-plane gate: `wrangler secret put INTERNAL_EDGE_KEY --env <env>` makes
 # the API host answer 404 to /internal/* unless the caller sends the same value in
@@ -41,10 +42,14 @@ routes = [
 [env.prod.vars]
 # ECS Fargate (eu-west-2) is the ONLY prod backend. EKS was decommissioned
 # 2026-08-02 (was costing ~$937/mo as an unused warm standby).
-ACTIVE_BACKEND = "ecs-fargate"
+# Frankfurt (environments/prod-eu-central-1) serves prod since the EU move.
+# London ("ecs-fargate") stays bound for a rollback until it is destroyed.
+ACTIVE_BACKEND = "eu-central-1"
 BACKEND_ECS_FARGATE = "https://api-ecs-fargate.kortix.com"
-GATEWAY_ACTIVE_BACKEND = "ecs-fargate"
+GATEWAY_ACTIVE_BACKEND = "eu-central-1"
 GATEWAY_BACKEND_ECS_FARGATE = "https://gateway-ecs-fargate.kortix.com"
+BACKEND_EU_CENTRAL_1 = "https://api-euc1.kortix.com"
+GATEWAY_BACKEND_EU_CENTRAL_1 = "https://gateway-euc1.kortix.com"
 # The one API/gateway write freeze. An operator sets this to "blocking" and
 # redeploys the Worker: every POST/PUT/PATCH/DELETE then gets a 503
 # MAINTENANCE_MODE answer, and reads still reach the origin. It reads nothing
@@ -68,10 +73,13 @@ routes = [
 # Staging runs in eu-west-2, next to its database (infra/terraform/environments/
 # staging-eu-west-2). The old us-west-2 stack ("ecs-fargate") was destroyed on
 # 2026-10-12. Deploy Staging writes these same bindings (deploy-staging.yml).
-ACTIVE_BACKEND = "eu-west-2"
+ACTIVE_BACKEND = "eu-central-1"
 BACKEND_EU_WEST_2 = "https://staging-api-euw2.kortix.com"
-GATEWAY_ACTIVE_BACKEND = "eu-west-2"
+GATEWAY_ACTIVE_BACKEND = "eu-central-1"
 GATEWAY_BACKEND_EU_WEST_2 = "https://gateway-staging-euw2.kortix.com"
+# Frankfurt (environments/staging-eu-central-1) serves staging since the EU move.
+BACKEND_EU_CENTRAL_1 = "https://staging-api-euc1.kortix.com"
+GATEWAY_BACKEND_EU_CENTRAL_1 = "https://gateway-staging-euc1.kortix.com"
 
 # ── DEV: dev-api.kortix.com + gateway-dev.kortix.com ──────────────────────────
 [env.dev]
@@ -85,7 +93,10 @@ routes = [
 # Dev runs in us-east-2, next to its database (infra/terraform/environments/
 # dev-us-east-2). The old us-west-2 stack ("ecs-fargate") was destroyed on
 # 2026-10-12.
-ACTIVE_BACKEND = "us-east-2"
+ACTIVE_BACKEND = "eu-central-1"
 BACKEND_US_EAST_2 = "https://dev-api-use2.kortix.com"
-GATEWAY_ACTIVE_BACKEND = "us-east-2"
+GATEWAY_ACTIVE_BACKEND = "eu-central-1"
 GATEWAY_BACKEND_US_EAST_2 = "https://gateway-dev-use2.kortix.com"
+# Frankfurt (environments/dev-eu-central-1) serves dev since the EU move.
+BACKEND_EU_CENTRAL_1 = "https://dev-api-euc1.kortix.com"
+GATEWAY_BACKEND_EU_CENTRAL_1 = "https://gateway-dev-euc1.kortix.com"

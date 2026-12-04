@@ -223,7 +223,7 @@ export function registerChannelSlackRoutes(): void {
       },
       responses: {
         200: json(z.any(), 'OK'),
-        ...errors(400, 404, 502),
+        ...errors(400, 403, 404, 502),
       },
     }),
     async (c) => {

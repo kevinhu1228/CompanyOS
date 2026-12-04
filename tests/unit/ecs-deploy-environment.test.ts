@@ -66,6 +66,9 @@ describe('ECS task environment overrides', () => {
       prod: 'https://gateway-ecs-fargate.kortix.com',
       'dev-use2': 'https://gateway-dev-use2.kortix.com',
       'staging-euw2': 'https://gateway-staging-euw2.kortix.com',
+      'prod-euc1': 'https://gateway-euc1.kortix.com',
+      'staging-euc1': 'https://gateway-staging-euc1.kortix.com',
+      'dev-euc1': 'https://gateway-dev-euc1.kortix.com',
     };
     const gatewayTarget = (environment: string) =>
       spawnSync(
@@ -103,6 +106,10 @@ describe('ECS task environment overrides', () => {
       // The dev and staging stacks keep the environment's secret NAME.
       'dev-use2': 'us-east-2 kortix-dev-use2 kortix-dev-env',
       'staging-euw2': 'eu-west-2 kortix-staging-euw2 kortix-staging-env',
+      // Frankfurt stacks read the eu-central-1 copy of the same blob name.
+      'prod-euc1': 'eu-central-1 kortix-prod-euc1 kortix-prod-env',
+      'staging-euc1': 'eu-central-1 kortix-staging-euc1 kortix-staging-env',
+      'dev-euc1': 'eu-central-1 kortix-dev-euc1 kortix-dev-env',
     };
     for (const [environment, line] of Object.entries(expected)) {
       const result = coordinates(environment);
@@ -112,6 +119,24 @@ describe('ECS task environment overrides', () => {
     expect(coordinates('unknown').status).toBe(2);
     expect(coordinates('dev').status).toBe(2);
     expect(coordinates('staging').status).toBe(2);
+  });
+
+  it('refuses a live Frankfurt prod roll without the database migration gate, like London prod', () => {
+    const result = spawnSync(
+      'bash',
+      ['infra/scripts/ecs-deploy.sh', 'prod-euc1', 'kortix/kortix-api:1.2.3'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          AWS_CONFIG_FILE: '/dev/null',
+          AWS_SHARED_CREDENTIALS_FILE: '/dev/null',
+        },
+      },
+    );
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain('refusing live prod-euc1 rollout without --database-migrated');
   });
 
   it('carries no fast cold boot activation path', () => {

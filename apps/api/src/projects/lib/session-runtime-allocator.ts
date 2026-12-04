@@ -92,6 +92,8 @@ async function allocateSessionRuntimeAsync(input: AllocateSessionRuntimeInput): 
         defaultBranch: input.project.defaultBranch,
         manifestPath: input.project.manifestPath,
         gitAuthToken: null,
+        // The config store decides the `config_volume` flag from it with no query.
+        metadata: input.project.metadata,
       },
       resolveGitProject: async () => gitProjectPromise,
       baseRef: input.baseRef,

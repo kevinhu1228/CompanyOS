@@ -49,7 +49,8 @@ export interface ConfigArchiveStore {
 export const CONFIG_ARCHIVE_URL_TTL_SECONDS = 900;
 export const CONFIG_ARCHIVE_CONTENT_TYPE = 'application/gzip';
 
-const TREE_ID = /^[0-9a-f]{40}$/;
+/** A git tree or commit (40 hex), or a config volume release's tree id or stand-in (64 hex, `volume-release.ts`). */
+const TREE_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 /** `projects/<project_id>/trees/` — one project's archives, nothing else. */
 export function configArchiveProjectPrefix(projectId: string): string {

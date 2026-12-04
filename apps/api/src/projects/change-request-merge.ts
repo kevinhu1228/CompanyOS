@@ -23,7 +23,6 @@ import { authorize } from '../iam/authorize';
 import { buildDenialError } from '../iam/denial-message';
 import { assertNoGrantEscalationBy } from '../iam/agent-grant-ceiling';
 import { actsAsFullIdentity } from '../iam/person-credential';
-import { resolveFeatureFlag } from '../feature-flags/registry';
 import { logger } from '../lib/logger';
 import { boundedIssues } from '../openapi';
 import { kickProjectTemplatePrebuilds } from '../snapshots/builder';
@@ -41,8 +40,10 @@ import {
   serializeChangeRequest,
   type ChangeRequestRef,
 } from './change-requests';
+import { ConfigServedFromVolumeError } from './manifest-io';
 import { resolveManifestPiPackageLists } from './lib/compile-agent-config';
 import { wakeGoalForMergedChangeRequest } from './lib/goal-wake';
+import { CR_AUTOMERGE_FOREIGN_PUSH, foreignPushReason, recordServerBranchMove } from './lib/session-foreign-push';
 import { withProjectGitAuth } from './lib/git';
 import type { ProjectRow } from './lib/serializers';
 import {
@@ -54,7 +55,7 @@ import {
   readManifestFromRepo,
 } from './git';
 import type { MergeResult } from './git/types';
-import { existingProjectMirrorPath, runGitCapture } from './git/mirror';
+import { existingProjectMirrorPath, isGitOperationError, runGit } from './git/mirror';
 
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
 
@@ -72,6 +73,12 @@ export interface MergeCaller {
   isSessionPrincipal: boolean;
   /** The agent grant the auth middleware read (`getAgentGrant`). */
   agentGrant: AgentGrant | null;
+  /**
+   * The Kortix session that merges (`callerKortixSessionId`); null or absent
+   * for a person outside a session. A merge into this session's own branch is
+   * recorded as its own move (lib/session-foreign-push.ts).
+   */
+  sessionId?: string | null;
 }
 
 export interface MergeChangeRequestInput {
@@ -93,11 +100,23 @@ export interface MergeChangeRequestInput {
   /** Merged into the row's metadata with the merge (auto-merge's record). */
   metadataPatch?: Record<string, unknown>;
   /**
-   * Auto-merge after a push: the commit the push wrote. The checks must read
-   * that head; when the mirror shows another, it is refreshed once, and a head
-   * still different and not containing it refuses with `CR_HEAD_NOT_PUSHED`.
+   * Auto-merge: the head this check is for. It merges only when the branch tip
+   * is exactly this commit. When the mirror shows another tip, it is refreshed
+   * once; a tip still different refuses: `CR_HEAD_MOVED` when it contains the
+   * commit (a later push wrote it, and that push has its own run),
+   * `CR_HEAD_NOT_PUSHED` when it does not. When git cannot say whether the tip
+   * contains it, the change counts as unread: `CR_GOVERNANCE_UNVERIFIED`.
+   * Absent for a person's merge, which checks the tip as it is.
    */
   expectedHeadSha?: string | null;
+  /**
+   * Auto-merge: the tip the origin session's own latest push through Kortix
+   * recorded on its branch; null when none is recorded. Once the branch tip is
+   * the head this check is for, any head but this commit refuses
+   * `CR_AUTOMERGE_FOREIGN_PUSH`: nobody vouches for it. Absent for a person's
+   * merge.
+   */
+  ownPushedTip?: string | null;
   /**
    * Read when the merge lands: false skips the origin session's merge notice
    * (the create response already says `merged`). Default: notify.
@@ -207,13 +226,23 @@ async function checkAttempt(
   const { cr, caller } = input;
   const projectId = input.project.projectId;
   let change: MergeClassification;
+  /** Auto-merge: the tip is not the head this check is for. */
+  let otherTip = false;
+  /** Auto-merge: that other tip contains the head (a later push wrote it). */
+  let tipContainsHead = false;
   try {
     change = await classifyMerge(projectForGit, cr);
-    // After a push, the checks must read the pushed commit: a mirror that has
-    // not seen it yet is refreshed once.
+    // Auto-merge checks the head it was started for: a mirror that has not
+    // seen it yet is refreshed once.
     if (input.expectedHeadSha && change.headSha !== input.expectedHeadSha) {
       invalidateProjectMirror(projectId);
       change = await classifyMerge(projectForGit, cr);
+    }
+    // Inside this try: git failing to answer is a failure to read the change,
+    // not "the commit is not on the branch".
+    if (input.expectedHeadSha && change.headSha !== input.expectedHeadSha) {
+      otherTip = true;
+      tipContainsHead = await tipContains(projectForGit, input.expectedHeadSha, change.headSha);
     }
   } catch (err) {
     // The error's name and code only: a manifest parse error quotes the line
@@ -232,10 +261,15 @@ async function checkAttempt(
       headers: { 'Retry-After': '5' },
     };
   }
-  // A newer tip that holds the pushed commit is checked as it is: a later push
-  // landed on top. Anything else (the commit is not there yet, or a force-push
-  // dropped it) is refused, and auto-merge waits for the next head.
-  if (input.expectedHeadSha && !(await tipContains(projectForGit, input.expectedHeadSha, change.headSha))) {
+  // Auto-merge merges only the head it was started for. A later tip that
+  // contains it was written by a later push, which has its own run: refused,
+  // and the reason names no commit, since none of the tip's commits was
+  // checked.
+  if (input.expectedHeadSha && otherTip && tipContainsHead) {
+    return refuse(409, 'CR_HEAD_MOVED', { error: `Branch "${cr.headRef}" moved past the commit this check is for.`, code: 'CR_HEAD_MOVED' });
+  }
+  // The commit is not on the branch: not there yet, or a force-push dropped it.
+  if (input.expectedHeadSha && otherTip) {
     return {
       ...refuse(409, 'CR_HEAD_NOT_PUSHED', {
         error: `The pushed commit ${input.expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}" yet.`,
@@ -244,14 +278,23 @@ async function checkAttempt(
       headSha: change.headSha,
     };
   }
+  // Auto-merge merges only a head the session itself pushed through Kortix.
+  // Checked once the tip is the head this check is for, so a later push of
+  // the session's own still reads as `CR_HEAD_MOVED` above. No head commit on
+  // the refusal: nothing of the change was checked.
+  if (input.ownPushedTip !== undefined && change.headSha !== input.ownPushedTip) {
+    return refuse(409, CR_AUTOMERGE_FOREIGN_PUSH, { error: foreignPushReason(cr.headRef), code: CR_AUTOMERGE_FOREIGN_PUSH });
+  }
   const refused = await checkChange(input, projectForGit, change);
   return refused ? { ...refused, headSha: change.headSha } : { change };
 }
 
 /**
  * Does branch tip `tip` contain `commit` (the same commit, or `commit` is an
- * ancestor of it), in the refreshed mirror? False when the mirror cannot tell
- * (it does not know `commit`).
+ * ancestor of it), in the refreshed mirror? False when the mirror does not
+ * know `commit`: the refresh fetched the branch, so that commit is not on it.
+ * Throws when git cannot answer (no mirror, a timeout, any other failure):
+ * the caller reports the change as unread, never as "not on the branch".
  */
 async function tipContains(
   projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
@@ -260,12 +303,18 @@ async function tipContains(
 ): Promise<boolean> {
   if (commit === tip) return true;
   const repoPath = existingProjectMirrorPath(projectForGit);
-  if (!repoPath) return false;
-  try {
-    return (await runGitCapture(['merge-base', '--is-ancestor', commit, tip], repoPath)).exitCode === 0;
-  } catch {
-    return false;
-  }
+  if (!repoPath) throw new Error('The project mirror is not on disk.');
+  // Exit code 1 is git's "no" to both questions. Anything else is a failure.
+  const answers = async (args: string[]): Promise<boolean> => {
+    try {
+      await runGit(args, repoPath, false);
+      return true;
+    } catch (error) {
+      if (isGitOperationError(error) && error.kind === 'failed' && error.exitCode === 1) return false;
+      throw error;
+    }
+  };
+  return (await answers(['cat-file', '-e', commit])) && (await answers(['merge-base', '--is-ancestor', commit, tip]));
 }
 
 /** The checks of one classified change; null when it may merge. */
@@ -280,16 +329,13 @@ async function checkChange(
   // `policies` or `policy` needs the permission the direct route for that
   // change asserts: a merge never does what its merger could not do directly.
   // A person's built-in role holds them; a custom role may not, and an agent's
-  // kortix_permissions list is flat. Where the project flag
-  // `change_request_automerge` is on, a change after which an agent newly
+  // kortix_permissions list is flat. A change after which an agent newly
   // holds `project.config.automerge` needs a merger who holds it (the same rule
-  // as the agent config save, `agents/automerge-grant.ts`). Flag off: no rule,
-  // the action does nothing there.
+  // as the agent config save, `agents/automerge-grant.ts`). The rule runs
+  // whatever the project flag `change_request_automerge` says: the grant
+  // outlives the flag's value.
   const required = [...change.required];
-  if (
-    resolveFeatureFlag(input.project.metadata, 'change_request_automerge') &&
-    grantNewlyHolds(change.grantsBefore, change.grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)
-  ) {
+  if (grantNewlyHolds(change.grantsBefore, change.grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)) {
     required.push(PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE);
   }
   for (const action of required) {
@@ -363,6 +409,13 @@ async function landMerge(
           continue;
         }
         return { ...refuse(409, error.code, { error: error.message, code: error.code }), headSha: change.headSha };
+      }
+      if (error instanceof ConfigServedFromVolumeError) {
+        // The first five refused paths, as the message names them.
+        return {
+          ...refuse(409, error.code, { error: error.message, code: error.code, paths: error.paths.slice(0, 5) }),
+          headSha: change.headSha,
+        };
       }
       if (error instanceof MergeConflictError) {
         return { ...refuse(409, error.code, { error: error.message, code: error.code, conflicts: error.conflicts }), headSha: change.headSha };
@@ -443,12 +496,12 @@ function afterMerge(
   // SEAM (Triggers, "change request merged" source): a merge wakes the goal
   // the CR's origin session works on (lib/goal-wake.ts).
   void wakeGoalForMergedChangeRequest({ project, changeRequest: cr }).catch(warn('goal wake'));
-  // The `change_request` trigger source: every trigger this merge matches
-  // fires, and the CR's origin session gets its one merge notice
+  // Each merged request is a `change_request.merged` event: every trigger it
+  // matches runs, and the CR's origin session gets its one merge notice
   // (lib/change-request-triggers.ts). Not awaited: the merge is durable.
   void import('./lib/change-request-triggers')
-    .then(({ fireChangeRequestMergedTriggers }) =>
-      fireChangeRequestMergedTriggers(
+    .then(({ emitChangeRequestsMerged }) =>
+      emitChangeRequestsMerged(
         project,
         [
           { cr_id: cr.crId, number: cr.number, title: cr.title, base_ref: cr.baseRef, head_ref: cr.headRef, merge_commit_sha: result.merge_commit_sha },
@@ -491,6 +544,16 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
   const landed = await landMerge(input, projectForGit);
   if (!('result' in landed)) return landed;
   const { change, result } = landed;
+  // The base branch moved. When it is a session's own branch, the move is
+  // recorded before anyone reads that session's next check: the merging
+  // session's own, or a mark on the session it belongs to.
+  await recordServerBranchMove({
+    project: input.project,
+    branch: cr.baseRef,
+    moverSessionId: input.caller.sessionId ?? null,
+    oldSha: result.base_sha_before,
+    newSha: result.base_sha_after,
+  });
 
   const at = new Date().toISOString();
   const secrets = secretMetadata(input, change, at);
@@ -519,14 +582,14 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
 
   // The merge can carry other open requests' commits (the requests below it in
   // a stack, or a second request on the same branch): they landed too
-  // (KRTX-3371). The merge is durable, so a failure here only logs.
+  // (KRTX-3371). Each keeps its own auto-merge record: no check decided it.
+  // The merge is durable, so a failure here only logs.
   const alsoMerged = await markChangeRequestsLanded({
     projectId,
     baseRef: cr.baseRef,
     exceptCrId: cr.crId,
     mergedBy: input.mergedBy,
     merge: result,
-    ...(input.mode === 'auto' && input.metadataPatch ? { metadataPatch: input.metadataPatch } : {}),
     resolveLanded: (headRefs) => headRefsLandedIn(projectForGit, result.base_sha_after, headRefs),
   }).catch((error: unknown) => {
     logger.warn('[cr-merge] could not mark the requests the merge carried', {

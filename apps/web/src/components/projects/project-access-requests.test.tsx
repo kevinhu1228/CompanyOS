@@ -83,7 +83,11 @@ test('authorized project waits for access, then warms shell and session reads', 
   await act(async () => root?.render(<QueryClientProvider client={queryClient}><ProjectAccessBoundary projectId="synthetic-project"><p>Project contents</p></ProjectAccessBoundary></QueryClientProvider>));
   expect(urls).toEqual(['http://test.local/workspaces/synthetic-project']);
   expect(container.textContent).not.toContain('Project contents');
-  await act(async () => { grant?.(); await new Promise(resolve => setTimeout(resolve, 10)); });
+  await act(async () => { grant?.(); });
+  // A loaded CI runner renders later than 10 ms: wait for the content, at most 2 s.
+  for (let tick = 0; tick < 200 && !container.textContent?.includes('Project contents'); tick++) {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+  }
   expect(container.textContent).toContain('Project contents');
   expect(urls).toContain('http://test.local/workspaces/synthetic-project/detail');
   expect(urls).toContain('http://test.local/workspaces/synthetic-project/sessions/synthetic-session/snapshot?transcript=0');

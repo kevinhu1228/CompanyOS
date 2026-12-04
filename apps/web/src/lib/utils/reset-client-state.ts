@@ -1,3 +1,4 @@
+import { pruneFrames } from '@kortix/ui/apps';
 import { clearDeviceCaches } from '@/lib/device-caches';
 import { getSharedQueryClient } from '@kortix/ui/internal/lib/query-client-singleton';
 import { clearUserLocalStorage } from '@/lib/utils/clear-local-storage';
@@ -83,6 +84,8 @@ export async function resetClientState({
   } catch (error) {
     console.error('Failed to clear the device caches:', error);
   }
+
+  pruneFrames(new Set(), undefined, true);
 
   try {
     getSharedQueryClient()?.clear();

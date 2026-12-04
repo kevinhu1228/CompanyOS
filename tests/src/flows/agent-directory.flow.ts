@@ -61,6 +61,27 @@ flow('AGENTDIR-1', flowMeta('spaces', [...Object.values(ROUTES), FEATURES_ROUTE]
       const agent = res.status(200).json<AgentDirectory>().agents.find((entry) => entry.name === 'kortix');
       if (!agent || agent.chat_space_id !== null) throw new Error(`member chat_space_id ${agent?.chat_space_id}, want null`);
     });
+
+    await ctx.step('primary: the list holds the `primary: true` agents (the deprecated `mode: primary` too) and the default; every other agent stays out', async () => {
+      await world.writeManifest(
+        'project:\n  name: ke2e-agent-primary\ndefault_agent: kortix\nagents:\n' +
+          '  kortix:\n    kortix_permissions: all\n' +
+          '  support:\n    primary: true\n    prompt: Answer support email.\n' +
+          '  legacy:\n    mode: primary\n    prompt: Answer sales email.\n' +
+          '  digest:\n    prompt: Post the weekly digest.\n' +
+          '  helper:\n    mode: subagent\n    prompt: Check one fact.\n',
+        'ke2e: agent primary',
+      );
+      let names: string[] = [];
+      // The manifest mirror refreshes on a timer: read until the new agents land.
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const res = await world.owner.get(DIRECTORY, { params });
+        names = res.status(200).json<AgentDirectory>().agents.map((entry) => entry.name).sort();
+        if (names.includes('support') && names.includes('legacy')) break;
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      }
+      if (names.join(',') !== 'kortix,legacy,support') throw new Error(`directory lists ${names.join(',')}, want kortix,legacy,support`);
+    });
   } finally {
     await world.close();
   }

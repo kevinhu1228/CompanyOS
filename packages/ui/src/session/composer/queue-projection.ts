@@ -229,6 +229,41 @@ export function projectQueueRows(input: {
 }
 
 /**
+ * Can this row wait in the transcript? Only a row the transcript paints before
+ * delivery can: a `transcript` send and the session's first prompt. A composer
+ * row (a follow-up steered into a running turn) is in the transcript only once
+ * the runtime read it, so there it is consumed, even while its inbox row is
+ * still open: the read relay and the next inbox frame land after the runtime's
+ * echo, and a box that never relays the read closes the row at turn end.
+ */
+export function waitsInTranscript(prompt: Pick<SessionPrompt, 'placement' | 'client_message_id'>): boolean {
+  return prompt.placement === 'transcript' || isFirstPromptRow(prompt);
+}
+
+/**
+ * The ids a transcript bubble reads as waiting under: every id of a prompt the
+ * agent has not answered (`prompts`: the rows that await an agent) that can
+ * wait in the transcript (`waitsInTranscript`).
+ */
+export function pendingTranscriptIds(
+  prompts: readonly SessionPrompt[],
+  messages: readonly { role: string; reply_to?: string | null }[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const prompt of prompts) {
+    if (!waitsInTranscript(prompt)) continue;
+    if (prompt.message_id) ids.add(prompt.message_id);
+    if (prompt.wire_message_id) ids.add(prompt.wire_message_id);
+    ids.add(`queued-${prompt.prompt_id}`);
+  }
+  // A response is stronger evidence than a queue poll that has not caught up.
+  for (const message of messages) {
+    if (message.role === 'assistant' && message.reply_to) ids.delete(message.reply_to);
+  }
+  return ids;
+}
+
+/**
  * How a composer send reaches the session. One mode (2026-11-04):
  *
  * - While a turn runs: `steer`. The running turn reads it after its current

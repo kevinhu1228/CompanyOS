@@ -36,7 +36,7 @@ mock.module('../projects/lib/trigger-fire', () => ({
     return realFireGitTrigger(input);
   },
 }));
-const { fireChangeRequestMergedTriggers } = await import('../projects/lib/change-request-triggers');
+const { emitChangeRequestsMerged } = await import('../projects/lib/change-request-triggers');
 
 const OWNER = crypto.randomUUID();
 let seeded: SeededProject;
@@ -120,7 +120,7 @@ describe('merge notice order', () => {
     const slow = await heldTrigger(other, cr.cr_id, true);
     const started = Date.now();
 
-    const firing = fireChangeRequestMergedTriggers(await projectRow(), [cr], origin);
+    const firing = emitChangeRequestsMerged(await projectRow(), [cr], origin);
 
     expect(await awaitSources(origin, 1)).toEqual(['system:cr-merged']);
     expect(Date.now() - started).toBeLessThan(10_000);
@@ -138,7 +138,7 @@ describe('merge notice order', () => {
     const slow = await heldTrigger(other, cr.cr_id, true);
     await heldTrigger(origin, cr.cr_id, false);
 
-    const firing = fireChangeRequestMergedTriggers(await projectRow(), [cr], origin);
+    const firing = emitChangeRequestsMerged(await projectRow(), [cr], origin);
 
     await Bun.sleep(PAST_THE_WAIT_MS);
     expect(await sourcesOf(origin)).toEqual(['trigger:reminder']);
@@ -158,7 +158,7 @@ describe('merge notice order', () => {
       }
       const late = await heldTrigger(origin, cr.cr_id, true);
 
-      const firing = fireChangeRequestMergedTriggers(await projectRow(), [cr], origin);
+      const firing = emitChangeRequestsMerged(await projectRow(), [cr], origin);
 
       await Bun.sleep(PAST_THE_WAIT_MS);
       expect(await noticeKeysOf(origin)).toContain(`cr-merged:${cr.cr_id}`);
@@ -176,7 +176,7 @@ describe('merge notice order', () => {
       await declaredTriggerOwning(origin, base, [...mode]);
       const slow = await heldTrigger(other, cr.cr_id, true);
 
-      const firing = fireChangeRequestMergedTriggers(await projectRow(), [cr], origin);
+      const firing = emitChangeRequestsMerged(await projectRow(), [cr], origin);
 
       await Bun.sleep(PAST_THE_WAIT_MS);
       expect(await sourcesOf(origin)).toEqual(['trigger:change_request']);
@@ -195,7 +195,7 @@ describe('merge notice order', () => {
     const release = hold('merged-pinned');
     const started = Date.now();
 
-    const firing = fireChangeRequestMergedTriggers(await projectRow(), [cr], origin);
+    const firing = emitChangeRequestsMerged(await projectRow(), [cr], origin);
 
     expect(await awaitSources(origin, 1)).toEqual(['system:cr-merged']);
     expect(Date.now() - started).toBeLessThan(10_000);

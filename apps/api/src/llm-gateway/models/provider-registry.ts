@@ -45,6 +45,18 @@ export type CatalogUpstream =
   | { kind: Exclude<ProviderKind, 'bedrock'>; envVar: string; baseUrl: string; npm?: string };
 
 /**
+ * A provider id that may go into a product analytics event: a catalog id as
+ * it is, any other id as `custom`. A custom provider's id is a name a customer
+ * typed, and analytics never carries customer text.
+ */
+export function analyticsProviderId(
+  providerId: string,
+  catalog: Catalog = runtimeModelCatalog.snapshot(),
+): string {
+  return catalog.providers.some((candidate) => candidate.id === providerId) ? providerId : 'custom';
+}
+
+/**
  * Resolve provider transport metadata from the API-owned runtime catalog. With
  * a `modelId`, models.dev's per-model `provider` override wins: OpenCode Go
  * serves MiniMax on `@ai-sdk/anthropic` and Grok on `@ai-sdk/openai` under the

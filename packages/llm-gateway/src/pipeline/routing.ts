@@ -3,7 +3,7 @@ import type {
   ModelRoutePlan,
   UpstreamDescriptor,
 } from '../domain';
-import { GatewayResolutionError } from '../errors';
+import { GatewayResolutionError, resolutionErrorStatus } from '../errors';
 import {
   fallbackCandidates,
   fallbackModelsOf,
@@ -178,7 +178,7 @@ export async function routeChat(runtime: HandlerRuntime, admission: Omit<Admissi
     const started = resolution ? await startChainWithout(resolution) : null;
     if (!started) {
       refundHold(hooks, principal, logger);
-      const status = resolution?.code === 'provider_pool_rate_limited' ? 429 : 400;
+      const status = resolutionErrorStatus(resolution?.code);
       // The refusal the client sees is also the request's log row: a plan,
       // provider or model refusal is invisible in usage and logs without it
       // (KRTX-1749).
@@ -236,6 +236,8 @@ export async function routeChat(runtime: HandlerRuntime, admission: Omit<Admissi
   if (descriptor.billingMode !== 'none') {
     const admitted = await admitCharge();
     if (!admitted.ok) {
+      // No wallet hold was taken; this releases the budget entry.
+      refundHold(hooks, principal, logger);
       const { error } = admitted;
       const refusal = billingRefusal(error);
       const detail = error instanceof Error ? error.message : String(error);

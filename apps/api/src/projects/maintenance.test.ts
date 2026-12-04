@@ -1,4 +1,4 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { describe, expect, mock, spyOn, test } from 'bun:test';
 import * as realComputeMetering from '../billing/services/compute-metering';
 import * as realSandboxReaper from './sandbox-reaper';
 import * as realArchivedBoxRemoval from './reaping/archived-box-removal';
@@ -19,6 +19,10 @@ mock.module('../config', () => mockConfigModule());
 let sweepsInFlight = 0;
 let maxSweepsInFlight = 0;
 let trackedSweepCalls = 0;
+let rejectBranches = false;
+let rejectAttachments = false;
+let distinctCounters = false;
+const appSteps: string[] = [];
 function tracked<T>(result: T): () => Promise<T> {
   return async () => {
     trackedSweepCalls += 1;
@@ -34,7 +38,9 @@ mock.module('@kortix/db', () => ({ projectSessions: {}, projects: {} }));
 mock.module('../shared/sql-qualified-column', () => ({ qualifiedColumn: () => '' }));
 mock.module('../connectors/attachments', () => ({
   ...realAttachments,
-  cleanupExpiredConnectorAttachments: tracked({ deleted: 0, errors: 0 }),
+  cleanupExpiredConnectorAttachments: () => rejectAttachments
+    ? Promise.reject(new Error('attachment unavailable'))
+    : tracked({ deleted: distinctCounters ? 17 : 0, errors: 0 })(),
 }));
 // sweepExpiredSessionBranches() (unlike the other maintenance subtasks) isn't
 // wrapped in its own .catch() and makes a real chained db.select(...) call —
@@ -48,7 +54,7 @@ mock.module('../shared/db', () => ({
             // The branch sweep orders before it limits (deterministic drain, so
             // the planner's scan order can't crowd rows out of the batch), so
             // the stub has to be chainable through orderBy as well as limit.
-            orderBy: () => ({ limit: async () => [] }),
+            orderBy: () => ({ limit: async () => { if (rejectBranches) throw new Error('branch unavailable'); return []; } }),
             limit: async () => [],
           }),
         }),
@@ -70,7 +76,7 @@ mock.module('./git', () => ({ deleteRemoteSessionBranch: async () => false }));
 mock.module('../billing/services/compute-metering', () => ({
   ...realComputeMetering,
   reopenComputeForSandbox: async () => undefined,
-  tickRunningComputeCharges: tracked({ settled: 0, reconciled: 0 }),
+  tickRunningComputeCharges: () => tracked({ settled: distinctCounters ? 23 : 0, reconciled: 0 })(),
 }));
 mock.module('../snapshots/builder', () => ({
   reconcileStaleBuilds: tracked({ checked: 0, closedReady: 0, closedFailed: 0 }),
@@ -157,6 +163,33 @@ mock.module('./sandbox-reaper', () => ({
     errors: 0,
   },
 }));
+
+const appEmpty = { listed: 0, released: 0, pending: 0, deferred: 0, runtimesRemoved: 0, errors: 0 };
+mock.module('../apps/retention', () => ({ sweepAppRetention: async () => {
+  appSteps.push('retention');
+  return { apps: 0, retired: 31, siteFilesReleased: 0, failedBuildLogLines: 0, artifacts: 37, errors: 0 };
+} }));
+mock.module('../apps/images', () => ({ EMPTY_APP_IMAGE_RECLAIM_RESULT: appEmpty, reclaimAppDeploymentImages: async () => {
+  appSteps.push('images');
+  return { ...appEmpty, listed: 41, released: 43 };
+} }));
+mock.module('../apps/static-site', () => ({ reclaimAppSiteBlobs: async () => {
+  appSteps.push('blobs');
+  return { reclaimed: 47, errors: 0 };
+} }));
+mock.module('../apps/volumes', () => ({ sweepAppVolumes: async () => {
+  appSteps.push('volumes');
+  return { purged: 53, snapshotted: 59, untagged: 0, errors: 0 };
+} }));
+mock.module('./session-lifecycle/consumption', () => ({ reconcileForwardedPrompts: async () => ({ scanned: 0, confirmed: 0, forceClosed: 0 }) }));
+mock.module('./prompt-attachments', () => ({ cleanupExpiredPromptAttachments: async () => ({ deleted: 0, errors: 0 }) }));
+mock.module('./reaping/parked-runtime-verification', () => ({ verifyParkedRuntimes: async () => ({ examined: 61, lost: 0, healed: 0, errors: 0 }) }));
+mock.module('./lib/monitor-retire', () => ({ retireMonitorBoxes: async () => ({ retired: 0, errors: 0 }) }));
+mock.module('./lib/app-runs', () => ({ purgeFiredAppRuns: async () => 0 }));
+mock.module('./lib/monitor-ingest', () => ({ purgeExpiredMonitorEvents: async () => 0 }));
+mock.module('./trigger-execution-store', () => ({ purgeExpiredTriggerRuns: async () => 0 }));
+mock.module('./lib/trigger-run-outcome', () => ({ settleTriggerRunsFromTurns: async () => 0 }));
+mock.module('./reaping/idle-volume-retire', () => ({ retireIdleVolumeBoxes: async () => ({ retired: 0, removed: 0, failed: 0, held: 0 }) }));
 
 const {
   shouldForceResetStaleLock,
@@ -298,5 +331,59 @@ describe('runProjectMaintenance stale-lock generation guard', () => {
     expect(__isMaintenanceRunningForTest()).toBe(false);
 
     delete process.env.KORTIX_PROJECT_MAINTENANCE_STALL_MS;
+  });
+});
+
+
+describe('maintenance cycle characterization', () => {
+  test('out-of-order counters retain their names, heartbeat fields and App step order', async () => {
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    distinctCounters = true;
+    appSteps.length = 0;
+    try {
+      await runProjectMaintenance();
+      const completed = log.mock.calls.find((args) => args[0] === '[project-maintenance] completed');
+      expect(completed?.[1]).toMatchObject({
+        computeTick: { settled: 23, reconciled: 0 },
+        connectorAttachments: { deleted: 17, errors: 0 },
+        appImages: { listed: 41, released: 43, deploymentsRetired: 31, artifactsReclaimed: 37,
+          siteBlobsReclaimed: 47, volumesPurged: 53, volumesSnapshotted: 59, errors: 0 },
+      });
+      const heartbeat = log.mock.calls.find((args) => args[0] === '[project-maintenance] heartbeat');
+      expect(heartbeat).toContain('app_images_listed=41');
+      expect(heartbeat).toContain('app_images_released=43');
+      expect(heartbeat).toContain('app_deployments_retired=31');
+      expect(heartbeat).toContain('app_artifacts_reclaimed=37');
+      expect(heartbeat).toContain('app_site_blobs_reclaimed=47');
+      expect(heartbeat).toContain('parked_verified=61');
+      expect(heartbeat).toContain('action=true');
+      expect(appSteps).toEqual(['retention', 'images', 'blobs', 'volumes']);
+    } finally { distinctCounters = false; log.mockRestore(); }
+  });
+
+  test('a failed attachment sweep retains its exact warning and empty error result', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    const log = spyOn(console, 'log').mockImplementation(() => {});
+    rejectAttachments = true;
+    try {
+      await runProjectMaintenance();
+      expect(warn).toHaveBeenCalledWith('[project-maintenance] connector-attachment cleanup failed:', 'attachment unavailable');
+      const completed = log.mock.calls.find((args) => args[0] === '[project-maintenance] completed');
+      expect(completed?.[1]).toMatchObject({ connectorAttachments: { deleted: 0, errors: 1 } });
+      expect(log.mock.calls.some((args) => args[0] === '[project-maintenance] heartbeat')).toBe(true);
+    } finally { rejectAttachments = false; warn.mockRestore(); log.mockRestore(); }
+  });
+
+  test('branch-GC rejects only after the remaining sweeps settle and releases the cycle lock', async () => {
+    rejectBranches = true;
+    appSteps.length = 0;
+    trackedSweepCalls = 0;
+    try {
+      await expect(runProjectMaintenance()).rejects.toThrow('branch unavailable');
+      expect(appSteps).toEqual(['retention', 'images', 'blobs', 'volumes']);
+      expect(trackedSweepCalls).toBe(8);
+      expect(sweepsInFlight).toBe(0);
+      expect(__isMaintenanceRunningForTest()).toBe(false);
+    } finally { rejectBranches = false; }
   });
 });

@@ -37,6 +37,7 @@ function useSidebarUpgrade(accountId?: string) {
       openUpgradeDialog({
         reason: 'subscription_required',
         accountId,
+        trigger: 'sidebar_upgrade',
       }),
     [openUpgradeDialog, accountId],
   );

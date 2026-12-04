@@ -24,13 +24,16 @@ let actor: string | null = 'automation-user-1';
 /** The JSON body of every prompt forward, decoded. */
 let forwardedBodies: Array<Record<string, unknown>> = [];
 
+const realConfig = await import('../../../config');
 mock.module('../../../config', () => ({
+  ...realConfig,
   config: { KORTIX_URL: 'https://kortix.test' },
   SANDBOX_VERSION: 'test',
   KNOWN_PROVIDERS: ['platinum', 'daytona'],
 }));
 
 mock.module('../../../shared/db', () => ({
+  afterDbCommit: () => false,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   hasDatabase: () => true,
   db: {

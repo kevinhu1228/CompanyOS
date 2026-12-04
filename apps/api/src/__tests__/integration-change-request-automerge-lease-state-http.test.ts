@@ -3,7 +3,8 @@
  *
  *   - a run that lost its lease stops and writes nothing;
  *   - the request serves `auto_merge.status: "checking"` while a run holds
- *     the lease, and the stored record otherwise.
+ *     the lease, and the stored record otherwise;
+ *   - the next push takes an expired lease over.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint. Hooks: the daily count (inside a
@@ -32,7 +33,7 @@ mock.module('../projects/change-requests', () => ({
   },
 }));
 
-const { accountTokens, changeRequests, readStoredAgentGrant } = await import('@kortix/db');
+const { changeRequests } = await import('@kortix/db');
 const { eq, sql } = await import('drizzle-orm');
 const { autoMergeAfterPush, setAutoMergeSleepForTests } = await import('../projects/change-request-automerge');
 const { loadProjectRow } = await import('../projects/lib/project-access');
@@ -53,7 +54,7 @@ interface CrBody {
 }
 
 async function openBroken(session: Session): Promise<CrBody> {
-  world.pushBranch(session.branch, { 'kortix.yaml': BROKEN });
+  await world.pushBranch(session.branch, { 'kortix.yaml': BROKEN });
   const res = await world.post(crs(), session.secret, { title: 'Change', head_ref: session.branch });
   const body = (await res.json()) as CrBody;
   expect(res.status).toBe(201);
@@ -62,13 +63,10 @@ async function openBroken(session: Session): Promise<CrBody> {
 }
 
 async function afterPush(session: Session, newSha: string) {
-  const [token] = await db.select().from(accountTokens).where(eq(accountTokens.tokenId, session.tokenId));
   return autoMergeAfterPush({
     project: (await loadProjectRow(world.project.project_id))!,
     sessionId: session.sessionId,
-    userId: token!.userId,
     tokenId: session.tokenId,
-    agentGrant: readStoredAgentGrant(token!.agentGrant),
     updates: [{ ref: `refs/heads/${session.branch}`, newSha }],
   });
 }
@@ -121,7 +119,7 @@ describe('the lease', () => {
     expect(after.auto_merge_lease.token).toBe('another-run');
   });
 
-  test('a run in flight serves checking; after it, the run record; an expired lease serves the stored record', async () => {
+  test('a run in flight serves checking; after it, the run record; an expired lease serves the stored record, and the next push takes it over', async () => {
     const builder = await world.session('builder', world.MANAGER);
     const cr = await openBroken(builder);
     let during: Record<string, unknown> | undefined;
@@ -140,5 +138,11 @@ describe('the lease', () => {
       .set({ metadata: sql`${changeRequests.metadata} || ${JSON.stringify({ auto_merge_lease: expired })}::jsonb` })
       .where(eq(changeRequests.crId, cr.cr_id));
     expect((await read(cr.cr_id)).auto_merge).toMatchObject({ status: 'held', code: 'MANIFEST_INVALID' });
+
+    // A run that died frees the request on expiry: the next push takes the lease over and checks its head.
+    const fix = await world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST, 'notes/after-expiry.md': 'after expiry\n' }, builder.branch);
+    const rows = await afterPush(builder, fix);
+    expect(rows.map((r) => r.status)).toEqual(['merged']);
+    expect((await metadataOf(cr.number)).auto_merge_lease).toBeUndefined();
   });
 });

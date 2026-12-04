@@ -41,10 +41,14 @@ interface ManifestEvals {
   declared: string[];
 }
 
+/** The files `readManifestEvals` reads the `evals` section from, in order: the first that exists wins. */
+export function manifestEvalCandidates(project: Pick<GitBackedProject, 'manifestPath'>): string[] {
+  return [project.manifestPath, 'kortix.yaml', 'kortix.yml'].filter((path, i, all) => path && all.indexOf(path) === i);
+}
+
 /** The `evals` section and the agent names of the manifest at a commit. */
 export async function readManifestEvals(project: GitBackedProject, commit: string): Promise<ManifestEvals> {
-  const candidates = [project.manifestPath, 'kortix.yaml', 'kortix.yml'].filter((path, i, all) => path && all.indexOf(path) === i);
-  for (const path of candidates) {
+  for (const path of manifestEvalCandidates(project)) {
     const raw = await readOptionalFile(project, path, commit);
     if (raw === null) continue;
     let parsed: unknown;

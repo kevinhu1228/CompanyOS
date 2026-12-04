@@ -46,9 +46,9 @@ describe('the mobile channel card', () => {
   });
 
   // Any platform but Teams and Slack drew the Telegram plane.
-  test('draws Telegram only for Telegram: Email is an envelope, an unknown platform a neutral chat glyph', () => {
+  test('draws Telegram only for Telegram: Email is an envelope, Phone a phone, an unknown platform a neutral chat glyph', () => {
     expect(userMessage).toMatch(/platform === 'Telegram'\)? (\?|return) <TelegramIcon size=\{size\} \/>/);
-    expect(userMessage).toContain("platform === 'Email' ? EnvelopeIcon : ChatCircleIcon");
+    expect(userMessage).toContain("platform === 'Email' ? EnvelopeIcon : platform === 'Phone' ? PhoneIcon : ChatCircleIcon");
     expect(userMessage).toContain("Email: 'Email'");
   });
 });

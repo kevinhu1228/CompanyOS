@@ -15,6 +15,7 @@ import { StatusDot } from '../../primitives/status';
 import { MermaidDiagram } from '../renderers/mermaid/mermaid-diagram';
 import { cn } from '../../lib/utils';
 import { toSandboxAbsolutePath } from '@kortix/sdk';
+import { sessionDriveMountPath } from '../../internal/files/session-drive-files';
 import {
   WarningIcon as AlertTriangle,
   BracketsCurlyIcon as Braces,
@@ -558,7 +559,9 @@ export function FileContentRenderer({
           {isHtmlFile && isHtmlPreview && (
             <HtmlPreview
               key={`html-preview-${filePath}`}
-              path={toSandboxAbsolutePath(filePath)}
+              // A drive mount's page (`/drives/bot/…`) keeps its path: `HtmlPreview` reads it
+              // through the drive API. Made absolute under /workspace it 404s on the box.
+              path={sessionDriveMountPath(filePath) ?? toSandboxAbsolutePath(filePath)}
               reloadKey={`${fetchRevision}-${reloadKey}`}
               fileName={fileName}
               pendingLabel={tHardcodedUi.raw(

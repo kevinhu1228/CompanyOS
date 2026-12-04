@@ -3,6 +3,7 @@
  * and every enabled app trigger that names it fires. Maps to spec section 12.
  */
 import { flow } from "../core/flow";
+import { CliSandbox } from "../fixtures/cli";
 import { withDb } from "../fixtures/chat";
 
 type Listed = {
@@ -30,6 +31,10 @@ flow(
       "POST /v1/workspaces/:projectId/apps/:appId/events",
       "POST /v1/workspaces/:projectId/apps/:appId/runs",
       "DELETE /v1/workspaces/:projectId/apps/:appId/runs/:runId",
+      "POST /v1/workspaces/:projectId/triggers/runtime",
+      "POST /v1/workspaces/:projectId/events",
+      "GET /v1/workspaces/:projectId/events/:eventId",
+      "GET /v1/workspaces/:projectId/triggers/all",
     ],
   },
   async (ctx) => {
@@ -133,18 +138,22 @@ flow(
       (await anon.post(testPath, { name: "reply.received" }, { params: { ...params, appId } })).status(401);
     });
 
-    await ctx.step("the event waits in the trigger's event log for the drain: one pending row per trigger", async () => {
+    await ctx.step("the event is one workspace event app.<app>.reply.received with one queued run of the trigger", async () => {
       // The local profile runs no scheduler (KORTIX_TRIGGER_SCHEDULER_ENABLED=false), so the
       // drain that fires it is covered by apps/api/src/projects/lib/app-events.integration.test.ts.
       if (!ctx.env.capabilities.database) return;
       const rows = await withDb(ctx, (db) =>
         db.query(
-          "SELECT slug, status, kind, line FROM kortix.project_monitor_events WHERE project_id = $1 AND box_epoch = $2 AND line->>'id' = 'msg-1'",
-          [project.id, `app:${appId}`],
+          `SELECT e.type, e.source, e.data, x.slug, x.source AS run_source, x.status
+             FROM kortix.workspace_events e
+             JOIN kortix.project_trigger_executions x ON x.project_id = e.project_id AND x.event_id = e.event_id
+            WHERE e.project_id = $1 AND e.data->>'app' = $2 AND e.data->>'id' = 'msg-1'`,
+          [project.id, appSlug],
         ),
       );
-      const row = rows.rows[0] as { slug: string; status: string; kind: string; line: { name: string; id: string; data: { subject: string } } } | undefined;
-      if (rows.rowCount !== 1 || row?.slug !== slug || row.status !== "pending" || row.kind !== "event" || row.line.name !== "reply.received" || row.line.data.subject !== "Term sheet") {
+      const row = rows.rows[0] as { type: string; source: string; data: { name: string; payload: { subject: string } }; slug: string; run_source: string; status: string } | undefined;
+      if (rows.rowCount !== 1 || row?.type !== `app.${appSlug}.reply.received` || row.source !== `app:${appSlug}` || row.slug !== slug
+        || row.run_source !== "app" || row.status !== "queued" || row.data.name !== "reply.received" || row.data.payload.subject !== "Term sheet") {
         throw new Error(`event log: ${JSON.stringify(rows.rows)}`);
       }
     });
@@ -162,6 +171,55 @@ flow(
       const cancel = () => anon.del("/v1/workspaces/:projectId/apps/:appId/runs/:runId", { params: { ...params, appId, runId }, headers: { authorization: `Bearer ${token}` } });
       (await cancel()).status(200).body().has("$.cancelled", true);
       (await cancel()).status(404);
+    });
+
+    await ctx.step("a runtime handler runs deterministic App code on any event: order.* → POST /orders; an unknown App is 400", async () => {
+      const created = (await owner.post("/v1/workspaces/:projectId/triggers/runtime", {
+        name: "Orders to the App", source: { type: "log", event: "order.*" }, target: { app: appSlug, path: "/orders", method: "POST" },
+      }, { params })).status(201).json<{ id: string; target: { kind: string; app?: string } }>();
+      if (created.target.kind !== "app" || created.target.app !== appSlug) throw new Error(`runtime App handler: ${JSON.stringify(created)}`);
+      (await owner.post("/v1/workspaces/:projectId/triggers/runtime", {
+        source: { type: "log", event: "order.*" }, target: { app: "no-such-app", path: "/orders" },
+      }, { params })).status(400);
+      const emitted = (await owner.post("/v1/workspaces/:projectId/events", { type: "order.placed", data: { total: 42 } }, { params }))
+        .status(201).json<{ events: Array<{ id: string; handlers: number }> }>().events[0]!;
+      if (emitted.handlers !== 1) throw new Error(`order.placed queued ${emitted.handlers} runs`);
+      const detail = (await owner.get("/v1/workspaces/:projectId/events/:eventId", { params: { ...params, eventId: emitted.id } }))
+        .status(200).json<{ handled: string; handlers: Array<{ trigger: string; source: string; status: string }> }>();
+      const [run] = detail.handlers;
+      if (detail.handled !== "pending" || run?.trigger !== created.id || run.source !== "log" || run.status !== "queued") {
+        throw new Error(`handled: ${JSON.stringify(detail)}`);
+      }
+    });
+
+    await ctx.step("a kortix.yaml event handler with App code: POST /triggers type log → listed with its event, and an event of it gets a run", async () => {
+      (await owner.post("/v1/workspaces/:projectId/triggers", { slug: "refunds-to-app", name: "refunds-to-app", type: "log", events: ["refund.requested"], target: { app: appSlug, path: "/refunds" } }, { params })).status(201);
+      const all = (await owner.get("/v1/workspaces/:projectId/triggers/all", { params })).status(200).json<{ triggers: Array<{ id: string; origin: string; source: { type: string; events?: string[] }; target: { kind: string } }> }>();
+      const declared = all.triggers.find((t) => t.id === "refunds-to-app");
+      if (declared?.origin !== "declared" || declared.source.type !== "log" || declared.source.events?.[0] !== "refund.requested" || declared.target.kind !== "app") {
+        throw new Error(`declared handler: ${JSON.stringify(declared)}`);
+      }
+      const emitted = (await owner.post("/v1/workspaces/:projectId/events", { type: "refund.requested", data: { amount: 5 } }, { params })).status(201)
+        .json<{ events: Array<{ id: string; handlers: number }> }>().events[0]!;
+      if (emitted.handlers !== 1) throw new Error(`refund.requested queued ${emitted.handlers} runs`);
+      (await owner.del("/v1/workspaces/:projectId/triggers/:slug", { params: { ...params, slug: "refunds-to-app" } })).status(200);
+    });
+
+    await ctx.step("the real CLI wires the same kind of handler with --run-app, emits, and shows what happened to the event", async () => {
+      const pat = await ctx.fixtures.pat({ name: ctx.fixtures.name("trg40-cli") });
+      const sandbox = new CliSandbox("trg40");
+      const env = { KORTIX_TOKEN: pat, KORTIX_API_URL: ctx.env.apiUrl, KORTIX_PROJECT_ID: project.id };
+      const added = await sandbox.run(["triggers", "add", "--on", "log", "--event", "invoice.*", "--run-app", appSlug, "--path", "/invoices", "--json"], { env });
+      if (added.exitCode !== 0) throw new Error(`triggers add exit ${added.exitCode}: ${added.all.slice(0, 600)}`);
+      const handler = JSON.parse(added.stdout) as { id: string; target: { kind: string; app?: string } };
+      if (handler.target.kind !== "app" || handler.target.app !== appSlug) throw new Error(`CLI handler: ${added.stdout.slice(0, 400)}`);
+      const emitted = await sandbox.run(["events", "emit", "invoice.paid", "--data", '{"amount":12}'], { env });
+      if (emitted.exitCode !== 0 || !emitted.stdout.includes("1 handler run queued")) throw new Error(`emit: ${emitted.all.slice(0, 600)}`);
+      const id = /kortix events show (\S+)/.exec(emitted.stdout)?.[1];
+      const shown = await sandbox.run(["events", "show", id ?? "missing"], { env });
+      if (shown.exitCode !== 0 || !shown.stdout.includes("pending") || !shown.stdout.includes(handler.id)) throw new Error(`show: ${shown.all.slice(0, 800)}`);
+      const bad = await sandbox.run(["triggers", "add", "--on", "log", "--event", "invoice.*", "--run-app", appSlug, "--agent", "kortix"], { env });
+      if (bad.exitCode === 0 || !bad.all.includes("Pass one of --session, --agent or --run-app")) throw new Error(`two targets: ${bad.all.slice(0, 400)}`);
     });
 
     await ctx.step("a disabled app trigger matches no event: triggers 0, unmatched 1, and the log keeps it with the reason", async () => {

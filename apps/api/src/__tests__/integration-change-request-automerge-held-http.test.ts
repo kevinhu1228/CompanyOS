@@ -46,7 +46,7 @@ describe('a check that needs a person keeps the request open and names the check
   async function heldBy(files: Record<string, string>, prepare?: (branch: string) => void) {
     const builder = await world.session('builder', world.MANAGER);
     expect(builder.credential.kind).toBe('agent_session');
-    world.pushBranch(builder.branch, files);
+    await world.pushBranch(builder.branch, files);
     prepare?.(builder.branch);
     const mainBefore = world.tip('main');
     const body = await open(builder.secret, builder.branch);
@@ -87,7 +87,7 @@ describe('a check that needs a person keeps the request open and names the check
 
   test('a conflict with the base branch', async () => {
     const held = await heldBy({ 'README.md': 'the branch version\n' }, () => {
-      world.pushBranch('main', { 'README.md': 'the base version\n' });
+      world.providerPush('main', { 'README.md': 'the base version\n' });
     });
     expect(held.code).toBe('MERGE_CONFLICT');
   });

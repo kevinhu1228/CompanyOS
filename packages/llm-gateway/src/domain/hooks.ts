@@ -88,7 +88,8 @@ export interface GatewayHooks {
   // means the check got no answer: the request is a retryable
   // `503 admission_unavailable` (pipeline/simple-handler.ts `billingRefusal`).
   assertBillingActive: (accountId: string) => Promise<{ holdUsd?: number } | void>;
-  assertBudget?: (principal: AuthedPrincipal) => Promise<void>;
+  // Resolves to the admission's budget entry id (AuthedPrincipal.budgetReservationId).
+  assertBudget?: (principal: AuthedPrincipal) => Promise<string | undefined>;
   recordUsage: (event: UsageEvent) => Promise<void>;
   recordTrace?: (trace: GatewayTrace) => Promise<void>;
   listModels?: (principal: AuthedPrincipal, opts?: ListModelsOptions) => Promise<ModelCatalog>;

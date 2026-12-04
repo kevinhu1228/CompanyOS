@@ -1,6 +1,7 @@
 'use client';
 
 import type { Agent, FlatModel, ProviderListResponse } from '@kortix/sdk/react';
+import { useProjectConfig } from '@kortix/sdk/react';
 import { isMyKortixAgentName } from '@kortix/shared';
 import {
   CaretDownIcon,
@@ -217,7 +218,8 @@ export function ChatInputControl({
   const tHardcodedUi = useTranslations('hardcodedUi');
   const tPooled = useTranslations('pooledSecrets');
   const overrides = useChatInputOverrides();
-  const { primaryAgents, label } = useComposerAgentChoices(agents);
+  const defaultAgent = useProjectConfig(projectId ?? null)?.default_agent ?? null;
+  const { primaryAgents, label } = useComposerAgentChoices(agents, selectedAgent, defaultAgent);
   const baseId = useId();
 
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);

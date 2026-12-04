@@ -405,6 +405,21 @@ mock.module('../../shared/session-failure-notifier', () => ({
   notifySessionProvisioningFailed: async () => {},
 }));
 
+// EU data boundary: the account's switch and a session's recorded /workspace volume.
+let accountBoundary: 'eu' | null = null;
+let workspaceVolumeForTest: { name: string; location: string | null } | null = null;
+const realBoundaryCore = await import('../../accounts/data-boundary-core');
+mock.module('../../accounts/data-boundary-core', () => ({
+  ...realBoundaryCore,
+  accountDataBoundary: async () => accountBoundary,
+  projectDataBoundary: async () => accountBoundary,
+}));
+const realWorkspaceVolume = await import('./workspace-volume');
+mock.module('./workspace-volume', () => ({
+  ...realWorkspaceVolume,
+  resolveWorkspaceVolume: async () => workspaceVolumeForTest,
+}));
+
 const { provisionSessionSandbox } = await import('./session-sandbox');
 const { SecretGrantResolutionError } = await import('../../projects/lib/secret-grant');
 
@@ -452,6 +467,8 @@ beforeEach(() => {
   providerSyncCalls = [];
   activeRouting = null;
   agentGrantError = null;
+  accountBoundary = null;
+  workspaceVolumeForTest = null;
 });
 
 function baseOpts() {
@@ -498,6 +515,28 @@ describe('provisionSessionSandbox — the secret boundary check', () => {
     for (let i = 0; i < 100 && !failed(); i++) await Bun.sleep(5);
     expect(failed()).toBe(true);
     expect(updateCalls.some((c) => c.table === projectSessions && c.updates.status === 'running')).toBe(false);
+  });
+});
+
+describe('provisionSessionSandbox — the EU data boundary', () => {
+  const failed = () => updateCalls.some((c) => c.table === sessionSandboxes && c.updates.status === 'error');
+
+  test('a /workspace volume recorded in another region before the switch fails the session before the provider create', async () => {
+    accountBoundary = 'eu';
+    workspaceVolumeForTest = { name: 'ws-before-the-switch', location: 'us-east' };
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    for (let i = 0; i < 100 && !failed(); i++) await Bun.sleep(5);
+    expect(failed()).toBe(true);
+    expect(providerCreateOpts).toHaveLength(0);
+  });
+
+  test('a /workspace volume in the home region boots inside the boundary', async () => {
+    accountBoundary = 'eu';
+    workspaceVolumeForTest = { name: 'ws-home', location: null };
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    for (let i = 0; i < 100 && providerCreateOpts.length === 0; i++) await Bun.sleep(5);
+    expect(providerCreateOpts).toHaveLength(1);
+    expect(providerCreateOpts[0]?.location).toBeUndefined();
   });
 });
 

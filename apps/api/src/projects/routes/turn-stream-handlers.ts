@@ -6,6 +6,8 @@
  * bodies are moved verbatim, so the traffic contract — statuses, response
  * fields, and side-effect order — is unchanged.
  */
+import { produce, sessionEventContext, sessionTurnEndedEvent } from '../events/producers';
+import { ABORT_END_ERROR_NAMES } from '../session-turn-ledger';
 import { SUBAGENT_NOTIFY_PARENT_KEY, type TurnStreamRelayBody } from '@kortix/api-contract/runtime-relay';
 import { TEAM_LEAD_KEY } from '@kortix/api-contract/multi-agent';
 import { isTurnErrorCode } from '@kortix/api-contract/transcript';
@@ -437,6 +439,29 @@ async function publishTurnEnd(
     ).catch((err) =>
       console.warn('[push] turn-end notification failed', err instanceof Error ? err.message : err),
     );
+  }
+  // The turn end in the workspace event log: a handler can follow a session's work
+  // (`on: { event: "session.turn.*", subject: "<session id>" }`). Only an end that
+  // closed a turn in THIS call; a replay closes nothing.
+  // Recorded only while a trigger of the workspace names the type (producers.ts).
+  if (turnCompletion.outcome === 'closed') {
+    const aborted = status === 'error' && Boolean(errorInfo?.name && ABORT_END_ERROR_NAMES.includes(errorInfo.name));
+    const type = status === 'error' && !aborted ? 'session.turn.failed' : 'session.turn.completed';
+    const eventContext = await sessionEventContext(projectId, sessionId, type).catch(() => null);
+    if (eventContext) {
+      await produce(
+        projectId,
+        sessionTurnEndedEvent({
+          sessionId,
+          turnId: typeof body.turn_message_id === 'string' && body.turn_message_id ? body.turn_message_id : crypto.randomUUID(),
+          failed: status === 'error' && !aborted,
+          reason: status === 'idle' ? (promotedPromptId ? 'next_prompt' : 'done') : aborted ? 'stopped' : 'error',
+          error: status === 'error' && !aborted ? (errorInfo?.message ?? errorInfo?.name ?? null) : null,
+          audience: eventContext.audience,
+          causedBy: eventContext.causedBy,
+        }),
+      );
+    }
   }
   // A trigger session's creator is the agent's service account, so the turn
   // end above reaches only a person who prompted it. Record the run on its

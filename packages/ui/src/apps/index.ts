@@ -19,6 +19,7 @@ export {
   framesKeepAlive,
   pruneFrames,
   reloadFrame,
+  requestFrameFullscreen,
   restyleFrame,
   useFrameStatus,
   type FramePlacement,

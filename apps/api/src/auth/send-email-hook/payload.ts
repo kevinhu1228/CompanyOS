@@ -1,5 +1,7 @@
 // Parsing + link building for the Supabase "send email" auth hook payload.
 // Kept separate from the route so every branch is unit-testable without HTTP.
+import { createHash } from 'node:crypto';
+
 import { config } from '../../config';
 import type { AuthEmailActionType } from './templates';
 
@@ -39,54 +41,69 @@ function asActionType(raw: string | undefined): AuthEmailActionType | null {
   return ACTION_TYPES.includes(value) ? value : null;
 }
 
-/** Public Supabase origin for the verification link — see buildVerifyUrl(). */
-export function authVerifyBaseUrl(): string {
-  return (config.SUPABASE_PUBLIC_URL || config.SUPABASE_URL || '').trim();
+/**
+ * The web app that serves `/auth/email-link`. Never GoTrue's `site_url`: the
+ * hosted project sends its own API origin there (`https://<ref>.supabase.co`),
+ * which serves no such page. 2026-12-03 on dev, every link pointed at it.
+ */
+export function authEmailLinkWebAppUrl(): string {
+  return (config.FRONTEND_URL || '').trim();
 }
 
 /**
- * Build the verification link GoTrue would have put in its own template:
- * `<auth-origin>/auth/v1/verify?token=<hash>&type=<type>&redirect_to=<url>`.
- *
- * `verifyBaseUrl` must be the PUBLICLY reachable Supabase origin. On a
- * self-host box the API talks to Supabase over an internal Docker hostname
- * (`http://supabase-kong:8000`) that no mail client can resolve, which is
- * exactly what SUPABASE_PUBLIC_URL exists to correct.
+ * The `type` the web app's `verifyOtp({ token_hash, type })` takes. Both
+ * halves of an email change verify as `email_change`.
  */
-export function buildVerifyUrl(input: {
-  verifyBaseUrl: string;
+function verifyType(actionType: AuthEmailActionType): string {
+  return actionType === 'email_change_current' || actionType === 'email_change_new'
+    ? 'email_change'
+    : actionType;
+}
+
+function parseHttpUrl(value: string | undefined): URL | null {
+  const url = value ? URL.parse(value) : null;
+  return url && (url.protocol === 'https:' || url.protocol === 'http:') ? url : null;
+}
+
+/** 16 hex characters of SHA-256 over the address: the web app's `kortix-auth-link` cookie value. */
+export function emailLinkRecipientHash(email: string): string {
+  return createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 16);
+}
+
+/**
+ * Every auth email links to the web app's `/auth/email-link` page, never to a
+ * URL that spends the token on GET. Mail scanners (Defender Safe Links,
+ * Mimecast, Proofpoint) open every link before the recipient does; a GET that
+ * verified spent the token, and the six-digit code in the same email (the
+ * same GoTrue token) then failed with `otp_expired`. The page spends the
+ * token only on its button's POST (apps/web/src/lib/auth/email-link.ts).
+ *
+ * The page lives on the origin the browser asked from when GoTrue's
+ * `redirect_to` is the same site as the web app (apex or www, any port), so
+ * the session cookies land where the visitor is. Any other target (the
+ * native app's `kortix://`, an SDK host) passes through `redirect_to`; the
+ * page then hands it to GoTrue's verify URL after the click.
+ */
+export function buildEmailLinkUrl(input: {
+  webAppUrl: string;
   tokenHash: string;
   actionType: AuthEmailActionType;
   redirectTo?: string;
-}): string {
-  const base = input.verifyBaseUrl.replace(/\/+$/, '');
-  const params = new URLSearchParams({
-    token: input.tokenHash,
-    type: input.actionType,
-  });
-  if (input.redirectTo) params.set('redirect_to', input.redirectTo);
-  return `${base}/auth/v1/verify?${params.toString()}`;
-}
-
-/** The web callbacks that verify an email token hash themselves. */
-const TOKEN_HASH_CALLBACK_PATHS = ['/auth/callback', '/auth/mobile/callback'];
-
-/**
- * The signup confirmation link. GoTrue's verify endpoint answers a PKCE signup
- * with a code that expires 5 minutes after the SIGNUP started (its flow state
- * clock; magic links count from the click instead), so a confirmation opened
- * later lands on "link expired" although the address was just confirmed. The
- * web callback verifies the token hash itself, valid for the email OTP's whole
- * lifetime. Any other redirect target keeps GoTrue's verify link.
- */
-function buildSignupUrl(input: { verifyBaseUrl: string; tokenHash: string; redirectTo?: string }): string {
-  const target = input.redirectTo ? URL.parse(input.redirectTo) : null;
-  if (!target || !TOKEN_HASH_CALLBACK_PATHS.includes(target.pathname)) {
-    return buildVerifyUrl({ ...input, actionType: 'signup' });
-  }
-  target.searchParams.set('token_hash', input.tokenHash);
-  target.searchParams.set('type', 'signup');
-  return target.toString();
+  recipient: string;
+}): string | null {
+  const site = parseHttpUrl(input.webAppUrl);
+  if (!site) return null;
+  const target = parseHttpUrl(input.redirectTo);
+  const sameSite =
+    target !== null &&
+    target.protocol === site.protocol &&
+    target.hostname.replace(/^www\./, '') === site.hostname.replace(/^www\./, '');
+  const link = new URL('/auth/email-link', sameSite ? target.origin : site.origin);
+  link.searchParams.set('token_hash', input.tokenHash);
+  link.searchParams.set('type', verifyType(input.actionType));
+  if (input.redirectTo) link.searchParams.set('redirect_to', input.redirectTo);
+  link.searchParams.set('e', emailLinkRecipientHash(input.recipient));
+  return link.toString();
 }
 
 /**
@@ -96,7 +113,7 @@ function buildSignupUrl(input: { verifyBaseUrl: string; tokenHash: string; redir
  */
 export function parseSendEmailHookPayload(
   payload: SendEmailHookPayload,
-  verifyBaseUrl: string,
+  webAppUrl: string,
 ): { ok: true; email: ParsedAuthEmail } | { ok: false; reason: string } {
   const data = payload.email_data;
   if (!data) return { ok: false, reason: 'missing email_data' };
@@ -125,19 +142,14 @@ export function parseSendEmailHookPayload(
     usesNewAddress ? data.token_hash_new || data.token_hash : data.token_hash
   )?.trim();
   if (!tokenHash) return { ok: false, reason: 'missing token_hash' };
-  if (!verifyBaseUrl) return { ok: false, reason: 'no public Supabase URL configured' };
 
-  const redirectTo = data.redirect_to || data.site_url || undefined;
-  return {
-    ok: true,
-    email: {
-      recipient,
-      actionType,
-      actionUrl:
-        actionType === 'signup'
-          ? buildSignupUrl({ verifyBaseUrl, tokenHash, redirectTo })
-          : buildVerifyUrl({ verifyBaseUrl, tokenHash, actionType, redirectTo }),
-      token,
-    },
-  };
+  const actionUrl = buildEmailLinkUrl({
+    webAppUrl,
+    tokenHash,
+    actionType,
+    redirectTo: data.redirect_to || undefined,
+    recipient,
+  });
+  if (!actionUrl) return { ok: false, reason: 'no web app URL configured' };
+  return { ok: true, email: { recipient, actionType, actionUrl, token } };
 }

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const KORTIX_WEB_ORIGIN = 'https://kortix.com';
 const KORTIX_API_ORIGIN = 'https://api.kortix.com/v1';
-const KORTIX_OAUTH_ISSUER = 'https://jbriwassebxdwoieikga.supabase.co/auth/v1';
+const KORTIX_OAUTH_ISSUER = 'https://tajhveyfoylbislwqwpi.supabase.co/auth/v1';
 export const DISCOVERY_CACHE_CONTROL = 'public, max-age=3600, s-maxage=3600';
 /** Must match SUPPORTED_PROTOCOL_VERSIONS in apps/api/src/mcp/index.ts. */
 const MCP_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;

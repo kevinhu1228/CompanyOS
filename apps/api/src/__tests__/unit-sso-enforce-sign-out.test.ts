@@ -11,43 +11,58 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Hono } from 'hono';
 import * as realSsoRepository from '../repositories/sso';
 
+const real_iam = await import('../iam');
 mock.module('../iam', () => ({
+  ...real_iam,
   ACCOUNT_ACTIONS: { ACCOUNT_READ: 'account.read', ACCOUNT_WRITE: 'account.write' },
   assertAuthorized: async () => {},
 }));
 
 const audits: Array<{ action: string; after: Record<string, unknown> | null }> = [];
+const real_shared_audit = await import('../shared/audit');
 mock.module('../shared/audit', () => ({
+  ...real_shared_audit,
   recordAuditEvent: async (event: { action: string; after: Record<string, unknown> | null }) => {
     audits.push(event);
   },
 }));
 
+const real_billing_services_entitlements = await import('../billing/services/entitlements');
 mock.module('../billing/services/entitlements', () => ({
+  ...real_billing_services_entitlements,
   accountHasEntitlement: async () => true,
 }));
 
+const real_accounts_iam_sso_provisioning = await import('../accounts/iam/sso-provisioning');
 mock.module('../accounts/iam/sso-provisioning', () => ({
+  ...real_accounts_iam_sso_provisioning,
   syncSupabaseSamlAttributeMapping: async () => ({ ok: true }),
   registerSupabaseSamlProvider: async () => ({ ok: false, status: 400, error: 'unused' }),
   deleteSupabaseSamlProvider: async () => ({ ok: true }),
 }));
 
 // The admin router's gate: a platform admin, signed in.
+const real_middleware_auth = await import('../middleware/auth');
 mock.module('../middleware/auth', () => ({
+  ...real_middleware_auth,
   supabaseAuth: async (c: any, next: any) => {
     c.set('userId', 'operator-1');
     await next();
   },
 }));
+const real_middleware_require_admin = await import('../middleware/require-admin');
 mock.module('../middleware/require-admin', () => ({
+  ...real_middleware_require_admin,
   requireAdmin: async (_c: any, next: any) => {
     await next();
   },
 }));
 
 let txtRecords: string[][] = [];
+// Spread the real module: modules this test loads read its other exports (lookup).
+const realDns = await import('node:dns/promises');
 mock.module('node:dns/promises', () => ({
+  ...realDns,
   Resolver: class {
     async resolveTxt() {
       return txtRecords;
@@ -74,7 +89,9 @@ const provider = {
 let current = { ...provider };
 let signOut: () => Promise<number> = async () => 0;
 const signOutCalls: Array<[string, string | null]> = [];
+const real_repositories_sso = await import('../repositories/sso');
 mock.module('../repositories/sso', () => ({
+  ...real_repositories_sso,
   ...realSsoRepository,
   isPersonalAccount: async () => false,
   getSsoProvider: async () => current,

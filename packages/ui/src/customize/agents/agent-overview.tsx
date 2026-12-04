@@ -17,29 +17,8 @@
  * their values.
  */
 
-import type { AgentCapabilityGrant, AgentConfigBlock, ProjectConfigSummary } from '@kortix/sdk';
-import {
-  CommandIcon,
-  CpuIcon,
-  CubeIcon,
-  EyedropperIcon,
-  FileTextIcon,
-  GlobeIcon,
-  HardDriveIcon,
-  type Icon,
-  KeyIcon,
-  PlugsConnectedIcon,
-  PencilSimpleIcon,
-  PuzzlePieceIcon,
-  SlidersHorizontalIcon,
-  SquaresFourIcon,
-  TerminalWindowIcon,
-  TimerIcon,
-  TreeStructureIcon,
-  UsersIcon,
-  WrenchIcon,
-  LightningIcon,
-} from '@phosphor-icons/react';
+import { isPrimaryAgent, type AgentCapabilityGrant, type AgentConfigBlock, type ProjectConfigSummary } from '@kortix/sdk';
+import { EyedropperIcon, PencilSimpleIcon } from '@phosphor-icons/react';
 import { useAgentFeedback, useFeatureFlag } from '@kortix/sdk/react';
 import { useState } from 'react';
 
@@ -59,7 +38,6 @@ import {
 import { StatusDot } from '../../primitives/status';
 import { SettingsSectionHeader } from '../../primitives/settings-section-header';
 import { Switch } from '../../primitives/switch';
-import { agentPromotes, AGENT_MODE_LABEL, AGENT_MODES } from '../sections/view/agent-editor-catalog';
 import { EditorSection, EditorSectionStyleProvider, SettingRow } from '../sections/view/agent-editor-primitives';
 import {
   type AgentConfigSectionKey,
@@ -70,26 +48,7 @@ import { AgentInstructions } from './agent-instructions';
 
 type Agent = ProjectConfigSummary['agents'][number];
 
-/** One glyph per section: the Overview rows and the Access switcher draw the same one. */
-export const SECTION_ICON: Record<AgentConfigSectionKey, Icon> = {
-  overview: SquaresFourIcon,
-  instructions: FileTextIcon,
-  people: UsersIcon,
-  basics: SlidersHorizontalIcon,
-  triggers: TimerIcon,
-  skills: LightningIcon,
-  subagents: TreeStructureIcon,
-  commands: CommandIcon,
-  extensions: PuzzlePieceIcon,
-  connectors: PlugsConnectedIcon,
-  secrets: KeyIcon,
-  apps: GlobeIcon,
-  drives: HardDriveIcon,
-  actions: TerminalWindowIcon,
-  model: CpuIcon,
-  tools: WrenchIcon,
-  workspace: CubeIcon,
-};
+export { SECTION_ICON } from '../sections/view/agent-config-sections';
 
 /** The grant a block holds for one Access view. Drives has none in the block; `tools` omitted is every tool. */
 export function grantOf(block: AgentConfigBlock, view: AgentConfigSectionKey): AgentCapabilityGrant | undefined {
@@ -156,11 +115,9 @@ function fitHeight(el: HTMLTextAreaElement | null) {
 export function AboutDescription({
   value,
   onChange,
-  subagent,
 }: {
   value: string;
   onChange?: (next: string) => void;
-  subagent: boolean;
 }) {
   const t = useI18nTranslations('agentEditor.page');
   const tTabs = useI18nTranslations('agentEditor.tabs');
@@ -211,7 +168,7 @@ export function AboutDescription({
           }}
         />
         <p className="text-muted-foreground px-3 text-xs text-pretty">
-          {subagent ? t('descriptionHelpSubagent') : t('descriptionHelp')}
+          {t('descriptionHelp')}
         </p>
       </div>
     );
@@ -237,7 +194,6 @@ export function AboutDescription({
 // ─── Aside ───────────────────────────────────────────────────────────────────
 
 const PROJECT_WIDE = '__project_wide__';
-const INHERIT = '__inherit__';
 const NEW_SPACE = '__new_space__';
 
 /** A space slug from what a person typed: the API's `SPACE_SLUG_RE` shape. */
@@ -414,9 +370,10 @@ function OverviewSettings({
   projectId?: string;
 }) {
   const t = useI18nTranslations('agentEditor.tabs');
+  const tPrimary = useI18nTranslations('agentPrimary');
   const behavior = block.behavior ?? {};
   const enabled = block.enabled !== false;
-  const shown = !behavior.hidden;
+  const primary = isPrimaryAgent(behavior);
   // Editable: the draft alone, so choosing Project-wide shows Project-wide
   // (the save drops the key, which clears it). Read-only: the served block,
   // which already carries the agent's space.
@@ -424,7 +381,6 @@ function OverviewSettings({
   const [addingSpace, setAddingSpace] = useState(false);
   const spaces = config.spaces ?? [];
   const spaceNames = new Set(spaces.map((s) => s.name));
-  const modeLabel = behavior.mode ? AGENT_MODE_LABEL[behavior.mode] : t('modeDefault');
   const face = colorFace(behavior.color, t);
   const value = (text: string) => <p className="text-foreground text-sm sm:text-right">{text}</p>;
   return (
@@ -442,40 +398,21 @@ function OverviewSettings({
             )}
           </div>
         </SettingRow>
-        <SettingRow label={t('whoStarts')}>
-          {editor ? (
-            <Select
-              value={behavior.mode ?? INHERIT}
-              onValueChange={(v) => {
-                const next = v === INHERIT ? undefined : (v as (typeof AGENT_MODES)[number]);
-                editor.setOc('mode', next);
-                // The select is the promote control: promoting a subagent (KRTX-4810) also
-                // clears "Show in pickers", so the promoted agent lands in the pickers.
-                if (agentPromotes(behavior.mode, next)) editor.setOc('hidden', undefined);
-              }}
-            >
-              <SelectTrigger aria-label={t('whoStarts')} size="sm" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={INHERIT}>{t('modeDefault')}</SelectItem>
-                {AGENT_MODES.map((mode) => (
-                  <SelectItem key={mode} value={mode}>
-                    {AGENT_MODE_LABEL[mode]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            value(modeLabel)
-          )}
-        </SettingRow>
-        <SettingRow label={t('showInPickers')} help={t('showInPickersHelp')}>
+        <SettingRow label={tPrimary('showInSidebar')} help={tPrimary('showInSidebarHelp')}>
           <div className="flex sm:justify-end">
             {editor ? (
-              <Switch aria-label={t('showInPickers')} checked={shown} onCheckedChange={(v) => editor.setOc('hidden', v ? undefined : true)} />
+              <Switch
+                aria-label={tPrimary('showInSidebar')}
+                checked={primary}
+                onCheckedChange={(v) => {
+                  editor.setOc('primary', v);
+                  // `primary` replaces both: the save deletes them from the manifest.
+                  editor.setOc('mode', undefined);
+                  editor.setOc('hidden', undefined);
+                }}
+              />
             ) : (
-              value(shown ? t('pickerShown') : t('pickerHidden'))
+              value(primary ? tPrimary('shown') : tPrimary('notShown'))
             )}
           </div>
         </SettingRow>
@@ -628,7 +565,6 @@ export function AgentOverview({
             <AboutDescription
               value={description}
               onChange={editor ? (next) => editor.setOc('description', next) : undefined}
-              subagent={(editor?.oc.mode ?? block.behavior?.mode) === 'subagent'}
             />
           </div>
         </EditorSection>

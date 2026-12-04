@@ -141,9 +141,9 @@ export async function commitFileToBranch(
     authorEmail?: string;
     expectedFileRevision?: ExpectedFileRevision;
   },
-): Promise<{ commitSha: string }> {
+): Promise<{ commitSha: string; parentSha: string | null }> {
   if (!normalizeTreePath(opts.path)) throw new Error('File path is required');
-  const { commitSha } = await commitMultipleFilesToBranch(project, {
+  const { commitSha, parentSha } = await commitMultipleFilesToBranch(project, {
     files: [{ path: opts.path, content: opts.content }],
     message: opts.message,
     branch: opts.branch,
@@ -151,7 +151,7 @@ export async function commitFileToBranch(
     authorEmail: opts.authorEmail,
     expectedFileRevision: opts.expectedFileRevision,
   });
-  return { commitSha };
+  return { commitSha, parentSha };
 }
 
 /**
@@ -408,7 +408,7 @@ interface CommitFilesOptions {
 export async function commitMultipleFilesToBranch(
   project: GitBackedProject,
   opts: CommitFilesOptions,
-): Promise<{ commitSha: string; branch: string; fileCount: number }> {
+): Promise<{ commitSha: string; branch: string; fileCount: number; parentSha: string | null }> {
   const files = (opts.files ?? [])
     .map((f) => ({ path: normalizeTreePath(f.path), content: f.content }))
     .filter((f): f is { path: string; content: string } => Boolean(f.path));
@@ -417,6 +417,11 @@ export async function commitMultipleFilesToBranch(
     .filter((p): p is string => Boolean(p));
   if (files.length === 0 && deletes.length === 0) throw new Error('Nothing to commit');
   const branch = validateRef(opts.branch || project.defaultBranch);
+  // A workspace served from its config volume refuses a config write to its
+  // default branch (409 `served_from_config_volume`): before any git call.
+  // Dynamic import: `projects/lib` imports this module.
+  const { assertConfigWriteAllowed } = await import('../lib/config-volume-head');
+  await assertConfigWriteAllowed(project, branch, [...files.map((f) => f.path), ...deletes]);
   const authHost = hostFromRepoUrl(project.repoUrl);
   const repoPath = await refreshMirror(project, true);
 
@@ -476,7 +481,9 @@ export async function commitMultipleFilesToBranch(
     void import('../lib/config-convergence-triggers')
       .then((triggers) => triggers.notifyBaseBranchMoved(project.projectId, branch, 'api-write'))
       .catch(() => {});
-    return { commitSha, branch, fileCount: files.length };
+    // `parentSha` is the tip the branch moved from: a write with an expected
+    // revision or a lease pushes with `--force-with-lease` on it.
+    return { commitSha, branch, fileCount: files.length, parentSha };
   } finally {
     await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }

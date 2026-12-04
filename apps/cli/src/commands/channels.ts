@@ -16,16 +16,17 @@ import { channelsJoin } from './channels-join.ts';
 import type { EmailInstallation, EmailMode } from './channels-email.ts';
 import type { TeamsInstallation } from './channels-teams.ts';
 import { emailCommand } from './channels-email.ts';
+import { PHONE_ENABLE_COMMAND, type PhoneNumbersResponse, phoneCommand } from './channels-phone.ts';
 import { teamsConnect, teamsDisconnect, teamsManifest, teamsStatus } from './channels-teams.ts';
 
 const HELP = help`Usage: kortix channels <subcommand> [options]
 
 Connect this workspace to a chat platform (Slack by default; MS Teams via
---platform teams), give it an email inbox, and decide which agent/model each
-bound channel runs.
+--platform teams), give it an email inbox or a phone number, and decide which
+agent/model each bound channel runs.
 
 Subcommands:
-  status                  Show Slack, Teams and Email connection states.
+  status                  Show Slack, Teams, Email and Phone states.
   connect                 Connect. Slack: on Kortix Cloud (or any host with the
                           shared Slack app configured) this prints a one-click
                           "Add to Slack" install link — open it, pick the
@@ -72,6 +73,51 @@ Email (Resend Inboxes, experimental — kortix workspaces features enable email_
   email disconnect                Remove the default inbox.
   email policy [options]          Replace who may email the default inbox.
 
+Phone (Telnyx, experimental — kortix workspaces features enable phone_channel):
+  Every number is an ACCOUNT of the workspace's phone connector (kortix_phone).
+  \`phone add\` buys a real number from the carrier. Workspace credits pay its
+  setup and its rent every 30 days until you release it. Texts and calls
+  spend credits too.
+  A number reads as +14155550123, "415 555 0123" or "(415) 555-0123"
+  (10 digits = US/Canada), or as its connection id.
+  phone numbers [--json]          The numbers you can see (the default action).
+  phone search [options]          Numbers for sale: --country (default US),
+                                  --type local|toll_free, --area-code <n>,
+                                  --contains <digits>, --limit <1-50> (default 10).
+  phone add [<+number>]           BUY a number: the one named, else the first
+                                  match of --area-code, --country and --type.
+                                  --share me|workspace (default workspace),
+                                  --label, --agent. Asks first in a terminal;
+                                  --yes skips the question and is required
+                                  without a terminal or with --json.
+  phone set <number> [options]    Change a number (only the fields you pass):
+                                  --agent <name> | --no-agent,
+                                  --inbound-calls agent|stream|socket|forward|voicemail|reject,
+                                  --stream-port <port>, --stream-path </path>,
+                                  --forward-to <+number> | --no-forward-to,
+                                  --outbound replies_only|any,
+                                  --greeting <text> | --no-greeting,
+                                  --voice-language, --voice, --voice-name,
+                                  --voice-style, --voice-greeting,
+                                  --voice-model | --no-voice,
+                                  --allow <+number,…> | --allow-all, --label.
+  phone add --api-key <KEY…> [<+number>]
+                                  Your own Telnyx account (\`-\` reads the key
+                                  from stdin): a number it holds is attached,
+                                  else one is bought there. Telnyx bills you;
+                                  Kortix charges no credits for it.
+  phone rm <number> --yes         Remove the number. One Kortix bought goes back
+                                  to the carrier and cannot be recovered; one
+                                  from your own Telnyx account stays there.
+                                  --yes is required.
+  In a session, the agent texts and calls through the connector:
+    kortix connectors call kortix_phone.<action> '<json>'
+    Actions: get_number, send_message, get_message,
+    wait_for_message, list_conversations, get_conversation, place_call,
+    list_calls, get_call, hangup, send_dtmf, say, play_audio, transfer,
+    bridge_calls, record, list_voicemails, get_recording.
+    One action's arguments: kortix connectors show kortix_phone.<action>
+
 Channel bindings (which agent/model/join-policy one bound channel uses):
   bindings [ls] [--json]          List every bound channel + what it resolves to.
   bind <bindingId> [options]      Change one binding.
@@ -112,6 +158,32 @@ Email options:
   --allow-regex <re>      Also accept senders matching this regex.
   --allow-all             policy: clear the list — accept every sender again.
 
+Phone options:
+  --inbound-calls <mode>  What a call to the number does: agent (the agent
+                          answers), stream (its audio goes to the agent's own
+                          WebSocket server, --stream-port, default 8090),
+                          socket (the agent gets the call's audio_url, a
+                          WebSocket any client connects to), forward (rings
+                          --forward-to), voicemail, or reject.
+  --stream-port <port>    stream: the server's port in the sandbox (1024–65535).
+  --stream-path </path>   stream: the server's path (default /).
+  --forward-to <+number>  Where forward rings. --no-forward-to clears it.
+  --outbound <mode>       replies_only: the agent texts and calls only numbers
+                          that contacted it first. any: every number.
+  --greeting <text>       What a caller hears first. --no-greeting resets it.
+  --voice-language <code> agent calls: the language a call starts in (en, de).
+  --voice <id>            agent calls: the voice id, e.g. Ashley.
+  --voice-name <name>     agent calls: what the assistant calls itself.
+  --voice-style <text>    agent calls: how it talks (up to 600 characters).
+  --voice-greeting <text> agent calls: its first line, said after it says it
+                          is an AI voice assistant (up to 300 characters).
+  --voice-model <id>      agent calls: the model, kortix/<provider>/<model>.
+                          An empty value (--voice=) clears one field;
+                          --no-voice clears them all.
+  --allow <+number,…>     Repeatable. Only these numbers reach the agent.
+  --allow-all             Every number reaches the agent again.
+  --yes, -y               add: buy without the question. rm: release.
+
 Bind options:
   --agent <name>          Run this declared agent in the channel.
   --no-agent              Fall back to the workspace's default agent.
@@ -120,7 +192,7 @@ Bind options:
   --policy <p>            Who may join a conversation: owner_approval,
                           owner_only, or project_open.
 
-Email + bind writes need \`project.connector.write\`.
+Email, phone (shared numbers) and bind writes need \`project.connector.write\`.
 `;
 
 interface SlackInstallation {
@@ -160,6 +232,31 @@ export interface ExtraFlags {
   model?: string;
   noModel: boolean;
   policy?: string;
+  /** `phone add`/`phone rm`: the buy or release is confirmed. */
+  yes: boolean;
+  /** `phone search`/`phone add`: ISO country code. */
+  country?: string;
+  /** `phone search`/`phone add`: `local` or `toll_free`. */
+  numberType?: string;
+  areaCode?: string;
+  contains?: string;
+  limit?: string;
+  inboundCalls?: string;
+  forwardTo?: string;
+  noForwardTo: boolean;
+  streamPort?: string;
+  streamPath?: string;
+  outbound?: string;
+  greeting?: string;
+  noGreeting: boolean;
+  /** `phone set`: the call voice of the number's agent calls. */
+  voiceLanguage?: string;
+  voiceId?: string;
+  voiceName?: string;
+  voiceStyle?: string;
+  voiceGreeting?: string;
+  voiceModel?: string;
+  noVoice: boolean;
 }
 
 export async function runChannels(argv: string[]): Promise<number> {
@@ -193,6 +290,10 @@ export async function runChannels(argv: string[]): Promise<number> {
       allowAll: takeFlagBool(rest, ['--allow-all']),
       noAgent: takeFlagBool(rest, ['--no-agent', '--default-agent']),
       noModel: takeFlagBool(rest, ['--no-model', '--default-model']),
+      yes: takeFlagBool(rest, ['--yes', '-y']),
+      noForwardTo: takeFlagBool(rest, ['--no-forward-to']),
+      noGreeting: takeFlagBool(rest, ['--no-greeting']),
+      noVoice: takeFlagBool(rest, ['--no-voice']),
       connector: takeFlagValue(rest, ['--connector', '--connector-slug']),
       apiKey: takeFlagValue(rest, ['--api-key']),
       displayName: takeFlagValue(rest, ['--display-name']),
@@ -206,6 +307,23 @@ export async function runChannels(argv: string[]): Promise<number> {
       agent: takeFlagValue(rest, ['--agent']),
       model: takeFlagValue(rest, ['--model']),
       policy: takeFlagValue(rest, ['--policy']),
+      country: takeFlagValue(rest, ['--country']),
+      numberType: takeFlagValue(rest, ['--type']),
+      areaCode: takeFlagValue(rest, ['--area-code']),
+      contains: takeFlagValue(rest, ['--contains']),
+      limit: takeFlagValue(rest, ['--limit']),
+      inboundCalls: takeFlagValue(rest, ['--inbound-calls']),
+      forwardTo: takeFlagValue(rest, ['--forward-to']),
+      streamPort: takeFlagValue(rest, ['--stream-port']),
+      streamPath: takeFlagValue(rest, ['--stream-path']),
+      outbound: takeFlagValue(rest, ['--outbound']),
+      greeting: takeFlagValue(rest, ['--greeting']),
+      voiceLanguage: takeFlagValue(rest, ['--voice-language']),
+      voiceId: takeFlagValue(rest, ['--voice']),
+      voiceName: takeFlagValue(rest, ['--voice-name']),
+      voiceStyle: takeFlagValue(rest, ['--voice-style']),
+      voiceGreeting: takeFlagValue(rest, ['--voice-greeting']),
+      voiceModel: takeFlagValue(rest, ['--voice-model']),
     };
   } catch (err) {
     return fail((err as Error).message);
@@ -253,6 +371,8 @@ export async function runChannels(argv: string[]): Promise<number> {
       return channelsJoin(ctxOpts, rest, json);
     case 'email':
       return emailCommand(ctxOpts, rest, extra, json);
+    case 'phone':
+      return phoneCommand(ctxOpts, rest, extra, json);
     case 'bindings':
       return bindingsLs(ctxOpts, rest, json);
     case 'bind':
@@ -272,19 +392,27 @@ async function allChannelsStatus(
   if (!ctx) return 1;
   const base = `/workspaces/${ctx.projectId}/channels`;
   try {
-    const [slack, teams, mode, email] = await Promise.all([
+    const [slack, teams, mode, email, phone] = await Promise.all([
       ctx.client.get<SlackInstallation | null>(`${base}/slack/installation`),
       ctx.client.get<TeamsInstallation | null>(`${base}/teams/installation`),
       ctx.client.get<EmailMode>(`${base}/email/mode`),
       ctx.client.get<EmailInstallation | null>(
         `${base}/email/installation?connector_slug=${encodeURIComponent(connector ?? 'kortix_email')}`,
       ),
+      // A server from before the phone channel has no such route: null, not a failure.
+      ctx.client.get<PhoneNumbersResponse>(`${base}/phone/numbers`).catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }),
     ]);
     if (json) {
       emitJson({
         slack: { connected: Boolean(slack), installation: slack ?? null },
         teams: { connected: Boolean(teams), installation: teams ?? null },
         email: { connected: Boolean(email), mode, installation: email ?? null },
+        phone: phone
+          ? { connected: phone.numbers.length > 0, enabled: phone.enabled, available: phone.available, numbers: phone.numbers }
+          : null,
       });
     } else {
       process.stdout.write(
@@ -292,13 +420,21 @@ async function allChannelsStatus(
           `slack    ${slack ? 'connected' : 'not connected'}\n` +
           `teams    ${teams ? 'connected' : 'not connected'}\n` +
           `email    ${!mode.enabled ? 'off (kortix workspaces features enable email_channel)' : email ? 'connected' : 'not connected'}\n` +
-          `\nDetails: kortix channels status --platform <slack|teams> or kortix channels email status\n`,
+          `phone    ${phoneStatusLine(phone)}\n` +
+          `\nDetails: kortix channels status --platform <slack|teams>, kortix channels email status or kortix channels phone numbers\n`,
       );
     }
     return 0;
   } catch (err) {
     return surfaceApiError(err);
   }
+}
+
+function phoneStatusLine(phone: PhoneNumbersResponse | null): string {
+  if (!phone) return 'not on this server';
+  if (!phone.enabled) return `off (${PHONE_ENABLE_COMMAND})`;
+  if (phone.numbers.length > 0) return `connected (${phone.numbers.length} number${phone.numbers.length === 1 ? '' : 's'})`;
+  return phone.available ? 'not connected' : 'not connected (this server has no phone carrier)';
 }
 
 async function channelsStatus(

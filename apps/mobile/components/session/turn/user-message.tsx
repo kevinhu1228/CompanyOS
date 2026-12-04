@@ -35,6 +35,7 @@ import {
   EnvelopeIcon,
   LightningIcon,
   PencilIcon,
+  PhoneIcon,
   TextTIcon,
   DownloadSimpleIcon,
 } from '@/lib/icons';
@@ -135,6 +136,7 @@ const CHANNEL_LABEL_COLOR: Record<ChannelPlatform, string | undefined> = {
   Telegram: TELEGRAM_BRAND_COLOR,
   Email: undefined,
   Discord: '#5865F2', // hex-allowlist: Discord blurple #5865F2, web CHANNEL_BRAND_COLOR.Discord
+  Phone: undefined,
 };
 const CHANNEL_LABEL: Record<ChannelPlatform, string> = {
   Slack: 'Slack',
@@ -142,6 +144,7 @@ const CHANNEL_LABEL: Record<ChannelPlatform, string> = {
   Telegram: 'Telegram',
   Email: 'Email',
   Discord: 'Discord',
+  Phone: 'Phone',
 };
 
 /** `className` colors only the glyphs with no brand: Email's envelope, and the neutral chat glyph of a platform this build does not know. */
@@ -150,7 +153,7 @@ function ChannelMark({ platform, size, className }: { platform: ChannelPlatform;
   if (platform === 'Slack') return <SlackIcon size={size} />;
   if (platform === 'Telegram') return <TelegramIcon size={size} />;
   if (platform === 'Discord') return <DiscordIcon size={size} />;
-  return <Icon as={platform === 'Email' ? EnvelopeIcon : ChatCircleIcon} size={size} className={className} />;
+  return <Icon as={platform === 'Email' ? EnvelopeIcon : platform === 'Phone' ? PhoneIcon : ChatCircleIcon} size={size} className={className} />;
 }
 
 /** `isDark` is passed down from SessionTurn. */

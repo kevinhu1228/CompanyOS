@@ -14,6 +14,7 @@
 // answers 404, never 403.
 // A Kortix that stores no Drive answers 403 `feature_disabled` on every route.
 import { registerArtifactFolderRoutes } from './artifact-folders';
+import { captureArtifactPublished, captureArtifactShared, captureArtifactViewed } from '../../artifacts/analytics';
 import { createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -163,7 +164,7 @@ const ArtifactDetailSchema = ArtifactSchema.extend({
   entry_version: z.string().nullable().openapi({ description: 'The entry file version now. Pass it as base_version when you save.' }),
   version: z.object({
     id: z.string().nullable().openapi({ description: 'The commit shown, null for the current state.' }),
-    files: z.array(z.object({ path: z.string(), size: z.number(), content_type: z.string() })),
+    files: z.array(z.object({ path: z.string(), size: z.number(), content_type: z.string(), revision: z.string().optional() })),
     view_url: z.string(),
   }),
   participants: ParticipantsSchema.optional(),
@@ -249,7 +250,7 @@ async function participants(c: Context, access: { loaded: { userId: string | nul
 /** The artifact now, or at one commit: its files and a signed URL that shows exactly that. */
 async function detail(row: ArtifactRow, viewer: Viewer, at?: string) {
   const [base] = await serialize([row], viewer);
-  const [canEdit, version, files] = await Promise.all([mayWrite(row, viewer), entryVersion(row), listFiles(row, at)]);
+  const [canEdit, version, files] = await Promise.all([mayWrite(row, viewer), entryVersion(row, at), listFiles(row, at)]);
   return {
     ...base!,
     can_edit: canEdit,
@@ -334,6 +335,7 @@ export function registerArtifactRoutes(): void {
         c.req.valid('json'),
         access.viewer.channelFolder,
       );
+      captureArtifactPublished(c, row, access.viewer.userId, 'new_files');
       return c.json(await detail(row, access.viewer), 201);
     } catch (err) {
       return failure(c, err);
@@ -355,6 +357,7 @@ export function registerArtifactRoutes(): void {
     if (refused) return refused;
     try {
       const row = await share({ accountId: access.loaded.row.accountId, projectId }, author(c, access.viewer.userId), access.viewer, c.req.valid('json'));
+      captureArtifactPublished(c, row, access.viewer.userId, 'existing_path');
       return c.json(await detail(row, access.viewer), 201);
     } catch (err) {
       return failure(c, err);
@@ -373,6 +376,7 @@ export function registerArtifactRoutes(): void {
     if (!loaded.ok) return loaded.response;
     try {
       const [body, people] = await Promise.all([detail(loaded.row, loaded.viewer, c.req.valid('query').version), participants(c, loaded)]);
+      captureArtifactViewed(c, loaded.row, loaded.viewer.userId);
       return c.json({ ...body, participants: people }, 200);
     } catch (err) {
       return failure(c, err);
@@ -420,6 +424,7 @@ export function registerArtifactRoutes(): void {
       if (err instanceof ArtifactError && (err.status === 400 || err.status === 403 || err.status === 404)) return c.json({ error: err.message, code: err.code }, err.status);
       throw err;
     }
+    captureArtifactShared(c, loaded.row, updated, loaded.viewer.userId);
     const [out] = await serialize([updated], loaded.viewer);
     return c.json(out!, 200);
   });

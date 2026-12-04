@@ -20,6 +20,9 @@ const USER_ID = '11111111-1111-4111-8111-111111111111';
 // the REAL barrel — every importer gets its real exports — and nothing here
 // depends on a hand-written stub staying in sync.
 const realIam = await import('../iam');
+// No account here has an EU data boundary (accounts/data-boundary-core.ts); its read would hit the mocked db.
+const boundaryCore = await import('../accounts/data-boundary-core');
+mock.module('../accounts/data-boundary-core', () => ({ ...boundaryCore, accountDataBoundary: async () => null, projectDataBoundary: async () => null }));
 mock.module('../iam', () => ({ ...realIam }));
 
 const transitionCalls: Array<{ projectId: string; targetRaw: unknown }> = [];

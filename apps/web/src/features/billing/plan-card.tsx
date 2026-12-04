@@ -193,10 +193,13 @@ export function PlanChanger({
   state,
   className,
   variant = 'card',
+  onAction,
 }: {
   state: AccountState;
   className?: string;
   variant?: 'card' | 'ladder';
+  /** Called with the change a press applies, before it runs (the billing modal reports it). */
+  onAction?: (kind: PlanChangeKind, monthlyUsd: number) => void;
 }) {
   const t = useTranslations('billing.credits.planCard');
   const locale = useLocale();
@@ -240,6 +243,11 @@ export function PlanChanger({
   const actionDisabled =
     isPending || kind === 'invalid' || kind === 'unchanged' || (kind === 'raise' && preview.isLoading);
   const creditsNow = preview.data ? formatCredits(preview.data.credits_now, { locale }) : null;
+  const apply = (nextUsd: number | null, nextKind: PlanChangeKind = kind) => {
+    if (nextUsd === null) return;
+    onAction?.(nextKind, nextUsd);
+    change(nextUsd);
+  };
 
   const hint =
     kind === 'raise'
@@ -287,7 +295,7 @@ export function PlanChanger({
             size="lg"
             className="w-full gap-1.5 motion-safe:active:scale-[0.96]"
             disabled={actionDisabled}
-            onClick={() => monthlyUsd !== null && change(monthlyUsd)}
+            onClick={() => apply(monthlyUsd)}
           >
             {isPending ? <Loading className="size-4 shrink-0" /> : null}
             {label}
@@ -318,7 +326,7 @@ export function PlanChanger({
             size="sm"
             variant="outline"
             disabled={isPending || currentUsd === null}
-            onClick={() => currentUsd !== null && change(currentUsd)}
+            onClick={() => apply(currentUsd, 'keep')}
           >
             {t('keepAction')}
           </Button>
@@ -338,7 +346,7 @@ export function PlanChanger({
           size="sm"
           className="gap-1.5"
           disabled={actionDisabled}
-          onClick={() => monthlyUsd !== null && change(monthlyUsd)}
+          onClick={() => apply(monthlyUsd)}
         >
           {isPending ? <Loading className="size-4 shrink-0" /> : null}
           {label}

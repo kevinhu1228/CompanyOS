@@ -136,6 +136,7 @@ describe('agents', () => {
     expect(threadAgents(config) as unknown).toEqual([
       { name: 'kortix', description: 'K', mode: 'primary', options: {} },
       { name: 'engineering', description: 'Eng', mode: 'primary', options: {} },
+      { name: 'explore', description: undefined, mode: 'all', options: {} },
       { name: 'no-mode', description: undefined, mode: 'all', options: {} },
     ]);
   });
@@ -157,9 +158,9 @@ describe('agents — the SDK resolver over the thread roster', () => {
   // The roster the thread and project home offer (#8007): `threadAgents`.
   const roster = threadAgents(config);
 
-  test('the Agent tab: config agents only (no runtime built-ins build/plan), default first, no subagent, no disabled', () => {
+  test('the Agent tab: config agents only (no runtime built-ins build/plan), default first, no disabled', () => {
     const names = roster.map((a) => a.name);
-    expect(names).toEqual(['engineering', 'kortix', 'no-mode']);
+    expect(names).toEqual(['engineering', 'kortix', 'session-reviewer', 'no-mode']);
     expect(names).not.toContain('build');
     expect(names).not.toContain('plan');
   });

@@ -1,5 +1,12 @@
 // Generated from the final user-visible i18n audit. Keys are SHA-256(message)[0:12].
 export const REMAINING_UI_TRANSLATION_KEYS: Readonly<Record<string, string>> = {
+  "Event triggers": 'text3bb133dd541f',
+  "Have an agent run when an event is recorded in this workspace.": 'text28a2fed9af03',
+  "event trigger": 'textbb9de7e63b10',
+  "New event trigger": 'text00142d9144be',
+  "Search event triggers": 'text090d928adff1',
+  "No event triggers yet": 'text35576b2f227e',
+  "Create one to have an agent run when an event is recorded in this workspace.": 'text3eca5ea78f9c',
   'Danger zone': 'textfd8b8dae4421',
   "trigger": 'text683259feabbf',
   "New trigger": 'texta38f4ea67a30',

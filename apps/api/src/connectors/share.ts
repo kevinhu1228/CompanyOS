@@ -21,6 +21,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import {
   projectSessionGrants,
   projectSessions,
+  type Database,
 } from '@kortix/db';
 import { requestMemo } from '../lib/request-context';
 import { db } from '../shared/db';
@@ -424,13 +425,16 @@ export async function loadSessionGrants(sessionIds: string[]): Promise<Map<strin
   return out;
 }
 
-/** Persist a session's sharing: set visibility + replace its grants. */
-export async function setSessionSharing(sessionId: string, intent: SharingIntent): Promise<void> {
+/** A database handle or an open transaction: `setSessionSharing` inside a caller's transaction. */
+export type SessionSharingExecutor = Pick<Database, 'update' | 'delete' | 'insert'>;
+
+/** Persist a session's sharing: set visibility + replace its grants. `executor`: default `db`. */
+export async function setSessionSharing(sessionId: string, intent: SharingIntent, executor: SessionSharingExecutor = db): Promise<void> {
   const { visibility, grants } = sessionIntentToVisibility(intent);
-  await db.update(projectSessions).set({ visibility, metadata: sql`${projectSessions.metadata} - 'trigger_session_readers'`, updatedAt: new Date() }).where(eq(projectSessions.sessionId, sessionId));
-  await db.delete(projectSessionGrants).where(eq(projectSessionGrants.sessionId, sessionId));
+  await executor.update(projectSessions).set({ visibility, metadata: sql`${projectSessions.metadata} - 'trigger_session_readers'`, updatedAt: new Date() }).where(eq(projectSessions.sessionId, sessionId));
+  await executor.delete(projectSessionGrants).where(eq(projectSessionGrants.sessionId, sessionId));
   if (grants.length > 0) {
-    await db.insert(projectSessionGrants).values(
+    await executor.insert(projectSessionGrants).values(
       grants.map((g) => ({ sessionId, principalType: g.principalType, principalId: g.principalId })),
     );
   }

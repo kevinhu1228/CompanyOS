@@ -107,11 +107,15 @@ describe('loadProjectConfig characterization', () => {
     expect(projectConfigAgentsToRuntimeAgents({ ...config, agents: config.agents.map((agent) => ({ ...agent, source: undefined })) }).filter(isSelectableAgent).map((agent) => agent.name)).toEqual(['worker']);
   });
 
-  test('hidden primary agents keep their visibility marker', async () => {
-    await push({ 'kortix.yaml': 'default_agent: assistant\nagents:\n  assistant:\n    mode: primary\n  internal:\n    mode: primary\n    hidden: true\n' }, 'declare automation');
+  test('`primary: true` and the deprecated `mode: primary` both read as primary; `hidden` restricts nothing', async () => {
+    await push({ 'kortix.yaml': 'default_agent: assistant\nagents:\n  assistant:\n    primary: true\n  internal:\n    mode: primary\n    hidden: true\n  helper:\n    mode: subagent\n' }, 'declare automation');
     const config = await loadProjectConfig(project);
-    expect(config.agents.map((agent) => agent.name)).toEqual(['assistant', 'internal']);
-    expect(config.agents.filter(isSelectableAgent).map((agent) => agent.name)).toEqual(['assistant']);
+    expect(config.agents.map((agent) => [agent.name, agent.primary, agent.mode])).toEqual([
+      ['assistant', true, 'primary'],
+      ['helper', false, null],
+      ['internal', true, 'primary'],
+    ]);
+    expect(config.agents.filter(isSelectableAgent).map((agent) => agent.name)).toEqual(['assistant', 'helper', 'internal']);
   });
 
   test('spaces: agents carry their space, and spaces list header and tabs, dropping unknown tab types', async () => {
@@ -280,13 +284,12 @@ commands:
 agents:
   lead:
     description: Leads the work.
-    mode: primary
+    primary: true
     model: kortix/glm-5.3-flash
     prompt_file: agents/lead.md
     skills: all
     commands: [report]
   helper:
-    mode: subagent
     enabled: false
     prompt: Help.
 `,
@@ -304,7 +307,7 @@ agents:
     expect(config.default_agent).toBe('lead');
     expect(config.agent_discovery).toBe('declarative');
     expect(config.agents.map((agent) => [agent.name, agent.path, agent.description, agent.mode, agent.model, agent.enabled])).toEqual([
-      ['helper', 'kortix.yaml#agents.helper', null, 'subagent', null, false],
+      ['helper', 'kortix.yaml#agents.helper', null, null, null, false],
       ['lead', 'agents/lead.md', 'Leads the work.', 'primary', 'kortix/glm-5.3-flash', true],
     ]);
     expect(config.skills.find((skill) => skill.name === 'triage')).toEqual({

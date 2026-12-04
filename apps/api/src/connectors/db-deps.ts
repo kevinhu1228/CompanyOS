@@ -140,6 +140,7 @@ export {
   composioConnectedAccountId,
   composioConnectionIsNoAuth,
 } from './db-deps-rows';
+import { assertNoProjectDataBoundary } from '../accounts/data-boundary';
 
 export const dbConnectorRouterDeps: ConnectorRouterDeps = {
   attachmentStore: connectorAttachmentStore,
@@ -230,6 +231,7 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     ? async (projectId, slug, _userId, redirects) => {
         const conn = await loadPipedreamConnector(projectId, slug);
         if (!conn) return null;
+        await assertNoProjectDataBoundary(projectId, 'connectors');
         const { connectUrl, token } = await pipedreamConnectUrl(
           projectId,
           slug,
@@ -244,6 +246,7 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     ? async (projectId, slug, _userId) => {
         const conn = await loadPipedreamConnector(projectId, slug);
         if (!conn) return null;
+        await assertNoProjectDataBoundary(projectId, 'connectors');
         const r = await finalizePipedreamConnection({
           projectId,
           slug,
@@ -505,6 +508,8 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     const connectOwner: ConnectorConnectOwner = owner ?? 'me';
     const conn = await loadComposioConnector(projectId, slug);
     if (conn) {
+      // Composio runs in the United States (accounts/data-boundary.ts).
+      await assertNoProjectDataBoundary(projectId, 'connectors');
       const composio = await loadComposioAdapter();
       if (!composio?.composioConfigured?.()) return null;
       // WHICH connection this authorization lands on is the CALLER's explicit
@@ -665,6 +670,8 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     if (!pipedreamConfigured()) return null;
     const pipedream = await loadPipedreamConnector(projectId, slug);
     if (!pipedream) return null;
+    // Pipedream runs in the United States (accounts/data-boundary.ts).
+    await assertNoProjectDataBoundary(projectId, 'connectors');
     // Legacy Pipedream path: its hosted flow only ever authorized the ONE shared
     // project account (`pipedreamConnectUrl(..., null)` — no external user id).
     // A private account there needs a per-member external id, which this path
@@ -682,6 +689,8 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     const finalizeOwner: ConnectorConnectOwner = owner ?? 'me';
     const conn = await loadComposioConnector(projectId, slug);
     if (conn) {
+      // Composio runs in the United States (accounts/data-boundary.ts).
+      await assertNoProjectDataBoundary(projectId, 'connectors');
       // Finalize the connection the START created, so it honors the owner the
       // link recorded. Hard-requiring a project-owned row here is what made a
       // completed private authorization resolve to nothing.
@@ -836,6 +845,8 @@ export const dbConnectorRouterDeps: ConnectorRouterDeps = {
     if (!pipedreamConfigured()) return null;
     const pipedream = await loadPipedreamConnector(projectId, slug);
     if (!pipedream) return null;
+    // Pipedream runs in the United States (accounts/data-boundary.ts).
+    await assertNoProjectDataBoundary(projectId, 'connectors');
     // Mirrors `connectorConnect`: the legacy Pipedream hosted flow only ever
     // authorized the shared project account.
     if (finalizeOwner === 'me') return null;

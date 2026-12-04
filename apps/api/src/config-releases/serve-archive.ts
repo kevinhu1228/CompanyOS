@@ -23,12 +23,15 @@
  */
 
 import { config } from '../config';
+import { logger } from '../lib/logger';
 import { ensureStoreObjects, runGitCapture } from '../projects/git/mirror';
 import type { GitBackedProject } from '../projects/git/types';
 import { rewriteStorageOrigin } from '../shared/storage-url';
 import { classifyIpHost, sanitizeUrlForLog } from '../snapshots/providers/upload-url-guard';
 import {
   agentArchiveBuilder,
+  knownVolumeOutcome,
+  rebuildVolumeArchive,
   ConfigArchiveTooLargeError,
   isTreeObject,
   MAX_CONFIG_ARCHIVE_BYTES,
@@ -37,7 +40,8 @@ import {
   treeJobs,
   TreeJobTimeoutError,
 } from './builder';
-import { variantAgent, type ConfigReleaseVariant } from './release-tree';
+import { ConfigListTimeoutError, variantAgent, type ConfigReleaseVariant } from './release-tree';
+import { VolumeReleaseTooLargeError } from './volume-release';
 import type { TreeOp, TreeOpArgs } from './tree-protocol';
 import {
   CONFIG_ARCHIVE_URL_TTL_SECONDS,
@@ -45,6 +49,9 @@ import {
   getConfigArchiveStore,
   type ConfigArchiveStore,
 } from './store';
+
+/** An agent name an archive request may name, on both branches. */
+const AGENT_NAME = /^[a-zA-Z0-9_-]+$/;
 
 /** Single-label names (`supabase-kong`) and these suffixes never resolve from a cloud sandbox. */
 const INTERNAL_SUFFIXES = ['.localhost', '.local', '.localdomain', '.internal', '.svc', '.cluster.local', '.lan', '.home.arpa'];
@@ -93,7 +100,7 @@ export interface ServeConfigArchiveDeps {
   archiveLimit?: number;
 }
 
-function gzipResponse(bytes: Uint8Array, treeId: string, source: 'store' | 'mirror'): Response {
+function gzipResponse(bytes: Uint8Array, treeId: string, source: 'store' | 'mirror' | 'volume'): Response {
   return new Response(bytes as unknown as BodyInit, {
     status: 200,
     headers: {
@@ -260,7 +267,7 @@ async function composedArchiveBuilder(
   const known = await runGitCapture(['cat-file', '-e', `${commit}^{commit}`], repo);
   if (known.exitCode !== 0) return null;
   const agent = variant ? variantAgent(variant) : null;
-  if (agent && !/^[a-zA-Z0-9_-]+$/.test(agent)) return null;
+  if (agent && !AGENT_NAME.test(agent)) return null;
   if (variant && agent) {
     // A one-agent release holds the files `agentRelease` lists, in a tree no mirror holds.
     const builder = await agentArchiveBuilder(project, repo, commit, variant, treeId);
@@ -277,4 +284,70 @@ async function composedArchiveBuilder(
   const probe = await tree('readComposed', { ...at, archive: false });
   if (probe.treeId !== treeId) return null;
   return async () => (await tree('readComposed', { ...at, archive: true })).archive!;
+}
+
+// replica-local: the volume archive rebuilds running in THIS process, so concurrent requests for one archive share one.
+const volumeRebuilds = new Map<string, Promise<{ treeId: string; archive: Buffer } | null>>();
+
+/**
+ * Answer one archive request for a release built from config volume
+ * `version` (Config Volume Plan P3.6). The store serves the tree when it
+ * holds it, as for a git tree. On a miss the archive is rebuilt from
+ * `version` of THIS project's volume, and its tree id is recomputed from the
+ * bytes read: only when it equals `treeId` is the archive stored and served.
+ * A version the volume does not hold (also another workspace's) and a
+ * version whose tree differs answer 404 and store nothing. No git call.
+ *
+ * Bounds (a reader may loop this request against its own volume):
+ * - a version whose tree id or over-cap outcome an earlier build in this
+ *   process found answers 404 or 413 with no provider read;
+ * - concurrent requests for one `(project, version, variant)` share one rebuild;
+ * - a rebuild runs in a volume build slot (`withVolumeBuildSlot`): past its
+ *   bounds, or past the file list's wall time (`ConfigListTimeoutError`),
+ *   `503` as the git branch answers when its tree threads are busy. A busy
+ *   slot is not remembered; a wall-time stop opens a busy window in which the
+ *   route answers `503` with no provider read (`rebuildVolumeArchive`).
+ */
+export async function serveVolumeArchive(
+  project: GitBackedProject,
+  treeId: string,
+  version: string,
+  variant: ConfigReleaseVariant | null,
+  deps: ServeConfigArchiveDeps = {},
+): Promise<Response> {
+  const store = deps.store ?? getConfigArchiveStore();
+  const key = configArchiveKey(project.projectId, treeId);
+  const publicOverride =
+    deps.publicOverride === undefined ? config.KORTIX_CONFIG_ARCHIVE_PUBLIC_URL : deps.publicOverride;
+  const fetchImpl = deps.fetch ?? ((input: string) => fetch(input));
+  try {
+    const served = await tryServeFromStore(store, key, treeId, publicOverride, fetchImpl);
+    if (served) return served;
+  } catch (error) {
+    logger.warn('[config-releases] store read failed; rebuilding from the config volume', { key, error: (error as Error).message });
+  }
+  const releaseVariant = variant ?? 'project';
+  const agent = variantAgent(releaseVariant);
+  if (agent !== null && !AGENT_NAME.test(agent)) return json(404, { error: 'Not found' });
+  const known = knownVolumeOutcome(project.projectId, version, releaseVariant);
+  if (known?.tooLarge && known.tooLarge.limit === MAX_CONFIG_ARCHIVE_BYTES) return json(413, { error: known.tooLarge.error.message });
+  if (known && known.treeId !== undefined && known.treeId !== treeId) return json(404, { error: 'Not found' });
+  const flight = `${project.projectId}\0${version}\0${releaseVariant}`;
+  let rebuild = volumeRebuilds.get(flight);
+  if (!rebuild) {
+    rebuild = rebuildVolumeArchive(project, version, releaseVariant).finally(() => volumeRebuilds.delete(flight));
+    volumeRebuilds.set(flight, rebuild);
+  }
+  let rebuilt: { treeId: string; archive: Buffer } | null;
+  try {
+    rebuilt = await rebuild;
+  } catch (error) {
+    // A wall-time stop is a busy build, not a fact of the version (checked before its parent class, "too large").
+    if (error instanceof TreeJobBusyError || error instanceof ConfigListTimeoutError) return json(503, { error: error.message });
+    if (error instanceof VolumeReleaseTooLargeError || error instanceof ConfigArchiveTooLargeError) return json(413, { error: error.message });
+    throw error;
+  }
+  if (!rebuilt || rebuilt.treeId !== treeId) return json(404, { error: 'Not found' });
+  void storeConfigArchive(store, project.projectId, key, rebuilt.archive);
+  return gzipResponse(new Uint8Array(rebuilt.archive), treeId, 'volume');
 }

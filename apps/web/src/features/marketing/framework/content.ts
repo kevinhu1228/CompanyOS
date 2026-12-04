@@ -65,7 +65,7 @@ export const MANIFEST = [
   "agents:",
   "  kortix:",
   "    description: The general agent for Arcadia.",
-  "    mode: primary",
+  "    primary: true",
   "    prompt_file: agents/kortix.md",
   '    connectors: "*"',
   '    skills: "*"',

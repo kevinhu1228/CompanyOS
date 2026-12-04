@@ -34,6 +34,7 @@ describe('project config agent discovery', () => {
           name: 'kortix',
           path: 'kortix.yaml#agents.kortix',
           enabled: true,
+          primary: true,
           connectors: 'all',
           permissions: 'all',
           env: 'all',
@@ -71,6 +72,7 @@ describe('project config agent discovery', () => {
         name: 'kortix',
         path: 'agents/kortix.md',
         description: 'Default Kortix agent',
+        primary: true,
         mode: 'primary',
         // The roster carries the agent's model since #7083 — `null` here
         // because neither the spec nor the native summary names one, and the
@@ -87,6 +89,8 @@ describe('project config agent discovery', () => {
         name: 'triage',
         path: 'agents/release-bot.md',
         description: 'Ships releases',
+        // `mode` is the declared value for a client that predates `primary`; it restricts nothing.
+        primary: false,
         mode: 'subagent',
         model: null,
         space: null,
@@ -100,6 +104,7 @@ describe('project config agent discovery', () => {
         name: 'disabled',
         path: 'kortix.yaml#agents.disabled',
         description: null,
+        primary: false,
         mode: null,
         model: null,
         space: null,

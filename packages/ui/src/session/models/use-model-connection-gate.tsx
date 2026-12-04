@@ -163,6 +163,7 @@ export function useModelConnectionGate(
     openUpgradeDialog({
       reason: 'subscription_required',
       accountId: projectRowQuery.data?.account_id,
+      trigger: 'model_gate',
     });
   }, [openUpgradeDialog, projectRowQuery.data?.account_id]);
 

@@ -1,4 +1,5 @@
 import type { EnvironmentNetwork } from '@kortix/shared/sandbox';
+import { produceIfWanted, sessionAudience, sessionCreatedEvent } from '../events/producers';
 import { copySessionLog, withForkAttachmentCleanup } from '../session-log-fork';
 import { platformDefaultModelId } from '../../llm-gateway/models/served-managed-models';
 import { servableProjectCatalog } from '../../llm-gateway/models/servable-catalog';
@@ -64,7 +65,8 @@ import { listResolvedProjectSecrets, parseSessionSecretsAllowlist, secretKeyColl
 
 import { withProjectGitAuth } from './git';
 import { repositoryGeneration } from './repository-generation';
-import { resolveSessionProvider, sessionProviderIsLocked } from './provider-precedence';
+import { euBoundarySessionProvider, resolveSessionProvider, sessionProviderIsLocked } from './provider-precedence';
+import { accountDataBoundary, DataBoundaryError, dataBoundaryRefusal } from '../../accounts/data-boundary';
 import {
   DEPRECATED_PROVIDER_CODE,
   DEPRECATED_PROVIDER_ERROR,
@@ -100,9 +102,13 @@ import { projectSessionMetadataMerge } from './session-metadata-merge';
 import { transitionSession } from '../session-lifecycle/status-transitions';
 import { mergeSessionSandboxEnv, parseSessionRuntimeContext, reservedRuntimeContextRefusal } from './session-runtime-context';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
+import { ConfigReadDeadlineError, ConfigVolumeNoManifestError, VOLUME_VERSION_ID } from '../config-source/volume';
 import { AGENT_CHAT_CONTEXT_KEY, startsAgentChat } from './agent-directory';
 import { FRONT_THREAD_CONTEXT_KEY, FRONT_THREAD_METADATA_KEY, sessionIsFrontThread, sessionSpaceAgents, spaceRosterAllows, startsFrontThread } from './front-thread';
 import { SPACE_WATCHER_SOURCE, WATCHER_CONTEXT_KEY } from './space-watch/keys';
+import { botSessionCreateMarks, withoutBotContextKeys } from './bots/keys';
+import { botChildRuntimeContext, botSessionRuntimeContext } from './bots/context';
+import { recordBotChatRun, recordBotChildRun } from './bots/runs';
 import { resolveMyKortixSandbox } from './my-kortix-agent';
 import { spaceAccessFor } from '../../shared/space-access';
 import { FIRST_PROMPT_MAX_CHARS, SPACE_NOT_FOUND, ensureDefaultSpace, findForkSourceSpace, forkSourceVisibility, findLiveChannel, findSessionSpace, inheritedPrivateSpace, spaceSessionVisibility } from './project-spaces';
@@ -316,6 +322,58 @@ type ValidatedSessionConnectorBindings = Extract<
 type PendingPromptConversion = ReturnType<typeof convertPendingPromptToInboxRow>;
 type SessionCreateMetadata = ReturnType<typeof buildSessionCreateMetadata>['metadata'];
 
+/**
+ * `project_sessions.metadata.config_version`: the config volume version id
+ * (`vc_…`) the create read the agent roster at, on a workspace served from its
+ * config volume. Only the create compile reads it. Absent for a session git
+ * serves. Server-managed (`SERVER_MANAGED_SESSION_METADATA_KEYS`).
+ */
+export const SESSION_CONFIG_VERSION_KEY = 'config_version';
+
+/**
+ * The session's config pin: the config volume version the roster was read at
+ * (`loadedAgents.manifest.commit`), so the box compiles the config the create
+ * checked the agent against. Null for a workspace git serves. Under the
+ * last-valid rule that version is the last valid one, never an invalid head.
+ */
+function sessionConfigPin(project: { metadata: unknown }, loadedAgents: LoadedProjectAgents): string | null {
+  const read = loadedAgents.manifest?.commit ?? null;
+  if (!read || !resolveFeatureFlag(project.metadata, 'config_volume')) return null;
+  return VOLUME_VERSION_ID.test(read) ? read : null;
+}
+
+/**
+ * The project's agents, read strictly. A config store that refuses the read
+ * answers a typed error (`sessionConfigReadFailure`); any other failure throws.
+ */
+async function readSessionRoster(
+  project: CreateProjectSessionInput['project'],
+): Promise<SessionCreateStep<{ loadedAgents: LoadedProjectAgents }>> {
+  try {
+    const loadedAgents = await loadProjectAgents(project, {
+      // The same freshness the per-prompt grant read asks for (`MirrorRefresh`):
+      // no `ls-remote` when the branch tip was proven inside the interval.
+      forceRefresh: 'tip-proof',
+      rethrowReadErrors: true,
+    });
+    return { loadedAgents };
+  } catch (err) {
+    const error = sessionConfigReadFailure(err);
+    if (error) return { error };
+    throw err;
+  }
+}
+
+/** The create's answer when the config store refused the roster read; null for any other error. */
+function sessionConfigReadFailure(err: unknown): SessionCreateError | null {
+  if (err instanceof ConfigVolumeNoManifestError) {
+    return { status: 409, body: { error: 'The workspace config has no kortix.yaml.', code: 'config_volume_no_manifest' } };
+  }
+  if (err instanceof ConfigReadDeadlineError) {
+    return { status: 503, body: { error: 'The workspace config could not be read in time.', code: 'config_read_timeout', retry: true } };
+  }
+  return null;
+}
 
 /**
  * `chat` on: the space the body names, checked, and the sharing it
@@ -597,6 +655,25 @@ async function validateSessionSecretsAllowlist(params: {
   return { secretsAllowlist };
 }
 
+/**
+ * A new thread in a channel with no agent named runs the channel's default
+ * (its first agent) for every caller: CLI, SDK, triggers, integrations. A
+ * fork keeps its source's agent and a child its spawner's choice.
+ */
+async function channelDefaultAgents(
+  input: CreateProjectSessionInput,
+  projectId: string,
+  spaceId: string | null,
+): Promise<readonly string[]> {
+  const { body } = input;
+  const unnamed =
+    !normalizeString(body.agent_name ?? body.agentName) &&
+    body.fork_from_session_id === undefined &&
+    body.parent_session_id === undefined &&
+    !input.callerSessionId;
+  return spaceId && unnamed ? ((await findLiveChannel(projectId, spaceId))?.agents ?? []) : [];
+}
+
 /** Resolve the session's agent: explicit request, meta coordinator, manifest or mirrored default. */
 async function resolveSessionAgent(params: {
   input: CreateProjectSessionInput;
@@ -611,16 +688,15 @@ async function resolveSessionAgent(params: {
     platformMetaAgent: boolean;
     repositoryAccess: boolean;
     myKortixColleague: boolean;
+    /** {@link SESSION_CONFIG_VERSION_KEY}: the version the roster was read at, or null. */
+    configVersion: string | null;
   }>
 > {
   const { input, projectId } = params;
   const { project, body } = input;
-  const loadedAgents = await loadProjectAgents(project, {
-    // The same freshness the per-prompt grant read asks for (`MirrorRefresh`):
-    // no `ls-remote` when the branch tip was proven inside the interval.
-    forceRefresh: 'tip-proof',
-    rethrowReadErrors: true,
-  });
+  const roster = await readSessionRoster(project);
+  if (roster.error) return { error: roster.error };
+  const { loadedAgents } = roster;
   // The literal "default" is a non-binding legacy sentinel. It must not block
   // the configured project default. This rule applies to every caller,
   // including older triggers and channel adapters that still send the sentinel.
@@ -734,7 +810,7 @@ async function resolveSessionAgent(params: {
   // caller (the CLI's `--agent`, an SDK host) can retry without guessing.
   const startableAgents = () =>
     loadedAgents.specs
-      .filter((spec) => spec.enabled && !spec.subagent && !isMyKortixAgentName(spec.name))
+      .filter((spec) => spec.enabled && !isMyKortixAgentName(spec.name))
       .map((spec) => spec.name);
   if (callerIsMeta && !requestedAgent && !callerIsFront && !isWorkflowRunnerContext(body.runtime_context)) {
     const agents = startableAgents();
@@ -781,7 +857,8 @@ async function resolveSessionAgent(params: {
     projectId,
   });
 
-  return { loadedAgents, projectDefaultAgent, agentName, platformMetaAgent, repositoryAccess, myKortixColleague };
+  const configVersion = sessionConfigPin(project, loadedAgents);
+  return { loadedAgents, projectDefaultAgent, agentName, platformMetaAgent, repositoryAccess, myKortixColleague, configVersion };
 }
 
 /** The fix for an unnamed or My Kortix child: the field, the CLI flag and the agents to name. */
@@ -1232,12 +1309,18 @@ async function resolveSessionSandboxPlacement(params: {
       },
     };
   }
+  // The agent's environment network. My Kortix runs on its own sandbox with open internet.
+  const network = platformMetaAgent ? null : networkFromLoadedAgents(agentName, loadedAgents);
+  // EU data boundary: Platinum (EU) only, locked so no failover leaves the EU.
+  if (await accountDataBoundary(project.accountId)) {
+    const eu = euBoundarySessionProvider(picked, (p) => config.isProviderEnabled(p as SandboxProviderName));
+    if ('refused' in eu) return { error: { status: 403, body: { ...dataBoundaryRefusal('sandbox_provider') } } };
+    return { sandboxSlug, providerLocked: true, providerName: eu.provider, network };
+  }
   const providerLocked = sessionProviderIsLocked(picked);
   const providerName: SandboxProviderName = providerLocked
     ? (picked as { provider: string }).provider as SandboxProviderName
     : await selectProvider();
-  // The agent's environment network. My Kortix runs on its own sandbox with open internet.
-  const network = platformMetaAgent ? null : networkFromLoadedAgents(agentName, loadedAgents);
   return { sandboxSlug, providerLocked, providerName, network };
 }
 
@@ -1395,6 +1478,8 @@ function buildSessionCreateMetadata(params: {
   sandboxSlug: string;
   /** Filed into a space: the first prompt is stored for the channel timeline. */
   filed: boolean;
+  /** {@link SESSION_CONFIG_VERSION_KEY}: null for a session git serves. */
+  configVersion: string | null;
   workspaceVolume: WorkspaceVolume | null;
 }) {
   const {
@@ -1522,6 +1607,10 @@ function buildSessionCreateMetadata(params: {
       initiator_actor_id: auditAttribution.initiatorActorId,
       delegation_depth: auditAttribution.delegationDepth,
     },
+    // Last, so a caller's own `metadata.config_version` never stands: only a
+    // session on a workspace served from its config volume carries the key
+    // (undefined is dropped when the row is written).
+    [SESSION_CONFIG_VERSION_KEY]: params.configVersion ?? undefined,
   };
   return { initiator, metadata };
 }
@@ -1579,7 +1668,7 @@ async function insertSessionAndBindings(
     colleagueAccessAllowId,
   } = params;
   const { userId, body } = input;
-  return db.transaction(async (tx) => {
+  const created = await db.transaction(async (tx) => {
     const [row] = await tx
     .insert(projectSessions)
     .values({
@@ -1713,6 +1802,21 @@ async function insertSessionAndBindings(
     }
     return row;
   });
+  // In the workspace event log when a trigger listens to it, caused by the event that started it.
+  const createdMetadata = (created.metadata ?? {}) as Record<string, unknown>;
+  await produceIfWanted(
+    projectId,
+    sessionCreatedEvent({
+      sessionId,
+      agent: created.agentName,
+      source: created.origin,
+      createdBy: created.createdBy,
+      audience: sessionAudience(created),
+      causedBy: typeof createdMetadata.caused_by_event_id === 'string' ? createdMetadata.caused_by_event_id : null,
+      trigger: typeof createdMetadata.trigger_slug === 'string' ? createdMetadata.trigger_slug : null,
+    }),
+  );
+  return created;
 }
 
 /** Merge telemetry into the new session's metadata. */
@@ -1742,6 +1846,8 @@ async function provisionCreatedSession(params: {
   initialTurn: ReturnType<typeof prepareInitialSandboxTurn> | null;
   sandboxSlug: string;
   network: EnvironmentNetwork | null;
+  /** {@link SESSION_CONFIG_VERSION_KEY}: the compile's pin. Null: the compile reads `baseRef`. */
+  configVersion: string | null;
 }): Promise<void> {
   const {
     input,
@@ -1758,6 +1864,7 @@ async function provisionCreatedSession(params: {
     initialTurn,
     sandboxSlug,
     network,
+    configVersion,
   } = params;
   const { project, userId, body } = input;
   const tl = new ProvisionTimeline(sessionId, 'session-create');
@@ -1781,6 +1888,8 @@ async function provisionCreatedSession(params: {
       platformMetaAgent,
       defaultBranch: project.defaultBranch,
       manifestPath: project.manifestPath,
+      projectMetadata: project.metadata,
+      configPin: configVersion,
       repositoryAccess,
     })
       .then((envVars) => {
@@ -1833,6 +1942,8 @@ async function provisionCreatedSession(params: {
         defaultBranch: project.defaultBranch,
         manifestPath: project.manifestPath,
         gitAuthToken: null,
+        // The config store decides the `config_volume` flag from it with no query.
+        metadata: project.metadata,
       },
       resolveGitProject: async () => projectWithGitAuthPromise,
       baseRef,
@@ -1880,7 +1991,7 @@ function createEventSource(analyticsSource: AnalyticsSource | undefined, invocat
   return typeof invocationSource === 'string' ? invocationSource : null;
 }
 
-export async function createProjectSession(input: {
+export async function createProjectSession(rawInput: {
   attachmentSourceCommandId?: string;
   /** The `create_session` command to link the new session to, atomically. */
   createCommandId?: string;
@@ -1920,11 +2031,17 @@ export async function createProjectSession(input: {
   mayManageSystemConnections?: boolean;
   /** The client that asked, for the product events (`CreateSessionCommand.analyticsSource`). */
   analyticsSource?: AnalyticsSource;
+  /** `CreateSessionCommand.botChatId`: set only by `ensureBotChat`. Never read from a request body. */
+  botChatId?: string | null;
 }): Promise<{
   row?: ProjectSessionRow;
   error?: SessionCreateError;
   pendingPromptIdempotencyKey?: string | null;
 }> {
+  // Only the platform names a Bot chat (`kortix_bot`): a caller's `bot_id` and `source: bot` are dropped
+  // here, before any step reads the metadata or the body.
+  const marks = botSessionCreateMarks(rawInput);
+  let input = { ...rawInput, body: marks.body, metadata: marks.metadata };
   const { project, userId, body } = input;
   const projectId = project.projectId;
   const accountId = project.accountId;
@@ -1947,7 +2064,14 @@ export async function createProjectSession(input: {
   // Where the session's boxes run: the project's Files' region, else its
   // `us_region` flag. The /workspace volume opens there, so no box ever has to
   // mount volumes of two regions.
-  const sandboxRegion = await resolveSessionPlacement(projectId, project.metadata);
+  // EU data boundary: Files outside the EU refuse here, before the session row.
+  let sandboxRegion: Awaited<ReturnType<typeof resolveSessionPlacement>>;
+  try {
+    sandboxRegion = await resolveSessionPlacement(projectId, project.metadata);
+  } catch (err) {
+    if (err instanceof DataBoundaryError) return { error: { status: err.status, body: { ...err.body } } };
+    throw err;
+  }
   const workspaceVolume = startWorkspaceVolume({
     sessionId: identity.sessionId,
     location: sandboxRegion.location,
@@ -2018,20 +2142,10 @@ export async function createProjectSession(input: {
   const { secretsAllowlist } = secretsCheck;
 
   const baseRef = normalizeString(body.base_ref ?? body.baseRef) ?? project.defaultBranch;
-  // A new thread in a channel with no agent named runs the channel's default
-  // (its first agent) for every caller: CLI, SDK, triggers, integrations. A
-  // fork keeps its source's agent and a child its spawner's choice.
-  const channelAgents =
-    requestedSpace.spaceId &&
-    !normalizeString(body.agent_name ?? body.agentName) &&
-    body.fork_from_session_id === undefined &&
-    body.parent_session_id === undefined &&
-    !input.callerSessionId
-      ? ((await findLiveChannel(projectId, requestedSpace.spaceId))?.agents ?? [])
-      : [];
+  const channelAgents = await channelDefaultAgents(input, projectId, requestedSpace.spaceId);
   const agent = await resolveSessionAgent({ input, projectId, channelAgents });
   if (agent.error) return { error: agent.error };
-  const { loadedAgents, projectDefaultAgent, agentName, platformMetaAgent, repositoryAccess } = agent;
+  const { loadedAgents, projectDefaultAgent, agentName, platformMetaAgent, repositoryAccess, configVersion } = agent;
   const colleagueAccessCheck = await checkColleagueAccessForCreate({ input, projectId, colleague: agent.myKortixColleague });
   if (colleagueAccessCheck.error) return { error: colleagueAccessCheck.error };
   const { colleagueAccess } = colleagueAccessCheck;
@@ -2158,6 +2272,7 @@ export async function createProjectSession(input: {
     repositoryAccess,
     sandboxSlug,
     filed: requestedSpace.filed,
+    configVersion,
     // Only a Platinum session box mounts it. An unrecorded open is deleted.
     workspaceVolume: providerName === 'platinum' && !isMyKortixSandboxSlug(sandboxSlug) ? workspaceVolume : null,
   });
@@ -2185,13 +2300,24 @@ export async function createProjectSession(input: {
         parentSessionId: typeof body.parent_session_id === 'string' ? body.parent_session_id : null,
       })
     : false;
-  const runtimeContext = front
-    ? { ...parsedRuntimeContext.context, [FRONT_THREAD_CONTEXT_KEY]: true }
+  // A person's chat with a Bot (`kortix_bot`): only `ensureBotChat` passes `botChatId`; metadata never counts.
+  const botContext = !front && !watcher && marks.botChatId ? await botSessionRuntimeContext(marks.botChatId, input.userId) : null;
+  // Only the platform names a session's Bot: every `kortix.bot.*` key a caller wrote is dropped,
+  // a box's own child included (a child naming another Bot would mount that Bot's folder).
+  const callerRuntimeContext = withoutBotContextKeys(parsedRuntimeContext.context);
+  const ownRuntimeContext = front
+    ? { ...callerRuntimeContext, [FRONT_THREAD_CONTEXT_KEY]: true }
     : watcher
-      ? { ...parsedRuntimeContext.context, [WATCHER_CONTEXT_KEY]: true }
-      : agentChat
-        ? { ...parsedRuntimeContext.context, [AGENT_CHAT_CONTEXT_KEY]: true }
-        : parsedRuntimeContext.context;
+      ? { ...callerRuntimeContext, [WATCHER_CONTEXT_KEY]: true }
+      : botContext
+        ? { ...callerRuntimeContext, ...botContext }
+        : agentChat
+          ? { ...callerRuntimeContext, [AGENT_CHAT_CONTEXT_KEY]: true }
+          : callerRuntimeContext;
+  // A child a Bot session starts sees every workspace skill, like the Bot chat. Only a box's own create
+  // names its parent here; any other create never carries the key, even when a box wrote it itself.
+  const botChildContext = !botContext && !front && !watcher && parentSession ? await botChildRuntimeContext(parentSession.sessionId) : null;
+  const runtimeContext = botChildContext ? { ...ownRuntimeContext, ...botChildContext } : ownRuntimeContext;
 
   let sessionRow: ProjectSessionRow | null = null;
   try {
@@ -2254,6 +2380,17 @@ export async function createProjectSession(input: {
   }
 
   setContextField('sessionId', sessionId);
+  // A child the Bot started (the `agent` tool) is one of its runs (`kortix_bot`, lib/bots/runs.ts).
+  // Only the server-written spawn edge counts: the parent the caller's own box
+  // credential names, never a `parent_session_id` from the request body.
+  if (sessionRow.parentSessionId && input.callerSessionId && sessionRow.parentSessionId === input.callerSessionId) {
+    await recordBotChildRun({ sessionId, parentSessionId: sessionRow.parentSessionId, title: titleSourceForCreate(body) ?? null });
+  }
+  // A Bot's chat session (`ensureBotChat` only): its run is recorded before the box boots, so the box mounts `/drives/bot`.
+  if (botContext && marks.botChatId) {
+    const name = (input.metadata as Record<string, unknown> | undefined)?.name;
+    await recordBotChatRun({ botId: marks.botChatId, sessionId, userId: input.userId, title: typeof name === 'string' ? `Chat with ${name}` : null });
+  }
 
   // A person's session only: triggers, channels, API keys and agent spawns run
   // under a stand-in owner and would count as that owner's activity.
@@ -2325,6 +2462,7 @@ export async function createProjectSession(input: {
     initialTurn,
     sandboxSlug,
     network,
+    configVersion,
   });
 
   return {

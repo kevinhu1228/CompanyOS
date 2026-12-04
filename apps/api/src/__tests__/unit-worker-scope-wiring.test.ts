@@ -47,6 +47,7 @@ const WORKERS: Record<string, string> = {
   'audit-webhooks': 'worker/jobs/audit-webhook.ts',
   'audit-reconciliation': 'worker/jobs/audit-reconciliation.ts',
   'audit-partitions': 'worker/jobs/audit-partition.ts',
+  'event-log-maintenance': 'worker/jobs/event-log-maintenance.ts',
   'audit-activity': 'worker/jobs/audit-activity.ts',
   'audit-archive': 'worker/jobs/audit-archive.ts',
   'project-snapshots': 'worker/jobs/project-snapshot.ts',
@@ -57,6 +58,7 @@ const WORKERS: Record<string, string> = {
   'session-model-fallback': 'worker/jobs/session-model-fallback.ts',
   'space-watcher': 'worker/jobs/space-watcher.ts',
   'space-memory': 'worker/jobs/space-memory.ts',
+  'bot-runs': 'worker/jobs/bot-runs.ts',
   'goal-reconciler': 'worker/jobs/goal-reconciler.ts',
   'eval-runner': 'worker/jobs/eval-runner.ts',
   'workspace-cache-builder': 'worker/jobs/workspace-cache-builder.ts',
@@ -92,6 +94,9 @@ const WORKERS: Record<string, string> = {
   'gateway-spend-backfill': 'worker/jobs/gateway-spend-backfill.ts',
   'residential-proxy-billing': 'worker/jobs/residential-proxy-billing.ts',
   'storage-billing': 'worker/jobs/storage-billing.ts',
+  'phone-usage': 'worker/jobs/phone-usage.ts',
+  'phone-texting-campaign': 'worker/jobs/phone-usage.ts',
+  'product-usage-daily': 'worker/jobs/product-usage.ts',
 };
 
 /**

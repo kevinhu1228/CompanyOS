@@ -26,6 +26,7 @@ import { isIP } from 'node:net';
 import type { FetchImpl } from './call';
 import { googleServiceForUrl } from './google/host';
 import { kortixAgentServiceForUrl } from './kortix-agent/host';
+import { isPhoneActionUrl } from './phone-host';
 
 /** Stable prefix of the error a refused connector request carries. */
 export const CONNECTOR_EGRESS_BLOCKED = 'connector_egress_blocked';
@@ -65,6 +66,19 @@ export function createConnectorEgressFetch(options: ConnectorEgressOptions = {})
         status: res.status,
         ok: res.ok,
         text: () => (init.maxResponseBytes ? readCapped(res, init.maxResponseBytes) : res.text()),
+        headers: res.headers,
+      };
+    }
+    // The phone number's actions run inside this process too (phone-host.ts).
+    if (isPhoneActionUrl(url)) {
+      const { dispatchPhoneAction } = await import('../channels/phone/actions');
+      const res = await dispatchPhoneAction(
+        new Request(url, { method: init.method, headers: init.headers, body: init.body, signal: init.signal }),
+      );
+      return {
+        status: res.status,
+        ok: res.ok,
+        text: () => res.text(),
         headers: res.headers,
       };
     }

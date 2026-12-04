@@ -1,9 +1,9 @@
 'use client';
 
 import type { ArtifactVersion } from '@kortix/sdk';
-import { useArtifact, useArtifactMutations, useArtifactVersions } from '@kortix/sdk/react';
+import { useArtifact, useArtifactMutations, useArtifactVersions, useArtifacts } from '@kortix/sdk/react';
 import { cn } from '@kortix/ui';
-import { reloadFrame } from '@kortix/ui/apps';
+import { pruneFrames, reloadFrame, requestFrameFullscreen } from '@kortix/ui/apps';
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -63,7 +63,7 @@ import { useLocale, useTranslations } from '@/i18n/use-translations';
 
 import { ArtifactFolderPath } from './artifact-folder-tree';
 import { ArtifactFrame, artifactFrameKey, printArtifact } from '@kortix/ui/artifacts';
-import { VISIBILITY_ICON, relativeTime } from './artifact-meta';
+import { VISIBILITY_ICON, libraryHref, relativeTime } from './artifact-meta';
 import { AskAgentSheet } from './ask-agent-sheet';
 import { DocEditor, type DocSaveStatus } from './doc-editor';
 import { ShareArtifactDialog } from './share-artifact-dialog';
@@ -132,11 +132,21 @@ export function ArtifactViewer(props: ArtifactViewerProps) {
 function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewerProps) {
   const embedded = !!onClose;
   const t = useTranslations('artifacts');
+  const tApps = useTranslations('appsList');
   const locale = useLocale();
   const router = useRouter();
   const [version, setVersion] = useState<string | undefined>(undefined);
-  const query = useArtifact(projectId, artifactId, version);
+  const query = useArtifact(projectId, artifactId, version, { live: true });
   const artifact = query.data;
+  const gallery = useArtifacts(projectId, { scope: 'all' });
+  const preview = !version && !query.isError
+    ? gallery.data?.find((item) => item.artifact_id === artifactId && item.type === 'html')
+    : undefined;
+  const deniedStatus = query.error && 'status' in query.error ? query.error.status : undefined;
+  const denied = deniedStatus === 403 || deniedStatus === 404;
+  useLayoutEffect(() => {
+    if (denied) pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifactId}:`), true);
+  }, [artifactId, denied]);
   useLayoutEffect(() => {
     if (embedded || !artifact?.title) return;
     const title = artifact.title;
@@ -251,8 +261,8 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
     docScroll.current.ready = true;
   }, []);
   const sidebar = useOptionalSidebar();
-  const viewUrl = artifact?.version.view_url;
-  const frameKey = artifact ? artifactFrameKey(artifact, artifact.version.id) : null;
+  const viewUrl = artifact?.version.view_url ?? preview?.view_url;
+  const frameKey = artifact ? artifactFrameKey(artifact, artifact.version.id) : preview ? artifactFrameKey(preview) : null;
   const openVersion = (next: string | undefined) => setVersion(next);
 
   // A failed read with nothing to show. Only 403 and 404 mean the artifact is gone for this
@@ -289,7 +299,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
                 </Button>
               ) : embedded ? undefined : (
                 <Button size="sm" variant="outline" asChild>
-                  <Link href={`/workspaces/${projectId}/artifacts`}>{t('back')}</Link>
+                  <Link href={libraryHref(projectId)}>{t('back')}</Link>
                 </Button>
               )
             }
@@ -345,7 +355,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
               <>
                 <BreadcrumbItem className="shrink-0">
                   <BreadcrumbLink asChild>
-                    <Link href={`/workspaces/${projectId}/artifacts`}>{t('title')}</Link>
+                    <Link href={libraryHref(projectId)}>{tApps('library')}</Link>
                   </BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator>
@@ -563,7 +573,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
                       <FilePdfIcon /> {t('exportPdf')}
                     </DropdownMenuItem>
                   ) : (
-                    <DropdownMenuItem onSelect={() => frame.current?.requestFullscreen?.()}>
+                    <DropdownMenuItem onSelect={() => { if (frame.current) void requestFrameFullscreen(frame.current); }}>
                       <CornersOutIcon /> {t('fullScreen')}
                     </DropdownMenuItem>
                   )}
@@ -684,7 +694,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
       >
         <SplitSheetMain className="flex">
           <div className="flex min-h-0 min-w-0 flex-1">
-            {!artifact ? (
+            {!artifact && !preview ? (
               <div className="grid flex-1 place-items-center">
                 <Loading className="size-4" />
               </div>
@@ -714,7 +724,7 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
                     ref={frame}
                     frameKey={frameKey!}
                     src={viewUrl}
-                    title={artifact.title}
+                    title={artifact?.title ?? preview?.title ?? ''}
                     className="absolute inset-0 size-full border-0"
                   />
                 ) : (
@@ -753,9 +763,10 @@ function ArtifactViewerContent({ projectId, artifactId, onClose }: ArtifactViewe
         isPending={mutations.remove.isPending}
         onConfirm={async () => {
           await mutations.remove.mutateAsync(artifactId);
+          pruneFrames(new Set(), (key) => key.startsWith(`artifact:${artifactId}:`), true);
           successToast(t('removed'));
           if (onClose) onClose();
-          else router.push(`/workspaces/${projectId}/artifacts`);
+          else router.push(libraryHref(projectId, artifact?.folder_id));
         }}
       />
     </div>

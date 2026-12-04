@@ -54,15 +54,14 @@ export async function sessionIsFrontThread(sessionId: string): Promise<boolean> 
 }
 
 /**
- * A space's agents are a boundary (flag `chat`): the agents a router in this
- * session's space may hand work to, in order (the first is the default), or
- * null when the session is filed in no space. A channel: its agent list (an
- * empty list is returned as it is; the reader adds the project's default). The
- * person's own space (a DM): My Kortix, then the space's agents.
+ * The agents a router in this session's space may hand work to (flag
+ * `chat_front`, withdrawn), or null when the session is filed in no space. A
+ * channel has no agents of its own: an empty list (the reader adds the
+ * project's default). The person's own space (a DM): its agent.
  */
 export async function sessionSpaceAgents(sessionId: string): Promise<string[] | null> {
   const [row] = await db
-    .select({ kind: projectSpaces.kind, agents: projectSpaces.agents, dmAgentName: projectSpaces.dmAgentName })
+    .select({ kind: projectSpaces.kind, dmAgentName: projectSpaces.dmAgentName })
     .from(projectSessions)
     .innerJoin(projectSpaces, and(eq(projectSpaces.spaceId, projectSessions.spaceId), eq(projectSpaces.projectId, projectSessions.projectId)))
     .where(eq(projectSessions.sessionId, sessionId))
@@ -70,12 +69,10 @@ export async function sessionSpaceAgents(sessionId: string): Promise<string[] | 
   return row ? spaceRowAgents(row) : null;
 }
 
-/** The agents of one space row (pure): a channel's list as it is; the person's own space leads with My Kortix. */
-export function spaceRowAgents(row: { kind: string; agents: readonly string[] | null; dmAgentName: string | null }): string[] {
-  const agents = [...(row.agents ?? [])];
-  if (row.kind !== 'dm') return agents;
-  const lead = row.dmAgentName && !isMyKortixAgentName(row.dmAgentName) ? row.dmAgentName : MY_KORTIX_AGENT_NAME;
-  return [lead, ...agents.filter((name) => name.toLowerCase() !== lead.toLowerCase() && !(isMyKortixAgentName(name) && isMyKortixAgentName(lead)))];
+/** The agents of one space row (pure): none for a channel; the person's own space has its agent, else My Kortix. */
+export function spaceRowAgents(row: { kind: string; dmAgentName: string | null }): string[] {
+  if (row.kind !== 'dm') return [];
+  return [row.dmAgentName && !isMyKortixAgentName(row.dmAgentName) ? row.dmAgentName : MY_KORTIX_AGENT_NAME];
 }
 
 /**

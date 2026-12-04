@@ -34,6 +34,7 @@ export const KORTIXD_SHARED_SOURCES = [
   'packages/api-contract/src/permission-rules.ts',
   'packages/api-contract/src/runtime-relay.ts',
   'packages/api-contract/src/sandbox-layout.ts',
+  'packages/api-contract/src/secret-env-value.ts',
   'packages/api-contract/src/secret-relay.ts',
   'packages/api-contract/src/session-log/capabilities.ts',
   'packages/api-contract/src/session-log/events.ts',

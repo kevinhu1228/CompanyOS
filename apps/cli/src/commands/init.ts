@@ -141,8 +141,9 @@ function printAgentPreamble(): void {
 function sampleStarterPrompt(): string {
   return (
     'I want to configure my Kortix workspace. Read the kortix skill, ' +
-    'then propose an initial agent for my use case (e.g. a PR reviewer ' +
-    'or a daily digest worker), wire up the trigger in kortix.yaml, ' +
+    'then propose the skills and triggers my use case needs (e.g. a PR ' +
+    'review or a daily digest), an agent only where one needs its own access, ' +
+    'wire up the triggers in kortix.yaml, ' +
     'and tell me what secrets I still need to set.'
   );
 }

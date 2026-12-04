@@ -7,7 +7,10 @@ describe("newConfigPrompt", () => {
     const prompt = newConfigPrompt("agent");
     expect(prompt.startsWith("I want to configure a new agent for this project.")).toBe(true);
     expect(prompt).toContain("`agents/<name>.md`");
-    expect(prompt).toContain("`file: agents/<name>.md`");
+    expect(prompt).toContain("`prompt_file: agents/<name>.md`");
+    // `primary: true` is the one visibility switch; the deprecated `mode` is never taught.
+    expect(prompt).toContain("`primary: true`");
+    expect(prompt).not.toContain("mode");
     expect(prompt).toContain("open a change request");
   });
 

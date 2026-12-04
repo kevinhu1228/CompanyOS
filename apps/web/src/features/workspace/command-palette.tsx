@@ -2300,7 +2300,7 @@ export function CommandPalette() {
     close();
     // Previously opened NewInstanceModal, which no surface mounts — this
     // command was a no-op. GlobalUpgradeModal is the live plan surface.
-    openUpgradeDialog({ reason: 'subscription_required' });
+    openUpgradeDialog({ reason: 'subscription_required', trigger: 'command_palette' });
   }, [close, openUpgradeDialog]);
 
   const handleLogout = useCallback(() => {

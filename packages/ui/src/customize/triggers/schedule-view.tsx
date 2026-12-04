@@ -26,7 +26,6 @@ import { useTranslations } from '../../i18n';
  * one-line mount as a result: the shell is the route's scroll container.
  */
 
-import { AppLogo } from '../../workspace/projects/onboarding/app-logo';
 import { fireResultToast, triggerToastEntity } from './schedule/trigger-toast';
 import { Alert, AlertActions, AlertDescription, AlertTitle } from '../../primitives/alert';
 import { Button } from '../../primitives/button';
@@ -74,7 +73,6 @@ import {
 import {
   contract,
   qk,
-  useProjectApps,
   useUnifiedTriggers,
   useProjectTriggerEventApps,
   useFeatureFlags,
@@ -86,11 +84,12 @@ import {
   LightningIcon,
   PauseIcon,
   PlayIcon,
+  PlugIcon,
   PlusIcon,
   MagnifyingGlassIcon as SearchIcon,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useUiPathname, useUiRouter, useUiSearchParams } from '../../providers/ui-provider';
+import { UiLink, useUiPathname, useUiRouter, useUiSearchParams } from '../../providers/ui-provider';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useDebounce } from '../../hooks/use-debounce';
@@ -108,7 +107,6 @@ import {
 } from './schedule/schedule-copy';
 import { ScheduleDetailSplitContent } from './schedule/schedule-detail-sheet';
 import { TriggerComposer } from './schedule/trigger-composer';
-import { eventSendingApps } from './schedule/trigger-composer-logic';
 import { useTriggerControls } from './schedule/trigger-controls';
 import {
   TRIGGER_FILTERS,
@@ -135,17 +133,16 @@ import {
 } from './schedule/trigger-selection';
 import { ActionBarDock } from '../../primitives/action-bar';
 import { type BulkVerb, TriggerSelectionBar } from './schedule/trigger-selection-bar';
-import { useEventTitles } from './schedule/use-event-titles';
 import type { ResourceScope } from '../shared/agent-resource-scope';
+import { legacyEventsRedirect, workspaceEventHref } from './events/events-href';
 
 /** Tab label per filter: the three kinds reuse the page's existing words. */
 const FILTER_LABEL_KEY: Record<TriggerFilter, string> = {
   all: 'texta52ace420f21',
+  log: 'text3bb133dd541f',
   cron: 'text221ff19c904c',
   event: 'text0ba357fa63f8',
-  app: 'text4b4847a6fb87',
   webhook: 'text45808d75bf89',
-  change_request: 'text5ffd973e20ed',
 };
 
 /**
@@ -379,11 +376,11 @@ export function ScheduleView({
   // The input shows every keystroke; the list filters 200 ms after the last one.
   const { debouncedValue: debouncedQuery } = useDebounce(query, 200);
   const [createOpen, setCreateOpen] = useState(false);
-  // The empty state's "App event" button opens the form past the type step.
-  const [createKind, setCreateKind] = useState<TriggerKind | null>(null);
+  // The "Apps with events" strip opens the form on a connector event.
+  const [createKind, setCreateKind] = useState<'event' | null>(null);
   // The app picked in the "Apps with events" strip. The composer lists its events and sends no request.
   const [createApp, setCreateApp] = useState<{ app: string; source?: string; provider?: string } | null>(null);
-  const openCreate = (kind: TriggerKind | null = null, app: { app: string; source?: string; provider?: string } | null = null) => {
+  const openCreate = (kind: 'event' | null = null, app: { app: string; source?: string; provider?: string } | null = null) => {
     setCreateKind(kind);
     setCreateApp(app);
     setCreateOpen(true);
@@ -394,18 +391,18 @@ export function ScheduleView({
   // On an agent's page `?tab=` is the agent's tab: the sheet keeps its own tab in `?sheet=`.
   const sheetTabParam: TriggerSheetTabParam = agentName ? 'sheet' : 'tab';
   const sheet = readTriggerSheet(searchParams, sheetTabParam);
+  // `?view=events` was the Events tab of this page; the Events page took it over. An old link lands there.
+  const legacyEvents = agentName ? null : legacyEventsRedirect(projectId, searchParams?.toString() ?? '');
+  useEffect(() => {
+    if (legacyEvents) router.replace(legacyEvents);
+  }, [legacyEvents, router]);
+  const eventsHref = agentName ? null : workspaceEventHref(projectId);
+  const tEvents = useTranslations('workspaceEvents');
   // App events are a beta feature behind the project flag `event_triggers`. Fail
   // closed: until the flag resolves on, nothing that lists, browses or requests events renders.
   const featureFlags = useFeatureFlags(projectId);
   const eventsOn = featureFlags.flags.event_triggers === true;
-  // The App events tab shows once the project has an App that sends events, or an App event trigger.
-  const hasKortixApps = eventSendingApps(useProjectApps(projectId).data).length > 0;
-  const hasAppTriggers = (triggersQuery.data?.triggers ?? []).some((t) => t.type === 'app');
-  const showAppFilter = hasKortixApps || hasAppTriggers;
-  const filters = useMemo(
-    () => TRIGGER_FILTERS.filter((f) => (f !== 'event' || eventsOn) && (f !== 'app' || showAppFilter)),
-    [eventsOn, showAppFilter],
-  );
+  const filters = useMemo(() => TRIGGER_FILTERS.filter((f) => f !== 'event' || eventsOn), [eventsOn]);
   // `?type=cron|event|webhook` is the kind filter; anything else, and `event` while events are off, is all.
   const filter = parseTriggerFilter(searchParams?.get('type'), filters);
   const setFilter = (next: TriggerFilter) => {
@@ -489,7 +486,6 @@ export function ScheduleView({
   // The search only renders over a non-empty list; focus it once it does.
   const searchRef = useRef<HTMLInputElement>(null);
   useSlashFocus(searchRef, showContent && triggers.length > 0);
-  const eventNames = useEventTitles(projectId, triggers, eventsOn, eventApps.data?.apps);
   const ofKind = useMemo(() => filterTriggers(triggers, filter), [triggers, filter]);
   const filtered = useMemo(
     () => ofKind.filter((t) => matchesQuery(t, debouncedQuery, tI18nComplete)),
@@ -503,7 +499,7 @@ export function ScheduleView({
             triggers: g.triggers,
             heading: (
               <span className="flex items-center gap-2">
-                <AppLogo src={g.logo} />
+                <PlugIcon className="text-muted-foreground size-4 shrink-0" />
                 <span className="text-foreground text-sm font-medium">{g.name}</span>
                 <span className="text-muted-foreground text-xs tabular-nums">
                   {g.triggers.length}
@@ -622,6 +618,35 @@ export function ScheduleView({
     if (verb === 'delete') setSelectedSlugs(new Set());
     void invalidate();
   };
+  // The kind filter: `All · Schedules · App events · Webhooks`, kept in `?type=`.
+  const triggerKindTabs = showFilter ? (
+              <Tabs
+                value={filter}
+                onValueChange={(next) => setFilter(parseTriggerFilter(next, filters))}
+                className="max-w-full overflow-x-auto"
+              >
+                {/* On one agent's page the kind filter is the only tab bar: the sheet's
+                    underline style. On the Triggers page it sits under the Triggers ·
+                    Events tabs, so it is the quieter filled filter. */}
+                <TabsList
+                  type={agentName ? 'underline' : 'secondary'}
+                  underlineSize="md"
+                  size="sm"
+                  aria-label={tI18nComplete.raw('text51035b5b67dc')}
+                  className={agentName ? 'h-8 justify-start gap-5' : 'justify-start'}
+                >
+                  {filters.map((value) => (
+                    <TabsTrigger
+                      key={value}
+                      value={value}
+                      className={agentName ? 'flex-none px-0 text-xs font-medium' : 'text-xs'}
+                    >
+                      {tI18nComplete.raw(FILTER_LABEL_KEY[value])}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+              </Tabs>
+  ) : undefined;
   const parseErrors = triggersQuery.data?.errors ?? [];
   const paused = triggersQuery.data?.triggers_paused ?? false;
   const accountPaused = triggersQuery.data?.account_automations_paused ?? false;
@@ -669,34 +694,7 @@ export function ScheduleView({
               </InputGroupSearch>
             ) : undefined
           }
-          filters={
-            showFilter ? (
-              <Tabs
-                value={filter}
-                onValueChange={(next) => setFilter(parseTriggerFilter(next, filters))}
-                className="max-w-full overflow-x-auto"
-              >
-                {/* The sheet's tab style (underline), so both tab bars match. */}
-                <TabsList
-                  type="underline"
-                  underlineSize="md"
-                  size="sm"
-                  aria-label={tI18nComplete.raw('text51035b5b67dc')}
-                  className="h-8 justify-start gap-5"
-                >
-                  {filters.map((value) => (
-                    <TabsTrigger
-                      key={value}
-                      value={value}
-                      className="flex-none px-0 text-xs font-medium"
-                    >
-                      {tI18nComplete.raw(FILTER_LABEL_KEY[value])}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            ) : undefined
-          }
+          filters={triggerKindTabs}
           action={
             /* One right-hand cluster, secondary control first: the project-wide
            pause (its own manager-only probe, NOT this view's `canWrite`), then
@@ -704,28 +702,36 @@ export function ScheduleView({
            Both are hidden until the list has loaded — neither means anything
            on an error or a 403. */
             showContent ? (
-              // Search, then one group: ⋯ and New trigger, both `secondary` at `h-9`, the search input's height.
-              <ButtonGroup>
-                {triggers.length > 0 || (paused && !agentName) ? (
-                  <TriggerActivationMenu
-                    projectId={projectId}
-                    onSelectMode={triggers.length > 0 ? enterSelectMode : undefined}
-                    projectSwitch={!agentName}
-                  />
+              // Search, then Events (what happened and what reacted), then one group: ⋯ and New trigger.
+              <>
+                {/* Beside an open trigger the header is one narrow row: the search keeps the room. */}
+                {eventsHref && !selected ? (
+                  <Button asChild variant="secondary" size="sm">
+                    <UiLink href={eventsHref}>{tEvents('tabEvents')}</UiLink>
+                  </Button>
                 ) : null}
-                {canWrite ? (
-                  <>
-                    <NewEntityMenu
-                      label={copy.createLabel}
-                      pending={configure.pending}
-                      onChat={() => configure.compose(triggerChatPrompt(agentName))}
-                      manual={{ onSelect: () => openCreate() }}
-                      caret={false}
+                <ButtonGroup>
+                  {triggers.length > 0 || (paused && !agentName) ? (
+                    <TriggerActivationMenu
+                      projectId={projectId}
+                      onSelectMode={triggers.length > 0 ? enterSelectMode : undefined}
+                      projectSwitch={!agentName}
                     />
-                    {configure.composer}
-                  </>
-                ) : null}
-              </ButtonGroup>
+                  ) : null}
+                  {canWrite ? (
+                    <>
+                      <NewEntityMenu
+                        label={copy.createLabel}
+                        pending={configure.pending}
+                        onChat={() => configure.compose(triggerChatPrompt(agentName))}
+                        manual={{ onSelect: () => openCreate() }}
+                        caret={false}
+                      />
+                      {configure.composer}
+                    </>
+                  ) : null}
+                </ButtonGroup>
+              </>
             ) : undefined
           }
         >
@@ -794,26 +800,6 @@ export function ScheduleView({
                   </Button>
                 }
               />
-            ) : filter === 'app' && ofKind.length === 0 ? (
-              // The App events tab can show before the first one exists: say what it is and offer one.
-              <EmptyState
-                size="sm"
-                title={kindCopy.app.emptyTitle}
-                description={kindCopy.app.emptyBody}
-                action={
-                  canWrite ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5"
-                      onClick={() => openCreate('app')}
-                    >
-                      <PlusIcon className="size-4 shrink-0" />
-                      {kindCopy.app.createLabel}
-                    </Button>
-                  ) : undefined
-                }
-              />
             ) : filter !== 'all' && ofKind.length === 0 ? (
               <EmptyState size="sm" title={kindCopy[filter as TriggerKind].emptyTitle} />
             ) : triggers.length === 0 && hasRuntime ? null : triggers.length === 0 && agentName ? (
@@ -849,7 +835,6 @@ export function ScheduleView({
               <TriggerList
                 triggers={filtered}
                 groups={appGroups}
-                eventNames={eventNames}
                 projectPaused={paused}
                 selectedSlug={selected?.slug ?? null}
                 runningSlug={run.isPending ? (run.variables?.slug ?? null) : liveSlug}
@@ -927,7 +912,7 @@ export function ScheduleView({
               deleteTarget ? (
                 <>
                   <span className="text-foreground font-medium">{triggerName(deleteTarget)}</span> (
-                  {describeWhen(deleteTarget).toLowerCase()}
+                  {describeWhen(deleteTarget)}
                   {tI18nComplete.raw('text33575b279b5e')}
                 </>
               ) : null

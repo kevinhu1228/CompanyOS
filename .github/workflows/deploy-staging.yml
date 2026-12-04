@@ -32,12 +32,12 @@ permissions:
   id-token: write
 
 env:
-  AWS_REGION: eu-west-2
+  AWS_REGION: eu-central-1
   NAMESPACE: kortix-staging
-  STAGING_SUPABASE_REF: ujzsbwvurfyeuerxxeaz
+  STAGING_SUPABASE_REF: csypoqyoymypktismmrb
   API_APP: kortix-api
   GATEWAY_APP: kortix-gateway
-  API_HOST: staging-api-euw2.kortix.com
+  API_HOST: staging-api-euc1.kortix.com
   GATEWAY_HOST: gateway-staging.kortix.com
   PUBLIC_API_HOST: staging-api.kortix.com
   WEB_HOST: staging.kortix.com
@@ -116,8 +116,8 @@ jobs:
       id-token: write
     uses: ./.github/workflows/terraform-apply.yml
     with:
-      tf_root: infra/terraform/environments/staging-eu-west-2
-      aws_region: eu-west-2
+      tf_root: infra/terraform/environments/staging-eu-central-1
+      aws_region: eu-central-1
       role_arn: ${{ vars.TF_APPLY_ROLE_ARN_STAGING }}
       github_environment: staging
       trusted_branch: staging
@@ -329,7 +329,7 @@ jobs:
       id-token: write # OIDC → ECS deploy role
       contents: read
     env:
-      AWS_REGION: eu-west-2
+      AWS_REGION: eu-central-1
       ROLE: arn:aws:iam::935064898258:role/kortix-gha-ecs-deploy
       SHA8: ${{ needs.preflight.outputs.sha8 }}
       VERSION: ${{ needs.preflight.outputs.version }}
@@ -341,7 +341,7 @@ jobs:
       # is also the complete rollback.
       #
       # KORTIX_PROJECT_SNAPSHOT_S3_BUCKET/REGION name the bucket Terraform owns
-      # in infra/terraform/environments/staging-eu-west-2 (module.project_snapshots; the
+      # in infra/terraform/environments/staging-eu-central-1 (module.project_snapshots; the
       # task role's grant comes with it). Naming the bucket turns on the
       # PRODUCER only (the leader worker prepares snapshots); no session
       # consumes one until KORTIX_PROJECT_SNAPSHOT_MODE or a project's
@@ -367,7 +367,7 @@ jobs:
       # kortix.com, and every project gets the `chrome` flag by default.
       # Rollback: remove the key and redeploy; every /v1/chrome route answers 404
       # again and the flag is unavailable.
-      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_PROJECT_SNAPSHOT_S3_BUCKET":"kortix-staging-euw2-project-snapshots","KORTIX_PROJECT_SNAPSHOT_S3_REGION":"eu-west-2","KORTIX_CAPTURE_S3_BUCKET":"kortix-staging-euw2-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-west-2","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-west-2.amazonaws.com/935064898258/kortix-staging-euw2-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-staging-euw2-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-staging-euw2-audit-archive","AUDIT_ARCHIVE_REGION":"eu-west-2","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-staging-euw2-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-west-2","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_CHROME_ENABLED":"true"}'
+      KORTIX_ECS_ENV_OVERRIDES: '{"KORTIX_PREVIEW_BASE_DOMAIN":"p.kortix.com","KORTIX_PROJECT_SNAPSHOT_S3_BUCKET":"kortix-staging-euc1-project-snapshots","KORTIX_PROJECT_SNAPSHOT_S3_REGION":"eu-central-1","KORTIX_CAPTURE_S3_BUCKET":"kortix-staging-euc1-capture-store","KORTIX_CAPTURE_S3_REGION":"eu-central-1","KORTIX_CAPTURE_SQS_QUEUE_URL":"https://sqs.eu-central-1.amazonaws.com/935064898258/kortix-staging-euc1-capture-store-manifests","KORTIX_CAPTURE_STS_ROLE_ARN":"arn:aws:iam::935064898258:role/kortix-staging-euc1-capture-store-device","AUDIT_ARCHIVE_BUCKET":"kortix-staging-euc1-audit-archive","AUDIT_ARCHIVE_REGION":"eu-central-1","AUDIT_ARCHIVE_ENABLED":"true","KORTIX_CONFIG_ARCHIVE_S3_BUCKET":"kortix-staging-euc1-project-snapshots","KORTIX_CONFIG_ARCHIVE_S3_REGION":"eu-central-1","KORTIX_CONFIG_ARCHIVE_RETAIN_PER_PROJECT":"0","KORTIX_CHROME_ENABLED":"true"}'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure AWS credentials (OIDC)
@@ -375,7 +375,7 @@ jobs:
         with:
           role-to-assume: ${{ env.ROLE }}
           aws-region: ${{ env.AWS_REGION }}
-      # The worker (kortix-staging-euw2-worker) runs every scheduled job. It
+      # The worker (kortix-staging-euc1-worker) runs every scheduled job. It
       # rolls BEFORE the API, with this job's KORTIX_ECS_ENV_OVERRIDES and the
       # API's running environment, and always waits until the old worker
       # stopped. The API roll sets KORTIX_PROCESS_ROLE=web only when this worker
@@ -386,14 +386,14 @@ jobs:
         id: worker
         continue-on-error: true
         timeout-minutes: 17
-        run: bash infra/scripts/ecs-deploy.sh staging-euw2 "kortix/kortix-api:staging-${SHA8}" --service worker --version "${VERSION}"
+        run: bash infra/scripts/ecs-deploy.sh staging-euc1 "kortix/kortix-api:staging-${SHA8}" --service worker --version "${VERSION}"
       - name: Report a failed worker roll
         if: steps.worker.outcome == 'failure'
         run: echo "::error title=Worker deploy::the staging worker did not roll onto kortix/kortix-api:staging-${SHA8}. The API rolls with KORTIX_PROCESS_ROLE=all and runs the scheduled jobs; read the step 'Roll the staging worker service from the staging-env blob'."
       - name: Roll staging ECS (api + gateway) from the staging-env blob
         run: |
-          bash infra/scripts/ecs-deploy.sh staging-euw2 "kortix/kortix-api:staging-${SHA8}" --version "${VERSION}"
-          bash infra/scripts/ecs-deploy.sh staging-euw2 "kortix/kortix-gateway:staging-${SHA8}" --service gateway --version "${VERSION}"
+          bash infra/scripts/ecs-deploy.sh staging-euc1 "kortix/kortix-api:staging-${SHA8}" --version "${VERSION}"
+          bash infra/scripts/ecs-deploy.sh staging-euc1 "kortix/kortix-gateway:staging-${SHA8}" --service gateway --version "${VERSION}"
 
   wire-cloudflare:
     name: Wire Cloudflare staging DNS and Worker
@@ -475,10 +475,10 @@ jobs:
             main_module: "worker.mjs",
             compatibility_date: "2026-06-01",
             bindings: ([
-              {type:"plain_text", name:"ACTIVE_BACKEND", text:"eu-west-2"},
-              {type:"plain_text", name:"BACKEND_EU_WEST_2", text:"https://staging-api-euw2.kortix.com"},
-              {type:"plain_text", name:"GATEWAY_ACTIVE_BACKEND", text:"eu-west-2"},
-              {type:"plain_text", name:"GATEWAY_BACKEND_EU_WEST_2", text:"https://gateway-staging-euw2.kortix.com"}
+              {type:"plain_text", name:"ACTIVE_BACKEND", text:"eu-central-1"},
+              {type:"plain_text", name:"BACKEND_EU_CENTRAL_1", text:"https://staging-api-euc1.kortix.com"},
+              {type:"plain_text", name:"GATEWAY_ACTIVE_BACKEND", text:"eu-central-1"},
+              {type:"plain_text", name:"GATEWAY_BACKEND_EU_CENTRAL_1", text:"https://gateway-staging-euc1.kortix.com"}
             ] + $ci)
           }')"
           curl -fsS -X PUT \

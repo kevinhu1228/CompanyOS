@@ -167,6 +167,52 @@ test('setGatewayBudget PUTs the budget input', async () => {
   });
 });
 
+test('getGatewayBudgets returns agent and group budgets with their subject, and the groups a manager can cap', async () => {
+  const agent = {
+    budget_id: 'B3',
+    scope: 'agent',
+    subject_user_id: null,
+    subject_agent_name: 'researcher',
+    subject_group_id: null,
+    subject_group_name: null,
+    limit_usd: 5,
+    period: 'day',
+    action: 'block',
+    spent_usd: 2,
+  } satisfies GatewayBudgetRow;
+  const group = {
+    ...agent,
+    budget_id: 'B4',
+    scope: 'group',
+    subject_agent_name: null,
+    subject_group_id: 'G1',
+    subject_group_name: 'Design',
+  } satisfies GatewayBudgetRow;
+  nextResponse = {
+    status: 200,
+    body: {
+      project_spend: { requests: 0, cost: 0 },
+      budgets: [agent, group],
+      members: [],
+      groups: [{ group_id: 'G1', name: 'Design' }],
+    },
+  };
+  const result = await getGatewayBudgets('P1');
+  expect(result.budgets.map((b) => [b.scope, b.subject_agent_name, b.subject_group_name])).toEqual([
+    ['agent', 'researcher', null],
+    ['group', null, 'Design'],
+  ]);
+  expect(result.groups).toEqual([{ group_id: 'G1', name: 'Design' }]);
+});
+
+test('setGatewayBudget PUTs an agent budget and a group budget with their subject', async () => {
+  nextResponse = { status: 200, body: { ok: true } };
+  await setGatewayBudget('P1', { scope: 'agent', subject_agent_name: 'researcher', limit_usd: 5 });
+  expect(last().body).toEqual({ scope: 'agent', subject_agent_name: 'researcher', limit_usd: 5 });
+  await setGatewayBudget('P1', { scope: 'group', subject_group_id: 'G1', limit_usd: 50, period: 'week' });
+  expect(last().body).toEqual({ scope: 'group', subject_group_id: 'G1', limit_usd: 50, period: 'week' });
+});
+
 test('deleteGatewayBudget deletes by budget id', async () => {
   nextResponse = { status: 200, body: { ok: true } };
   await deleteGatewayBudget('P1', 'B1');

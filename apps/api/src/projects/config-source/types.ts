@@ -2,8 +2,9 @@
  * The seams between the API and the store that holds a workspace's config
  * (`kortix.yaml`, `agents/`, `skills/`, prompts, `workflows/`, `tools/` …).
  *
- * Two stores implement them: git (today, every project) and the config volume
- * (a project with the `config_volume` flag, added later). Code above the seam
+ * Two stores implement them: git, and the config volume (reads only, for a
+ * project with the `config_volume` flag and a volume head: the rule is in
+ * ./index.ts; the volume writer is plan task P4.1). Code above the seam
  * reads and writes config without knowing which store is behind it. Get one
  * with `configSourceFor` / `configWriterFor` (./index.ts).
  *
@@ -16,6 +17,16 @@ import type { ResolvedManifest } from '@kortix/manifest-schema';
 import type { ConfigAuthor, ConfigChangeApplied, ConfigChangeFile, ConfigVersionId } from '@kortix/api-contract';
 import type { ProjectFileEntry } from '../git/types';
 import type { ParsedManifest } from '../trigger-types';
+
+/**
+ * One file of {@link ConfigSource.readTree}. `mode`: its permission bits
+ * (`0o644`, `0o755`), when the store names them. The volume names them where
+ * Platinum's listing does; git leaves them out (the git release reads modes
+ * from its own tree listing).
+ */
+export interface ConfigTreeEntry extends ProjectFileEntry {
+  mode?: number;
+}
 
 /** A version id that this store cannot name a version with. Both stores throw it before any read or write. */
 export class ConfigVersionInvalidError extends Error {
@@ -47,9 +58,9 @@ export interface ConfigManifestReadOptions {
    * authorization read never mistakes an unreadable store for a blank project.
    */
   rethrowReadErrors?: boolean;
-  /** Git store only; the volume store ignores it. Refresh the mirror before the read. */
+  /** Git store only. The volume store ignores it: its head is in Postgres, never stale. Refresh the mirror before the read. */
   forceRefresh?: ConfigGitRefresh;
-  /** Git store only; the volume store ignores it. Reuse this replica's last read while one `ls-remote` shows the same tip. */
+  /** Git store only. The volume store ignores it: a head read on a memo hit is one query. Reuse this replica's last read while one `ls-remote` shows the same tip. */
   reuseAtTip?: boolean;
 }
 
@@ -59,7 +70,7 @@ export interface ConfigManifestAtOptions {
   strictRef?: boolean;
   /** Both stores. Default true. False returns the root file alone, imports unresolved: only for a caller degrading after a `ManifestImportError`. */
   resolveImports?: boolean;
-  /** Git store only; the volume store ignores it. Refresh the mirror before the read. */
+  /** Git store only. The volume store ignores it: a version never changes. Refresh the mirror before the read. */
   forceRefresh?: ConfigGitRefresh;
 }
 
@@ -123,13 +134,28 @@ export interface ConfigSource {
   readFile(path: string, opts?: { at?: ConfigVersionId }): Promise<string>;
 
   /**
-   * Every file (no directories) at `at` (default: head), as repo-relative
-   * paths. `prefix` names a directory: `agents` and `agents/` list everything
-   * under `agents/`; a partial name matches nothing (`agent` lists nothing).
-   * An empty list when nothing is there. Throws `ConfigVersionInvalidError`
-   * for an `at` this store cannot name.
+   * One file's exact bytes at `at` (default: head): the read for a file that
+   * is not UTF-8 text (an image, a PDF). `readFile` replaces bytes that are
+   * not valid UTF-8. Throws as `readFile`.
    */
-  readTree(opts?: { at?: ConfigVersionId; prefix?: string }): Promise<ProjectFileEntry[]>;
+  readFileBytes(path: string, opts?: { at?: ConfigVersionId }): Promise<Uint8Array>;
+
+  /** Best-effort batch warmup; subsequent reads remain authoritative. */
+  prefetchFiles(paths: readonly string[], opts?: { at?: ConfigVersionId }): Promise<void>;
+
+  /**
+   * Every file (no directories) at `at` (default: head), as repo-relative
+   * paths in byte order. `prefix` names a directory: `agents` and `agents/`
+   * list everything under `agents/`; a partial name matches nothing (`agent`
+   * lists nothing); a file (`agents/a.md`) lists that one file. An empty list
+   * when nothing is there. `size`: git answers null for a blob its partial
+   * store has not fetched; the volume answers the size. Throws `ConfigVersionInvalidError`
+   * for an `at` this store cannot name. `mode`: the volume answers the
+   * permission bits its listing names (Platinum writes 0o644 for a file saved
+   * without one) and leaves `mode` out where the listing names none; git
+   * leaves it out.
+   */
+  readTree(opts?: { at?: ConfigVersionId; prefix?: string }): Promise<ConfigTreeEntry[]>;
 
   /**
    * The parsed manifest at head, with imports resolved. Null when the config
@@ -137,6 +163,23 @@ export interface ConfigSource {
    * set. A manifest that does not parse reads as the newest earlier version
    * that does, marked `fallback`; with none it throws `ManifestSyntaxError`.
    * A broken import throws `ManifestImportError`.
+   *
+   * The volume store differs from git:
+   * - It falls back for EVERY kind of invalid head: a syntax error, a broken
+   *   import, and a file over the size bound. Git falls back only on a syntax
+   *   error and throws `ManifestImportError` for a broken import. With no
+   *   version to fall back to, the volume throws what git throws for the
+   *   cause: `ManifestSyntaxError` (with line and column) for a syntax error,
+   *   `ManifestImportError` for an import, and `ManifestSyntaxError` for a
+   *   file over the bound (repair mode, never the blank manifest).
+   * - It falls back to the newest version that was valid while it was the
+   *   head (`config_volumes.last_valid_version_id`), not to the newest valid
+   *   version in the history. So: version 1 has a manifest, version 2 deletes
+   *   it, version 3 is broken, and version 2 was never compiled while it was
+   *   the head. The volume serves version 1 with `fallback`, where git stops
+   *   at version 2 and goes to repair mode. Plan task P4.1 closes it: every
+   *   version is compiled before it becomes the head.
+   * - A read that waits for compiles waits 30 s in all, then fails as a read.
    */
   readManifest(opts?: ConfigManifestReadOptions): Promise<ParsedManifest | null>;
 

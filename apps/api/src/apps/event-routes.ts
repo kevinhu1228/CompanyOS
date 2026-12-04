@@ -13,6 +13,7 @@ import type { Context, TypedResponse } from 'hono';
 import { auth, errors, json, makeOpenApiApp } from '../openapi';
 import { cancelAppRun, ingestAppEvents, insertAppRun, parseAppEventsBody } from '../projects/surface';
 import { scheduleDelaySeconds } from './events';
+import { EventQuotaError } from '../events/log';
 import { bearerToken } from '../shared/bearer-token';
 import { readJsonObject } from '../shared/http-body';
 import { appEventTokenMatches } from './events';
@@ -84,7 +85,7 @@ export function registerAppEventRoutes(): void {
         '`triggers` is how many enabled triggers name the App. With 0, the events are kept in the App\'s event log as ' +
         '`unmatched` (`GET` the same path), and `hint` says how to add a trigger. `{"name":"kortix.heartbeat"}` says the App ' +
         'is alive (for `expect_event_within`): never stored, never fires; other `kortix.` names are reserved. At most 120 ' +
-        'requests a minute per App.',
+        'requests a minute per App. App events count against the workspace\'s daily event quota (429 `event_quota`).',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string().uuid(), appId: z.string().uuid() }),
@@ -111,8 +112,12 @@ export function registerAppEventRoutes(): void {
       return authorizeEventApp(c, projectId, appId, async (app) => {
         const events = parseAppEventsBody(await readJsonObject(c));
         if ('error' in events) return c.json({ error: events.error }, 400);
-        const result = await ingestAppEvents({ projectId, appId, appSlug: app.slug, events });
-        return c.json(result, 202);
+        try {
+          return c.json(await ingestAppEvents({ projectId, appId, appSlug: app.slug, events }), 202);
+        } catch (error) {
+          if (error instanceof EventQuotaError) return c.json({ error: error.message, code: 'event_quota' }, 429);
+          throw error;
+        }
       });
     },
   );

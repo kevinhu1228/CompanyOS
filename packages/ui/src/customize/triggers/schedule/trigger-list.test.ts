@@ -30,18 +30,21 @@ describe('nextRunLabel (C09 trailing, line one)', () => {
     expect(nextRunLabel(at(60 * MIN), t, 'en', now)).toBe('next in 1 hour');
     expect(nextRunLabel(at(24 * 60 * MIN), t, 'en', now)).toBe('next in 1 day');
   });
-  test('a run already due reads in 0 minutes, never a negative countdown', () => {
-    expect(nextRunLabel(at(-5 * MIN), t, 'en', now)).toBe('next in 0 minutes');
+  test('a run already due reads Due now, never a zero or negative countdown', () => {
+    expect(nextRunLabel(at(-5 * MIN), t, 'en', now)).toBe('Due now');
+    expect(nextRunLabel(at(30_000), t, 'en', now)).toBe('Due now');
   });
-  test('every event-driven kind reads On event, with no countdown', () => {
-    for (const type of ['webhook', 'event', 'app', 'change_request'] as const) {
+  test('every event-driven kind reads On event, a webhook On call, with no countdown', () => {
+    const soon = new Date(now + 5 * MIN).toISOString();
+    expect(nextRunLabel({ type: 'webhook', enabled: true, next_fire_at: soon }, t, 'en', now)).toBe('On call');
+    for (const type of ['log', 'event', 'app', 'change_request'] as const) {
       // A next_fire_at on an event trigger must not turn into a countdown.
       const label = nextRunLabel({ type, enabled: true, next_fire_at: new Date(now + 5 * MIN).toISOString() }, t, 'en', now);
       expect(label).toBe('On event');
     }
   });
   test('webhooks and app events run on an event; paused reads Paused; unscheduled reads —', () => {
-    expect(nextRunLabel({ type: 'webhook', enabled: true, next_fire_at: null }, t, 'en', now)).toBe(
+    expect(nextRunLabel({ type: 'event', enabled: true, next_fire_at: null }, t, 'en', now)).toBe(
       'On event',
     );
     expect(nextRunLabel(cron(new Date(2026, 9, 19, 9, 0), false), t, 'en', now)).toBe('Paused');

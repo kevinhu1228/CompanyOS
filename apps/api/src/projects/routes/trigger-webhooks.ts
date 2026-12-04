@@ -3,6 +3,10 @@
  * (canonical, `webhookWorkspacesApp`) and `POST /v1/webhooks/projects/:workspaceId/:slug`
  * (permanent) fire a webhook trigger.
  */
+import { triggerSourceEvent } from '../events/producers';
+import { readBodyWithinCap } from '../../shared/http-body';
+import { emitOne, reopenFailedRuns } from '../events/emit';
+import { runHandlersNow } from '../lib/trigger-execution-run';
 import { db } from '../../shared/db';
 import { getProjectSecretValueForConsumer } from '../secrets';
 import { loadProjectTriggers } from '../triggers';
@@ -11,16 +15,13 @@ import { and, eq } from 'drizzle-orm';
 import { createRoute, z } from '@hono/zod-openapi';
 import { errors, json } from '../../openapi';
 import { TriggerFireResultSchema, projectWebhooksApp } from '../lib/app';
-import { withProjectGitAuth } from '../lib/git';
 import { requestAuditContext } from '../lib/serializers';
 import { isUuid } from '../../shared/validate';
 import { releaseWebhookDeliveryKey, webhookDeliveryKey } from '../lib/webhook-delivery';
-import { ACCOUNT_STATE_FIRE_CODES, PINNED_SESSION_UNAVAILABLE, markGitTriggerAttemptFailed } from '../lib/trigger-fire';
-import { takeThrottledRunSlot } from '../lib/trigger-run-caps';
-import { raiseTriggerAlert } from '../lib/trigger-alerts';
-import { recordTriggerRun, triggerRunFromFire } from '../trigger-execution-store';
-import { extractWebhookToken, fireGitTrigger, githubNativeDelivery, markGitTriggerFired, renderTriggerInput, triggerFilterMatches, verifyGithubWebhookSignature, verifyWebhookSignature, verifyWebhookToken, webhookPayload, webhookTimestampProblem } from '../lib/triggers';
-import { PROJECT_TRIGGERS_PAUSED_REASON, automaticFirePauseReason } from '../lib/trigger-scheduler-state';
+import { ACCOUNT_STATE_FIRE_CODES, PINNED_SESSION_UNAVAILABLE } from '../lib/trigger-fire';
+import { recordTriggerRun } from '../trigger-execution-store';
+import { extractWebhookToken, githubNativeDelivery, triggerFilterMatches, verifyGithubWebhookSignature, verifyWebhookSignature, verifyWebhookToken, webhookPayload, webhookTimestampProblem } from '../lib/triggers';
+import { PROJECT_TRIGGERS_PAUSED_REASON } from '../lib/trigger-scheduler-state';
 import {
   validateWebhookSecretConfiguration,
   webhookSecretConfigurationError,
@@ -41,28 +42,6 @@ import { projectsView } from '../../workspaces/rows';
  * the source's routes, so middleware mounted here would not cover it.
  */
 export const TRIGGER_INGRESS_MAX_BYTES = 1024 * 1024;
-
-/**
- * The raw request body, or `null` when it exceeds `maxBytes`. KRTX-4473: the
- * trigger handler must verify an HMAC over the exact bytes, so it cannot let a
- * parser read them first - but it also must not buffer an unauthenticated
- * caller's chosen size. Reading stops at the cap and cancels the stream.
- */
-async function readBodyWithinCap(request: Request, maxBytes: number): Promise<string | null> {
-  const reader = request.body?.getReader();
-  if (!reader) return '';
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  for (let r = await reader.read(); !r.done; r = await reader.read()) {
-    size += r.value.byteLength;
-    if (size > maxBytes) {
-      await reader.cancel().catch(() => {});
-      return null;
-    }
-    chunks.push(r.value);
-  }
-  return new TextDecoder().decode(Buffer.concat(chunks));
-}
 
 export function registerTriggerWebhooksRoutes(): void {
   projectWebhooksApp.use('/projects/:workspaceId/:slug', createProjectWebhookRateLimitMiddleware());
@@ -136,11 +115,14 @@ export function registerTriggerWebhooksRoutes(): void {
     // mirror before authentication, but bound the unauthenticated Git work by
     // project. Rotating source IPs cannot force more than one refresh per 30s.
     // A runtime trigger lives in the database only: no manifest read for it.
+    // The manifest comes from the project's config store: the config volume
+    // for a workspace served from it (no git auth, no mirror), git otherwise
+    // (the store resolves the git auth first, as before).
     const spec = isRuntimeTriggerSlug(slug)
       ? await runtimeWebhookSpec(projectId, slug)
       : await (async () => {
           if (consumeProjectWebhookManifestRefreshBudget(projectId)) invalidateProjectMirror(projectId);
-          const { specs } = await loadProjectTriggers(await withProjectGitAuth(project));
+          const { specs } = await loadProjectTriggers(project);
           return specs.find((s) => s.slug === slug) ?? null;
         })();
     if (!spec || spec.type !== 'webhook' || !spec.enabled) return reject('trigger_not_found');
@@ -214,11 +196,7 @@ export function registerTriggerWebhooksRoutes(): void {
     (c as any).set('accountId', project.accountId);
 
     const payload = runPayload();
-    // Stamped before the fire: a run's turn is the first that starts after it.
     const firedAt = new Date();
-    const recordRun = (run: Omit<Parameters<typeof recordTriggerRun>[0], 'projectId' | 'slug' | 'source' | 'spec' | 'payload' | 'now'>) =>
-      recordTriggerRun({ projectId, slug, source: 'webhook', spec, payload, ...run, now: firedAt });
-    const renderedPrompt = renderTriggerInput(spec, payload);
     // One delivery runs once: keyed on the event when the sender names one,
     // else on the body inside a replay window (projects/lib/webhook-delivery.ts).
     const delivery = webhookDeliveryKey({
@@ -230,97 +208,83 @@ export function registerTriggerWebhooksRoutes(): void {
       staticAuthFingerprint: c.req.header('x-kortix-token') ?? c.req.header('authorization') ?? '',
       githubNative,
     });
-    const idempotencyKey = delivery.key;
-
-    // Server-side per-project kill-switch: a paused project ignores inbound
-    // webhooks (acknowledged, not fired) so a repo deployed to two control planes
-    // doesn't double-fire. Manual `…/fire` is unaffected. See triggersPausedForProject.
-    // The account's Pause all triggers stops it the same way (KRTX-1721).
-    const pausedReason = await automaticFirePauseReason(project);
-    if (pausedReason) {
-      const reason = pausedReason === PROJECT_TRIGGERS_PAUSED_REASON ? 'triggers are paused server-side for this project' : pausedReason;
-      await recordRun({ status: 'skipped', error: reason });
-      return c.json({ status: 'skipped' as const, reason }, 200);
-    }
-
-    // Payload guard. A non-matching delivery is a successful no-op, NOT an error:
-    // the sender is behaving correctly and must not see a 4xx it would retry. The
-    // canonical use is loop-breaking — a source that reports both directions of a
-    // conversation would otherwise re-fire the agent with the agent's own reply.
-    if (!triggerFilterMatches(spec, payload)) {
-      const reason = 'delivery did not match the trigger filter';
-      await recordRun({ status: 'skipped', error: reason });
-      return c.json({ status: 'skipped' as const, reason }, 200);
-    }
-
     // A key whose earlier run dead-lettered, lost its session, or (body-hash
     // keys) aged out of the replay window answers for nothing: free it so
     // this delivery runs instead of replaying that outcome.
-    if (!delivery.permanent) await releaseWebhookDeliveryKey(idempotencyKey, { byEvent: delivery.byEvent });
-    const result = await fireGitTrigger({
-      spec,
-      project,
-      payload,
-      renderedPrompt,
-      source: 'webhook',
-      idempotencyKey,
-      request: requestAuditContext(c),
-    }).catch(async (error: unknown) => {
-      // A fire that throws is a failed run; the throw still answers as before.
-      await recordRun({ status: 'failed', error: error instanceof Error ? error.message : String(error) });
-      throw error;
-    });
-    // A run cap held it (KRTX-1721): 200 skipped, like a paused trigger, so a
-    // sender that retries on an error does not retry. One history row per 10 s.
-    if (result.status === 'skipped') {
-      if (takeThrottledRunSlot(project.projectId, spec.slug)) await recordRun(triggerRunFromFire(result));
-      return c.json({ status: 'skipped' as const, reason: result.reason ?? 'skipped' }, 200);
-    }
-    await recordRun(triggerRunFromFire(result));
+    if (!delivery.permanent) await releaseWebhookDeliveryKey(delivery.key, { byEvent: delivery.byEvent });
 
-    // A duplicate ran nothing: it answers `deduped` and leaves last_fired_at alone.
-    // A queued prompt or create has not run yet: its delivery ends an alert
-    // streak, not this handoff (KRTX-1742).
-    if (result.status === 'queued') {
-      if (!result.deduped) await markGitTriggerFired(project.projectId, spec.slug, new Date(), 'fired', { endsAlert: false });
+    // The call is an event (`webhook.received`) and its trigger the bound
+    // handler. A delivery the sender names (X-Kortix-Delivery-Id, …) is one
+    // event, however often the sender retries it; a body-only delivery is one
+    // event per call, and its run is deduped by the fire key inside the replay
+    // window. A delivery the trigger's filter refuses is a successful no-op, not
+    // an error: the sender must not see a 4xx it would retry (loop-breaking).
+    const emitted = await emitOne(
+      project.projectId,
+      triggerSourceEvent({
+        kind: 'webhook',
+        slug: spec.slug,
+        key: delivery.byEvent ? delivery.key : `${delivery.key}:${firedAt.getTime()}`,
+        data: { body: payload.body ?? null, headers: payload.headers ?? null },
+      }),
+      [{
+        spec,
+        source: 'webhook',
+        payload,
+        fireKey: delivery.key,
+        runsInline: true,
+        skip: triggerFilterMatches(spec, payload) ? null : 'delivery did not match the trigger filter',
+      }],
+      { now: firedAt },
+    );
+    let row = emitted.runs.find((run) => run.slug === spec.slug);
+    // The sender sent this delivery before. A run that failed, or whose session
+    // was deleted, runs again (the sender retried on our error); any other
+    // answers with the first run.
+    if (emitted.event.deduped && row) [row] = await reopenFailedRuns([row]);
+    if (!row || (emitted.event.deduped && row.status !== 'queued')) {
       return c.json({
-        status: result.deduped ? ('deduped' as const) : ('queued' as const),
-        command_id: result.commandId ?? null,
-        session_id: result.sessionId ?? null,
-        reason: result.reason ?? null,
-        deduped: result.deduped ?? false,
+        status: 'deduped' as const,
+        command_id: row?.commandId ?? null,
+        session_id: row?.sessionId ?? null,
+        deduped: true,
+        run_id: row?.executionId ?? null,
+        event_id: emitted.event.id,
       }, 202);
     }
-    if (result.status === 'failed') {
-      const error = result.error ?? 'Failed to fire trigger';
-      // Recorded like a failed cron fire, so the trigger says it failed (KRTX-1743).
-      await markGitTriggerAttemptFailed(project.projectId, spec.slug, new Date(), error).catch(() => {});
-      // Kortix cannot know whether the sender retries on our 500, so the first
-      // failure of a streak alerts the watchers (KRTX-1742). A create that went
-      // back to the queue alerts from the drain only if it dead-letters.
-      if (!result.requeued) {
-        await raiseTriggerAlert({ projectId: project.projectId, accountId: project.accountId, slug: spec.slug, source: 'fire', error });
-      }
+    // Run it now, with no retry here: the sender retries on our answer.
+    const [run] = await runHandlersNow([row], { retry: false, fire: { request: requestAuditContext(c) } });
+    const result = run?.result;
+    // Skipped: the filter, a pause (the project's or the account's Pause all
+    // triggers, KRTX-1721) or a run cap held it. 200, so a sender that retries
+    // on an error does not retry. A paused project acknowledges and does not
+    // fire, so a repo deployed to two control planes does not double-fire.
+    if (!run || run.outcome === 'skipped') {
+      const reason = run?.reason === PROJECT_TRIGGERS_PAUSED_REASON ? 'triggers are paused server-side for this project' : (run?.reason ?? 'skipped');
+      return c.json({ status: 'skipped' as const, reason }, 200);
+    }
+    if (!result || result.status === 'failed') {
+      const error = result?.error ?? 'Failed to fire trigger';
       // Model and billing gates are account state, not a server fault: answer
       // the billing gate's convention (402 + a machine-readable code) so the
       // sender can act.
-      if (result.errorCode && ACCOUNT_STATE_FIRE_CODES.has(result.errorCode)) {
+      if (result?.errorCode && ACCOUNT_STATE_FIRE_CODES.has(result.errorCode)) {
         return c.json({ error, code: result.errorCode }, 402);
       }
       // A pinned session that cannot take the prompt: the trigger's setup, not a server fault.
-      if (result.errorCode && result.errorCode === PINNED_SESSION_UNAVAILABLE) {
+      if (result?.errorCode === PINNED_SESSION_UNAVAILABLE) {
         return c.json({ error, code: result.errorCode }, 409);
       }
       return c.json({ error }, 500);
     }
-    // Stamp runtime last_fired_at so the UI's "last fired N ago" matches the
-    // cron-fire path even when the webhook is the actual source.
-    if (!result.deduped) await markGitTriggerFired(project.projectId, spec.slug, new Date());
     return c.json({
-      status: result.deduped ? ('deduped' as const) : ('fired' as const),
+      status: result.deduped ? ('deduped' as const) : result.status === 'queued' ? ('queued' as const) : ('fired' as const),
       command_id: result.commandId ?? null,
       session_id: result.sessionId ?? null,
+      ...(result.status === 'queued' ? { reason: result.reason ?? null } : {}),
       deduped: result.deduped ?? false,
+      run_id: row.executionId,
+      event_id: emitted.event.id,
     }, 202);
   });
 }

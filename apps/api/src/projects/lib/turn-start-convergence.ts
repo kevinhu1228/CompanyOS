@@ -114,6 +114,8 @@ interface SessionTarget {
   repoUrl: string;
   defaultBranch: string;
   manifestPath: string | null;
+  /** The project's `metadata`: the `config_volume` flag resolves from it with no query. */
+  projectMetadata: unknown;
   baseRef: string;
   agentName: string | null;
   sessionMetadata: unknown;
@@ -131,6 +133,7 @@ const sessionMemo = ttlMemo({
         repoUrl: projectsView.repoUrl,
         defaultBranch: projectsView.defaultBranch,
         manifestPath: projectsView.manifestPath,
+        projectMetadata: projectsView.metadata,
         baseRef: projectSessions.baseRef,
         agentName: projectSessions.agentName,
         sessionMetadata: projectSessions.metadata,
@@ -161,6 +164,7 @@ async function resolveDesiredReleaseFor(target: SessionTarget, sessionId: string
       defaultBranch: target.defaultBranch,
       manifestPath: target.manifestPath ?? 'kortix.yaml',
       gitAuthToken: null,
+      metadata: target.projectMetadata,
     },
     baseRef: target.baseRef,
     sessionAgent: target.agentName,

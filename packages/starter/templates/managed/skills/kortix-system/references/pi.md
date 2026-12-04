@@ -79,8 +79,8 @@ Arguments: `description`, `prompt`, `subagent_type` (a declared agent) or
 `agent` (an inline agent: `instructions`, optional `description`, `model`,
 `tools`), `session`, and `task_id` to continue an earlier child.
 
-- `subagent_type` is a declared, enabled agent with `mode: subagent` or
-  `all`, named in the caller's `subagents` grant. pi has no built-in
+- `subagent_type` is a declared, enabled agent other than the caller,
+  named in the caller's `subagents` grant. pi has no built-in
   `general` or `explore` subagent. An inline agent needs no grant: leave
   `agent` and `task` out of `tools` to stop an agent from delegating.
 - A subagent runs with its own prompt, model and permission. A call must pass both the subagent's rules and the caller's: a `deny` from either wins. A child never gets a tool its caller lacks.

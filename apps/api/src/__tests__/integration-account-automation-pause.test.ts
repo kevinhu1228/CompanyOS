@@ -12,7 +12,7 @@
  * Session creation is stubbed; every query is real.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
-import { projectMonitorEvents, projectTriggerExecutions, projectTriggerRuntime, projects } from '@kortix/db';
+import { projectTriggerExecutions, projectTriggerRuntime, projects } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
 import { db } from '../shared/db';
 import { removeSeeded, seedProject, type SeededProject } from './helpers/integration-fixtures';
@@ -30,7 +30,7 @@ mock.module('../projects/lib/sessions', () => ({
 const { readAccountAutomationPause, setAccountAutomationsPaused, ACCOUNT_AUTOMATIONS_PAUSED_REASON } = await import('../accounts/automation-pause');
 const { claimDueScheduleSlots } = await import('../projects/trigger-execution-store');
 const { drainTriggerExecutionQueue } = await import('../projects/lib/trigger-scheduler');
-const { processMonitorEvent } = await import('../projects/lib/monitor-observer');
+const { emitOne } = await import('../projects/events/emit');
 const { setProjectTriggersPaused } = await import('../projects/lib/trigger-scheduler-state');
 const { setTriggerPauseExempt } = await import('../projects/lib/session-reminders');
 
@@ -158,22 +158,27 @@ describe('a paused account', () => {
     await setAccountAutomationsPaused({ accountId: paused.account_id, paused: false, userId: PERSON });
   });
 
-  test('an App event is skipped with the reason', async () => {
+  test("an App event's run is skipped with the reason", async () => {
+    await db.insert(projectTriggerRuntime).values({
+      projectId: paused.project_id, slug: 'bank-reply', triggerType: 'app', enabled: true, scheduleRevision: 'b'.repeat(64),
+      scheduleSpec: { slug: 'bank-reply', name: 'bank-reply', type: 'app', app: 'bank', agent: 'default', enabled: true, promptTemplate: 'Reply', filter: null },
+    });
     await setAccountAutomationsPaused({ accountId: paused.account_id, paused: true, userId: PERSON });
-    const [event] = await db
-      .insert(projectMonitorEvents)
-      .values({ projectId: paused.project_id, slug: 'bank-reply', boxEpoch: 'app:00000000-0000-4000-a000-000000000001', seq: 1, kind: 'event', line: { text: 'boom' }, emittedAt: new Date() })
-      .returning();
+    const emitted = await emitOne(paused.project_id, { type: 'app.bank.reply', source: 'app:bank', data: { app: 'bank', name: 'reply', payload: { text: 'boom' } } });
+    expect(emitted.runs.map((run) => run.slug)).toEqual(['bank-reply']);
+    creates.length = 0;
 
-    expect(await processMonitorEvent(event!, new Date())).toBe('skipped');
+    await drainTriggerExecutionQueue(new Date());
 
     const [after] = await db
-      .select({ status: projectMonitorEvents.status, lastError: projectMonitorEvents.lastError })
-      .from(projectMonitorEvents)
-      .where(eq(projectMonitorEvents.eventId, event!.eventId));
+      .select({ status: projectTriggerExecutions.status, lastError: projectTriggerExecutions.lastError })
+      .from(projectTriggerExecutions)
+      .where(eq(projectTriggerExecutions.executionId, emitted.runs[0]!.executionId));
     expect(after).toEqual({ status: 'skipped', lastError: ACCOUNT_AUTOMATIONS_PAUSED_REASON });
+    expect(creates).toEqual([]);
     await setAccountAutomationsPaused({ accountId: paused.account_id, paused: false, userId: PERSON });
   });
+
 });
 
 describe('a schedule a person let run while paused ("Run just this one")', () => {

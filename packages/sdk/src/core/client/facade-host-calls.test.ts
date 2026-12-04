@@ -243,3 +243,12 @@ test('session(pid, sid).react and .unreact add and remove a reaction on one of i
   expect(url.pathname).toBe('/workspaces/P1/sessions/S1/reactions');
   expect(url.searchParams.get('emoji')).toBe('👍');
 });
+
+test('accounts.dataBoundary reads and changes the EU data boundary', async () => {
+  await kortix.accounts.dataBoundary.get('A1');
+  await kortix.accounts.dataBoundary.set('A1', 'eu');
+  expect(calls).toEqual([
+    { method: 'GET', url: 'http://test.local/accounts/A1/data-boundary', body: undefined },
+    { method: 'PATCH', url: 'http://test.local/accounts/A1/data-boundary', body: { boundary: 'eu' } },
+  ]);
+});

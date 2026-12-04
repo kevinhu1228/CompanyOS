@@ -5,7 +5,7 @@ import type { SecretValueStatus } from '@kortix/api-contract';
 import { config } from '../config';
 import { db } from '../shared/db';
 import { accountMemberJoin } from '../iam/membership-read';
-import { routeAccounts } from './account-routing';
+import { accountHold, routeAccounts } from './account-routing';
 
 const envelopeVersion = 'v1';
 
@@ -115,6 +115,45 @@ export async function clearAccountSecretCooldown(secretId: string, accountId: st
     .where(and(eq(accountSecretResources.secretId, secretId), eq(accountSecretResources.accountId, accountId)))
     .returning({ secretId: accountSecretResources.secretId });
   return cleared.length > 0;
+}
+
+/**
+ * Does the stored account serve anyone besides its creator: shared with the whole project, or
+ * granted to another member? Pausing or limiting such an account stops it for all of them.
+ */
+export async function secretReachesOthers(row: { secretId: string; accountId: string; accessMode: string; createdBy: string }): Promise<boolean> {
+  if (row.accessMode === 'project') return true;
+  const [other] = await db.select({ userId: accountSecretGrants.userId }).from(accountSecretGrants)
+    .where(and(
+      eq(accountSecretGrants.accountId, row.accountId),
+      eq(accountSecretGrants.secretId, row.secretId),
+      sql`${accountSecretGrants.userId} <> ${row.createdBy}`,
+    )).limit(1);
+  return Boolean(other);
+}
+
+/**
+ * A person's controls on one stored account (`account-routing.ts` `accountHold`): pause or
+ * resume it, and set or clear its usage limit (1–99, null clears). Fields left out stay.
+ * Returns the updated row, or null when no row matched.
+ */
+export async function setAccountSecretControls(
+  secretId: string,
+  accountId: string,
+  controls: { paused?: boolean; usageLimitPercent?: number | null },
+  actorId: string,
+) {
+  const [row] = await db.update(accountSecretResources).set({
+    ...(controls.paused === undefined ? {}
+      : controls.paused
+        // Pausing again keeps who paused it first and when.
+        ? { pausedAt: sql`coalesce(${accountSecretResources.pausedAt}, now())`, pausedBy: sql`coalesce(${accountSecretResources.pausedBy}, ${actorId}::uuid)` }
+        : { pausedAt: null, pausedBy: null }),
+    ...(controls.usageLimitPercent === undefined ? {} : { usageLimitPercent: controls.usageLimitPercent }),
+    updatedAt: new Date(),
+  }).where(and(eq(accountSecretResources.secretId, secretId), eq(accountSecretResources.accountId, accountId)))
+    .returning();
+  return row ?? null;
 }
 
 /** Store the outcome of a provider key check on its row (`verify_status`). Never changes the value. */
@@ -316,20 +355,22 @@ export async function loadCodexAccountLogin(accountId: string, secretId: string)
  * is set when the chosen connection rests, so the caller can fall back
  * instead of sending to an account that will refuse.
  */
-export async function resolveDefaultCodexAccountSecret(accountId: string, projectId: string, userId: string): Promise<(ResolvedAccountSecret & { restingSeconds?: number }) | null> {
+export async function resolveDefaultCodexAccountSecret(accountId: string, projectId: string, userId: string): Promise<(ResolvedAccountSecret & { restingSeconds?: number; heldBy?: AccountsHeldBy }) | null> {
   return resolveDefaultProviderAccountSecret(accountId, projectId, userId, { providerId: 'codex', name: 'CODEX_AUTH_JSON' });
 }
 
 /** `resolveDefaultCodexAccountSecret` for any subscription login kind. `needsReauth`
- * is set when the chosen connection was refused and waits for its owner. */
+ * is set when the chosen connection was refused and waits for its owner. `heldBy` is set
+ * when every connection is paused or at the usage limit set on it; `restingSeconds` then
+ * names when the chosen one serves again, if known. */
 export async function resolveDefaultProviderAccountSecret(
   accountId: string,
   projectId: string,
   userId: string,
   kind: { providerId: string; name: string },
-): Promise<(ResolvedAccountSecret & { restingSeconds?: number; needsReauth?: boolean }) | null> {
+): Promise<(ResolvedAccountSecret & { restingSeconds?: number; needsReauth?: boolean; heldBy?: AccountsHeldBy }) | null> {
   if (!(await memberMayReadProject(accountId, projectId, userId))) return null;
-  const [found] = await db.select({
+  const found = await db.select({
     secretId: accountSecretResources.secretId,
     label: accountSecretResources.label,
     valueEnc: accountSecretResources.valueEnc,
@@ -337,6 +378,9 @@ export async function resolveDefaultProviderAccountSecret(
     cooldownUntil: accountSecretResources.cooldownUntil,
     cooldownProbeAt: accountSecretResources.cooldownProbeAt,
     needsReauthAt: accountSecretResources.needsReauthAt,
+    pausedAt: accountSecretResources.pausedAt,
+    usageLimitPercent: accountSecretResources.usageLimitPercent,
+    usage: accountSecretResources.usage,
   }).from(accountSecretResources)
     .innerJoin(accountSecretGrants, and(eq(accountSecretGrants.secretId, accountSecretResources.secretId), eq(accountSecretGrants.accountId, accountId)))
     .innerJoin(...accountMemberJoin(accountId, userId))
@@ -350,21 +394,71 @@ export async function resolveDefaultProviderAccountSecret(
       eq(accountSecretGrants.userId, userId),
       or(eq(accountSecretResources.projectId, projectId), isNull(accountSecretResources.projectId)),
     ))
-    .orderBy(
-      sql`${accountSecretResources.needsReauthAt} is not null`,
-      sql`coalesce(${accountSecretResources.cooldownUntil} > now(), false)`,
-      desc(accountSecretResources.createdAt),
-      desc(accountSecretResources.secretId),
-    )
-    .limit(1);
-  if (!found) return null;
-  const [row] = await liftDueCooldowns(accountId, [found]);
-  const restingMs = row!.cooldownUntil ? row!.cooldownUntil.getTime() - Date.now() : 0;
+    .orderBy(desc(accountSecretResources.createdAt), desc(accountSecretResources.secretId));
+  if (!found.length) return null;
+  const now = Date.now();
+  // Newest first, preferring a connection that serves: not paused, a working login, then
+  // not resting and below its usage limit. The sort is stable, so ties stay newest first.
+  const ranked = (await liftDueCooldowns(accountId, found)).map((row) => {
+    const hold = accountHold(row, now);
+    const restingMs = row.cooldownUntil ? row.cooldownUntil.getTime() - now : 0;
+    return { row, hold, restingMs, rank: [hold?.kind === 'paused', row.needsReauthAt !== null, restingMs > 0 || hold !== null] };
+  }).sort((a, b) => {
+    for (let i = 0; i < a.rank.length; i++) if (a.rank[i] !== b.rank[i]) return Number(a.rank[i]) - Number(b.rank[i]);
+    return 0;
+  });
+  const { row, hold, restingMs } = ranked[0]!;
+  const limitMs = hold?.kind === 'limit' && hold.untilMs !== null ? hold.untilMs - now : 0;
+  const waitMs = Math.max(restingMs, limitMs);
   return {
-    secretId: row!.secretId, label: row!.label, value: readAccountSecret(accountId, row!.secretId, row!.valueEnc), updatedAt: row!.updatedAt,
-    ...(restingMs > 0 ? { restingSeconds: Math.ceil(restingMs / 1000) } : {}),
-    ...(found.needsReauthAt ? { needsReauth: true } : {}),
+    secretId: row.secretId, label: row.label, value: readAccountSecret(accountId, row.secretId, row.valueEnc), updatedAt: row.updatedAt,
+    ...(waitMs > 0 && hold?.kind !== 'paused' ? { restingSeconds: Math.ceil(waitMs / 1000) } : {}),
+    ...(row.needsReauthAt ? { needsReauth: true } : {}),
+    ...(hold ? { heldBy: hold.kind } : {}),
   };
+}
+
+/** Why no account of a pool serves: a person paused every one, or each waits on the usage limit set on it. */
+export type AccountsHeldBy = 'paused' | 'limit';
+
+/** Why no account serves now, and when the first one serves again. */
+export interface AccountsWait {
+  coolingDown: boolean;
+  retryAfterSeconds?: number;
+  /** Absent: the provider rests them (`cooldown_until`). */
+  heldBy?: AccountsHeldBy;
+}
+
+/**
+ * The accounts that serve now (not resting, not paused, below their usage limit), or why none
+ * does. A paused account never comes back by itself. A resting or limit-held one does: the
+ * first one back names `retryAfterSeconds`, and `heldBy: 'limit'` when that one waits on its
+ * usage limit (a provider rest that ends later is still a wait).
+ */
+function readyOrWait<T extends { cooldownUntil: Date | null; pausedAt: Date | null; usageLimitPercent: number | null; usage?: unknown }>(
+  rows: T[],
+  now = Date.now(),
+): { ready: T[]; wait: AccountsWait } {
+  const ready: T[] = [];
+  let paused = 0;
+  let first: { at: number; limit: boolean } | undefined;
+  for (const row of rows) {
+    const hold = accountHold(row, now);
+    const restUntil = row.cooldownUntil && row.cooldownUntil.getTime() > now ? row.cooldownUntil.getTime() : null;
+    if (!hold && restUntil === null) { ready.push(row); continue; }
+    if (hold?.kind === 'paused') { paused++; continue; }
+    // No reset time on a window at the limit: back at an unknown time, after every known one.
+    const limitUntil = hold ? hold.untilMs ?? Number.POSITIVE_INFINITY : 0;
+    const at = Math.max(restUntil ?? 0, limitUntil);
+    if (!first || at < first.at) first = { at, limit: hold !== null && limitUntil >= (restUntil ?? 0) };
+  }
+  if (ready.length || (!first && !paused)) return { ready, wait: { coolingDown: false } };
+  if (!first) return { ready, wait: { coolingDown: false, heldBy: 'paused' } };
+  return { ready, wait: {
+    coolingDown: true,
+    ...(Number.isFinite(first.at) ? { retryAfterSeconds: Math.max(1, Math.ceil((first.at - now) / 1000)) } : {}),
+    ...(first.limit ? { heldBy: 'limit' as const } : {}),
+  } };
 }
 
 /**
@@ -389,7 +483,7 @@ export async function resolveProjectSharedProviderSecrets(input: Omit<GatewaySec
   sessionId?: string | null;
   /** A probe (a turn gate, the picker) never moves the session's pin. */
   probe?: boolean;
-}): Promise<{ coolingDown: boolean; retryAfterSeconds?: number; withheld?: number; secrets: ResolvedAccountSecret[] }> {
+}): Promise<AccountsWait & { withheld?: number; secrets: ResolvedAccountSecret[] }> {
   const usable = await listUsableGatewaySecrets(input);
   if (!usable.length) {
     // Only a member who may read the project learns that keys are withheld
@@ -408,6 +502,8 @@ export async function resolveProjectSharedProviderSecrets(input: Omit<GatewaySec
     cooldownUntil: accountSecretResources.cooldownUntil,
     cooldownProbeAt: accountSecretResources.cooldownProbeAt,
     usage: accountSecretResources.usage,
+    pausedAt: accountSecretResources.pausedAt,
+    usageLimitPercent: accountSecretResources.usageLimitPercent,
   }).from(accountSecretResources).where(and(
     eq(accountSecretResources.accountId, input.accountId),
     eq(accountSecretResources.active, true),
@@ -418,13 +514,8 @@ export async function resolveProjectSharedProviderSecrets(input: Omit<GatewaySec
     const row = byId.get(key.secretId);
     return row ? [{ ...key, ...row }] : [];
   });
-  const now = Date.now();
-  const ready = ordered.filter((row) => !row.cooldownUntil || row.cooldownUntil.getTime() <= now);
-  if (!ready.length) {
-    if (!ordered.length) return { coolingDown: false, secrets: [] };
-    const earliest = Math.min(...ordered.map((row) => row.cooldownUntil!.getTime()));
-    return { coolingDown: true, retryAfterSeconds: Math.max(1, Math.ceil((earliest - now) / 1000)), secrets: [] };
-  }
+  const { ready, wait } = readyOrWait(ordered);
+  if (!ready.length) return { ...wait, secrets: [] };
   const routed = await routeSessionAccounts(ready, { sessionId: input.sessionId, providerId: input.providerId, probe: input.probe });
   return { coolingDown: false, secrets: routed.map((row) => ({
     secretId: row.secretId, label: row.label, value: readAccountSecret(input.accountId, row.secretId, row.valueEnc), updatedAt: row.updatedAt,
@@ -474,7 +565,7 @@ export async function resolveSessionProviderSecrets(input: {
   providerId: string;
   name: string;
   advanceIndex?: boolean;
-} & ({ sessionId: string; secretIds?: never } | { secretIds: string[]; sessionId?: never })): Promise<{ configured: boolean; coolingDown: boolean; retryAfterSeconds?: number; secrets: ResolvedAccountSecret[] }> {
+} & ({ sessionId: string; secretIds?: never } | { secretIds: string[]; sessionId?: never })): Promise<AccountsWait & { configured: boolean; secrets: ResolvedAccountSecret[] }> {
   const grantUserId = input.grantUserId === undefined ? input.userId : input.grantUserId;
   // The pool is the session's selection; which of its accounts serves is routed (sticky,
   // usage-aware), no longer rotated per call (`nextIndex` is kept but unused).
@@ -497,6 +588,8 @@ export async function resolveSessionProviderSecrets(input: {
     cooldownUntil: accountSecretResources.cooldownUntil,
     cooldownProbeAt: accountSecretResources.cooldownProbeAt,
     usage: accountSecretResources.usage,
+    pausedAt: accountSecretResources.pausedAt,
+    usageLimitPercent: accountSecretResources.usageLimitPercent,
     projectId: accountSecretResources.projectId,
     accessMode: accountSecretResources.accessMode,
     grantUserId: accountSecretGrants.userId,
@@ -522,15 +615,8 @@ export async function resolveSessionProviderSecrets(input: {
     const row = byId.get(id);
     return row ? [row] : [];
   });
-  const ready = ordered.filter((row) => !row.cooldownUntil || row.cooldownUntil.getTime() <= Date.now());
-  if (!ready.length) {
-    const earliest = Math.min(...ordered.map((row) => row.cooldownUntil?.getTime() ?? Date.now()));
-    return {
-      configured: true, coolingDown: ordered.length > 0,
-      retryAfterSeconds: ordered.length ? Math.max(1, Math.ceil((earliest - Date.now()) / 1000)) : undefined,
-      secrets: [],
-    };
-  }
+  const { ready, wait } = readyOrWait(ordered);
+  if (!ready.length) return { configured: true, ...wait, secrets: [] };
   const routed = await routeSessionAccounts(ready, {
     sessionId: input.sessionId, providerId: input.providerId, probe: input.advanceIndex === false,
   });

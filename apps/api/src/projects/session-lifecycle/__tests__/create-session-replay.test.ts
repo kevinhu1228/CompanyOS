@@ -31,6 +31,7 @@ mock.module('../../../config', () => ({
 }));
 
 mock.module('../../../shared/db', () => ({
+  afterDbCommit: () => false,
   hasDatabase: () => true,
   db: {
     select: () => ({

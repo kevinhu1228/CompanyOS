@@ -89,7 +89,13 @@ import {
   SUGGESTION_MENU_SELECTOR,
   shouldCountEscape,
 } from '../composer/esc-to-stop';
-import { composerSendDelivery, isFirstPromptRow, projectQueueRows } from '../composer/queue-projection';
+import {
+  composerSendDelivery,
+  isFirstPromptRow,
+  pendingTranscriptIds,
+  projectQueueRows,
+  waitsInTranscript,
+} from '../composer/queue-projection';
 import { useQueuedPromptEdit } from '../composer/queued-prompt-edit';
 import { createQueueUndoAction } from '../composer/queued-message-restore';
 import { CompactionMarker, CompactionSummaryBody } from '../turn/compaction-card';
@@ -2059,7 +2065,7 @@ export function SessionChat({
     for (const prompt of promptInbox.prompts) {
       if (prompt.state === 'failed' && prompt.placement !== 'transcript') continue;
       // Enter sends appear before delivery. Composer entries stay above the input.
-      if (!isFirstPromptRow(prompt) && prompt.placement !== 'transcript') continue;
+      if (!waitsInTranscript(prompt)) continue;
       if (!(prompt.full_text ?? prompt.text).trim() && !prompt.attachments?.length) continue;
       if (prompt.message_id && transcriptClaimedIds.has(prompt.message_id)) continue;
       if (prompt.wire_message_id && transcriptClaimedIds.has(prompt.wire_message_id)) continue;
@@ -2067,21 +2073,10 @@ export function SessionChat({
     }
     return out;
   }, [promptInbox.prompts, transcriptClaimedIds, thread?.thread_id, sessionId]);
-  const pendingDisplayIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const prompt of agentPrompts) {
-      if (prompt.message_id) ids.add(prompt.message_id);
-      if (prompt.wire_message_id) ids.add(prompt.wire_message_id);
-      ids.add(`queued-${prompt.prompt_id}`);
-    }
-    // A response is stronger evidence than a queue poll that has not caught up.
-    for (const message of messages ?? []) {
-      if (message.role === 'assistant' && message.reply_to) {
-        ids.delete(message.reply_to);
-      }
-    }
-    return ids;
-  }, [agentPrompts, messages]);
+  const pendingDisplayIds = useMemo(
+    () => pendingTranscriptIds(agentPrompts, messages ?? []),
+    [agentPrompts, messages],
+  );
   /**
    * The thread the turns read: the session log's messages, then the queued
    * prompts the thread has not placed yet. `sessionLogTurns` keeps a turn's
@@ -2407,6 +2402,7 @@ export function SessionChat({
   const pendingPromptsByMessageId = useMemo(() => {
     const byId = new Map<string, SessionPrompt>();
     for (const prompt of agentPrompts) {
+      if (!waitsInTranscript(prompt)) continue;
       if (prompt.message_id) byId.set(prompt.message_id, prompt);
       if (prompt.wire_message_id) byId.set(prompt.wire_message_id, prompt);
     }
@@ -3503,8 +3499,9 @@ export function SessionChat({
         // No local queue-vs-send decision any more: the send IS the queue. The
         // inbox admits the prompt when the session can take it, so a caller
         // that used to be told "queued" is simply told "sent" — the prompt is
-        // durable either way, which is the stronger promise.
-        await handleSend(text);
+        // durable either way, which is the stronger promise. A running turn is
+        // steered, as from the composer (`composerSendDelivery`).
+        await handleSend(text, undefined, undefined, undefined, composerSendDelivery('transcript', isBusyRef.current));
         return 'sent';
       },
       projectSessionId ? [projectSessionId] : [],

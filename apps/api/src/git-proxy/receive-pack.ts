@@ -210,8 +210,80 @@ export function encodeReportStatus(reports: RefReport[], opts: { sideband: boole
 }
 
 /** True when the client negotiated a sideband channel for the response. */
-export function wantsSideband(capabilities: string[]): boolean {
+export function wantsSideband(capabilities: readonly string[]): boolean {
   return capabilities.includes('side-band-64k') || capabilities.includes('side-band');
+}
+
+/** The pkt-lines of `buf`: payloads, and `null` for each flush-pkt. Null when `buf` is not whole pkt-lines. */
+function pktLinesOf(buf: Uint8Array): Array<Uint8Array | null> | null {
+  const lines: Array<Uint8Array | null> = [];
+  let offset = 0;
+  while (offset < buf.length) {
+    if (offset + 4 > buf.length) return null;
+    const header = latin1(buf, offset, offset + 4);
+    if (!/^[0-9a-f]{4}$/i.test(header)) return null;
+    const length = parseInt(header, 16);
+    if (length === 0) {
+      lines.push(null);
+      offset += 4;
+      continue;
+    }
+    // A delimiter, a response end or an empty line has no place in a report.
+    if (length < 5 || offset + length > buf.length) return null;
+    lines.push(buf.subarray(offset + 4, offset + length));
+    offset += length;
+  }
+  return lines;
+}
+
+/** The payloads before the one flush-pkt that must end `lines`. Null when the flush is missing or not last. */
+function beforeFinalFlush(lines: Array<Uint8Array | null> | null): Uint8Array[] | null {
+  if (!lines || lines.length === 0 || lines.indexOf(null) !== lines.length - 1) return null;
+  return lines.slice(0, -1) as Uint8Array[];
+}
+
+/**
+ * The refs an upstream's receive-pack answer reports as updated: each
+ * `ok <ref>` of a report-status whose pack unpacked (`unpack ok`). The
+ * answer is sideband-framed when the client asked for it (`wantsSideband`):
+ * band 1 carries the report, band 2 progress, band 3 a fatal error.
+ *
+ * Null when the answer cannot be read as one report: broken framing, a band
+ * 3 error, no `unpack ok`, an unknown line. The caller then takes no ref as
+ * updated. A `report-status-v2` ref followed by `option` lines is left out:
+ * a hook changed that update, so the ref did not move as the command said.
+ */
+export function acceptedRefsOf(answer: Uint8Array, opts: { sideband: boolean }): Set<string> | null {
+  let report = answer;
+  if (opts.sideband) {
+    const packets = beforeFinalFlush(pktLinesOf(answer));
+    if (!packets) return null;
+    const primary: Uint8Array[] = [];
+    for (const packet of packets) {
+      if (packet[0] === 1) primary.push(packet.subarray(1));
+      else if (packet[0] !== 2) return null;
+    }
+    report = Buffer.concat(primary);
+  }
+  const lines = beforeFinalFlush(pktLinesOf(report));
+  if (!lines) return null;
+  const text = lines.map((line) => latin1(line, 0, line.length).replace(/\n$/, ''));
+  if (text[0] !== 'unpack ok') return null;
+  const accepted = new Set<string>();
+  let lastOk: string | null = null;
+  for (const line of text.slice(1)) {
+    if (line.startsWith('ok ')) {
+      lastOk = line.slice('ok '.length);
+      accepted.add(lastOk);
+    } else if (line.startsWith('ng ')) {
+      lastOk = null;
+    } else if (line.startsWith('option ') && lastOk) {
+      accepted.delete(lastOk);
+    } else {
+      return null;
+    }
+  }
+  return accepted;
 }
 
 /**

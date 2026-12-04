@@ -12,7 +12,7 @@
  * through the shared provider registry.
  */
 
-import { and, eq, ne, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { sandboxTemplates } from '@kortix/db';
 type DbSandboxTemplate = typeof sandboxTemplates.$inferSelect;
 import { db } from '../shared/db';
@@ -246,6 +246,19 @@ export async function resolveDefaultTemplate(): Promise<ResolvedTemplate> {
     .where(and(eq(sandboxTemplates.slug, DEFAULT_SANDBOX_SLUG), eq(sandboxTemplates.isShared, true)))
     .limit(1);
   return shared ? rowToResolved(shared) : synthesizedDefault();
+}
+
+/**
+ * The repository Dockerfiles this project's own template rows build from
+ * (`dockerfile_path`), as stored; `resolveUserDockerfile` reads each at the
+ * default branch. The config import keeps them on the config volume.
+ */
+export async function templateDockerfilePaths(projectId: string): Promise<string[]> {
+  const rows = await db
+    .select({ path: sandboxTemplates.dockerfilePath })
+    .from(sandboxTemplates)
+    .where(and(eq(sandboxTemplates.projectId, projectId), isNotNull(sandboxTemplates.dockerfilePath)));
+  return rows.flatMap((row) => (row.path ? [row.path] : []));
 }
 
 export async function getTemplateById(templateId: string): Promise<DbSandboxTemplate | null> {

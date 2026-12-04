@@ -9,7 +9,10 @@ import { beforeEach, describe, expect, mock, test } from 'bun:test';
 let projectMetadata: unknown = {};
 let hasTeamsInstall = true;
 
+// Spread the real module: modules this test loads read its other exports (withDbTransaction).
+const realDb = await import('../shared/db');
 mock.module('../shared/db', () => ({
+  ...realDb,
   db: {
     select: () => ({
       from: () => ({

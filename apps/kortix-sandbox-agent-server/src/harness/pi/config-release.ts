@@ -233,11 +233,15 @@ export function createPiConfigReleases(options: PiConfigReleasesOptions): PiConf
     reason,
   })
 
-  const writeNotice = (manifest: Pick<ReleaseManifest, 'source_commit' | 'compiled_governance' | 'agent_repoint_reason'>, dir: string) => {
+  const writeNotice = (
+    manifest: Pick<ReleaseManifest, 'source_commit' | 'source_version' | 'compiled_governance' | 'agent_repoint_reason'>,
+    dir: string,
+  ) => {
     try {
       writeConfigReleaseNotice(
         {
           sourceCommit: manifest.source_commit,
+          sourceVersion: manifest.source_version ?? null,
           sourcePaths: PI_RELEASE_SOURCE_PATHS,
           releaseDir: dir,
           sessionId: env.KORTIX_SESSION_ID ?? null,
@@ -424,7 +428,7 @@ export function createPiConfigReleases(options: PiConfigReleasesOptions): PiConf
       source_commit: manifest.source_commit,
       dir,
     })
-    logger.info('[pi-config] pi runs this release', { releaseId, desiredId, dir, sourceCommit: manifest.source_commit })
+    logger.info('[pi-config] pi runs this release', { releaseId, desiredId, dir, sourceCommit: manifest.source_commit, sourceVersion: manifest.source_version ?? null })
   }
 
   // ── Convergence ──────────────────────────────────────────────────────────
@@ -619,7 +623,7 @@ export function createPiConfigReleases(options: PiConfigReleasesOptions): PiConf
       return respond('declined', refused)
     }
     await settleRelease(releaseId, manifest, dir)
-    logger.info('[pi-config] release applied', { releaseId, sourceCommit: manifest.source_commit, dir })
+    logger.info('[pi-config] release applied', { releaseId, sourceCommit: manifest.source_commit, sourceVersion: manifest.source_version ?? null, dir })
     return respond('applied')
   }
 

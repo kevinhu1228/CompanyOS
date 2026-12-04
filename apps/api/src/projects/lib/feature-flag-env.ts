@@ -60,6 +60,9 @@ export function featureFlagsEnvValue(metadata: unknown): string {
     ...LEGACY_IMAGE_FLAGS,
     ...(isPlatinumConfigured() ? [...DRIVE_FLAGS, GOAL_MODE_BOX_FLAG] : []),
     ...(config.KORTIX_CHROME_ENABLED ? [CHROME_BOX_FLAG] : []),
+    // A phone number's calls talk through the box's voice relay (`@kortix/voice`), which
+    // kortixd starts only while `voice_call` is listed.
+    ...(resolveFeatureFlag(metadata, 'phone_channel') && !flags.includes('voice_call') ? ['voice_call'] : []),
   ]
     .sort()
     .join(',');

@@ -2,7 +2,7 @@
 
 Terraform definitions for the Kortix product-analytics dashboards in PostHog
 EU Cloud, project `334925` ("Kortix"). Applying this folder creates or updates
-9 dashboards, their insights, and 4 conversion-goal actions. Definitions live
+9 dashboards, their insights, and 5 conversion-goal actions. Definitions live
 here; data lives in PostHog. The event contract and the privacy rules are in
 the `product-analytics` skill (`.agents/skills/product-analytics/SKILL.md`).
 
@@ -12,9 +12,9 @@ the `product-analytics` skill (`.agents/skills/product-analytics/SKILL.md`).
 | Kortix · Engagement | DAU/WAU/MAU (any event and `prompt_sent`), weekly active people by app (web, desktop, iOS, Android), stickiness, weekly retention, lifecycle, surface mix |
 | Kortix · Providers & models | Which LLM providers get configured, whether keys verify, prompts and users by model |
 | Kortix · Sessions | Session starts by provider, boot latency, active time by stop reason, turn outcomes and error rate |
-| Kortix · Setup & adoption | Connectors, secrets, triggers, apps, feature flags, billing gates and the checkout funnel |
+| Kortix · Setup & adoption | Workspaces that use and have set up triggers, connectors, apps and artifacts (from the daily `*_usage_daily` summaries); trigger runs by outcome and kind, refusals for credits or model; connector calls by outcome and app, adds by app, added → connected funnel; app deploys by agent or person, live vs failed; artifacts by who and kind, shares and readers; secrets, feature flags, billing gates and the checkout funnel |
 | Kortix · Acquisition | Visitors, referrers, UTM source and campaign, landing pages and bounce, first-touch source of signups, visitor → signup |
-| Kortix · Conversion | Goals per day (Signed up, Activated, Subscribed, Topped up), visitor → paid funnel, signup → paid rate, checkout by tier, billing gate → top-up, time to paid |
+| Kortix · Conversion | Goals per day (Signed up, Activated, Subscribed, Topped up), visitor → paid funnel, signup → paid rate, checkout by tier, billing gate → paid by workspace, billing modal shown → clicked → paid by trigger, time to paid |
 | Kortix · Setup | The setup prompt: prompt copies and setups started (two numbers, never joined), runs started → template → onboard green → ready (per `setup_id`, and by coding agent), setup started → first real run per person, copies by template, minutes to ready, where onboard stops |
 | Kortix · Speed | Page load and in-app navigation to data shown (`screen_ready`), p75 by continent, country and screen; API reads per screen |
 

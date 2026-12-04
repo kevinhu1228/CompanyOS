@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { join, resolve } from 'node:path';
+import { parseUsageLimit } from '../commands/providers';
 
 /**
  * `kortix providers set | rm | ls` and provider keys (named accounts): a key
@@ -24,6 +25,8 @@ interface Row {
   created_by: string;
   granted_user_ids: string[];
   verification?: { status: 'verified' | 'invalid' | 'unknown'; message: string; checked_at: string } | null;
+  paused_at?: string | null;
+  usage_limit_percent?: number | null;
 }
 
 interface Call { method: string; path: string; search: string; body: Record<string, unknown> }
@@ -36,6 +39,9 @@ let legacy: string[] = [];
 let createStatus = 201;
 /** The check the API answers on create, as `secret-resources.ts` runs it. */
 let createVerification: Row['verification'] = null;
+/** The workspace's EU data boundary; `error` answers the read with a 500. */
+let boundary: 'eu' | null | 'error' = 'error';
+const MODELS_NOTICE = 'Every model and provider still works. Where their data goes depends on the provider and how you set it up.';
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { 'content-type': 'application/json' } });
@@ -87,6 +93,15 @@ beforeAll(() => {
         const found = rows.find((r) => r.secret_id === one[1]);
         if (!found) return json({ error: 'Not found' }, 404);
         if (req.method === 'DELETE') return json({ ok: true });
+        // Like the API: a usage limit only on a ChatGPT or Claude login.
+        if (req.method === 'PATCH') {
+          if (typeof body.usage_limit_percent === 'number' && !['codex', 'claude-agent'].includes(found.provider_id)) {
+            return json({ error: 'Only a ChatGPT or Claude account reports plan usage, so only it takes a usage limit' }, 400);
+          }
+          if (body.paused !== undefined) found.paused_at = body.paused ? '2026-12-03T01:00:00.000Z' : null;
+          if (body.usage_limit_percent !== undefined) found.usage_limit_percent = body.usage_limit_percent as number | null;
+          return json(found);
+        }
         if (one[2] === '/value') return json(found);
         if (one[2] === '/access') {
           const ids = [...new Set([...((body.user_ids as string[]) ?? []), found.created_by])];
@@ -97,6 +112,10 @@ beforeAll(() => {
       if (path === `${BASE}/secrets` && req.method === 'POST') return json({ identifier: body.name, name: body.name });
       // The secrets route answers 200 whether or not the secret existed.
       if (path.startsWith(`${BASE}/secrets/`) && req.method === 'DELETE') return json({ ok: true });
+      if (path === `${BASE}/data-boundary` && req.method === 'GET') {
+        if (boundary === 'error') return json({ error: 'down' }, 500);
+        return json({ boundary, parts: [{ id: 'models', detail: boundary ? MODELS_NOTICE : 'United States.' }] });
+      }
       if (path === `${BASE}/oauth` && req.method === 'GET') return json({ items: [] });
       if (path.startsWith(`${BASE}/oauth/`) && req.method === 'DELETE') return json({ error: 'Not found' }, 404);
       return json({ error: `unexpected ${req.method} ${path}` }, 500);
@@ -111,6 +130,7 @@ beforeEach(() => {
   legacy = [];
   createStatus = 201;
   createVerification = null;
+  boundary = 'error';
 });
 
 async function runCli(args: string[]) {
@@ -143,6 +163,26 @@ async function runCli(args: string[]) {
 }
 
 describe('providers set — a provider key under Models → Providers', () => {
+  test('with the EU data boundary on, it warns on stderr and still saves the key', async () => {
+    boundary = 'eu';
+    const r = await runCli(['set', 'anthropic', 'sk-ant-synthetic']);
+    expect(r.code).toBe(0);
+    expect(r.stderr).toContain('The EU data boundary is on.');
+    expect(r.stderr).toContain(MODELS_NOTICE);
+    expect(r.writes.map(([method, path]) => [method, path])).toEqual([['POST', KEYS]]);
+    expect(r.stdout).toContain('Saved "Anthropic key"');
+  });
+
+  test('with the boundary off, or when its read fails, it prints no warning', async () => {
+    for (const state of [null, 'error'] as const) {
+      boundary = state;
+      const r = await runCli(['set', 'anthropic', 'sk-ant-synthetic']);
+      expect(r.code).toBe(0);
+      expect(r.stderr).not.toContain('EU data boundary');
+      rows = [];
+    }
+  });
+
   test('a new key is shared with everyone in the workspace by default', async () => {
     const r = await runCli(['set', 'anthropic', 'sk-ant-synthetic']);
     expect(r.code).toBe(0);
@@ -315,3 +355,78 @@ describe('providers rm and ls — provider keys', () => {
   });
 });
 
+
+describe('providers pause, resume and limit — one account by its label', () => {
+  const claude = () => row({ secret_id: 'login-1', label: 'Claude · Team', provider_id: 'claude-agent', name: 'CLAUDE_CODE_OAUTH_TOKEN' });
+  const key = () => row({ secret_id: 'key-1', label: 'Anthropic key' });
+
+  test('pause and resume send one PATCH to the named account and say what the gateway does', async () => {
+    rows = [claude(), key()];
+    const paused = await runCli(['pause', 'Claude · Team']);
+    expect(paused.code).toBe(0);
+    expect(paused.writes).toEqual([['PATCH', `${KEYS}/login-1`, { paused: true }]]);
+    expect(paused.stdout).toContain('Paused "Claude · Team"');
+    const resumed = await runCli(['resume', 'claude · team']);
+    expect(resumed.code).toBe(0);
+    expect(resumed.writes).toEqual([['PATCH', `${KEYS}/login-1`, { paused: false }]]);
+    expect(resumed.stdout).toContain('Resumed "Claude · Team"');
+    // The id works too, and --json prints the updated account.
+    const byId = await runCli(['pause', 'key-1', '--json']);
+    expect(byId.code).toBe(0);
+    expect((JSON.parse(byId.stdout) as Row).paused_at).toBe('2026-12-03T01:00:00.000Z');
+  });
+
+  test('limit sets a share of a plan window, and off clears it', async () => {
+    rows = [claude()];
+    const set = await runCli(['limit', 'Claude · Team', '80']);
+    expect(set.code).toBe(0);
+    expect(set.writes).toEqual([['PATCH', `${KEYS}/login-1`, { usage_limit_percent: 80 }]]);
+    expect(set.stdout).toContain('stops at 80%');
+    const off = await runCli(['limit', 'Claude · Team', 'off']);
+    expect(off.code).toBe(0);
+    expect(off.writes).toEqual([['PATCH', `${KEYS}/login-1`, { usage_limit_percent: null }]]);
+  });
+
+  test('a percent outside 1–99 or not a whole number is refused before any request', () => {
+    for (const percent of ['0', '100', '50.5', 'half', '-5', '']) expect(parseUsageLimit(percent)).toBeUndefined();
+    expect(parseUsageLimit('1')).toBe(1);
+    expect(parseUsageLimit('99')).toBe(99);
+    expect(parseUsageLimit('OFF')).toBeNull();
+  });
+
+  test('a bad percent exits 2 and sends nothing', async () => {
+    rows = [claude()];
+    const bad = await runCli(['limit', 'login-1', '100']);
+    expect(bad.code).toBe(2);
+    expect(bad.writes).toEqual([]);
+    expect((await runCli(['pause'])).code).toBe(2);
+  });
+
+  test('an unknown or ambiguous label exits 1, names the choices and sends nothing', async () => {
+    rows = [claude(), row({ secret_id: 'login-2', label: 'Claude · Team', provider_id: 'claude-agent', name: 'CLAUDE_CODE_OAUTH_TOKEN' })];
+    const missing = await runCli(['pause', 'Nobody']);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain('No provider key or account named "Nobody"');
+    expect(missing.writes).toEqual([]);
+    const ambiguous = await runCli(['pause', 'Claude · Team']);
+    expect(ambiguous.code).toBe(1);
+    expect(ambiguous.stderr).toContain('login-1');
+    expect(ambiguous.stderr).toContain('login-2');
+    expect(ambiguous.writes).toEqual([]);
+  });
+
+  test("the API's refusal of a limit on an API key reaches the person", async () => {
+    rows = [key()];
+    const refused = await runCli(['limit', 'Anthropic key', '50']);
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toContain('only it takes a usage limit');
+  });
+
+  test('ls shows a paused account and a usage limit', async () => {
+    rows = [{ ...claude(), usage_limit_percent: 80 }, { ...key(), paused_at: '2026-12-03T01:00:00.000Z' }];
+    const r = await runCli(['ls']);
+    expect(r.code).toBe(0);
+    expect(r.stdout).toMatch(/claude-agent\s+Claude · Team\s+everyone in this workspace\s+stops at 80%/);
+    expect(r.stdout).toMatch(/anthropic\s+Anthropic key\s+everyone in this workspace\s+paused/);
+  });
+});

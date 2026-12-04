@@ -118,6 +118,14 @@ test('createProjectTrigger and updateProjectTrigger send overlap; the listing re
 });
 
 // KRTX-1721: a trigger that paused itself after a sustained run-limit breach.
+test("listProjectTriggers keeps the webhook base the API reports: a new webhook's address before it exists", async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [], webhook_base_url: 'https://api.example.test/v1/webhooks/workspaces/P1' } };
+
+  const base: string | undefined = (await listWorkspaceTriggers('P1')).webhook_base_url;
+
+  expect(base).toBe('https://api.example.test/v1/webhooks/workspaces/P1');
+});
+
 test('listProjectTriggers keeps the auto-pause the API reports', async () => {
   const reason = 'auto-paused: ran at max_runs_per_hour 60 for 2 hours in a row';
   nextResponse = {
@@ -262,6 +270,14 @@ test('updateProjectTrigger can restore private trigger-created sessions', async 
   expect(last().body).toEqual({
     session_access: { mode: 'private', memberIds: [], groupIds: [] },
   });
+});
+
+test("updateProjectTrigger turns a trigger into an Event trigger: type log with its events, the old filter cleared", async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [], triggers_paused: false } };
+
+  await updateWorkspaceTrigger('P1', 'verify-merges', { type: 'log', events: ['change_request.merged'], filter: null, expect_event_within: null });
+
+  expect(last().body).toEqual({ type: 'log', events: ['change_request.merged'], filter: null, expect_event_within: null });
 });
 
 test('the public trigger types name monitor as a first-class third type', () => {
@@ -731,4 +747,24 @@ test('an App trigger reads when its App was heard, and since when it is silent o
   const crashed: string | null | undefined = trigger.crashed_since;
   expect(crashed).toBe('2026-11-06T09:30:00.000Z');
   expect(trigger.silent_since).toBeNull();
+});
+
+test('an event-log trigger (type log) sends its type globs, source and subject on create, and changes or clears them on update', async () => {
+  nextResponse = { status: 200, body: { triggers: [], errors: [] } };
+  await createWorkspaceTrigger('P1', {
+    name: 'On lead', type: 'log', prompt_template: 'Qualify {{ event.subject }}',
+    events: ['lead.*', 'order.placed'], event_source: 'person:*', event_subject: 'lead-*',
+  });
+  expect(last().body).toMatchObject({ type: 'log', events: ['lead.*', 'order.placed'], event_source: 'person:*', event_subject: 'lead-*' });
+
+  nextResponse = { status: 200, body: { triggers: [], errors: [] } };
+  await updateWorkspaceTrigger('P1', 'on-lead', { events: ['lead.created'], event_subject: null });
+  expect(last().body).toEqual({ events: ['lead.created'], event_subject: null });
+});
+
+test('a trigger run names the workspace event it reacted to (event_id), null for a run with none', async () => {
+  nextResponse = { status: 200, body: { runs: [{ run_id: 'r1', slug: 'on-lead', source: 'log', status: 'fired', event_id: 'e1' }, { run_id: 'r2', slug: 'nightly', source: 'cron', status: 'fired', event_id: null }], next_cursor: null } };
+  const page = await listTriggerRuns('P1', 'on-lead');
+  const ids: Array<string | null | undefined> = page.runs.map((run) => run.event_id);
+  expect(ids).toEqual(['e1', null]);
 });

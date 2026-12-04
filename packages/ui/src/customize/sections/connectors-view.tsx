@@ -130,6 +130,17 @@ import {
   EmailInboxHome,
   EmailSenderPolicyDialog,
 } from '../connectors/detail/email-inboxes';
+import {
+  type PhoneNumber,
+  usePhoneNumbers,
+  useRemovePhoneNumber,
+} from '../../internal/hooks/channels/use-phone-numbers';
+import {
+  AddPhoneNumberDialog,
+  CALL_MODE_KEY,
+  PhoneNumberHome,
+  PhoneNumberSettingsDialog,
+} from '../connectors/detail/phone-numbers';
 import { ChannelDeliveryFailure } from './component/channel-delivery-failure';
 import { credentialWriteTarget, oauth2DiscoveryConnectionKey } from './connector-credential-target';
 import {
@@ -148,6 +159,8 @@ import { autoConnectPlan, mergeResourceDiscoveryIntoForm } from './connector-oau
 import { OAuth2CredentialFields } from './connector-oauth2-fields';
 import { startOAuth2SignIn } from './connector-oauth2-start';
 import { useAddRequest } from './use-add-request';
+import { isKortixPayments, PaymentCardsSection } from './payment-cards';
+import { isKortixVault, VaultItemsSection } from './vault-items';
 import { useCreateCustomConnector } from './use-create-custom-connector';
 import { AudienceText } from './view/audience-badge';
 import {
@@ -531,14 +544,24 @@ export function ConnectionsList({
   // An email account is an inbox: "Add" creates one (own Resend key or Kortix
   // managed), and removing it deletes the inbox Kortix made.
   const isEmail = connector.provider === 'channel' && connector.platform === 'email';
-  const isDirectProvider = !isManagedConnectorProvider(connector.provider) && !isComputer && !isEmail;
+  // A phone account is a number: "Add" buys one (or routes one of your own
+  // Telnyx account), and removing it releases the number Kortix bought.
+  const isPhone = connector.provider === 'channel' && connector.platform === 'phone';
+  const isDirectProvider = !isManagedConnectorProvider(connector.provider) && !isComputer && !isEmail && !isPhone;
   const [computerOpen, setComputerOpen] = useState(false);
   const [emailOpen, setEmailOpen] = useState(false);
   const [policyInbox, setPolicyInbox] = useState<EmailInbox | null>(null);
   const tInboxes = useTranslations('emailInboxes');
+  const tConnectorPages = useTranslations('connectorPages');
   const inboxesQuery = useEmailInboxes(isEmail ? projectId : null);
   const inboxByConnection = new Map((inboxesQuery.data ?? []).map((inbox) => [inbox.connection_id, inbox]));
   const removeInbox = useRemoveEmailInbox();
+  const [phoneOpen, setPhoneOpen] = useState(false);
+  const [settingsNumber, setSettingsNumber] = useState<PhoneNumber | null>(null);
+  const tNumbers = useTranslations('phoneNumbers');
+  const numbersQuery = usePhoneNumbers(isPhone ? projectId : null);
+  const numberByConnection = new Map((numbersQuery.data?.numbers ?? []).map((n) => [n.connection_id, n]));
+  const removeNumber = useRemovePhoneNumber();
   const user = useUiViewer();
   const viewerId = user?.id ?? null;
   const [confirmDisconnect, setConfirmDisconnect] = useState<Connection | null>(null);
@@ -572,6 +595,7 @@ export function ConnectionsList({
   const refresh = () => {
     void connectionsQuery.refetch();
     if (isEmail) void inboxesQuery.refetch();
+    if (isPhone) void numbersQuery.refetch();
     onChanged();
   };
 
@@ -580,7 +604,8 @@ export function ConnectionsList({
   // added: listing it reads as "everyone already shares this". Add account
   // still reuses it when the person picks Everyone.
   // An inbox account always has an inbox behind it: there is no empty slot.
-  const slot = isEmail ? null : emptyProjectSlot(connector, allRows);
+  // A number account always has a number behind it, like an inbox.
+  const slot = isEmail || isPhone ? null : emptyProjectSlot(connector, allRows);
   const rows = slot ? allRows.filter((row) => row !== slot) : allRows;
   // A managed account whose sign-in started and never finished may be done at
   // the provider (the person used an agent's link outside Kortix). Ask once
@@ -641,9 +666,17 @@ export function ConnectionsList({
       setEmailOpen(true);
       return;
     }
+    if (isPhone) {
+      setPhoneOpen(true);
+      return;
+    }
     // "Everyone in this workspace" for a person who may share, as model keys
     // default: a trigger runs only on a shared account. "Only you" otherwise.
-    setDraft({ ...EMPTY_NEW_ACCOUNT, audience: canManageConnections ? 'project' : 'private', label: addAccount.proposedLabel() });
+    // A payment wallet starts on "Specific people, groups, or agents": the
+    // person picks the agents that may pay with its card (Continue waits for a
+    // pick), so a card never reaches everyone by default.
+    const audience = !canManageConnections ? 'private' : isKortixPayments(connector.slug) ? 'members' : 'project';
+    setDraft({ ...EMPTY_NEW_ACCOUNT, audience, label: addAccount.proposedLabel() });
     setLabelEdited(false);
     setAddOpen(true);
   };
@@ -654,7 +687,10 @@ export function ConnectionsList({
   const canSubmitAdd =
     !disabled && !adding && newAccountReady(draft, rows, { canManageConnections, accountId });
   const submitAdd = () => {
-    if (canSubmitAdd) addAccount.submit(draft);
+    if (!canSubmitAdd) return;
+    // The person who makes a wallet for some agents keeps it too: they add and change its card.
+    const keepCreator = isKortixPayments(connector.slug) && draft.audience === 'members' && viewerId && !draft.picked.memberIds.includes(viewerId);
+    addAccount.submit(keepCreator ? { ...draft, picked: { ...draft.picked, memberIds: [...draft.picked.memberIds, viewerId] } } : draft);
   };
   const setDefault = useMutation({
     mutationFn: (connectionId: string) => setDefaultConnection(projectId, connectionId),
@@ -716,8 +752,8 @@ export function ConnectionsList({
   // Re-open the credential entry for an existing direct-provider account —
   // wired from the row menu ("Set credential") and reused right after
   // `useAddAccount` creates a brand new one. Never for a connector whose
-  // credential Kortix mints (`platform`, the Agent Authenticator): a pasted
-  // value would replace the account's encrypted key ring.
+  // credential Kortix mints (`platform`, Kortix Vault): a pasted
+  // value would replace the account's encrypted vault.
   const setCredential = isDirectProvider && connector.credentialSource !== 'platform'
     ? (connection: Connection) =>
         openCredential({
@@ -731,6 +767,7 @@ export function ConnectionsList({
   const ownComputer = (connection: Connection) => isComputer && connection.owner_type === 'member';
   const renderRow = (connection: Connection) => {
     const inbox = isEmail ? inboxByConnection.get(connection.connection_id) : undefined;
+    const number = isPhone ? numberByConnection.get(connection.connection_id) : undefined;
     return (
     <ConnectionRow
       key={connection.connection_id}
@@ -738,7 +775,16 @@ export function ConnectionsList({
       // An array, not a fragment: InlineMeta separates its children, and a
       // fragment is one child (address and home ran together).
       meta={
-        inbox
+        number
+          ? [
+              number.phone_number !== connection.label ? <span key="number">{number.phone_number}</span> : null,
+              <PhoneNumberHome key="home" number={number} />,
+              <span key="calls">{tNumbers(CALL_MODE_KEY[number.inbound_calls])}</span>,
+              number.delivery?.failing_since ? (
+                <ChannelDeliveryFailure key="delivery" outcome={number.delivery} unit="message" />
+              ) : null,
+            ]
+          : inbox
           ? [
               inbox.email !== connection.label ? <span key="address">{inbox.email}</span> : null,
               <EmailInboxHome key="home" inbox={inbox} />,
@@ -750,7 +796,9 @@ export function ConnectionsList({
           : undefined
       }
       menuItems={
-        inbox ? (
+        number ? (
+          <DropdownMenuItem onClick={() => setSettingsNumber(number)}>{tNumbers('settingsMenu')}</DropdownMenuItem>
+        ) : inbox ? (
           <DropdownMenuItem onClick={() => setPolicyInbox(inbox)}>{tInboxes('policyMenu')}</DropdownMenuItem>
         ) : undefined
       }
@@ -765,7 +813,7 @@ export function ConnectionsList({
       onStartSession={onStartSession ? () => onStartSession(connection) : undefined}
       onSetCredential={setCredential ? () => setCredential(connection) : undefined}
       onConnect={onConnect ? () => onConnect(connection) : undefined}
-      needsSignIn={!isEmail && accountNeedsSignIn(connection, connector)}
+      needsSignIn={!isEmail && !isPhone && accountNeedsSignIn(connection, connector)}
       signsIn={signsIn || isManagedConnectorProvider(connector.provider)}
       onShare={
         accountId
@@ -779,6 +827,7 @@ export function ConnectionsList({
     );
   };
   const confirmInbox = confirmDisconnect && isEmail ? inboxByConnection.get(confirmDisconnect.connection_id) : undefined;
+  const confirmNumber = confirmDisconnect && isPhone ? numberByConnection.get(confirmDisconnect.connection_id) : undefined;
 
   return (
     <div className="space-y-6">
@@ -827,6 +876,26 @@ export function ConnectionsList({
           </ul>
         )}
       </section>
+
+      {isKortixVault(connector.slug) ? (
+        // Each account is one vault: the items of the vaults this person may use.
+        <VaultItemsSection
+          projectId={projectId}
+          slug={connector.slug}
+          vaults={allRows.filter((row) => row.status === 'active' && row.usable !== false)}
+          disabled={disabled}
+        />
+      ) : null}
+
+      {isKortixPayments(connector.slug) ? (
+        // Each account is one wallet: the cards of the wallets this person may use.
+        <PaymentCardsSection
+          projectId={projectId}
+          slug={connector.slug}
+          wallets={allRows.filter((row) => row.status === 'active' && row.usable !== false)}
+          disabled={disabled}
+        />
+      ) : null}
 
       {accountId && shareTarget ? (
         <AccessDialog
@@ -965,7 +1034,11 @@ export function ConnectionsList({
         onOpenChange={(open) => !open && setConfirmDisconnect(null)}
         title={tI18nComplete('text13716a578591', { value0: confirmDisconnect?.label ?? '' })}
         description={
-          confirmInbox
+          confirmNumber
+            ? confirmNumber.carrier_account === 'own'
+              ? tNumbers('removeKeeps', { number: confirmNumber.phone_number })
+              : tNumbers('removeReleases', { number: confirmNumber.phone_number })
+            : confirmInbox
             ? confirmInbox.created_by_kortix
               ? tInboxes('removeDeletes', { address: confirmInbox.email })
               : tInboxes('removeKeeps', { address: confirmInbox.email })
@@ -977,9 +1050,23 @@ export function ConnectionsList({
         }
         confirmLabel={tI18nComplete.raw('textacfc5be785a9')}
         confirmVariant="destructive"
-        isPending={disconnect.isPending || unpairComputer.isPending || removeInbox.isPending}
+        isPending={disconnect.isPending || unpairComputer.isPending || removeInbox.isPending || removeNumber.isPending}
         onConfirm={() => {
           if (!confirmDisconnect) return;
+          if (isPhone) {
+            removeNumber.mutate(
+              { projectId, connectionId: confirmDisconnect.connection_id },
+              {
+                onSuccess: () => {
+                  successToast(tNumbers('removed'));
+                  setConfirmDisconnect(null);
+                  refresh();
+                },
+                onError: (e: Error) => errorToast(e.message || tI18nComplete.raw('textb7668a581f59')),
+              },
+            );
+            return;
+          }
           if (isEmail) {
             removeInbox.mutate(
               { projectId, connectionId: confirmDisconnect.connection_id },
@@ -1023,6 +1110,25 @@ export function ConnectionsList({
             inbox={policyInbox}
             open={policyInbox !== null}
             onOpenChange={(open) => !open && setPolicyInbox(null)}
+          />
+        </>
+      ) : null}
+
+      {isPhone ? (
+        <>
+          <AddPhoneNumberDialog
+            projectId={projectId}
+            open={phoneOpen}
+            onOpenChange={setPhoneOpen}
+            existing={rows}
+            managedAvailable={numbersQuery.data?.available ?? false}
+            onAdded={refresh}
+          />
+          <PhoneNumberSettingsDialog
+            projectId={projectId}
+            number={settingsNumber}
+            open={settingsNumber !== null}
+            onOpenChange={(open) => !open && setSettingsNumber(null)}
           />
         </>
       ) : null}

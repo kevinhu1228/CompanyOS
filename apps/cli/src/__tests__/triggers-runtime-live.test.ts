@@ -40,7 +40,8 @@ function startServer(): string {
     fetch: async (req) => {
       const url = new URL(req.url);
       const body = req.method === 'GET' || req.method === 'DELETE' ? null : await req.json().catch(() => null);
-      calls.push({ method: req.method, path: url.pathname, body });
+      // Only the CLI's API calls: a port forwarder on the machine may probe a new listening port at `/`.
+      if (url.pathname.startsWith('/v1/')) calls.push({ method: req.method, path: url.pathname, body });
       if (url.pathname === ALL && req.method === 'GET') {
         return Response.json({ triggers: [DECLARED, WOKEN], triggers_paused: false, account_automations_paused: false, errors: [] });
       }
@@ -115,13 +116,17 @@ describe('kortix triggers: runtime triggers', () => {
     expect(out.runtime.map((t: { id: string }) => t.id)).toEqual([WOKEN.id]);
   }, 60_000);
 
-  test('add --on cr-merged wakes this session by default', async () => {
+  test('add --on cr-merged wakes this session by default: an Event source on change_request.merged, narrowed to the request', async () => {
     const r = await runCli(['triggers', 'add', 'CR merged: check the deploy', '--on', 'cr-merged', '--cr', 'cr-1', '--json']);
     expect(r.code).toBe(0);
     expect(calls).toEqual([{
       method: 'POST', path: RUNTIME,
-      body: { prompt: 'CR merged: check the deploy', source: { type: 'change_request', cr_id: 'cr-1' }, target: { session_id: SESSION } },
+      body: { prompt: 'CR merged: check the deploy', source: { type: 'log', event: 'change_request.merged', filter: { 'event.data.cr_id': 'cr-1' } }, target: { session_id: SESSION } },
     }]);
+    // A request's number is the event's subject (`cr:<n>`); a base branch is a filter on its data.
+    calls = [];
+    expect((await runCli(['triggers', 'add', 'Merged', '--on', 'cr-merged', '--cr', '#42', '--base', 'main', '--json'])).code).toBe(0);
+    expect((calls[0]!.body as { source: unknown }).source).toEqual({ type: 'log', event: 'change_request.merged', subject: 'cr:42', filter: { 'event.data.base_ref': 'main' } });
     expect(JSON.parse(r.stdout).id).toBe(WOKEN.id);
   }, 60_000);
 

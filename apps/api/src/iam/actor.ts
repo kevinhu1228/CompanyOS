@@ -400,13 +400,18 @@ export async function actorForToken(
   userId: string,
   accountId: string,
   tokenId: string | null | undefined,
-  opts: { sessionId?: string | null; ctx?: Actor['ctx'] } = {},
+  opts: {
+    sessionId?: string | null;
+    ctx?: Actor['ctx'];
+    /** The token's row as the caller just read it (`validateAccountTokenById`), instead of the memo. */
+    known?: TokenBinding;
+  } = {},
 ): Promise<Actor> {
   if (!tokenId) return actorForUser(userId, accountId, opts.ctx ?? {});
   return {
     userId,
     accountId,
-    credential: await tokenCredential(tokenId, accountId, opts.sessionId ?? null),
+    credential: await tokenCredential(tokenId, accountId, opts.sessionId ?? null, opts.known),
     ctx: opts.ctx ?? {},
   };
 }

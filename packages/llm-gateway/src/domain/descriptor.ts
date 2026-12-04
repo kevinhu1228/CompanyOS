@@ -84,4 +84,8 @@ export interface UpstreamDescriptor {
   // auth still comes from `apiKey`; region only selects the endpoint host).
   // Ignored by every other provider/engine.
   region?: string;
+  // Set when the request's account keeps its data inside this boundary (the
+  // EU). Dispatch never moves an EU endpoint out of it: a Bedrock
+  // inference-profile retry on an `eu-*` endpoint tries only `eu.`, never `global.`.
+  dataBoundary?: 'eu';
 }

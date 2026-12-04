@@ -10,11 +10,9 @@
  * parked off screen. A card or the big view CLAIMS it: the frame moves into
  * that slot with `Element.moveBefore`, which keeps the document alive. The
  * newest claim wins; releasing hands it back to the previous claim, else to
- * the parking lot. A release lands at the end of the task: a release and a
- * claim in one React commit (a Strict Mode remount, a page handing the frame
- * to the next) leave the frame where it is or move it once, never through the
- * parking lot, whose different size makes the page lay out (and flash) twice. Without `moveBefore` (older browsers) the move reloads the
- * frame — the old behavior — and nothing is preloaded.
+ * the parking lot. Release moves synchronously before React removes a route slot: deferring
+ * until a microtask disconnects the iframe and destroys its document. Without `moveBefore`, artifacts use a stationary body portal; Apps retain
+ * their legacy moving behavior.
  *
  * The frame's `src` is set once. A refetched access session mints a new URL
  * every few minutes; following it would reload the App each time. Only
@@ -36,6 +34,9 @@ interface Entry {
   frame: HTMLIFrameElement;
   status: FrameStatus;
   claims: Array<{ slot: HTMLElement; placement: FramePlacement }>;
+  portal?: { host: HTMLDivElement; sync: () => void; stop: () => void };
+  obsolete?: boolean;
+  replacement?: HTMLIFrameElement;
 }
 
 // Module scope on purpose: the frames outlive every component that shows them.
@@ -74,20 +75,87 @@ function move(target: HTMLElement, frame: HTMLIFrameElement) {
       // Different documents or a detached slot: fall back to a plain move.
     }
   }
+  const entry = entries.get(frame.dataset.frameKey ?? '');
+  if (entry && frame.parentElement) { entry.status = 'loading'; notify(); }
   target.appendChild(frame);
 }
 
+/** Old engines must never disconnect an artifact document, even for one turn. */
+function stationaryPortal(entry: Entry) {
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;overflow:hidden;pointer-events:none;visibility:hidden;';
+  document.body.appendChild(host);
+  host.appendChild(entry.frame);
+  let raf = 0;
+  let observed: HTMLElement | undefined;
+  const observer = new ResizeObserver(() => sync());
+  const sync = () => {
+    const claim = entry.claims.at(-1);
+    const slot = claim?.slot;
+    if (observed !== slot) {
+      observer.disconnect();
+      if (slot) observer.observe(slot);
+      observed = slot;
+    }
+    let visible = !!slot?.isConnected;
+    let opacity = 1;
+    let zIndex = 'auto';
+    let pointer = true;
+    let left = 0, top = 0, right = window.innerWidth, bottom = window.innerHeight;
+    if (slot) {
+      const rect = slot.getBoundingClientRect();
+      Object.assign(host.style, { left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+      visible &&= rect.width > 0 && rect.height > 0;
+      for (let node: HTMLElement | null = slot; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        visible &&= !node.inert && !node.hidden && style.display !== 'none' && style.visibility === 'visible' && style.contentVisibility !== 'hidden';
+        opacity *= Number(style.opacity);
+        pointer &&= style.pointerEvents !== 'none';
+        if (zIndex === 'auto' && style.zIndex !== 'auto') zIndex = style.zIndex;
+        if (node !== slot) {
+          const bounds = node.getBoundingClientRect();
+          if (/(hidden|clip|auto|scroll)/.test(style.overflowX)) { left = Math.max(left, bounds.left); right = Math.min(right, bounds.right); }
+          if (/(hidden|clip|auto|scroll)/.test(style.overflowY)) { top = Math.max(top, bounds.top); bottom = Math.min(bottom, bounds.bottom); }
+        }
+      }
+      host.style.clipPath = `inset(${Math.max(0, top - rect.top)}px ${Math.max(0, rect.right - right)}px ${Math.max(0, rect.bottom - bottom)}px ${Math.max(0, left - rect.left)}px)`;
+    }
+    visible &&= opacity > 0;
+    Object.assign(host.style, { visibility: visible ? 'visible' : 'hidden', opacity: String(opacity), zIndex });
+    entry.frame.style.pointerEvents = visible && pointer && claim?.placement.interactive ? 'auto' : 'none';
+    entry.frame.tabIndex = visible && claim?.placement.interactive ? 0 : -1;
+  };
+  // Track ancestor animations/visibility too: ResizeObserver alone sees neither.
+  const tick = () => { sync(); raf = requestAnimationFrame(tick); };
+  window.addEventListener('scroll', sync, true);
+  window.addEventListener('resize', sync);
+  raf = requestAnimationFrame(tick);
+  return { host, sync, stop: () => {
+    observer.disconnect();
+    cancelAnimationFrame(raf);
+    window.removeEventListener('scroll', sync, true);
+    window.removeEventListener('resize', sync);
+    host.remove();
+  } };
+}
+
 function place(entry: Entry) {
+  entry.claims = entry.claims.filter((claim) => claim.slot.isConnected);
   const top = entry.claims.at(-1);
   const { frame } = entry;
-  move(top?.slot ?? parkingLot(), frame);
+  if (!entry.portal && frame.dataset.frameKey?.startsWith('artifact:') && !framesKeepAlive()
+    && typeof ResizeObserver !== 'undefined' && typeof requestAnimationFrame !== 'undefined') {
+    entry.portal = stationaryPortal(entry);
+  }
+  if (!entry.portal) move(top?.slot ?? parkingLot(), frame);
   frame.className = top?.placement.className ?? '';
   frame.style.cssText = '';
-  Object.assign(frame.style, top?.placement.style ?? { width: '100%', height: '100%', border: '0' });
+  Object.assign(frame.style, top ? { border: '0', ...top.placement.style } : { width: '100%', height: '100%', border: '0' });
   const interactive = top?.placement.interactive ?? false;
   frame.tabIndex = interactive ? 0 : -1;
   if (interactive) frame.removeAttribute('aria-hidden');
   else frame.setAttribute('aria-hidden', 'true');
+  entry.portal?.sync();
 }
 
 /** The frame for `key`, created (and parked) on first use with `url`. A later `url` is ignored. */
@@ -130,22 +198,22 @@ export function claimFrame(key: string, slot: HTMLElement, placement: FramePlace
   place(entry);
   return () => {
     entry.claims = entry.claims.filter((item) => item !== claim);
-    if (entries.get(key) === entry) placeAfterTask(entry);
+    if (entries.get(key) !== entry) return;
+    if (entry.obsolete && entry.claims.length === 0) {
+      entry.portal?.stop();
+      entry.replacement?.remove();
+      entry.frame.remove();
+      entries.delete(key);
+      notify();
+    } else place(entry);
   };
 }
 
-// Entries whose claims changed by a release, placed once the current task ends.
-const releasing = new Set<Entry>();
-
-function placeAfterTask(entry: Entry) {
-  if (releasing.size === 0) {
-    queueMicrotask(() => {
-      const due = [...releasing];
-      releasing.clear();
-      for (const item of due) if (entries.get(item.frame.dataset.frameKey ?? '') === item) place(item);
-    });
+/** Fullscreen the document a slot currently shows, including a buffered old revision or body portal. */
+export function requestFrameFullscreen(slot: HTMLElement): Promise<void> | undefined {
+  for (const entry of entries.values()) {
+    if (entry.claims.at(-1)?.slot === slot) return entry.frame.requestFullscreen?.();
   }
-  releasing.add(entry);
 }
 
 /** Restyle the current claim of `slot` (a card's scale changes as it is measured). */
@@ -157,10 +225,47 @@ export function restyleFrame(key: string, slot: HTMLElement, placement: FramePla
   if (entry.claims.at(-1) === claim) place(entry);
 }
 
-/** Load the App again from `url` (a fresh access session). */
-export function reloadFrame(key: string, url: string): void {
+/** Load again; background refresh prepares a replacement before swapping a loaded document. */
+export function reloadFrame(key: string, url: string, background = false): void {
   const entry = entries.get(key);
   if (!entry) return;
+  if (background && entry.status === 'loaded' && (framesKeepAlive() || entry.portal)) {
+    entry.replacement?.remove();
+    const next = entry.frame.cloneNode(false);
+    if (!(next instanceof HTMLIFrameElement)) return;
+    entry.replacement = next;
+    next.addEventListener('load', () => {
+      if (entries.get(key) !== entry) return;
+      if (entry.frame === next) { entry.status = 'loaded'; notify(); return; }
+      if (entry.replacement !== next) return;
+      const previous = entry.frame;
+      const focused = previous.ownerDocument?.activeElement === previous;
+      entry.frame = next;
+      entry.replacement = undefined;
+      place(entry);
+      previous.remove();
+      if (focused) next.focus({ preventScroll: true });
+      notify();
+    });
+    next.addEventListener('error', () => {
+      if (entry.frame === next) { entry.status = 'failed'; notify(); return; }
+      next.remove();
+      if (entry.replacement === next) entry.replacement = undefined;
+    });
+    next.src = url;
+    // Stay connected in the stationary host, but never cover the old document
+    // while loading. place() restores the claim's styles at the loaded swap.
+    if (entry.portal) {
+      next.style.visibility = 'hidden';
+      next.style.position = 'absolute';
+      next.style.pointerEvents = 'none';
+      entry.portal.host.appendChild(next);
+    }
+    else parkingLot().appendChild(next);
+    return;
+  }
+  entry.replacement?.remove();
+  entry.replacement = undefined;
   entry.status = 'loading';
   entry.frame.src = url;
   notify();
@@ -170,10 +275,13 @@ export function reloadFrame(key: string, url: string): void {
  * Drop every frame whose key is not in `keep` (a new release, a deleted App,
  * another project). `owns` limits the sweep to one kind of frame.
  */
-export function pruneFrames(keep: Set<string>, owns: (key: string) => boolean = () => true): void {
+export function pruneFrames(keep: Set<string>, owns: (key: string) => boolean = () => true, force = false): void {
   let changed = false;
   for (const [key, entry] of entries) {
-    if (!owns(key) || keep.has(key) || entry.claims.length > 0) continue;
+    if (!owns(key) || keep.has(key)) continue;
+    if (!force && entry.claims.length > 0) { entry.obsolete = true; continue; }
+    entry.portal?.stop();
+    entry.replacement?.remove();
     entry.frame.remove();
     entries.delete(key);
     changed = true;

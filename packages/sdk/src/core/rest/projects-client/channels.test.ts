@@ -7,6 +7,13 @@ import {
   getChannelDeliveryHealth,
   removeEmailInbox,
   updateEmailInbox,
+  addPhoneNumber,
+  listPhoneNumbers,
+  removePhoneNumber,
+  searchAvailablePhoneNumbers,
+  updatePhoneNumber,
+  type AvailablePhoneNumber,
+  type PhoneNumber,
   connectEmail,
   listEmailDomains,
   verifyEmailDomain,
@@ -891,6 +898,122 @@ test('removeEmailInbox deletes one inbox and says whether Resend deleted it too'
 test('a refused add surfaces the server error', async () => {
   nextResponse = { status: 400, body: { error: 'Connect your own Resend API key.', code: 'email_key_required' } };
   await expect(addEmailInbox('P1', { username: 'support' })).rejects.toThrow();
+});
+
+// ── Phone numbers: the accounts of the phone connector ──────────────────────
+
+const NUMBER: PhoneNumber = {
+  connection_id: 'c1',
+  phone_number: '+15550100001',
+  label: 'Support line',
+  country: 'US',
+  type: 'local',
+  share: 'project',
+  is_default: true,
+  agent_name: null,
+  sender_policy: { mode: 'allow_all', allowed_numbers: [] },
+  inbound_calls: 'agent',
+  forward_to: null,
+  outbound: 'replies_only',
+  greeting: null,
+  created_at: '2026-12-02T00:00:00.000Z',
+};
+
+describe('phone numbers', () => {
+  test('listPhoneNumbers reads the numbers with whether the channel is on and a carrier exists', async () => {
+    nextResponse = { status: 200, body: { numbers: [NUMBER], enabled: true, available: true } };
+    const list = await listPhoneNumbers('P 1');
+    expect(last()).toMatchObject({ method: 'GET' });
+    expect(last().url).toMatch(/\/workspaces\/P%201\/channels\/phone\/numbers$/);
+    expect(list).toEqual({ numbers: [NUMBER], enabled: true, available: true });
+  });
+
+  test('listPhoneNumbers reports the flag off as enabled false with no numbers', async () => {
+    nextResponse = { status: 200, body: { numbers: [], enabled: false, available: true } };
+    expect(await listPhoneNumbers('P1')).toEqual({ numbers: [], enabled: false, available: true });
+  });
+
+  test('listPhoneNumbers reads a body without fields as no numbers, channel off', async () => {
+    nextResponse = { status: 200, body: {} };
+    expect(await listPhoneNumbers('P1')).toEqual({ numbers: [], enabled: false, available: false });
+  });
+
+  test('searchAvailablePhoneNumbers sends only the filters it is given and returns the numbers', async () => {
+    const found: AvailablePhoneNumber = { phone_number: '+15550100002', region: 'San Francisco, CA', features: ['sms', 'voice'] };
+    nextResponse = { status: 200, body: { numbers: [found] } };
+    const numbers = await searchAvailablePhoneNumbers('P1', { country: 'US', type: 'local', area_code: '415' });
+    expect(last()).toMatchObject({ method: 'GET' });
+    const url = new URL(last().url);
+    expect(url.pathname).toBe('/workspaces/P1/channels/phone/available');
+    expect(Object.fromEntries(url.searchParams)).toEqual({ country: 'US', type: 'local', area_code: '415' });
+    expect(numbers).toEqual([found]);
+
+    await searchAvailablePhoneNumbers('P1');
+    expect(new URL(last().url).search).toBe('');
+  });
+
+  test('searchAvailablePhoneNumbers sends contains and limit as text', async () => {
+    nextResponse = { status: 200, body: { numbers: [] } };
+    expect(await searchAvailablePhoneNumbers('P1', { type: 'toll_free', contains: '777', limit: 5 })).toEqual([]);
+    expect(Object.fromEntries(new URL(last().url).searchParams)).toEqual({ type: 'toll_free', contains: '777', limit: '5' });
+  });
+
+  test('addPhoneNumber posts the chosen number, who it is for and its agent', async () => {
+    nextResponse = { status: 201, body: { ...NUMBER, share: 'me', agent_name: 'support' } };
+    const added = await addPhoneNumber('P1', { phone_number: '+15550100001', share: 'me', label: 'Support line', agent_name: 'support' });
+    expect(last()).toMatchObject({
+      method: 'POST',
+      body: { phone_number: '+15550100001', share: 'me', label: 'Support line', agent_name: 'support' },
+    });
+    expect(last().url).toMatch(/\/workspaces\/P1\/channels\/phone\/numbers$/);
+    expect(added.share).toBe('me');
+  });
+
+  test('updatePhoneNumber patches one number by its connection id', async () => {
+    nextResponse = { status: 200, body: { ...NUMBER, inbound_calls: 'forward', forward_to: '+15550100009' } };
+    const updated = await updatePhoneNumber('P1', 'c/1', { inbound_calls: 'forward', forward_to: '+15550100009' });
+    expect(last()).toMatchObject({ method: 'PATCH', body: { inbound_calls: 'forward', forward_to: '+15550100009' } });
+    expect(last().url).toMatch(/\/workspaces\/P1\/channels\/phone\/numbers\/c%2F1$/);
+    expect(updated.forward_to).toBe('+15550100009');
+  });
+
+  test('updatePhoneNumber sets a number to hand its calls to a client at the audio_url (socket)', async () => {
+    nextResponse = { status: 200, body: { ...NUMBER, inbound_calls: 'socket' } };
+    const updated = await updatePhoneNumber('P1', 'c1', { inbound_calls: 'socket' });
+    expect(last()).toMatchObject({ method: 'PATCH', body: { inbound_calls: 'socket' } });
+    expect(updated.inbound_calls).toBe('socket');
+  });
+
+  test('updatePhoneNumber sends who may reach it and who it may contact first', async () => {
+    nextResponse = { status: 200, body: NUMBER };
+    await updatePhoneNumber('P1', 'c1', {
+      sender_policy: { mode: 'restricted', allowed_numbers: ['+15550100003'] },
+      outbound: 'any',
+      greeting: null,
+    });
+    expect(last().body).toEqual({
+      sender_policy: { mode: 'restricted', allowed_numbers: ['+15550100003'] },
+      outbound: 'any',
+      greeting: null,
+    });
+  });
+
+  test('removePhoneNumber deletes one number', async () => {
+    nextResponse = { status: 200, body: { ok: true } };
+    expect(await removePhoneNumber('P1', 'c1')).toEqual({ ok: true });
+    expect(last()).toMatchObject({ method: 'DELETE' });
+    expect(last().url).toMatch(/\/workspaces\/P1\/channels\/phone\/numbers\/c1$/);
+  });
+
+  test('a refused buy surfaces the server error', async () => {
+    nextResponse = { status: 402, body: { error: 'The workspace has no credits left.', code: 'insufficient_credits' } };
+    await expect(addPhoneNumber('P1', { area_code: '415' })).rejects.toThrow('The workspace has no credits left.');
+  });
+
+  test('the flag off refuses a search', async () => {
+    nextResponse = { status: 403, body: { error: 'This feature is off.', code: 'feature_disabled' } };
+    await expect(searchAvailablePhoneNumbers('P1')).rejects.toThrow();
+  });
 });
 
 test('getDiscordMode returns the Add to Discord link, and unavailable on failure', async () => {

@@ -39,27 +39,9 @@ import {
   featureNotSupportedResponse,
 } from './shared';
 import { rethrowDatabaseError } from '../../shared/database-errors';
-import { analyticsSource, isPersonSource } from '../../middleware/analytics-source';
-import { captureProductEvent } from '../../shared/product-analytics';
+import { captureConnectorEvent, connectorAppLabel } from '../analytics';
 import { workspaceIdParam } from '../../shared/route-params';
 
-/** A product event for the person behind a connector route; agents and API keys send nothing. */
-function captureConnectorEvent(
-  c: Parameters<typeof analyticsSource>[0],
-  admin: { userId: string; accountId: string },
-  projectId: string,
-  event: 'connector_added' | 'connector_connected',
-  properties: Record<string, string | boolean | null>,
-): void {
-  const source = analyticsSource(c);
-  if (!isPersonSource(source)) return;
-  captureProductEvent({
-    userId: admin.userId,
-    accountId: admin.accountId,
-    event,
-    properties: { project_id: projectId, ...properties, source },
-  });
-}
 
 
 /**
@@ -326,9 +308,13 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         const result = await deps.createConnector(projectId, admin.accountId, body, admin.userId);
         // `app` is the catalog app (gmail); `slug` is the customer's own name and stays out.
         if (result.ok) {
-          captureConnectorEvent(c, admin, projectId, 'connector_added', {
+          captureConnectorEvent(c, {
+            workspaceId: projectId,
+            accountId: admin.accountId,
+            userId: admin.userId,
+            event: 'connector_added',
             provider: body.provider ?? null,
-            app: typeof body.app === 'string' ? body.app : null,
+            app: connectorAppLabel(body.provider, body),
           });
         }
         return result.ok
@@ -426,7 +412,16 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       }
       // An MCP connector re-syncs on a credential write: return that run, so
       // the caller sees whether the tools load with the new credential.
-      if (result.ok) captureConnectorEvent(c, admin, projectId, 'connector_connected', { method: 'credential' });
+      if (result.ok) {
+        captureConnectorEvent(c, {
+          workspaceId: projectId,
+          accountId: admin.accountId,
+          userId: admin.userId,
+          event: 'connector_connected',
+          slug,
+          properties: { method: 'credential' },
+        });
+      }
       return result.ok
         ? c.json({ ok: true, ...(result.sync ? { sync: result.sync } : {}) })
         : c.json({ error: result.error }, result.status as 400 | 404 | 409);
@@ -477,7 +472,14 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         return c.json({ error: 'oauth2_token_failed', code: 'oauth2_token_failed', detail }, 503);
       }
       if (!result.ok) return c.json({ error: result.error }, result.status as 400 | 404 | 409);
-      captureConnectorEvent(c, admin, projectId, 'connector_connected', { method: 'oauth2_client' });
+      captureConnectorEvent(c, {
+        workspaceId: projectId,
+        accountId: admin.accountId,
+        userId: admin.userId,
+        event: 'connector_connected',
+        slug,
+        properties: { method: 'oauth2_client' },
+      });
       return c.json({
         ok: true,
         slug,

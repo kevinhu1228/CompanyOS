@@ -14,7 +14,7 @@ environments:
 agents:
   sales:
     description: "The Sales Factory: researches every signup and inbound lead, scores it against the ICP, drafts outreach and meeting briefs, keeps the CRM clean. Never sends a message itself."
-    mode: primary
+    primary: true
     prompt_file: agents/sales.md
     skills:
       - sales-loop

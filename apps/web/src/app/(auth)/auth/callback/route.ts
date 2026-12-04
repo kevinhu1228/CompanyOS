@@ -16,6 +16,8 @@ import {
   parseLastProjectForUser,
   projectPathFromId,
 } from '@kortix/ui/internal/lib/onboarding/landing-destination';
+import { emailLinkPageUrl, isEmailLinkType, RECOVERY_LANDING_PATH } from '@/lib/auth/email-link';
+import { sameOriginRequest } from '@/lib/auth/submit-auth';
 import { getServerPublicEnv } from '@/lib/public-env-server';
 import { createClient } from '@/lib/supabase/server';
 import { ACTIVE_INSTANCE_COOKIE, fetchAccountStateWithToken } from '@kortix/sdk';
@@ -35,6 +37,48 @@ import { NextResponse } from 'next/server';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const tokenHash = searchParams.get('token_hash') || searchParams.get('token');
+  // A token hash on a GET is a link from an email, and a mail scanner may be
+  // the one opening it. Never spend it here: hand it to the page that spends
+  // it only on a POST (lib/auth/email-link.ts). A link in the old shape (a
+  // confirmation mailed before this rule) keeps working through the button.
+  if (tokenHash) {
+    const baseUrl = resolveAuthRedirectBaseUrl(request.nextUrl.origin, getServerPublicEnv().APP_URL);
+    const type = searchParams.get('type');
+    if (!isEmailLinkType(type)) return NextResponse.redirect(`${baseUrl}/auth?error=invalid_otp_type`);
+    const callback = new URL(`${baseUrl}/auth/callback`);
+    for (const [key, value] of searchParams) {
+      if (key !== 'token_hash' && key !== 'token' && key !== 'type' && key !== 'code') callback.searchParams.append(key, value);
+    }
+    return NextResponse.redirect(
+      emailLinkPageUrl({ origin: baseUrl, tokenHash, type, redirectTo: callback.toString() }),
+      { headers: { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } },
+    );
+  }
+  return handleCallback(request, searchParams, 307);
+}
+
+/**
+ * The button on `/auth/email-link` (a same-origin form POST) spends the
+ * emailed token hash here. 303 turns every redirect below into a GET.
+ */
+export async function POST(request: NextRequest) {
+  const baseUrl = resolveAuthRedirectBaseUrl(request.nextUrl.origin, getServerPublicEnv().APP_URL);
+  if (!sameOriginRequest(request)) return NextResponse.redirect(`${baseUrl}/auth?error=invalid_request`, 303);
+  const form = await request.formData().catch(() => null);
+  const searchParams = new URLSearchParams();
+  for (const [key, value] of form ?? []) {
+    if (typeof value === 'string') searchParams.append(key, value);
+  }
+  // Only the token hash is spendable by POST: an OAuth code, a desktop or a
+  // mobile bounce always arrives by GET.
+  for (const key of ['code', 'token', 'desktop', 'mobile_callback', 'error']) searchParams.delete(key);
+  if (!searchParams.get('token_hash')) return NextResponse.redirect(`${baseUrl}/auth?error=missing_token`, 303);
+  return handleCallback(request, searchParams, 303);
+}
+
+async function handleCallback(request: NextRequest, searchParams: URLSearchParams, redirectStatus: 303 | 307) {
+  const redirect = (url: string | URL) => NextResponse.redirect(url, redirectStatus);
   const code = searchParams.get('code');
   const token = searchParams.get('token_hash') || searchParams.get('token');
   const type = searchParams.get('type'); // signup, recovery, etc.
@@ -108,24 +152,20 @@ export async function GET(request: NextRequest) {
       expiredUrl.searchParams.set('expired', 'true');
       if (next) expiredUrl.searchParams.set('returnUrl', next);
 
-      return NextResponse.redirect(expiredUrl);
+      return redirect(expiredUrl);
     }
 
     // For other errors, redirect to auth page with error
-    return NextResponse.redirect(`${baseUrl}/auth?error=${encodeURIComponent(error)}`);
+    return redirect(`${baseUrl}/auth?error=${encodeURIComponent(error)}`);
   }
 
   const supabase = await createClient();
 
   // Only email OTP types are valid for token-hash verification. Never forward
   // verification credentials to /auth, which does not consume them.
-  const isEmailOtpType = (value: string | null): value is EmailOtpType =>
-    ['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email'].some(
-      (allowed) => allowed === value,
-    );
-  const otpType = isEmailOtpType(type) ? type : null;
+  const otpType: EmailOtpType | null = isEmailLinkType(type) ? type : null;
   if (token && !otpType) {
-    return NextResponse.redirect(`${baseUrl}/auth?error=invalid_otp_type`);
+    return redirect(`${baseUrl}/auth?error=invalid_otp_type`);
   }
 
   // Both exchanges establish the identity used by the same success path below.
@@ -138,7 +178,7 @@ export async function GET(request: NextRequest) {
           : null;
       // Unreachable (the branch guarantees one credential) — the type system
       // needs the narrowing.
-      if (!exchange) return NextResponse.redirect(`${baseUrl}/auth`);
+      if (!exchange) return redirect(`${baseUrl}/auth`);
       const { data, error } = exchange;
 
       if (error) {
@@ -156,7 +196,7 @@ export async function GET(request: NextRequest) {
           const resumeUrl = new URL(`${baseUrl}/auth`);
           resumeUrl.searchParams.set('pkce_code', code);
           if (next) resumeUrl.searchParams.set('returnUrl', next);
-          return NextResponse.redirect(resumeUrl);
+          return redirect(resumeUrl);
         }
 
         // Check if the error is due to expired/invalid link
@@ -175,14 +215,17 @@ export async function GET(request: NextRequest) {
           expiredUrl.searchParams.set('expired', 'true');
               if (next) expiredUrl.searchParams.set('returnUrl', next);
 
-          return NextResponse.redirect(expiredUrl);
+          return redirect(expiredUrl);
         }
 
         console.error('Error exchanging code for session:', error);
-        return NextResponse.redirect(`${baseUrl}/auth?error=${encodeURIComponent(error.message)}`);
+        return redirect(`${baseUrl}/auth?error=${encodeURIComponent(error.message)}`);
       }
 
-      let finalDestination = next;
+      // A verified recovery link opens the new-password form, whatever else
+      // the account's landing rules would pick.
+      const isRecovery = Boolean(token) && otpType === 'recovery';
+      let finalDestination = isRecovery ? RECOVERY_LANDING_PATH : next;
       let shouldClearReferralCookie = false;
       let authEvent = 'login';
       let authMethod = 'email';
@@ -214,6 +257,7 @@ export async function GET(request: NextRequest) {
         // now known. No cookie, or one with no owner, means the bounce was
         // unattributed and the return URL stands.
         if (
+          !isRecovery &&
           shouldDemoteReturnUrl({
             bouncedOwnerId: parseAuthBounceOwner(request.cookies.get(AUTH_BOUNCE_COOKIE)?.value),
             signedInUserId: data.user.id,
@@ -263,7 +307,7 @@ export async function GET(request: NextRequest) {
         // at /invites/:id must be honored verbatim so they reach the accept/decline
         // dialog, instead of being bounced to the billing page or the door
         // (either of which skips the dialog and leaves the invite unaccepted).
-        if (billingEnabled && backendUrl && accessToken && !isInviteReturnUrl(next)) {
+        if (billingEnabled && backendUrl && accessToken && !isRecovery && !isInviteReturnUrl(next)) {
           try {
             const accountState = await fetchAccountStateWithToken({
               backendUrl,
@@ -308,11 +352,11 @@ export async function GET(request: NextRequest) {
       // Web redirect - include auth event params for client-side tracking
       // An installed desktop shell loads only its own app paths (/projects):
       // a redirect to /workspaces would open in the system browser.
-      if (isDesktopShell(request.headers?.get('user-agent'))) finalDestination = desktopShellPath(finalDestination);
+      if (!isRecovery && isDesktopShell(request.headers?.get('user-agent'))) finalDestination = desktopShellPath(finalDestination);
       const redirectUrl = new URL(`${baseUrl}${finalDestination}`);
       redirectUrl.searchParams.set('auth_event', authEvent);
       redirectUrl.searchParams.set('auth_method', authMethod);
-      const response = NextResponse.redirect(redirectUrl);
+      const response = redirect(redirectUrl);
 
       // The bounce is spent: its attribution has been used to resolve this
       // destination and must not survive to demote the next sign-in.
@@ -329,10 +373,10 @@ export async function GET(request: NextRequest) {
       return response;
     } catch (error) {
       console.error('Unexpected error in auth callback:', error);
-      return NextResponse.redirect(`${baseUrl}/auth?error=unexpected_error`);
+      return redirect(`${baseUrl}/auth?error=unexpected_error`);
     }
   }
 
   // No code or token - redirect to auth page
-  return NextResponse.redirect(`${baseUrl}/auth`);
+  return redirect(`${baseUrl}/auth`);
 }

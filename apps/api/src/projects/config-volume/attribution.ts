@@ -45,12 +45,18 @@ function clean(value: string, refused: RegExp, max: number): string | null {
   return VISIBLE.test(capped) ? capped : null;
 }
 
+const name = (value: string | null | undefined, max: number) => (value ? clean(value, NAME_REFUSED, max) : null);
+
+/** An author's id cleaned as Platinum stores it; null when nothing visible is left (null, empty, or only refused characters). */
+export function cleanAuthorId(id: string | null | undefined): string | null {
+  return name(id, ATTRIBUTION_LIMITS.id);
+}
+
 /** `on_behalf_of` and `message` for a config save by `author`, every value one Platinum accepts. */
 export function configAttribution(author: ConfigAuthor, message: string | null | undefined): VolumeAttribution {
-  const name = (value: string | null | undefined, max: number) => (value ? clean(value, NAME_REFUSED, max) : null);
   const kind = name(author.kind, ATTRIBUTION_LIMITS.kind) ?? 'system';
-  // A system author has no id: its kind names it.
-  const id = name(author.id, ATTRIBUTION_LIMITS.id) ?? kind;
+  // A system author has no id: its kind names it, because Platinum needs one.
+  const id = cleanAuthorId(author.id) ?? kind;
   const label = name(author.label, ATTRIBUTION_LIMITS.label) ?? id;
   const said = message ? clean(message, MESSAGE_REFUSED, ATTRIBUTION_LIMITS.message) : null;
   return { on_behalf_of: { kind, id, label }, ...(said ? { message: said } : {}) };

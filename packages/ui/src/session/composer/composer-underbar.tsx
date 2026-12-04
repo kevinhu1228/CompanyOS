@@ -55,6 +55,8 @@ export interface ComposerUnderbarProps {
    *  composer.tsx) — this component does no further filtering. */
   agents: Agent[];
   selectedAgent: string | null;
+  /** The project's default agent: the picker keeps it beside the primary agents. */
+  defaultAgent?: string | null;
   agentMenuOpen?: boolean;
   onAgentMenuOpenChange?: (open: boolean) => void;
   onAgentChange?: (agentName: string | null) => void;
@@ -105,6 +107,7 @@ export function ComposerUnderbar({
   hideAgentPicker = false,
   agents,
   selectedAgent,
+  defaultAgent,
   agentMenuOpen,
   onAgentMenuOpenChange,
   onAgentChange,
@@ -210,6 +213,7 @@ export function ComposerUnderbar({
             // A fixed agent (a DM): the picker lists only it.
             agents={noAccessibleAgents ? EMPTY_AGENTS : agentLocked ? fixedAgentRoster(agents, selectedAgent) : agents}
             selectedAgent={selectedAgent}
+            defaultAgent={defaultAgent}
             open={agentMenuOpen}
             onOpenChange={onAgentMenuOpenChange}
             onSelect={onAgentChange ?? NO_AGENT_SELECT}

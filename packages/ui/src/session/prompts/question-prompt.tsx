@@ -384,7 +384,9 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
     const showFooter = stepButtons || (Boolean(onDiscuss) && !composerHost);
 
     return (
-      <div className="relative isolate z-10 w-full">
+      // `wrap-anywhere`: the agent writes the question and its options; a long
+      // unbroken string wraps instead of scrolling the card sideways.
+      <div className="relative isolate z-10 w-full wrap-anywhere">
         <div className="flex w-full items-start gap-2 pt-0.5 pr-1 pl-3">
           {collapsed ? (
             <button

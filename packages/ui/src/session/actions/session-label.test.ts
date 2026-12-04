@@ -246,6 +246,16 @@ describe('matchesSourceFilters', () => {
     expect(matchesSourceFilters(manual, ['schedule'], testUiTranslator)).toBe(false);
   });
 
+  test('a run of a workspace event trigger reads Event, never Webhook, and names the event that started it', () => {
+    const run = makeSession({
+      metadata: { trigger_source: 'log', trigger_type: 'log', trigger_slug: 'on-lead', caused_by_event_id: 'e1' },
+    });
+    expect(sessionSource(run, testUiTranslator)).toEqual({ kind: 'event', label: 'Event', triggerSlug: 'on-lead', eventId: 'e1' });
+    // A run with no event keeps the old shape: no `eventId` key at all.
+    const cron = makeSession({ metadata: { trigger_source: 'cron', trigger_type: 'cron', trigger_slug: 'nightly' } });
+    expect('eventId' in sessionSource(cron, testUiTranslator)).toBe(false);
+  });
+
   test('a scheduled fire of the same trigger keeps its kind', () => {
     const scheduled = makeSession({
       metadata: { trigger_source: 'cron', trigger_type: 'cron', trigger_slug: 'dogfood-cron' },

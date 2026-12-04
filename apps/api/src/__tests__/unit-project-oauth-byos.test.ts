@@ -24,6 +24,11 @@ const PROJECT_ACTIONS = {
   PROJECT_SECRET_WRITE: 'project.secret.write',
 };
 mock.module('../iam', () => ({ PROJECT_ACTIONS }));
+// No account here keeps an EU data boundary; its own module pulls the IAM graph mocked above.
+mock.module('../accounts/data-boundary', () => ({
+  accountDataBoundary: async () => null,
+  dataBoundaryRefusal: () => ({}),
+}));
 
 const capabilityChecks: Array<{ userId: string; action: string }> = [];
 const auditEvents: Array<Record<string, unknown>> = [];

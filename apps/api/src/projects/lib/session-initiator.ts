@@ -29,9 +29,9 @@ export function resolveRootSessionInitiator(input: {
   const source = typeof input.source === 'string' ? input.source : '';
   if (source.startsWith('trigger:')) return { type: 'trigger', id: input.triggerSlug || null };
   if (source.startsWith('system:')) return { type: 'system', id: source };
-  // Email, Telegram and Discord senders are never Kortix identities: the actor
-  // is the account-owner stand-in, not the person who started the run.
-  if (source === 'email' || source === 'telegram' || source === 'discord') return { type: 'channel', id: source };
+  // Email, Telegram, Discord and phone senders are never Kortix identities: the
+  // actor is the account-owner stand-in, not the person who started the run.
+  if (source === 'email' || source === 'telegram' || source === 'discord' || source === 'phone') return { type: 'channel', id: source };
   if ((source === 'slack' || source === 'teams') && !input.channelSenderIsLinked) {
     return { type: 'channel', id: source };
   }
@@ -46,6 +46,7 @@ const CHANNEL_LABELS: Record<string, string> = {
   teams: 'Teams',
   email: 'Email',
   telegram: 'Telegram',
+  phone: 'Phone',
 };
 
 /** The display name of a session's starter. `identityName` resolves a member

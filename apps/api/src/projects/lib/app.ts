@@ -39,6 +39,15 @@ export const sessionsApp = makeOpenApiApp<AppEnv>();
 
 export const ProjectSchema = ContractProjectSchema.openapi('Project');
 
+/**
+ * `data_boundary` on a new workspace: `POST /v1/workspaces`, and
+ * `POST /v1/projects/provision` (or `/provision-stream`) with `new_workspace`.
+ */
+export const DATA_BOUNDARY_FIELD = z.enum(['eu']).nullable().optional().openapi({
+  description:
+    "'eu' starts the workspace inside the EU data boundary: the switch is on before its Files or first sandbox exist, so they are created in the EU. Absent or null: off. Any other value answers 400 invalid_data_boundary. Audited as account.data_boundary.enable.",
+});
+
 export const SessionSchema = ContractProjectSessionSchema.openapi('Session');
 
 export const SessionStartResultSchema = ContractSessionStartResultSchema.openapi('SessionStartResult');
@@ -80,6 +89,8 @@ export const TriggerFireResultSchema = z
     deduped: z.boolean(),
     /** The run this fire wrote to the trigger's history (KRTX-1743). */
     run_id: z.string().nullable().optional(),
+    /** The workspace event the fire is (`webhook.received`, `trigger.fired_manually`). */
+    event_id: z.string().nullable().optional(),
   })
   .openapi('TriggerFireResult');
 

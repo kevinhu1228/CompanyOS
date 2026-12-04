@@ -28,9 +28,9 @@ export function commitAll(repo: string, message: string): string {
   return git(repo, 'rev-parse', 'HEAD')
 }
 
-export function initRepo(dir: string): void {
+export function initRepo(dir: string, opts: { objectFormat?: 'sha1' | 'sha256' } = {}): void {
   mkdirSync(dir, { recursive: true })
-  git(dir, 'init', '--initial-branch=main', '--quiet')
+  git(dir, 'init', '--initial-branch=main', '--quiet', `--object-format=${opts.objectFormat ?? 'sha1'}`)
   git(dir, 'config', 'user.email', 't@t.co')
   git(dir, 'config', 'user.name', 'T')
 }
@@ -77,6 +77,7 @@ export function buildRelease(
     release_id: createHash('sha256').update(`${tree}:${etag ?? ''}`).digest('hex'),
     mode: 'follow-base',
     source_commit: commit,
+    source_version: null,
     config_tree_id: tree,
     archive: { url: `/v1/projects/${projectId}/config-archives/${tree}`, bytes: archive.length },
     files,
@@ -87,6 +88,35 @@ export function buildRelease(
     snapshot: null,
   }
   return { descriptor, archive }
+}
+
+/**
+ * The API's release of config volume version `version` (apps/api
+ * config-releases/volume-release.ts), from a repository in SHA-256 object
+ * format: its blob and tree ids have the API's shape (64 hex, SHA-256 git
+ * blob ids). `source_version` names the version, `source_commit` is the
+ * stand-in (no git object), the archive URL carries `?version=`, and the
+ * release id names the version.
+ */
+export function buildVolumeRelease(
+  repo: string,
+  commit: string,
+  version: string,
+  opts: Parameters<typeof buildRelease>[2] = {},
+): BuiltRelease {
+  const { descriptor, archive } = buildRelease(repo, commit, opts)
+  const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
+  return {
+    archive,
+    descriptor: {
+      ...descriptor,
+      format: 'config-release-v3',
+      release_id: sha256(`${descriptor.config_tree_id}:${descriptor.compiled_governance_etag ?? ''}:${version}`),
+      source_commit: sha256(`config-volume-version:${version}`),
+      source_version: version,
+      archive: { url: `${descriptor.archive!.url}?version=${version}`, bytes: archive.length },
+    },
+  }
 }
 
 /**
@@ -125,7 +155,8 @@ export interface FakeApi {
   storageUrl: string
   /** Every descriptor request: its body and Authorization header. */
   descriptorRequests: Array<{ body: unknown; authorization: string | null; path: string }>
-  archiveRequests: Array<{ authorization: string | null; path: string }>
+  /** `query` is the URL's search string (`?version=…`), '' when it has none. */
+  archiveRequests: Array<{ authorization: string | null; path: string; query: string }>
   storageRequests: Array<{ authorization: string | null; path: string }>
   /** Store objects by path (a published descriptor), served before any archive. */
   storageObjects: Map<string, Buffer>
@@ -175,7 +206,7 @@ export function startFakeApi(token = 'sandbox-token'): FakeApi {
       }
       const archive = /^\/v1\/projects\/[^/]+\/config-archives\/([0-9a-f]+)$/.exec(url.pathname)
       if (req.method === 'GET' && archive) {
-        state.archiveRequests.push({ authorization, path: url.pathname })
+        state.archiveRequests.push({ authorization, path: url.pathname, query: url.search })
         if (authorization !== `Bearer ${token}`) return new Response('unauthorized', { status: 401 })
         if (state.archiveOverride) return Response.json(state.archiveOverride.json, { status: state.archiveOverride.status })
         if (state.redirectToStorage) {

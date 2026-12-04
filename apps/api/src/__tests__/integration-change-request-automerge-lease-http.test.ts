@@ -35,7 +35,7 @@ mock.module('../projects/change-requests', () => ({
   },
 }));
 
-const { accountTokens, changeRequests, readStoredAgentGrant } = await import('@kortix/db');
+const { changeRequests } = await import('@kortix/db');
 const { eq, sql } = await import('drizzle-orm');
 const { autoMergeAfterPush, setAutoMergeSleepForTests } = await import('../projects/change-request-automerge');
 const { loadProjectRow } = await import('../projects/lib/project-access');
@@ -56,7 +56,7 @@ interface CrBody {
 }
 
 async function openBroken(session: Session): Promise<CrBody> {
-  world.pushBranch(session.branch, { 'kortix.yaml': BROKEN });
+  await world.pushBranch(session.branch, { 'kortix.yaml': BROKEN });
   const res = await world.post(crs(), session.secret, { title: 'Change', head_ref: session.branch });
   const body = (await res.json()) as CrBody;
   expect(res.status).toBe(201);
@@ -65,13 +65,10 @@ async function openBroken(session: Session): Promise<CrBody> {
 }
 
 async function afterPush(session: Session, newSha: string) {
-  const [token] = await db.select().from(accountTokens).where(eq(accountTokens.tokenId, session.tokenId));
   return autoMergeAfterPush({
     project: (await loadProjectRow(world.project.project_id))!,
     sessionId: session.sessionId,
-    userId: token!.userId,
     tokenId: session.tokenId,
-    agentGrant: readStoredAgentGrant(token!.agentGrant),
     updates: [{ ref: `refs/heads/${session.branch}`, newSha }],
   });
 }
@@ -100,11 +97,11 @@ describe('a push that lands during a run is checked', () => {
   test('A, then B pushed and noted during the run for A: B is checked and merges; no reason names A', async () => {
     const builder = await world.session('builder', world.MANAGER);
     const cr = await openBroken(builder);
-    const a = world.pushBranch(builder.branch, { 'notes/a.md': 'a\n' }, builder.branch);
+    const a = await world.pushBranch(builder.branch, { 'notes/a.md': 'a\n' }, builder.branch);
     let b = '';
     let rowsOfB = null as unknown[] | null;
     duringRun = async () => {
-      b = world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST }, builder.branch);
+      b = await world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST }, builder.branch);
       rowsOfB = await afterPush(builder, b);
     };
     const waits: number[] = [];
@@ -127,7 +124,7 @@ describe('a push that lands during a run is checked', () => {
     setAutoMergeSleepForTests(async (ms) => {
       waits.push(ms);
       if (waits.length === 1) {
-        const b = world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST, 'notes/b.md': 'b\n' }, builder.branch);
+        const b = await world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST, 'notes/b.md': 'b\n' }, builder.branch);
         rowsOfB = await afterPush(builder, b);
       }
     });
@@ -143,9 +140,9 @@ describe('a push that lands during a run is checked', () => {
   test('A, then a force-push to C that does not contain A, noted during the run: C is checked and merges', async () => {
     const builder = await world.session('builder', world.MANAGER);
     await openBroken(builder);
-    const a = world.pushBranch(builder.branch, { 'notes/force-a.md': 'a\n' }, builder.branch);
+    const a = await world.pushBranch(builder.branch, { 'notes/force-a.md': 'a\n' }, builder.branch);
     duringRun = async () => {
-      const c = world.pushBranch(builder.branch, { 'notes/force-c.md': 'c\n' }, 'main', true);
+      const c = await world.pushBranch(builder.branch, { 'notes/force-c.md': 'c\n' }, 'main', true);
       expect(await afterPush(builder, c)).toEqual([]);
     };
     const waits: number[] = [];
@@ -173,7 +170,7 @@ describe('a push that lands during a run is checked', () => {
         .set({ metadata: sql`${changeRequests.metadata} - 'auto_merge_lease'` })
         .where(eq(changeRequests.crId, cr.cr_id));
     };
-    const fixed = world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST }, builder.branch);
+    const fixed = await world.pushBranch(builder.branch, { 'kortix.yaml': MANIFEST }, builder.branch);
 
     expect((await afterPush(builder, fixed)).map((r) => r.status)).toEqual(['merged']);
   });

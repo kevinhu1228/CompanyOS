@@ -28,7 +28,7 @@ test('a run is a due-at row with an App target, and a manifest reconcile never p
   expect(stored?.nextFireAt?.toISOString()).toBe(runAt.toISOString());
   expect((stored?.scheduleSpec as { target: unknown }).target).toEqual({ app: 'watcher', path: '/tick', method: 'POST', payload: { n: 1 } });
 
-  expect(await reconcileProjectTriggerRuntime(project.project_id, [])).toEqual({ upserted: 0, removed: 0 });
+  expect(await reconcileProjectTriggerRuntime(project.project_id, [])).toEqual({ upserted: 0, removed: 0, created: [] });
   expect(await row(run.runId)).toBeDefined();
 });
 

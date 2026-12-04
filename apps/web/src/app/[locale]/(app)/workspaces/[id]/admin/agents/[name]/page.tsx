@@ -23,6 +23,7 @@ export default function ProjectAdminAgentPage() {
     <ProjectAdminRoute
       projectId={projectId}
       section="agents"
+      agentPage
       content={
         <AgentPage
           key={agentName}

@@ -85,6 +85,7 @@ export async function resolveSessionSecretReach(
     repoUrl: project.repoUrl ?? '',
     defaultBranch: project.defaultBranch,
     manifestPath: project.manifestPath,
+    metadata: project.metadata,
     sessionAgent: agent,
     sessionId,
     // The human may have just changed the grant in Customize; read it fresh.

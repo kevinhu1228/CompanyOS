@@ -31,6 +31,7 @@ const KORTIX_SETUP_COMMAND: Record<string, string> = {
   slack: 'kortix channels connect',
   teams: 'kortix channels connect --platform teams',
   email: 'kortix channels email connect',
+  phone: 'kortix channels phone numbers add',
   computer: 'npx --yes @kortix/agent-tunnel@latest connect',
 };
 

@@ -10,11 +10,11 @@ const agents = [
 ];
 
 describe('goalAgentCandidates', () => {
-  test('a default without Files (My Kortix) is skipped: primary agents with Files first, then subagents', () => {
-    expect(goalAgentCandidates({ default_agent: 'mykortix', agents })).toEqual(['worker', 'helper']);
+  test('a default without Files (My Kortix) is skipped: primary agents with Files first, then the rest', () => {
+    expect(goalAgentCandidates({ default_agent: 'mykortix', agents })).toEqual(['worker', 'hidden-one', 'helper']);
   });
   test('a default that can work a goal comes first', () => {
-    expect(goalAgentCandidates({ default_agent: 'helper', agents })).toEqual(['helper', 'worker']);
+    expect(goalAgentCandidates({ default_agent: 'helper', agents })).toEqual(['helper', 'worker', 'hidden-one']);
   });
   test('no agent with Files, or no config → empty', () => {
     expect(goalAgentCandidates({ default_agent: 'mykortix', agents: [agents[0]!] })).toEqual([]);

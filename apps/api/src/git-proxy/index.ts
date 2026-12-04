@@ -32,6 +32,7 @@ import { deriveRequestContext } from '../middleware/iam-request-context';
 import { getAgentGrant } from '../middleware/agent-scope';
 import {
   MAX_COMMAND_SECTION_BYTES,
+  acceptedRefsOf,
   encodeReportStatus,
   isDelete,
   parseReceivePackCommands,
@@ -54,10 +55,21 @@ import {
 import { fetchUpstreamBuffered } from './upstream';
 import { auth, makeOpenApiApp } from '../openapi';
 import { loadGitProject } from '../projects/lib/git';
-import { afterBodyEnds } from './after-body';
+import { beforeAnswerEnds } from './answer-end';
 import { resolveFeatureFlag } from '../feature-flags/registry';
-import { MAX_CHECKED_PUSH_BYTES, autoMergeAfterPush, pushedManifestRefusal, pushedManifestSyntaxError } from '../projects/surface';
+import {
+  MAX_CHECKED_PUSH_BYTES,
+  autoMergeAfterPush,
+  markForeignSessionBranchPush,
+  recordSessionBranchMove,
+  pushedChangedPaths,
+  pushedManifestRefusal,
+  pushedManifestSyntaxError,
+  refusedServedConfigPaths,
+  volumeServedWriteRule,
+} from '../projects/surface';
 import { refreshMirror, runGit } from '../projects/git/mirror';
+import { logger } from '../lib/logger';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, rename, rm, stat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -197,6 +209,8 @@ async function forwardAuthorized(
   body: ReadableStream<Uint8Array> | null,
   /** The ref updates of a receive-pack, read by `gateReceivePack`. */
   pushedRefs: readonly RefUpdate[] = [],
+  /** The client asked for a sideband-framed receive-pack answer. */
+  sideband = false,
 ): Promise<Response> {
   const projectId = auth.project.projectId;
   let upstream: UpstreamGit | null;
@@ -360,23 +374,57 @@ async function forwardAuthorized(
     })();
   }
 
-  // Auto-merge reads the pushed refs only after the upstream answer ended: a
-  // 2xx status comes before the per-ref result, and a refused ref still
-  // answers 200. Its run checks that the branch holds the pushed commit. Only
-  // a session's push to a project with the flag on is wrapped; every other
-  // answer passes through untouched.
-  if (
-    pushAnswered &&
-    auth.principal.kind === 'session' &&
-    pushedRefs.length > 0 &&
-    resolveFeatureFlag(auth.project.metadata, 'change_request_automerge')
-  ) {
-    return new Response(afterBodyEnds(res.body, () => autoMergePushedChangeRequests(auth, pushedRefs)), {
+  // A session's push to its own branch, in a project with the flag on: the
+  // answer's per-ref result says whether the upstream took it (a 2xx status
+  // comes before it, and a refused ref still answers 200). The accepted new
+  // tip is recorded on the session before the client gets the answer's last
+  // bytes, then auto-merge runs for it. The bytes are the upstream's; every
+  // other answer passes through untouched.
+  const ownRef = auth.principal.kind === 'session' ? `refs/heads/${auth.principal.branch}` : null;
+  const ownUpdate = ownRef ? pushedRefs.find((u) => u.ref === ownRef) : undefined;
+  if (pushAnswered && ownUpdate && resolveFeatureFlag(auth.project.metadata, 'change_request_automerge')) {
+    return new Response(beforeAnswerEnds(res.body, (answer) => recordOwnBranchPush(auth, ownUpdate, answer, sideband)), {
       status: res.status,
       headers: respHeaders,
     });
   }
   return new Response(res.body, { status: res.status, headers: respHeaders });
+}
+
+/**
+ * The upstream answered a session's push to its own branch (flag on). When
+ * the answer reports the ref `ok`, the new tip is recorded on the session
+ * (`recordSessionBranchMove`: an old commit that is not the recorded tip
+ * marks the branch foreign too), and auto-merge starts for it. A refused or
+ * unreadable answer records and starts nothing. A record write that fails
+ * starts nothing either: the recorded tip is then not the branch tip, so
+ * every later check holds for a person.
+ */
+async function recordOwnBranchPush(
+  auth: Extract<GitProxyAuth, { ok: true }>,
+  update: RefUpdate,
+  answer: Uint8Array | null,
+  sideband: boolean,
+): Promise<void> {
+  const principal = auth.principal;
+  if (principal.kind !== 'session' || !answer || !acceptedRefsOf(answer, { sideband })?.has(update.ref)) return;
+  try {
+    const { recorded } = await recordSessionBranchMove({
+      projectId: auth.project.projectId,
+      sessionId: principal.sessionId,
+      branch: principal.branch,
+      oldSha: update.oldSha,
+      newSha: update.newSha,
+    });
+    if (!recorded) return;
+  } catch (error) {
+    logger.warn('[git-proxy] could not record a session push on the session; its requests hold for a person', {
+      projectId: auth.project.projectId,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return;
+  }
+  autoMergePushedChangeRequests(auth, [update]);
 }
 
 /**
@@ -417,10 +465,12 @@ export function movesDefaultBranch(updates: readonly RefUpdate[], defaultBranch:
  * import: `projects/lib` is a heavy graph this module does not load eagerly.
  */
 /**
- * A session pushed its branch and the upstream answer ended: an open
- * change request it opened from that branch merges by itself when auto-merge
- * applies (projects/change-request-automerge.ts). Fire-and-forget: the answer
- * never waits for a merge. A person's push never auto-merges.
+ * The upstream took a session's push to its own branch and the new tip is
+ * recorded: an open change request it opened from that branch merges by
+ * itself when auto-merge applies (projects/change-request-automerge.ts).
+ * Fire-and-forget: the answer never waits for a merge. A person's push never
+ * auto-merges. Only the token id goes on: `auth` can be the authorization
+ * memo's copy, and the run reads who the token acts as, and its grant, itself.
  */
 function autoMergePushedChangeRequests(auth: Extract<GitProxyAuth, { ok: true }>, updates: readonly RefUpdate[]): void {
   if (updates.length === 0 || auth.principal.kind !== 'session') return;
@@ -430,9 +480,7 @@ function autoMergePushedChangeRequests(auth: Extract<GitProxyAuth, { ok: true }>
       autoMergeAfterPush({
         project: auth.project,
         sessionId: principal.sessionId,
-        userId: principal.userId ?? null,
         tokenId: principal.tokenId ?? null,
-        agentGrant: auth.agentGrant,
         updates,
       }),
     )
@@ -460,7 +508,7 @@ function notifyPushedBranches(projectId: string, updates: readonly RefUpdate[]):
 async function gateReceivePack(
   c: any,
   auth: Extract<GitProxyAuth, { ok: true }>,
-): Promise<Response | { body: ReadableStream<Uint8Array>; updates: RefUpdate[] }> {
+): Promise<Response | { body: ReadableStream<Uint8Array>; updates: RefUpdate[]; sideband: boolean }> {
   // git never content-encodes a receive-pack body (it gzips upload-pack
   // requests only, verified against git 2.39.1). If one ever arrives encoded we
   // cannot read the commands, so we refuse instead of forwarding unexamined.
@@ -521,22 +569,42 @@ async function gateReceivePack(
       });
     }
   }
-  // A push that lands a kortix.yaml that is not YAML on the default branch is
-  // refused: the project would run its last good version until a fix. The
-  // check reads the pack, so only these pushes are buffered (up to
-  // MAX_CHECKED_PUSH_BYTES); every case it cannot decide is forwarded.
-  if (denials.length === 0 && toDefault.length === 1) {
-    let complete = false;
+  // The checks below read the pack, so only a push to the default branch is
+  // buffered (up to MAX_CHECKED_PUSH_BYTES). Undefined: larger, not read whole.
+  const readPack = async (): Promise<Uint8Array | null | undefined> => {
     while (buffered <= MAX_CHECKED_PUSH_BYTES) {
       const { done, value } = await reader.read();
-      if (done) {
-        complete = true;
-        break;
-      }
+      if (done) return packOf(joinChunks(chunks, buffered), parsed);
       chunks.push(value);
       buffered += value.length;
     }
-    const pack = complete ? packOf(joinChunks(chunks, buffered), parsed) : null;
+    return undefined;
+  };
+  // A workspace served from its config volume refuses a push to its default
+  // branch that changes a config path: it would land in git while every reader
+  // serves the volume. A push it cannot check is refused too. Session branches
+  // are unchanged.
+  if (denials.length === 0 && toDefault.length === 1) {
+    const rule = await volumeServedWriteRule(auth.project, auth.project.defaultBranch);
+    if (rule) {
+      const pack = await readPack();
+      const project = pack === undefined ? null : await loadGitProject({ row: auth.project }).catch(() => null);
+      const paths = project ? await pushedChangedPaths(project, toDefault[0]!, pack ?? null) : null;
+      const refused = paths ? refusedServedConfigPaths(rule, paths) : null;
+      if (!refused || refused.length > 0) {
+        const reason =
+          `${CONFIG_VOLUME_SERVED_REASON}${refused ? ` (${refused.slice(0, 5).join(', ')}${refused.length > 5 ? ', …' : ''})` : ' (the push could not be checked)'}`;
+        for (const u of parsed.updates) {
+          denials.push({ ref: u.ref, reason: u.ref === defaultRef ? reason : `not pushed: ${auth.project.defaultBranch} was refused` });
+        }
+      }
+    }
+  }
+  // A push that lands a kortix.yaml that is not YAML on the default branch is
+  // refused: the project would run its last good version until a fix. Every
+  // case the check cannot decide is forwarded.
+  if (denials.length === 0 && toDefault.length === 1) {
+    const pack = await readPack();
     if (pack) {
       const project = await loadGitProject({ row: auth.project }).catch(() => null);
       const error = project ? await pushedManifestSyntaxError(project, toDefault[0]!, pack) : null;
@@ -548,6 +616,12 @@ async function gateReceivePack(
         }
       }
     }
+  }
+  // Last, once the push is allowed: a push to a session's branch by anyone
+  // else marks that session before the upstream sees the push, and a mark
+  // that cannot be written refuses it.
+  if (denials.length === 0 && !(await markedForeignSessionBranches(auth, parsed.updates))) {
+    for (const u of parsed.updates) denials.push({ ref: u.ref, reason: FOREIGN_PUSH_UNRECORDED_REASON });
   }
   if (denials.length > 0) {
     // Refuse before a single pack byte is uploaded. The client is mid-send;
@@ -582,6 +656,7 @@ async function gateReceivePack(
   const prefix = joinChunks(chunks, buffered);
   return {
     updates: parsed.updates,
+    sideband: wantsSideband(parsed.capabilities),
     body: new ReadableStream<Uint8Array>({
       start(controller) {
         if (prefix.length > 0) controller.enqueue(prefix);
@@ -597,6 +672,49 @@ async function gateReceivePack(
     }),
   };
 }
+
+/** The reason git prints for a push whose mark on a session could not be written. */
+const FOREIGN_PUSH_UNRECORDED_REASON =
+  'not pushed: the push to a session branch could not be recorded on that session; retry the push';
+
+/**
+ * A push to a session's own branch by anyone but that session (a person, or
+ * another session that may push any ref) marks that session: its change
+ * requests stop merging by themselves (projects/change-request-automerge.ts).
+ * Written in every project, whatever the auto-merge flag says, so a flag
+ * turned on later still sees the push. One indexed UPDATE, only for a push
+ * that names a branch other than the pusher's own and the default branch
+ * (no session's branch is the default branch). False when the write failed.
+ */
+async function markedForeignSessionBranches(
+  auth: Extract<GitProxyAuth, { ok: true }>,
+  updates: readonly RefUpdate[],
+): Promise<boolean> {
+  const principal = auth.principal;
+  const skip = new Set([`refs/heads/${auth.project.defaultBranch}`, ...(principal.kind === 'session' ? [`refs/heads/${principal.branch}`] : [])]);
+  const branches = updates
+    .filter((u) => u.ref.startsWith('refs/heads/') && !skip.has(u.ref))
+    .map((u) => u.ref.slice('refs/heads/'.length));
+  if (branches.length === 0) return true;
+  try {
+    await markForeignSessionBranchPush({
+      projectId: auth.project.projectId,
+      branches: [...new Set(branches)],
+      pusherSessionId: principal.kind === 'session' ? principal.sessionId : null,
+    });
+    return true;
+  } catch (error) {
+    logger.warn('[git-proxy] could not mark a push to a session branch; refusing the push', {
+      projectId: auth.project.projectId,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return false;
+  }
+}
+
+/** The reason git prints for a push refused on a workspace served from its config volume. */
+const CONFIG_VOLUME_SERVED_REASON =
+  'served_from_config_volume: this workspace is served from its config volume, so config changes to the default branch are not available yet';
 
 /** The pack of a receive-pack body: after the commands and any push options. Null when there is none. */
 function packOf(body: Uint8Array, parsed: { commandBytes: number; capabilities: string[] }): Uint8Array | null {
@@ -781,6 +899,7 @@ gitProxyApp.openapi(
       '/git-receive-pack',
       gated.body,
       gated.updates,
+      gated.sideband,
     );
     // Every ref's old → new sha on the push's row. An HTTP 2xx means the
     // upstream accepted the transfer; its per-ref report-status is not parsed.

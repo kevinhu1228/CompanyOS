@@ -165,6 +165,17 @@ describe('SubscriptionSwitcher', () => {
     expect(html).not.toContain('Weekly · 96%');
   });
 
+  test('a paused login reads as paused, and one at the usage limit set on it reads as at limit', () => {
+    const { client } = harness({ logins: [
+      login('login-a', { paused_at: '2026-11-11T00:00:00Z' }),
+      { ...withWeekly('login-b', 84), usage_limit_percent: 80 },
+    ] });
+    const html = mountStatic(client, 's');
+    expect(html).toContain('Paused');
+    expect(html).toContain('At limit');
+    expect(html).not.toContain('Weekly · 84%');
+  });
+
   test('REGRESSION: a login the provider refused with no window in force still reads as a limit', () => {
     const { client } = harness({
       logins: [login('login-a', { usage: { windows: [], limited: true, observed_at: '2026-11-11T00:00:00Z', source: 'usage_endpoint' } })],

@@ -413,10 +413,9 @@ describe('defaultGoalAgent', () => {
     expect(defaultGoalAgent({ default_agent: 'sales', agents: [agent('kortix'), agent('sales')] })).toBe('sales');
   });
 
-  test('skips agents without Files (My Kortix), hidden, disabled and platform agents', () => {
+  test('skips agents without Files (My Kortix), disabled and platform agents', () => {
     const agents = [
       agent('mykortix'),
-      agent('quiet', { hidden: true }),
       agent('off', { enabled: false }),
       agent('suna', { platform: true }),
       agent('meta-box', { sandbox: 'meta' }),
@@ -425,8 +424,9 @@ describe('defaultGoalAgent', () => {
     expect(defaultGoalAgent({ default_agent: 'mykortix', agents })).toBe('worker');
   });
 
-  test('prefers a primary agent over a subagent', () => {
-    expect(defaultGoalAgent({ agents: [agent('helper', { mode: 'subagent' }), agent('lead')] })).toBe('lead');
+  test('prefers a mode: primary agent over any other', () => {
+    expect(defaultGoalAgent({ agents: [agent('helper', { mode: 'subagent' }), agent('loop', { mode: null }), agent('lead')] })).toBe('lead');
+    expect(defaultGoalAgent({ agents: [agent('helper', { mode: 'subagent' }), agent('loop', { mode: null })] })).toBe('helper');
   });
 
   test('null when no agent can work a goal', () => {

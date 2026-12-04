@@ -73,14 +73,14 @@ describe('kortix_agents', () => {
 
   test('create: sends the whole block in a file (the CLI refuses `--file -`) and shows every new setting', async () => {
     fakeKortix(`'agents config writer --json') echo '{"kortix_error":{"kind":"failed","status":404,"message":"No agent writer"}}' >&2; exit 1 ;;
-  'agents config writer --file '*' --json') cp "$5" ${JSON.stringify(join('$BIN', 'stdin.json'))}; echo '{"ok":true,"agent":"writer","block":{"description":"Writes posts","behavior":{"prompt":"You write.","mode":"subagent","hidden":true},"connectors":["gmail"]}}' ;;`.replaceAll('$BIN', bin))
+  'agents config writer --file '*' --json') cp "$5" ${JSON.stringify(join('$BIN', 'stdin.json'))}; echo '{"ok":true,"agent":"writer","block":{"description":"Writes posts","behavior":{"prompt":"You write."},"connectors":["gmail"]}}' ;;`.replaceAll('$BIN', bin))
     const result = await run('kortix_agents', { action: 'create', name: 'writer', description: 'Writes posts', instructions: 'You write.', connectors: ['gmail'] })
     expect(result.card.title).toBe('Created writer')
     // The PUT schema has no top-level `description`: it lives in `behavior` with the prompt.
-    // KRTX-4810: an agent My Kortix creates is a subagent, hidden from the pickers, until the person promotes it.
-    expect(JSON.parse(readFileSync(join(bin, 'stdin.json'), 'utf8'))).toEqual({ behavior: { prompt: 'You write.', description: 'Writes posts', mode: 'subagent', hidden: true }, connectors: ['gmail'] })
+    // A created agent carries no `primary`, `mode` or `hidden`: it is not shown up front, and anything can start it.
+    expect(JSON.parse(readFileSync(join(bin, 'stdin.json'), 'utf8'))).toEqual({ behavior: { prompt: 'You write.', description: 'Writes posts' }, connectors: ['gmail'] })
     expect(result.card.changes).toContainEqual({ field: 'connectors', before: null, after: 'gmail' })
-    expect(result.card.changes).toContainEqual({ field: 'mode', before: null, after: 'subagent' })
+    expect((result.card.changes ?? []).some((change) => change.field === 'primary' || change.field === 'mode')).toBe(false)
   })
 
   test('create: omitted tools mean every tool, and the card says so; listed tools do not', async () => {
@@ -94,22 +94,21 @@ describe('kortix_agents', () => {
     expect(listed.card.subtitle).toBe('Saved to the workspace settings.')
   })
 
-  test.each(['subagent', 'primary', 'all'] as const)('create: explicit %s role controls picker visibility', async (mode) => {
+  test.each([true, false] as const)('create: primary %s is written as given', async (primary) => {
     fakeKortix(`'agents config explicit-writer --json') echo '{"kortix_error":{"kind":"failed","status":404,"message":"No agent explicit-writer"}}' >&2; exit 1 ;;
   'agents config explicit-writer --file '*' --json') cp "$5" ${JSON.stringify(join(bin, 'explicit.json'))}; echo '{"ok":true,"agent":"explicit-writer","block":{}}' ;;`)
-    const result = await run('kortix_agents', { action: 'create', name: 'explicit-writer', description: 'Explicit role', mode })
+    const result = await run('kortix_agents', { action: 'create', name: 'explicit-writer', description: 'Explicit role', primary })
     expect(result.ok).toBe(true)
     expect(JSON.parse(readFileSync(join(bin, 'explicit.json'), 'utf8'))).toEqual({
-      behavior: { description: 'Explicit role', mode, ...(mode === 'subagent' ? { hidden: true } : {}) },
+      behavior: { description: 'Explicit role', primary },
     })
   })
 
-  // Agent Evals on dev: promoted to primary, a helper kept `hidden: true` and never showed in the picker.
-  test('update: making a hidden helper primary clears hidden and keeps its instructions', async () => {
+  test('update: making an old hidden subagent primary drops `mode` and `hidden` and keeps its instructions', async () => {
     fakeKortix(`'agents config support-replies --json') echo '{"block":{"behavior":{"prompt":"Never send anything.","mode":"subagent","hidden":true}}}' ;;
   'agents config support-replies --file '*' --json') cp "$5" ${JSON.stringify(join('$BIN', 'promote.json'))}; echo '{"ok":true,"agent":"support-replies","block":{}}' ;;`.replaceAll('$BIN', bin))
-    expect((await run('kortix_agents', { action: 'update', name: 'support-replies', mode: 'primary', model: 'kortix/glm-5.3-flash' })).ok).toBe(true)
-    expect(JSON.parse(readFileSync(join(bin, 'promote.json'), 'utf8'))).toEqual({ behavior: { prompt: 'Never send anything.', mode: 'primary', model: 'kortix/glm-5.3-flash' } })
+    expect((await run('kortix_agents', { action: 'update', name: 'support-replies', primary: true, model: 'kortix/glm-5.3-flash' })).ok).toBe(true)
+    expect(JSON.parse(readFileSync(join(bin, 'promote.json'), 'utf8'))).toEqual({ behavior: { prompt: 'Never send anything.', primary: true, model: 'kortix/glm-5.3-flash' } })
   })
 
   // Agent Evals on dev: the card said "Changed support-replies" while its pin kept it on DeepSeek.
@@ -134,20 +133,20 @@ describe('kortix_agents', () => {
     expect(argvs().some((a) => a.startsWith('agents model'))).toBe(false)
   })
 
-  test('create: the person asked for a primary agent — no subagent default, nothing hidden', async () => {
+  test('create: the person asked for a primary agent — primary: true, no mode, nothing hidden', async () => {
     fakeKortix(`'agents config primary-writer --json') echo '{"kortix_error":{"kind":"failed","status":404,"message":"No agent primary-writer"}}' >&2; exit 1 ;;
   'agents config primary-writer --file '*' --json') cp "$5" ${JSON.stringify(join('$BIN', 'primary.json'))}; echo '{"ok":true,"agent":"primary-writer","block":{}}' ;;`.replaceAll('$BIN', bin))
-    const result = await run('kortix_agents', { action: 'create', name: 'primary-writer', description: 'Writes posts', mode: 'primary' })
+    const result = await run('kortix_agents', { action: 'create', name: 'primary-writer', description: 'Writes posts', primary: true })
     expect(result.ok).toBe(true)
-    expect(JSON.parse(readFileSync(join(bin, 'primary.json'), 'utf8'))).toEqual({ behavior: { description: 'Writes posts', mode: 'primary' } })
+    expect(JSON.parse(readFileSync(join(bin, 'primary.json'), 'utf8'))).toEqual({ behavior: { description: 'Writes posts', primary: true } })
   })
 
-  test('update: the role defaults never fire — an existing agent keeps its declared mode and pickers choice', async () => {
+  test('update: an agent with the deprecated `mode: primary` stays primary, written as `primary: true`', async () => {
     fakeKortix(`'agents config writer --json') echo '{"block":{"behavior":{"prompt":"Old.","mode":"primary"}}}' ;;
   'agents config writer --file '*' --json') cp "$5" ${JSON.stringify(join('$BIN', 'updated.json'))}; echo '{"ok":true,"agent":"writer","block":{"behavior":{"prompt":"New.","mode":"primary"}}}' ;;`.replaceAll('$BIN', bin))
     const result = await run('kortix_agents', { action: 'update', name: 'writer', instructions: 'New.' })
     expect(result.ok).toBe(true)
-    expect(JSON.parse(readFileSync(join(bin, 'updated.json'), 'utf8'))).toEqual({ behavior: { prompt: 'New.', mode: 'primary' } })
+    expect(JSON.parse(readFileSync(join(bin, 'updated.json'), 'utf8'))).toEqual({ behavior: { prompt: 'New.', primary: true } })
   })
 
   test('update sends back only the keys the PUT accepts, and shows what changed', async () => {
@@ -634,7 +633,7 @@ describe('kortix_schedules follow-through', () => {
     fakeKortix(`'triggers add ${TEXT} --on=cr-merged --cr=42 --json') echo '${trigger('{"type":"change_request","cr_id":"42","base":null}')}' ;;
   'triggers add ${TEXT} --on=webhook --secret-env=ORDERS_SECRET --json') echo '${trigger('{"type":"webhook","secret_env":"ORDERS_SECRET","webhook_url":"https://api.example.com/v1/webhooks/proj_1/trigger.cccccccccccc"}')}' ;;
   'triggers add ${TEXT} --on=event --connector=gmail --event=GMAIL_NEW_GMAIL_MESSAGE --config={"labelIds":"INBOX"} --json') echo '${trigger('{"type":"event","connector":"gmail","event":"GMAIL_NEW_GMAIL_MESSAGE"}')}' ;;
-  'triggers add ${TEXT}'*' --on=app --app=shop --json') echo '${trigger('{"type":"app","app":"shop"}')}' ;;`)
+  'triggers add ${TEXT} --on=app --app=shop --event=order.paid --json') echo '${trigger('{"type":"log","events":["app.shop.order.paid"],"source":null,"subject":null}')}' ;;`)
     const merged = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'cr_merged', cr: '42' })
     expect(merged.card.title).toBe('Will wake when change request 42 merges')
     expect(merged.data).toMatchObject({ id: 'trigger.cccccccccccc', on: 'cr_merged', condition: 'change request 42 merges', next_fire: null })
@@ -644,11 +643,38 @@ describe('kortix_schedules follow-through', () => {
     expect(hook.data).toMatchObject({ webhook_url: 'https://api.example.com/v1/webhooks/proj_1/trigger.cccccccccccc' })
     const mail = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'connector_event', connector: 'gmail', event: 'GMAIL_NEW_GMAIL_MESSAGE', config: { labelIds: 'INBOX' } })
     expect(mail.card.title).toBe('Will wake when gmail sends GMAIL_NEW_GMAIL_MESSAGE')
-    // `--on app` has no event filter: the text tells the woken turn which event matters.
+    // `--on app --event` is an Event source on that one App event (app.shop.order.paid).
     const app = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'app_event', app: 'shop', event: 'order.paid' })
     expect(app.card.title).toBe('Will wake when App shop sends order.paid')
-    expect(argvs()[3]).toBe(`triggers add ${TEXT} (This wakes on every event from App shop; act only on "order.paid" and end the turn on any other.) --on=app --app=shop --json`)
+    expect(argvs()[3]).toBe(`triggers add ${TEXT} --on=app --app=shop --event=order.paid --json`)
     expect(argvs()).toHaveLength(4)
+  })
+
+  test('wake_on event: any workspace event type or glob wakes this session (`--on=log`), narrowed by subject; a bad glob runs nothing', async () => {
+    const trigger = `{"id":"trigger.eeeeeeeeeeee","origin":"runtime","name":null,"prompt":"x","agent":"meta","state":"active","source":{"type":"log","events":["invoice.*"],"source":null,"subject":"inv-7"},"target":{"kind":"session","session_id":"ses_1","session_name":null},"next_fire_at":null,"last_fired_at":null,"last_status":null,"last_error":null}`
+    fakeKortix(`'triggers add ${TEXT} --on=log --event=invoice.* --subject=inv-7 --json') echo '${trigger}' ;;`)
+    const paid = await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'event', event: 'invoice.*', subject: 'inv-7' })
+    expect(paid.ok).toBe(true)
+    expect(paid.card.title).toBe('Will wake when an invoice.* event about inv-7 is recorded')
+    expect(paid.data).toMatchObject({ id: 'trigger.eeeeeeeeeeee', on: 'event', condition: 'an invoice.* event about inv-7 is recorded' })
+    for (const event of ['--all', 'Invoice Paid', 'a;b']) {
+      expect((await run('kortix_schedules', { action: 'wake_on', text: TEXT, on: 'event', event })).ok).toBe(false)
+    }
+    expect(argvs()).toHaveLength(1)
+  })
+
+  test('automate event: an agent or App code on any workspace event, one paused kortix.yaml trigger of type log', async () => {
+    fakeKortix(`'triggers add '*' --apply') printf 'Added (live)\\n' ;;`)
+    const agent = await run('kortix_schedules', { action: 'automate', name: 'qualify-leads', on: 'event', event: 'lead.created,lead.updated', agent: 'sales', prompt: 'Qualify {{ event.data.name }}.', session_key: '{{ event.subject }}' })
+    expect(agent.ok).toBe(true)
+    expect(agent.card.subtitle).toBe('sales runs on lead.created,lead.updated events, one session per key')
+    const code = await run('kortix_schedules', { action: 'automate', name: 'orders-to-erp', on: 'event', event: 'order.*', subject: 'order-*', target_app: 'erp-sync', target_path: '/orders' })
+    expect(code.ok).toBe(true)
+    expect(code.card.subtitle).toBe('Calls the App erp-sync (/orders) on order.* events')
+    expect(argvs()).toEqual([
+      'triggers add qualify-leads --type=log --prompt=Qualify {{ event.data.name }}. --agent=sales --event=lead.created,lead.updated --session-key={{ event.subject }} --disabled --apply',
+      'triggers add orders-to-erp --type=log --event=order.* --subject=order-* --target-app=erp-sync --target-path=/orders --disabled --apply',
+    ])
   })
 
   test('events: the event types a connector can wake a session with, one row each, with their config fields in data', async () => {

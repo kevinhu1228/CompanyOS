@@ -27,6 +27,7 @@ function makeChain(): any {
   return chain;
 }
 mock.module('../shared/db', () => ({
+  afterDbCommit: () => false,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   db: { select: () => makeChain() },
   hasDatabase: () => true,

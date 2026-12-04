@@ -62,7 +62,7 @@ export function useSessionComposerCall({
       onCall: () => {
         // The gate Start session and the agent page's Call apply: a call runs billed turns.
         if (platformConfig().billingEnabled && !billingLoading && !canRun) {
-          openUpgradeDialog({ reason: 'subscription_required', accountId });
+          openUpgradeDialog({ reason: 'subscription_required', accountId, trigger: 'voice_call' });
           return;
         }
         useVoiceCallStore.getState().place({ projectId, sessionId, agent });

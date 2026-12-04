@@ -726,6 +726,9 @@ export async function ensureDefaultConnection(input: {
   ) {
     throw new Error('Email accounts are added by adding an inbox, not by a credential');
   }
+  if (connector.providerType === 'channel' && (connector.config as Record<string, unknown> | null)?.platform === 'phone') {
+    throw new Error('Phone accounts are added by adding a number, not by a credential');
+  }
 
   // Its own row: labelled `connector.name` on create, or marked as its slot
   // once finalize relabelled it to the authorized identity or someone renamed it.

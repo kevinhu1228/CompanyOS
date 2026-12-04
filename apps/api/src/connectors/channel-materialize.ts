@@ -1,4 +1,5 @@
 import { eq } from 'drizzle-orm';
+import { hasPhoneNumbers } from '../channels/phone/numbers';
 import {
   hasEmailInboxes,
   loadSlackInstall,
@@ -63,7 +64,7 @@ function channelAlreadyDeclared(
   platform: ChannelPlatform,
   slug: string,
 ): boolean {
-  if (platform === 'email') return declared.some((s) => s.slug === slug);
+  if (platform === 'email' || platform === 'phone') return declared.some((s) => s.slug === slug);
   return declared.some(
     (s) => s.slug === slug || (s.provider === 'channel' && s.platform === platform),
   );
@@ -132,6 +133,13 @@ export async function synthesizeChannelConnectors(
     (await hasEmailInboxes(projectId).catch(() => false))
   ) {
     specs.push(channelSpec('email', canonicalEmailSlug, channelLabel('email')));
+  }
+
+  // One `kortix_phone` connector; every number is one of its accounts. Not
+  // gated on `phone_channel`, for the same reason as email.
+  const phoneSlug = channelDefaultSlug('phone');
+  if (!channelAlreadyDeclared(declared, 'phone', phoneSlug) && (await hasPhoneNumbers(projectId).catch(() => false))) {
+    specs.push(channelSpec('phone', phoneSlug, channelLabel('phone')));
   }
 
   return specs;

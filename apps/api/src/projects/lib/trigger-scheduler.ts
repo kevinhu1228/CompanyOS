@@ -1,22 +1,11 @@
-import { assertRepositoryConnected } from './git';
-import { isRepositoryDisconnectedError } from '../../shared/repository-health';
-import { eq } from 'drizzle-orm';
 import { logger } from '../../lib/logger';
-import { db } from '../../shared/db';
 import { isLeader } from '../../shared/leader-election';
-import { claimDueScheduleSlots, claimTriggerExecutions, triggerPauseExempt, markTriggerExecutionDispatched, markTriggerExecutionFailed, markTriggerExecutionSkipped, markTriggerExecutionSucceeded, type TriggerExecutionRow } from '../trigger-execution-store';
-import type { GitTriggerSpec } from '../triggers';
-import { drainMonitorEvents } from './monitor-observer';
+import { claimDueScheduleSlots, claimTriggerExecutions } from '../trigger-execution-store';
+import { runTriggerExecution } from './trigger-execution-run';
 import { checkAppTriggerSilence } from './app-trigger-silence';
-import { renderTriggerInput } from './trigger-payload';
-import { fireGitTrigger, markGitTriggerAttemptFailed, markGitTriggerFired } from './trigger-fire';
-import { isTerminalFireFailure } from './trigger-fire-failure';
-import { raiseTriggerAlert } from './trigger-alerts';
-import { pauseTriggerIfAlwaysFailing } from './trigger-failure-pause';
 import { resumeSetupPausesTick } from './trigger-setup-pause';
 import { runProjectConnectorSweep } from './trigger-connector-sweep';
-import { schedulerHealth, triggerFireTimeoutMs, triggerScheduleClaimLimit, triggerExecutionConcurrency, connectorSweepIntervalMs, mapWithConcurrency, schedulerSweepIsStale, automaticFirePauseReason, withTimeout } from './trigger-scheduler-state';
-import { projectsView } from '../../workspaces/rows';
+import { schedulerHealth, triggerScheduleClaimLimit, triggerExecutionConcurrency, connectorSweepIntervalMs, mapWithConcurrency, schedulerSweepIsStale } from './trigger-scheduler-state';
 
 export let triggerSweepRunning = false;
 let triggerExecutionDrainRunning = false;
@@ -123,132 +112,6 @@ export async function runGitTriggerSweep(
   accumulator.projects += new Set(claimedSlots.map((slot) => slot.execution.projectId)).size;
 }
 
-async function executeTriggerExecution(
-  row: TriggerExecutionRow,
-): Promise<'fired' | 'queued' | 'failed' | 'skipped'> {
-  const [project] = await db
-    .select()
-    .from(projectsView)
-    .where(eq(projectsView.projectId, row.projectId))
-    .limit(1);
-  // The project's own pause, then the account's Pause all triggers (KRTX-1721).
-  const paused =
-    project && project.status === 'active'
-      ? await automaticFirePauseReason(project, { exempt: () => triggerPauseExempt(row.projectId, row.slug) })
-      : null;
-  if (!project || project.status !== 'active' || paused) {
-    const reason = !project
-      ? 'project not found'
-      : project.status !== 'active'
-        ? 'project is not active'
-        : paused!;
-    await markTriggerExecutionSkipped({
-      row,
-      skippedAt: new Date(),
-      reason,
-    });
-    return 'skipped';
-  }
-
-  // A disconnected repository (KRTX-2955): skip the run with the cause, no
-  // retries and no alert per slot. The trigger shows the cause as its last
-  // error; the next slot after a reconnect fires normally.
-  try {
-    await assertRepositoryConnected(project);
-  } catch (error) {
-    if (!isRepositoryDisconnectedError(error)) throw error;
-    const skippedAt = new Date();
-    await markTriggerExecutionSkipped({ row, skippedAt, reason: `${error.code}: ${error.message}` });
-    await markGitTriggerAttemptFailed(row.projectId, row.slug, skippedAt, error.message).catch(() => {});
-    return 'skipped';
-  }
-
-  const spec = row.spec as unknown as GitTriggerSpec;
-  const payload = row.payload as Record<string, unknown>;
-  const renderedPrompt = renderTriggerInput(spec, payload);
-  const idempotencyKey = `trigger:cron:${row.projectId}:${row.slug}:${row.scheduleRevision}:${row.scheduledFor.toISOString()}`;
-  try {
-    await markTriggerExecutionDispatched({ row, dispatchedAt: new Date() });
-    const result = await withTimeout(
-      fireGitTrigger({
-        spec,
-        project,
-        payload,
-        renderedPrompt,
-        // The slot's own origin (`cron`, or `reminder` for a loop's slot).
-        source: row.source === 'reminder' ? 'reminder' : 'cron',
-        idempotencyKey,
-      }),
-      triggerFireTimeoutMs(),
-      `execute scheduled trigger ${row.executionId}`,
-    );
-    const completedAt = new Date();
-    return recordTriggerExecutionResult(row, result, completedAt);
-  } catch (error) {
-    const failedAt = new Date();
-    const message = error instanceof Error ? error.message : String(error);
-    const state = await markTriggerExecutionFailed({ row, failedAt, error: message });
-    await markGitTriggerAttemptFailed(row.projectId, row.slug, failedAt, message).catch(() => {});
-    if (state === 'dead_lettered') {
-      await raiseTriggerAlert({ projectId: row.projectId, slug: row.slug, source: 'fire', error: message });
-      await pauseTriggerIfAlwaysFailing({ projectId: row.projectId, slug: row.slug, error: message, now: failedAt });
-    }
-    return state === 'queued' ? 'queued' : 'failed';
-  }
-}
-
-async function recordTriggerExecutionResult(
-  row: TriggerExecutionRow,
-  result: Awaited<ReturnType<typeof fireGitTrigger>>,
-  completedAt: Date,
-): Promise<'fired' | 'queued' | 'failed' | 'skipped'> {
-    // A run cap held the slot (KRTX-1721): a skipped run, not a failure. The
-    // trigger keeps its last status; fireGitTrigger already told the watchers.
-    if (result.status === 'skipped') {
-      await markTriggerExecutionSkipped({ row, skippedAt: completedAt, reason: result.reason ?? 'skipped' });
-      return 'skipped';
-    }
-    if (result.status === 'fired' || result.status === 'queued') {
-      // `queued` means two different things to `fireGitTrigger`. A reuse/keyed/
-      // pinned fire that hands the prompt to an EXISTING session (`reason:
-      // 'prompt queued for delivery'`) is a COMPLETE fire — the session exists
-      // and the prompt is durably queued. Recording that as `last_status:
-      // 'queued'` left a healthy fire indistinguishable from a create still
-      // waiting on backpressure, so the reliability operator's
-      // `QUEUED_OVER_15M` attention flagged every `session_mode: reuse`
-      // trigger permanently. Only a create that is genuinely still pending
-      // (no session yet) stays `queued`; the delivery handoff is `fired`, the
-      // same status the webhook fire path records for the identical outcome.
-      const runtimeStatus =
-        result.status === 'queued' && result.reason === 'prompt queued for delivery'
-          ? 'fired'
-          : result.status;
-      await Promise.all([
-        markTriggerExecutionSucceeded({
-          row,
-          completedAt,
-          sessionId: result.sessionId,
-          commandId: result.commandId,
-        }),
-        // The handoff shows as `fired`, but only a fire that reached a session
-        // ends an alert streak; the prompt's delivery ends it (KRTX-1742).
-        markGitTriggerFired(row.projectId, row.slug, completedAt, runtimeStatus, { endsAlert: result.status === 'fired' }),
-      ]);
-      return result.status;
-    }
-    const error = result.error ?? result.reason ?? 'scheduled trigger execution failed';
-    const terminal = isTerminalFireFailure(result);
-    const state = await markTriggerExecutionFailed({ row, failedAt: completedAt, error, terminal });
-    await markGitTriggerAttemptFailed(row.projectId, row.slug, completedAt, error);
-    // Only the dead letter alerts the watchers: a retried attempt may still work.
-    if (state === 'dead_lettered') {
-      await raiseTriggerAlert({ projectId: row.projectId, slug: row.slug, source: 'fire', error });
-      // A trigger the owner must fix stops firing after 24 hours of this.
-      await pauseTriggerIfAlwaysFailing({ projectId: row.projectId, slug: row.slug, error, now: completedAt });
-    }
-    return state === 'queued' ? 'queued' : 'failed';
-}
-
 export async function drainTriggerExecutionQueue(
   now = new Date(),
 ): Promise<{ fired: number; queued: number; failed: number; skipped: number }> {
@@ -267,7 +130,7 @@ export async function drainTriggerExecutionQueue(
     // mark) must not reject the drain while sibling fires still run: the
     // in-flight guard would clear under them.
     const outcomes = await mapWithConcurrency(rows, triggerExecutionConcurrency(), (row) =>
-      executeTriggerExecution(row).catch((error): 'failed' => {
+      runTriggerExecution(row).then((run) => run.outcome).catch((error): 'failed' => {
         logger.error('[trigger-executions] execution threw', { executionId: row.executionId, error: error instanceof Error ? error.message : String(error) });
         return 'failed';
       }),
@@ -286,7 +149,7 @@ export async function drainTriggerExecutionQueue(
   }
 }
 
-/** One scheduler tick: stall watchdog, trigger sweep + execution drain, monitor drain, connector backstop. */
+/** One scheduler tick: stall watchdog, trigger sweep + the handler-run drain, connector backstop. */
 export function runProjectTriggerSchedulerTick(): void {
   // Watchdog: if we're the leader but the sweep has stalled (started and never
   // completed within the stale window), make it LOUD. A silent dead scheduler
@@ -310,19 +173,6 @@ export function runProjectTriggerSchedulerTick(): void {
     })
     .catch((error) => {
       console.error('[project-triggers] scheduler tick failed:', error);
-    });
-
-  // Monitor events land in their own append-only log, so they drain beside
-  // the execution queue rather than through it — one slow monitor fire must
-  // not stall a due cron slot, and vice versa.
-  drainMonitorEvents()
-    .then((result) => {
-      if (result.fired || result.failed || result.skipped) {
-        console.log('[project-monitors] event drain completed', result);
-      }
-    })
-    .catch((error) => {
-      console.error('[project-monitors] event drain failed:', error);
     });
 
   // App triggers that expect an event (`expect_event_within`) and heard none:

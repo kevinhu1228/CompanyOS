@@ -54,7 +54,7 @@ export function usePreviewPoolProject(projectId: string) {
   // A layout effect: it runs before the loaders' own (passive) effects, so a
   // prune never deletes frames the new project's loaders just created.
   useLayoutEffect(() => {
-    if (poolProject !== null && poolProject !== projectId) pruneFrames(new Set());
+    if (poolProject !== null && poolProject !== projectId) pruneFrames(new Set(), undefined, true);
     poolProject = projectId;
   }, [projectId]);
 }

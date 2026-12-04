@@ -71,9 +71,10 @@ export function useProjectSendGate(projectId: string) {
     // sandbox grant are allowed through because their state is `active`.
     const billingState = isBillingEnabled() ? resolveBillingState(currentAccountState) : null;
     if (isBillingEnabled() && !billingStateAllowsRun(billingState)) {
-      openUpgradeDialog(
-        billingDialogArgs(billingState, currentAccountState, currentProjectAccountId, tI18nComplete),
-      );
+      openUpgradeDialog({
+        ...billingDialogArgs(billingState, currentAccountState, currentProjectAccountId, tI18nComplete),
+        trigger: 'send_gate',
+      });
       throw new Error('Account cannot start a session');
     }
   }, [billing, openUpgradeDialog, tI18nComplete]);

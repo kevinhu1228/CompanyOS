@@ -49,7 +49,7 @@ describe('the create route budget', () => {
   test('past the budget the answer is the row as it stands, checking; the run merges it in the background', async () => {
     const builder = await world.session('builder', world.MANAGER);
     expect(builder.credential.kind).toBe('agent_session');
-    world.pushBranch(builder.branch, { 'notes/budget.md': 'background\n' });
+    await world.pushBranch(builder.branch, { 'notes/budget.md': 'background\n' });
     setCreateAutomergeBudgetForTests(0);
 
     const body = await open(builder.secret, builder.branch);
@@ -67,7 +67,7 @@ describe('the create route budget', () => {
 describe('a hold a person resolved', () => {
   test('held, then merged by a person: no auto_merge and no merge_mode served', async () => {
     const reviewer = await world.session('reviewer', world.MANAGER);
-    world.pushBranch(reviewer.branch, { 'notes/person-merged.md': 'reviewed\n' });
+    await world.pushBranch(reviewer.branch, { 'notes/person-merged.md': 'reviewed\n' });
     const body = await open(reviewer.secret, reviewer.branch);
     expect(body.auto_merge?.code).toBe('CR_AUTOMERGE_NOT_PERMITTED');
 
@@ -90,7 +90,7 @@ describe('a hold a person resolved', () => {
   test('a request with none of the internal keys serves its metadata as stored', async () => {
     const manager = await world.personToken(world.MANAGER);
     const branch = `person-${crypto.randomUUID().slice(0, 8)}`;
-    world.pushBranch(branch, { 'notes/person.md': 'person\n' });
+    await world.pushBranch(branch, { 'notes/person.md': 'person\n' });
     const body = await open(manager, branch);
     const asked = await world.post(`${crs()}/${body.cr_id}/request-changes`, manager, { feedback: 'Name the file.' });
     expect(asked.status, await asked.clone().text()).toBe(200);
@@ -121,7 +121,7 @@ describe('the daily brake', () => {
     }));
     await db.insert(changeRequests).values(filler);
     const builder = await world.session('builder', world.MANAGER);
-    world.pushBranch(builder.branch, { 'notes/over-the-limit.md': 'one too many\n' });
+    await world.pushBranch(builder.branch, { 'notes/over-the-limit.md': 'one too many\n' });
     const mainBefore = world.tip('main');
 
     const body = await open(builder.secret, builder.branch);

@@ -23,7 +23,7 @@ import {
 } from '../../lib/webhooks/standard-webhooks';
 import { errors, json } from '../../openapi';
 import { authEmailHookApp } from './app';
-import { authVerifyBaseUrl, parseSendEmailHookPayload, type SendEmailHookPayload } from './payload';
+import { authEmailLinkWebAppUrl, parseSendEmailHookPayload, type SendEmailHookPayload } from './payload';
 import { renderAuthEmail } from './templates';
 import { bindIntegrationPrincipal } from '../../shared/audit-scope';
 
@@ -66,7 +66,7 @@ export function registerSendEmailHookRoutes(): void {
         return c.json({ error: 'Invalid JSON' }, 400);
       }
 
-      const parsed = parseSendEmailHookPayload(payload, authVerifyBaseUrl());
+      const parsed = parseSendEmailHookPayload(payload, authEmailLinkWebAppUrl());
       if (!parsed.ok) {
         return c.json({ error: parsed.reason }, 400);
       }

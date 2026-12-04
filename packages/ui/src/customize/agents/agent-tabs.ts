@@ -133,6 +133,7 @@ export const YAML_KEY_ROW = {
   enabled: 'basics',
   hidden: 'basics',
   mode: 'basics',
+  primary: 'basics',
   space: 'basics',
   color: 'basics',
   model: 'model',

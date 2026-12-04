@@ -46,7 +46,7 @@ function kortix(cwd: string, ...args: string[]) {
 const read = (cwd: string, path: string) => readFileSync(join(cwd, path), 'utf8');
 const issues = (cwd: string) => JSON.parse(kortix(cwd, 'validate', '--json').stdout).issues as Array<{ path: string; message: string; severity: string }>;
 
-const HEAD = 'default_agent: kortix\nagents:\n  kortix:\n    mode: primary\n    tools: all\n';
+const HEAD = 'default_agent: kortix\nagents:\n  kortix:\n    primary: true\n    tools: all\n';
 /** A tools map with its comments. */
 const TOOLS = `# ─── Tools ───
 tools:

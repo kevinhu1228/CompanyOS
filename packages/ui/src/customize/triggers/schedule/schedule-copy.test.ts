@@ -76,36 +76,6 @@ describe('customer trigger list', () => {
   });
 });
 
-describe('app event triggers in the copy layer', () => {
-  const event = trigger({
-    type: 'event',
-    cron: null,
-    name: '',
-    event: {
-      connector: 'github',
-      type: 'GITHUB_PULL_REQUEST_EVENT',
-      config: {},
-      provider: 'composio',
-      app: 'github',
-      status: 'active',
-      error: null,
-      last_event_at: null,
-    },
-  });
-
-  test('is a trigger kind the screen shows', () => {
-    expect(isTriggerKind('event')).toBe(true);
-  });
-
-  test('reads as the app event, in the list sentence and as the fallback name', () => {
-    expect(describeWhen(event)).toBe('Pull Request');
-    expect(triggerName(event)).toBe('Pull Request');
-    expect(
-      describeWhen(event, new Map([['GITHUB_PULL_REQUEST_EVENT', 'Pull Request Opened']])),
-    ).toBe('Pull Request Opened');
-  });
-});
-
 describe('describeCadence — cron syntax never reaches the screen', () => {
   const cases: [string, string][] = [
     ['0 */5 * * * *', 'Every 5 minutes'],
@@ -159,23 +129,41 @@ describe('describeCadence — cron syntax never reaches the screen', () => {
   });
 });
 
-describe('describeWhen', () => {
-  test('a recurring schedule reads as its cadence', () => {
-    expect(describeWhen(trigger())).toBe('Every day at 09:00');
+describe('describeWhen: every trigger reads `<event or schedule> → <do>`', () => {
+  const event = {
+    connector: 'gmail', type: 'GMAIL_NEW_GMAIL_MESSAGE', config: {}, provider: 'composio', app: 'gmail',
+    status: 'active' as const, error: null, last_event_at: null,
+  };
+
+  test('each kind reads as what fires it, then what it does', () => {
+    expect(describeWhen(trigger())).toBe('Every day at 09:00 → Run build');
+    expect(describeWhen(trigger({ type: 'webhook', cron: null, agent: 'support' }))).toBe('Webhook → Run support');
+    expect(describeWhen(trigger({ type: 'event', cron: null, agent: 'support', event }))).toBe(
+      'connector.gmail.gmail_new_gmail_message → Run support',
+    );
+    expect(
+      describeWhen(trigger({ type: 'log', cron: null, log: { types: ['lead.*'], source: null, subject: null } })),
+    ).toBe('lead.* → Run build');
+    expect(describeWhen(trigger({ cron: null, every_seconds: 7200, target: { app: 'orders', path: '/tick', method: 'POST' } }))).toBe(
+      'Every 2 hours → Call orders/tick',
+    );
+  });
+
+  test('a legacy App or merge trigger reads as its event', () => {
+    expect(describeWhen(trigger({ type: 'app', cron: null, app: 'outreach', filter: { 'event.name': 'reply.received' } }))).toBe(
+      'app.outreach.reply.received → Run build',
+    );
+    expect(describeWhen(trigger({ type: 'app', cron: null, app: 'outreach', filter: null }))).toBe('app.outreach.* → Run build');
+    expect(describeWhen(trigger({ type: 'change_request', cron: null, filter: { base: 'main' } }))).toBe(
+      'change_request.merged into main → Run build',
+    );
   });
 
   test('a one-off reads as a date, not an ISO string', () => {
     const when = describeWhen(trigger({ cron: null, run_at: '2030-03-05T09:00:00.000Z' }));
     expect(when).toStartWith('Once on ');
     expect(when).not.toContain('T09:00');
-  });
-
-  test('an invalid one-off still reads as a sentence', () => {
     expect(describeOneOff('nonsense')).toBe('Runs once');
-  });
-
-  test('a webhook reads as an event, not a schedule', () => {
-    expect(describeWhen(trigger({ type: 'webhook', cron: null }))).toBe('When a request arrives');
   });
 });
 
@@ -432,16 +420,9 @@ describe('next run timezone and cron boundary', () => {
   });
 });
 
-describe('App triggers and App targets', () => {
-  const base = { slug: 's', name: '', enabled: true, session_mode: 'new', agent: 'default' } as unknown as ProjectTrigger;
-  test('an App event trigger is listed and reads as what the App emits', () => {
-    expect(isTriggerKind('app')).toBe(true);
-    expect(describeWhen({ ...base, type: 'app', app: 'inbox-poller', filter: { 'event.name': 'reply.received' } } as ProjectTrigger)).toBe('When inbox-poller emits reply.received');
-    expect(describeWhen({ ...base, type: 'app', app: 'inbox-poller', filter: null } as unknown as ProjectTrigger)).toBe('When inbox-poller emits an event');
-  });
-  test('an every schedule reads as its period; a trigger that calls an App says so instead of naming a session', () => {
-    expect(describeWhen({ ...base, type: 'cron', cron: null, every_seconds: 300 } as unknown as ProjectTrigger)).toBe('Every 5 minutes');
-    expect(describeWhen({ ...base, type: 'cron', cron: null, every_seconds: 7200 } as unknown as ProjectTrigger)).toBe('Every 2 hours');
+describe('App targets', () => {
+  test('a trigger that calls an App says so instead of naming a session', () => {
+    const base = { slug: 's', name: '', enabled: true, session_mode: 'new', agent: 'default' } as unknown as ProjectTrigger;
     expect(describeRunLocation({ ...base, type: 'cron', target: { app: 'inbox-poller', path: '/tick' } } as unknown as ProjectTrigger)).toBe('Calls inbox-poller/tick');
   });
 });

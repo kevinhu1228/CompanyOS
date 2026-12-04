@@ -106,7 +106,7 @@ describe('a kortix_version 2 project', () => {
     const agents = raw.agents as Record<string, Record<string, unknown>>;
     expect(agents.lead).toEqual({
       description: 'Leads the work.',
-      mode: 'primary',
+      primary: true,
       model: 'kortix/glm-5.3-flash',
       temperature: 0.2,
       prompt_file: 'agents/lead.md',
@@ -123,7 +123,6 @@ describe('a kortix_version 2 project', () => {
     });
     expect(agents.reviewer).toEqual({
       description: 'Reviews.',
-      mode: 'subagent',
       prompt_file: 'agents/reviewer.md',
       permission: { edit: 'deny' },
       tools: { exclude: OFF },
@@ -163,7 +162,7 @@ describe('a kortix_version 2 project', () => {
     const files = { ...FILES, 'harnesses/opencode/agents/helper.md': '---\ndescription: Helps the lead.\nmode: subagent\nmodel: kortix/glm-5.3-flash\npermission: allow\n---\nYou help.\n' };
     const { raw, overlay, changes } = convertLegacyManifest(parseManifestText(V2), 2, 'kortix.yaml', repo(files));
     const agents = raw.agents as Record<string, Record<string, unknown>>;
-    expect(agents.helper).toMatchObject({ description: 'Helps the lead.', mode: 'subagent', prompt_file: 'agents/helper.md', skills: '*' });
+    expect(agents.helper).toMatchObject({ description: 'Helps the lead.', prompt_file: 'agents/helper.md', skills: '*' });
     expect(overlay['agents/helper.md']).toBe('You help.\n');
     expect(changes.some((c) => c.action === 'delete' && c.path === 'harnesses/opencode/agents/helper.md')).toBe(true);
   });
@@ -246,8 +245,8 @@ describe('a kortix.toml (kortix_version = 1) project', () => {
     expect(validateManifest(raw).issues.filter((i) => i.severity === 'error')).toEqual([]);
     expect(raw.default_agent).toBe('ops');
     const agents = raw.agents as Record<string, Record<string, unknown>>;
-    expect(agents.ops).toMatchObject({ mode: 'primary', description: 'Runs ops.', permission: { bash: 'ask' }, connectors: 'none', secrets: ['HELPDESK_TOKEN'], kortix_permissions: '*', skills: '*' });
-    expect(agents.helper).toMatchObject({ mode: 'subagent', connectors: '*', secrets: '*', kortix_permissions: '*', skills: '*', tools: '*' });
+    expect(agents.ops).toMatchObject({ primary: true, description: 'Runs ops.', permission: { bash: 'ask' }, connectors: 'none', secrets: ['HELPDESK_TOKEN'], kortix_permissions: '*', skills: '*' });
+    expect(agents.helper).toMatchObject({ connectors: '*', secrets: '*', kortix_permissions: '*', skills: '*', tools: '*' });
     // The written kortix.yaml spells "every" as a double-quoted "*".
     const written = changes.find((c) => c.path === 'kortix.yaml')!.content!;
     expect(written).toContain('tools: "*"');

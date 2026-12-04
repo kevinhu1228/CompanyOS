@@ -12,9 +12,12 @@ export function contextualDatabase(base: Database) {
       return typeof value === 'function' ? value.bind(current) : value;
     },
   });
-  const afterCommit = (action: () => void) => {
+  /** Queue `action` for the active transaction's commit. False when no transaction is active (nothing queued). */
+  const afterCommit = (action: () => void): boolean => {
     const scope = context.getStore();
-    if (scope?.active) scope.afterCommit.push(action);
+    if (!scope?.active) return false;
+    scope.afterCommit.push(action);
+    return true;
   };
   const transaction = async <T>(action: () => Promise<T>): Promise<T> => {
     const parent = context.getStore();

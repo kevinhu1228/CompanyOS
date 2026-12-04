@@ -107,6 +107,22 @@ describe('unknown and model-only usage', () => {
   });
 });
 
+describe('pause and the usage limit set on a login', () => {
+  test('a paused login is counted but never available; a login at its usage limit is limited until its window resets', () => {
+    const summary = summarizeSubscriptions([
+      { secret: { ...ok, paused_at: '2026-11-04T10:00:00Z' }, usage: usage([{ id: 'weekly', used_percent: 10 }]) },
+      { secret: { ...ok, usage_limit_percent: 80 }, usage: usage([{ id: 'weekly', used_percent: 84, resets_at: '2026-11-06T04:30:00.000Z' }]) },
+      { secret: { ...ok, usage_limit_percent: 90 }, usage: usage([{ id: 'weekly', used_percent: 84, resets_at: '2026-11-06T04:30:00.000Z' }]) },
+    ], NOW);
+    expect(summary).toMatchObject({ total: 3, available: 1, limited: 1, paused: 1, nextBack: '2026-11-06T04:30:00.000Z' });
+  });
+
+  test('every login paused: no availability and nothing back by itself', () => {
+    expect(summarizeSubscriptions([{ secret: { ...ok, paused_at: '2026-11-04T10:00:00Z' }, usage: null }], NOW))
+      .toMatchObject({ total: 1, available: 0, unknown: 0, limited: 0, paused: 1, nextBack: null });
+  });
+});
+
 describe('window labels', () => {
   const t = ((key: string, values?: Record<string, string>) => ({
     fiveHour: '5-hour', weekly: 'Weekly', weeklyAll: 'Weekly · all models', extraUsage: 'Extra usage', codeReview: 'Code review', apps: 'Apps',

@@ -6,7 +6,7 @@
  * HTTP 401 when the credential is missing or not this service's, so the
  * gateway marks it rejected; a tool error (`isError`) for a refused call,
  * and for every call while the workspace's flag for the service is off
- * (`agent_authenticator`): however the connector was added, no code is read.
+ * (`agent_vault`, `agent_payments`): however the connector was added, nothing stored is read.
  *
  * {@link dispatchKortixAgentMcp} is the in-process entry `../egress.ts` uses
  * for every request to `https://agent.mcp.kortix.com` (./host.ts).
@@ -24,12 +24,14 @@ import { type AgentTool, ToolInputError } from './tool';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
 
 const SERVICE_TITLES: Record<KortixAgentService, string> = {
-  authenticator: 'Kortix Agent Authenticator',
+  vault: 'Kortix Vault',
+  payments: 'Kortix Agentic Payments',
 };
 
 /** The workspace flag each service ships behind. */
 const SERVICE_FLAGS: Record<KortixAgentService, FeatureFlagKey> = {
-  authenticator: 'agent_authenticator',
+  vault: 'agent_vault',
+  payments: 'agent_payments',
 };
 
 let flagEnabled: (projectId: string, key: FeatureFlagKey) => Promise<boolean> = projectFeatureFlagEnabled;
@@ -137,7 +139,7 @@ async function answer(service: KortixAgentService, request: Request): Promise<An
           id: rpc.id,
           result: {
             protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
-            serverInfo: { name: `kortix-agent-${service}`, title: SERVICE_TITLES[service], version: '1' },
+            serverInfo: { name: `kortix-${service}`, title: SERVICE_TITLES[service], version: '1' },
             capabilities: { tools: {} },
           },
         },

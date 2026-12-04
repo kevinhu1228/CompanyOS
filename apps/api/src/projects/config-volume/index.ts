@@ -58,19 +58,19 @@ import {
   restoreVolume,
   type DriveVolume,
   type VolumeAttribution,
+  type VolumeEntry,
   type VolumeCommit,
   type VolumeType,
   type VolumeWriteCommit,
 } from '../../drives/volumes';
 import { logger } from '../../lib/logger';
-import { resolveSessionSandboxRegion } from '../../platform/services/sandbox-region';
+import { resolveProjectSandboxRegion } from '../../platform/services/sandbox-region';
 import { db } from '../../shared/db';
 import { errorSqlstate } from '../../shared/error-cause';
 import { projectsView } from '../../workspaces/rows';
-import { ConfigPathInvalidError, ConfigVersionInvalidError, type ConfigWrite, type ConfigWriteResult } from '../config-source';
+import { ConfigPathInvalidError, ConfigVersionInvalidError, type ConfigTreeEntry, type ConfigWrite, type ConfigWriteResult } from '../config-source/types';
 import { RepoFileNotFoundError } from '../git/files';
 import { normalizeTreePath } from '../git/mirror';
-import type { ProjectFileEntry } from '../git/types';
 import { configAttribution, plainAttribution } from './attribution';
 import { findConfigVolumeRow, insertConfigVolumeRow, moveConfigVolumeHead, type ConfigVolumeRow } from './rows';
 
@@ -136,6 +136,25 @@ export interface ConfigVolumeVersion {
 export interface ConfigFileBytes {
   path: string;
   bytes: Uint8Array;
+  /** Its permission bits: 0o644 (the default) or 0o755 (executable). */
+  mode?: ConfigFileMode;
+}
+
+/** The permission bits a config file may have: git's two file modes, `100644` and `100755`. */
+export type ConfigFileMode = 0o644 | 0o755;
+
+/** One config file's bytes at most, for every writer (plan decision D4). The tree bound of a save is plan task P4.1. */
+export const CONFIG_FILE_MAX_BYTES = 5 * 1024 * 1024;
+
+/** A save named a file over {@link CONFIG_FILE_MAX_BYTES}; nothing was sent. */
+export class ConfigFileTooLargeError extends Error {
+  constructor(
+    readonly paths: string[],
+    readonly limitBytes: number,
+  ) {
+    super(`${paths.length} config file(s) are over the ${limitBytes}-byte limit of one config file: ${paths.slice(0, 5).join(', ')}`);
+    this.name = 'ConfigFileTooLargeError';
+  }
 }
 
 /** `kc-` plus the project id's 32 hex digits. */
@@ -196,7 +215,8 @@ export async function ensureConfigVolume(projectId: string): Promise<ConfigVolum
   if (existing) return existing;
   const [project] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   if (!project) throw new Error(`project ${projectId} not found`);
-  const region = resolveSessionSandboxRegion(project.metadata ?? null) ?? null;
+  // A data-boundary project's config stays in the home (EU) region whatever us_region says.
+  const region = (await resolveProjectSandboxRegion(projectId, project.metadata ?? null)) ?? null;
   const { volume, head } = await openBlockVolume(configVolumeName(projectId), region);
   let created: ConfigVolumeRow | null;
   try {
@@ -249,8 +269,21 @@ function volumePath(path: string): string {
   return `/${normalized}`;
 }
 
+/**
+ * The volume path of a config path a READ names. It refuses only what can
+ * leave the config root: a leading `/` and a `..` segment. A `..` inside a
+ * name (`team/v1..2.yaml`) is a name like any other, as git reads it, so a
+ * version that holds such a file compiles as it does on git. Throws
+ * {@link ConfigPathInvalidError}.
+ */
+function volumeReadPath(path: string): string {
+  const segments = path.split('/').filter((segment) => segment !== '' && segment !== '.');
+  if (path.startsWith('/') || segments.length === 0 || segments.includes('..')) throw new ConfigPathInvalidError(path);
+  return `/${segments.join('/')}`;
+}
+
 /** Run a read, again while Platinum answers `409 index_pending` (right after a commit). */
-async function whileIndexPending<T>(read: () => Promise<T>): Promise<T> {
+export async function whileIndexPending<T>(read: () => Promise<T>): Promise<T> {
   for (const wait of INDEX_PENDING_WAITS_MS) {
     try {
       return await read();
@@ -267,17 +300,43 @@ function isUnknownVersion(err: unknown): boolean {
   return err instanceof DriveStorageError && (err.code === 'commit_not_found' || err.code === 'read_point_gone');
 }
 
-/** One file's exact bytes at `at` (default: the head). Throws `RepoFileNotFoundError` for a missing file, `ConfigVersionInvalidError` for an unknown version. */
+/** The `ConfigVersionInvalidError` for Platinum's answer `err`, which it keeps as its `cause`. */
+function unknownVersionError(at: string, err: unknown): ConfigVersionInvalidError {
+  const error = new ConfigVersionInvalidError(at, 'the config volume has no such version');
+  error.cause = err;
+  return error;
+}
+
+/**
+ * Platinum said definitively that `version` is not in this volume:
+ * `404 commit_not_found`, the cause of a `ConfigVersionInvalidError` thrown
+ * here. A version id never changes, so a caller may remember the answer.
+ * Every other failure is not: `409 index_pending` right after a commit (also
+ * after the retries), 429, 5xx, a timeout, `read_point_gone`, or a workspace
+ * with no config volume row yet.
+ */
+export function isVersionNotInVolume(err: unknown): boolean {
+  return err instanceof ConfigVersionInvalidError && err.cause instanceof DriveStorageError && err.cause.code === 'commit_not_found';
+}
+
+/**
+ * Platinum's answer for a path that is not in the version: `404 path_not_found`.
+ * Every other 404 (`volume_not_found`, `not_found` for a route or an org that
+ * is switched off, a code a gateway passes through) is a failure, never "absent".
+ */
+function isMissingPath(err: unknown): boolean {
+  return err instanceof DriveStorageError && err.status === 404 && err.code === 'path_not_found';
+}
+
+/** One file's exact bytes at `at` (default: the head). Throws `RepoFileNotFoundError` only for Platinum's `path_not_found`, `ConfigVersionInvalidError` for an unknown version. */
 export async function readConfigFileBytes(cv: ConfigVolume, path: string, opts: { at?: string } = {}): Promise<Uint8Array> {
   const at = opts.at ?? cv.head ?? undefined;
-  const target = volumePath(path);
+  const target = volumeReadPath(path);
   try {
     return new Uint8Array(await whileIndexPending(async () => (await readVolumeFile(cv.volume, target, undefined, at)).arrayBuffer()));
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(at ?? 'head', 'the config volume has no such version');
-    if (err instanceof DriveStorageError && err.status === 404 && err.code !== 'volume_not_found') {
-      throw new RepoFileNotFoundError(path, at ?? 'head', err);
-    }
+    if (isUnknownVersion(err)) throw unknownVersionError(at ?? 'head', err);
+    if (isMissingPath(err)) throw new RepoFileNotFoundError(path, at ?? 'head', err);
     throw err;
   }
 }
@@ -295,31 +354,38 @@ export async function readConfigFile(cv: ConfigVolume, path: string, opts: { at?
 }
 
 /**
- * Every file at `at` (default: the head), as config-relative paths. `prefix`
- * names a folder: `agents` and `agents/` list everything under it; a partial
- * name matches nothing. Empty when the folder is not there. Throws
- * `ConfigVersionInvalidError` for an unknown version.
+ * Every file at `at` (default: the head), as config-relative paths in byte
+ * order. `prefix` names a folder: `agents` and `agents/` list everything
+ * under it; a partial name matches nothing; a file throws Platinum's
+ * `409 not_a_directory`. `recursive: false` lists only the folder's own files.
+ * Empty when the folder is not there (Platinum's `path_not_found`; any other
+ * 404 throws). Throws `ConfigVersionInvalidError` for an unknown version.
  */
-export async function readConfigTree(cv: ConfigVolume, opts: { at?: string; prefix?: string } = {}): Promise<ProjectFileEntry[]> {
+export async function readConfigTree(cv: ConfigVolume, opts: { at?: string; prefix?: string; recursive?: boolean } = {}): Promise<ConfigTreeEntry[]> {
   const at = opts.at ?? cv.head ?? undefined;
   const prefix = opts.prefix?.replace(/\/+$/, '');
-  const root = prefix ? volumePath(prefix) : '/';
-  const files: ProjectFileEntry[] = [];
+  const root = prefix ? volumeReadPath(prefix) : '/';
+  const files: ConfigTreeEntry[] = [];
   let cursor: string | undefined;
   try {
     do {
       const page = await whileIndexPending(() =>
-        listVolumeFilesPage(cv.volume, root, { recursive: true, cursor, at, signal: AbortSignal.timeout(60_000) }),
+        listVolumeFilesPage(cv.volume, root, { recursive: opts.recursive ?? true, cursor, at, signal: AbortSignal.timeout(60_000) }),
       );
-      for (const e of page.entries) if (e.type === 'file') files.push({ path: e.path.replace(/^\/+/, ''), type: 'file', size: Number(e.size) });
+      for (const e of page.entries as Array<VolumeEntry & { mode?: unknown }>) {
+        if (e.type !== 'file') continue;
+        // The permission bits, when the listing names them (P3.6: a release keeps the executable bit).
+        files.push({ path: e.path.replace(/^\/+/, ''), type: 'file', size: Number(e.size), ...(Number.isInteger(e.mode) ? { mode: (e.mode as number) & 0o777 } : {}) });
+      }
       cursor = page.next_cursor ?? undefined;
     } while (cursor);
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(at ?? 'head', 'the config volume has no such version');
-    if (err instanceof DriveStorageError && err.status === 404 && err.code !== 'volume_not_found') return [];
+    if (isUnknownVersion(err)) throw unknownVersionError(at ?? 'head', err);
+    if (isMissingPath(err)) return [];
     throw err;
   }
-  return files.sort((a, b) => a.path.localeCompare(b.path));
+  // Byte order of the UTF-8 paths, as git lists a tree (`localeCompare` would put `B.md` after `a.md`).
+  return files.sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)));
 }
 
 /** Versions, newest first: `limit` of them, older than `before` when given. */
@@ -374,9 +440,14 @@ interface PlannedFile {
   bytes: Uint8Array<ArrayBuffer>;
   size: number;
   blocks: string[];
+  mode?: ConfigFileMode;
 }
 
 function planFiles(files: ConfigFileBytes[], blocks: Map<string, Uint8Array<ArrayBuffer>>): PlannedFile[] {
+  const over = files.filter((f) => f.bytes.byteLength > CONFIG_FILE_MAX_BYTES).map((f) => f.path);
+  if (over.length) throw new ConfigFileTooLargeError(over, CONFIG_FILE_MAX_BYTES);
+  const badMode = files.find((f) => f.mode !== undefined && f.mode !== 0o644 && f.mode !== 0o755);
+  if (badMode) throw new Error(`A config file's mode is 0o644 or 0o755, not 0o${badMode.mode!.toString(8)} (${badMode.path})`);
   return files.map((f) => {
     const bytes = new Uint8Array(f.bytes);
     const shas: string[] = [];
@@ -386,7 +457,7 @@ function planFiles(files: ConfigFileBytes[], blocks: Map<string, Uint8Array<Arra
       blocks.set(sha, block);
       shas.push(sha);
     }
-    return { path: volumePath(f.path), bytes, size: bytes.byteLength, blocks: shas };
+    return { path: volumePath(f.path), bytes, size: bytes.byteLength, blocks: shas, ...(f.mode !== undefined ? { mode: f.mode } : {}) };
   });
 }
 
@@ -425,7 +496,11 @@ async function stageUpload(
   blocks: Map<string, Uint8Array<ArrayBuffer>>,
   said: VolumeAttribution,
 ): Promise<string> {
-  const body = (s: VolumeAttribution) => ({ files: files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks })), overwrite: true, ...s });
+  const body = (s: VolumeAttribution) => ({
+    files: files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks, ...(f.mode !== undefined ? { mode: f.mode } : {}) })),
+    overwrite: true,
+    ...s,
+  });
   let plan: { upload_id: string; missing?: string[] };
   try {
     plan = (await planVolumeUpload(cv.volume, body(said))) as typeof plan;
@@ -503,8 +578,11 @@ async function commitFiles(
  *   head, with a warning: only one writer may write a config volume until
  *   P2.3.
  * - Throws `ConfigPathInvalidError` before any call for a path that names
- *   no file, and `config_head_not_recorded` when the save landed but Postgres
- *   could not be moved to it.
+ *   no file, {@link ConfigFileTooLargeError} for a file over
+ *   {@link CONFIG_FILE_MAX_BYTES}, and `config_head_not_recorded` when the
+ *   save landed but Postgres could not be moved to it.
+ * - A file's `mode` (0o644 or 0o755) rides in the upload plan; without one
+ *   Platinum writes 0o644.
  *
  * A save that throws a code of {@link CONFIG_SAVE_MAY_HAVE_LANDED} landed or
  * will land at Platinum; the next write reconciles, and a caller must not
@@ -572,7 +650,7 @@ export async function restoreConfigVersion(cv: ConfigVolume, to: string, author:
   try {
     commit = await restoreVolume(cv.volume, to, configAttribution(author, message));
   } catch (err) {
-    if (isUnknownVersion(err)) throw new ConfigVersionInvalidError(to, 'the config volume has no such version');
+    if (isUnknownVersion(err)) throw unknownVersionError(to, err);
     throw err;
   }
   const landed = commit?.id ?? (await platinumHead(cv.volume));

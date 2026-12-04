@@ -32,6 +32,12 @@ class FakeElement {
     // A plain re-parent reloads a frame; moveBefore does not.
     else if (wasConnected) child.loads += 1;
   }
+  cloneNode() {
+    const copy = new FakeElement(this.tag);
+    copy.dataset = { ...this.dataset };
+    copy.attributes = new Map(this.attributes);
+    return copy;
+  }
   moveBefore(child: FakeElement) {
     child.remove();
     this.children.push(child);
@@ -56,9 +62,9 @@ const frames = () => {
   return all;
 };
 
-const saved = { Element: (globalThis as Record<string, unknown>).Element, document: (globalThis as Record<string, unknown>).document };
+const saved = { HTMLIFrameElement: (globalThis as Record<string, unknown>).HTMLIFrameElement, Element: (globalThis as Record<string, unknown>).Element, document: (globalThis as Record<string, unknown>).document };
 beforeEach(() => {
-  Object.assign(globalThis, { Element: FakeElement, document: { body, createElement: (tag: string) => new FakeElement(tag) } });
+  Object.assign(globalThis, { HTMLIFrameElement: FakeElement, Element: FakeElement, document: { body, createElement: (tag: string) => new FakeElement(tag) } });
 });
 afterEach(async () => {
   const pool = await import('./app-preview-pool');
@@ -99,7 +105,7 @@ test('a frame loads once, parks off screen, and moves between the card and the b
   expect(frame.parentElement).toBe(modalSlot);
   expect(frame.tabIndex).toBe(0);
   releaseModal();
-  // A release lands at the end of the task (see the next test).
+  // Release parks synchronously, before React can remove the slot.
   await Promise.resolve();
   expect(frame.parentElement).toBe(cardSlot);
   releaseCard();
@@ -110,7 +116,7 @@ test('a frame loads once, parks off screen, and moves between the card and the b
   expect(frame.loads).toBe(1);
 });
 
-test('a release and a claim in one task (a remount, a page handing the frame on) never park the frame', async () => {
+test('a remount parks synchronously before the next connected claim', async () => {
   const pool = await import('./app-preview-pool');
   pool.ensureFrame('e:1', 'https://e.example.test/', attributes);
   const frame = frames().find((node) => node.dataset.frameKey === 'e:1')!;
@@ -125,13 +131,13 @@ test('a release and a claim in one task (a remount, a page handing the frame on)
   const again = pool.claimFrame('e:1', first as unknown as HTMLElement, card);
   await Promise.resolve();
   expect(frame.parentElement).toBe(first);
-  expect(frame.moves).toBe(moves);
+  expect(frame.moves).toBe(moves + 2);
   // Leaving a page for one that shows the same frame: straight from one slot to the other.
   again();
   const last = pool.claimFrame('e:1', second as unknown as HTMLElement, card);
   await Promise.resolve();
   expect(frame.parentElement).toBe(second);
-  expect(frame.moves).toBe(moves + 1);
+  expect(frame.moves).toBe(moves + 4);
   last();
   await Promise.resolve();
 });
@@ -169,4 +175,137 @@ test('prune drops frames of old releases unless a slot still shows them', async 
   await Promise.resolve();
   pool.pruneFrames(new Set(['c:2']));
   expect(frames().map((node) => node.dataset.frameKey)).toEqual(['c:2']);
+});
+
+test('route removal cannot disconnect a released frame before the next route claims it', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('navigation:1', 'https://navigation.example.test/', attributes);
+  const frame = frames().find((node) => node.dataset.frameKey === 'navigation:1');
+  const outgoing = new FakeElement('div');
+  const incoming = new FakeElement('div');
+  body.appendChild(outgoing);
+  body.appendChild(incoming);
+  const release = pool.claimFrame('navigation:1', outgoing as unknown as HTMLElement, card);
+  release();
+  // React removes the old route synchronously, before microtasks or the next layout effect.
+  outgoing.remove();
+  expect(frame?.isConnected).toBe(true);
+  const releaseNext = pool.claimFrame('navigation:1', incoming as unknown as HTMLElement, modal);
+  expect(frame?.parentElement).toBe(incoming);
+  expect(frame?.loads).toBe(1);
+  releaseNext();
+});
+
+test('authoritative removal disposes a claimed frame and release cannot resurrect it', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('revoked:1', 'https://revoked.example.test/', attributes);
+  const slot = new FakeElement('div');
+  body.appendChild(slot);
+  const release = pool.claimFrame('revoked:1', slot as unknown as HTMLElement, modal);
+  pool.pruneFrames(new Set(), key => key === 'revoked:1', true);
+  expect(pool.frameStatus('revoked:1')).toBeNull();
+  release();
+  expect(frames().some(frame => frame.dataset.frameKey === 'revoked:1')).toBe(false);
+});
+
+test('a superseded claimed frame is disposed after its final release', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('obsolete:1', 'https://obsolete.example.test/', attributes);
+  const slot = new FakeElement('div'); body.appendChild(slot);
+  const release = pool.claimFrame('obsolete:1', slot as unknown as HTMLElement, card);
+  pool.pruneFrames(new Set(), key => key === 'obsolete:1');
+  release();
+  expect(pool.frameStatus('obsolete:1')).toBeNull();
+});
+
+test('background refresh retains the visible document until its replacement has loaded', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('refresh:1', 'https://refresh.example.test/old', attributes);
+  const original = frames().find(frame => frame.dataset.frameKey === 'refresh:1');
+  const slot = new FakeElement('div'); body.appendChild(slot);
+  const release = pool.claimFrame('refresh:1', slot as unknown as HTMLElement, modal);
+  original?.listeners.get('load')?.();
+  pool.reloadFrame('refresh:1', 'https://refresh.example.test/new', true);
+  expect(original?.parentElement).toBe(slot);
+  expect(original?.src).toBe('https://refresh.example.test/old');
+  expect(pool.frameStatus('refresh:1')).toBe('loaded');
+  const replacement = frames().find(frame => frame.src.endsWith('/new'));
+  expect(replacement).toBeDefined();
+  replacement?.listeners.get('load')?.();
+  expect(replacement?.parentElement).toBe(slot);
+  expect(original?.isConnected).toBe(false);
+  pool.reloadFrame('refresh:1', 'https://refresh.example.test/manual');
+  replacement?.listeners.get('load')?.();
+  expect(pool.frameStatus('refresh:1')).toBe('loaded');
+  pool.reloadFrame('refresh:1', 'https://refresh.example.test/pending', true);
+  const cancelled = frames().find(frame => frame.src.endsWith('/pending'));
+  pool.reloadFrame('refresh:1', 'https://refresh.example.test/latest');
+  cancelled?.listeners.get('load')?.();
+  expect(replacement?.src).toBe('https://refresh.example.test/latest');
+  expect(cancelled?.isConnected).toBe(false);
+  release();
+});
+
+test('unsupported fake DOM keeps legacy Apps behavior without requiring layout APIs', async () => {
+  const pool = await import('./app-preview-pool');
+  const moveBefore = FakeElement.prototype.moveBefore;
+  // This fake intentionally has no ResizeObserver or geometry. Browser coverage below
+  // exercises the stationary artifact path with the actual ArtifactFrame fixture.
+  delete (FakeElement.prototype as Partial<FakeElement>).moveBefore;
+  try {
+    pool.ensureFrame('legacy:1', 'https://legacy.example.test/', attributes);
+    const frame = frames().find(frame => frame.dataset.frameKey === 'legacy:1')!;
+    const slot = new FakeElement('div'); body.appendChild(slot);
+    const release = pool.claimFrame('legacy:1', slot as unknown as HTMLElement, modal);
+    expect(frame.parentElement).toBe(slot);
+    expect(frame.loads).toBe(2);
+    release();
+  } finally {
+    FakeElement.prototype.moveBefore = moveBefore;
+  }
+});
+
+test('fullscreen targets the live pooled document, not its route slot', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('artifact:fullscreen:current', 'https://fullscreen.example.test/', attributes);
+  const frame = frames().find(frame => frame.dataset.frameKey === 'artifact:fullscreen:current');
+  if (!frame) throw new Error('Missing pooled frame');
+  const fullscreen: FakeElement[] = [];
+  Object.assign(frame, { requestFullscreen: async () => { fullscreen.push(frame); } });
+  const slot = document.createElement('div'); document.body.appendChild(slot);
+  const release = pool.claimFrame('artifact:fullscreen:current', slot, modal);
+  await pool.requestFrameFullscreen(slot);
+  expect(fullscreen).toEqual([frame]);
+  expect(frame.loads).toBe(1);
+  const viewer = document.createElement('div'); document.body.appendChild(viewer);
+  const releaseViewer = pool.claimFrame('artifact:fullscreen:current', viewer, modal);
+  fullscreen.length = 0;
+  await pool.requestFrameFullscreen(slot);
+  expect(fullscreen).toEqual([]);
+  await pool.requestFrameFullscreen(viewer);
+  expect(fullscreen).toEqual([frame]);
+  releaseViewer();
+  release();
+  fullscreen.length = 0;
+  await pool.requestFrameFullscreen(slot);
+  expect(fullscreen).toEqual([]);
+});
+
+test('claimed thumbnail dimensions belong to its canvas classes, not pool defaults', async () => {
+  const pool = await import('./app-preview-pool');
+  pool.ensureFrame('thumbnail:1', 'https://thumbnail.example.test/', attributes);
+  const slot = new FakeElement('div'); body.appendChild(slot);
+  const release = pool.claimFrame('thumbnail:1', slot as unknown as HTMLElement, {
+    className: 'w-[400%] h-[400%] scale-25', style: {}, interactive: false,
+  });
+  const frame = frames().find(frame => frame.dataset.frameKey === 'thumbnail:1')!;
+  // Fake styles do not implement cssText clearing, so inspect only dimensions
+  // explicitly applied by the claimed placement through a fresh style object.
+  frame.style = {};
+  pool.restyleFrame('thumbnail:1', slot as unknown as HTMLElement, {
+    className: 'w-[400%] h-[400%] scale-25', style: {}, interactive: false,
+  });
+  expect(frame.style.width).toBeUndefined();
+  expect(frame.style.height).toBeUndefined();
+  release();
 });

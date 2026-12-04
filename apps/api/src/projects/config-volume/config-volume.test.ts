@@ -204,7 +204,7 @@ mock.module('../../shared/db', () => ({ ...realDb, db: projectRead }));
 const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
 const cv = await import('./index');
 const { RepoFileNotFoundError } = await import('../git/files');
-const { ConfigVersionInvalidError } = await import('../config-source');
+const { ConfigVersionInvalidError } = await import('../config-source/types');
 
 const PROJECT = '00000000-0000-4000-a000-0000000c0f01';
 const person = { kind: 'person' as const, id: 'user-1', label: 'Example User' };

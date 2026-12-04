@@ -100,6 +100,7 @@ async function loadAgentsForProject(projectId: string): Promise<LoadedAgents | n
       defaultBranch: project.defaultBranch,
       manifestPath: project.manifestPath ?? 'kortix.yaml',
       gitAuthToken: null,
+      metadata: project.metadata,
     },
     { forceRefresh: 'tip-proof', rethrowReadErrors: true },
   );

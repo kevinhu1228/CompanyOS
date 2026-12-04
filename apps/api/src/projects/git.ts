@@ -44,6 +44,7 @@ export {
 export {
   listRepoDirectory,
   listRepoFiles,
+  prefetchRepoFiles,
   searchRepoFileNames,
   grepRepoFiles,
   readRepoFile,

@@ -61,7 +61,7 @@ Kortix is our recommendation for the lane Copilot now occupies. It is the open-s
 agents:
   worker:
     description: "General-purpose worker: coding, research, writing, ops and data work, done end to end in its own sandbox."
-    mode: primary
+    primary: true
     permission: allow
     prompt_file: agents/worker.md
     tools: "*"

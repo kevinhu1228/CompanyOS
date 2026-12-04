@@ -66,6 +66,9 @@ Subcommands:
   create <name>        Create a workspace; prints its id (--json).
                        --host <name> selects the host. Then run
                        workspaces use <id> to select it.
+                       --eu-data-boundary starts it inside the EU data
+                       boundary: sandboxes and Files stay in the EU,
+                       Composio and Pipedream connectors are refused.
                        --account <id>: Deprecated. Adds a second project to
                        that account instead of creating a workspace.
   ls                   List every workspace you belong to. --query <text>
@@ -114,6 +117,7 @@ KORTIX_PROJECT_ID (KORTIX_WORKSPACE_ID wins when both are set).
 
 Examples:
   kortix workspaces create "Acme"
+  kortix workspaces create "Acme EU" --eu-data-boundary
   kortix workspaces ls
   kortix workspaces use 3f2a9c1e-…
 `;
@@ -1004,6 +1008,7 @@ function filterProjects(projects: ProjectSummary[], query?: string): ProjectSumm
 async function projectsCreate(argv: string[]): Promise<number> {
   const rest = [...argv];
   const json = takeFlagBool(rest, ['--json']);
+  const euDataBoundary = takeFlagBool(rest, ['--eu-data-boundary']);
   let hostArg: string | undefined;
   let accountArg: string | undefined;
   try {
@@ -1015,7 +1020,13 @@ async function projectsCreate(argv: string[]): Promise<number> {
   }
   const name = rest[0]?.trim();
   if (rest.length !== 1 || !name || name.startsWith('-') || hostArg === '' || accountArg === '') {
-    process.stderr.write('Usage: kortix workspaces create <name> [--host <name>] [--json]\n');
+    process.stderr.write('Usage: kortix workspaces create <name> [--eu-data-boundary] [--host <name>] [--json]\n');
+    return 2;
+  }
+  if (euDataBoundary && accountArg) {
+    // The switch is per account and the existing account may already hold
+    // sandboxes or Files outside the EU: turn it on in Security instead.
+    process.stderr.write(`${status.err('--eu-data-boundary starts a new workspace; it cannot be used with --account. Turn the switch on in the account\'s Security settings.')}\n`);
     return 2;
   }
   const auth = hostArg ? loadAuthForHost(hostArg) : requireAuth();
@@ -1025,7 +1036,7 @@ async function projectsCreate(argv: string[]): Promise<number> {
   }
   const body: Record<string, unknown> = accountArg
     ? { name, account_id: accountArg }
-    : { name, new_workspace: true };
+    : { name, new_workspace: true, ...(euDataBoundary ? { data_boundary: 'eu' } : {}) };
   try {
     // Legacy-only route: provision and link-repository have no /v1/workspaces name
     // (WORKSPACE_LEGACY_ONLY_ROUTES); POST /v1/workspaces is the new-workspace create.

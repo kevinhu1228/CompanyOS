@@ -208,10 +208,12 @@ const RETIRED_MANAGED_MODEL_IDS = new Set([
  * A model leaving the lineup and the model that replaces it. The old id is
  * retired once Platinum stops serving it, so either side may ship first: Kimi
  * keeps working until Platinum drops it, then its picks move to the
- * replacement. 2026-12-02: Amazon Ergo replaced Kimi K3.1 Pro.
+ * replacement. Amazon Ergo replaced Kimi K3.1 Pro; the abliterated Kimi moves
+ * to the abliterated DeepSeek, which stays restricted (restricted-models.ts).
  */
 const REPLACED_MANAGED_MODELS: Readonly<Record<string, string>> = {
   'kimi-k3.1-pro': 'ergo-1.0',
+  'kimi-k3.1-pro-abliterated': 'deepseek-v4.1-flash-abliterated',
 };
 
 /**

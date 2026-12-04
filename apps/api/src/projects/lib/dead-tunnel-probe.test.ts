@@ -30,6 +30,8 @@ describe('sandboxCallbackDeadTunnelReason', () => {
   test('a dead quick tunnel returns an actionable reason', async () => {
     const reason = await sandboxCallbackDeadTunnelReason(Date.now(), DEAD, failingFetch);
     expect(reason).toContain('not answering');
+    expect(reason).toContain('up to about 2 minutes');
+    expect(reason).toContain('wait and retry');
     expect(reason).toContain('pnpm dev');
   });
 

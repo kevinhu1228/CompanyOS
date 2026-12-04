@@ -383,9 +383,9 @@ async function enqueueTriggerPrompt(input: {
 }
 
 /**
- * Fire a git-backed trigger. Triggers are file-defined (kortix.yaml), so there
- * is no DB trigger/event row — the project_sessions row carries `trigger_slug`
- * in metadata so audits can still reconstruct the firing path.
+ * Fire a git-backed trigger. The project_sessions row carries `trigger_slug`
+ * in metadata so audits can reconstruct the firing path, and
+ * `caused_by_event_id` when the fire reacts to a workspace event.
  *
  * Every source (cron, webhook, manual, monitor, …) fires through here, so this
  * is where `trigger_fired` is reported: one event per fire that started or
@@ -435,6 +435,8 @@ async function fireGitTriggerOnce(input: {
   capacityRouting?: { intendedModel: string; model: string; reason: string };
   /** Authenticated session dispatcher; never supplied by the payload. */
   callerSessionId?: string | null;
+  /** The workspace event this fire reacts to (events/log.ts): a session it starts records it as its cause. */
+  causedByEventId?: string | null;
   /** The platform notice the prompt carries into an existing session (enqueueTriggerPrompt). */
   noticeKey?: string | null;
 }): Promise<{
@@ -863,6 +865,7 @@ async function createGitTriggerSession(
         // Stamped so findKeyedTriggerSession can route the NEXT delivery for
         // this key back into this session.
         ...(sessionKey ? { trigger_session_key: sessionKey } : {}),
+        ...(input.causedByEventId ? { caused_by_event_id: input.causedByEventId } : {}),
       },
     },
     metadata: {
@@ -873,6 +876,8 @@ async function createGitTriggerSession(
       trigger_name: spec.name,
       trigger_type: spec.type,
       ...(sessionKey ? { trigger_session_key: sessionKey } : {}),
+      // The session's place in the event graph: the event that started it.
+      ...(input.causedByEventId ? { caused_by_event_id: input.causedByEventId } : {}),
       payload_summary: summarizeTriggerPayload(payload),
     },
     postCreate: [

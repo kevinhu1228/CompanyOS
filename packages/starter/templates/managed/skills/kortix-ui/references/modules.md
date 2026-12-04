@@ -182,6 +182,8 @@ Names: `BrowserLanding`, `SessionBrowser`
 
 ## `@kortix/ui/apps`
 
+`requestFrameFullscreen` requests fullscreen for an app frame.
+
 Source: `src/apps/index.ts`. Live App frames, the frame pool and the App view model.
 
 Props: `AppPreview`: `app`, `url`, `interactive`, `className`.

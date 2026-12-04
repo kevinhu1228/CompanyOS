@@ -343,6 +343,7 @@ async function provisionReplacementRuntime(
         sessionModel,
         defaultBranch: loaded.row.defaultBranch,
         manifestPath: loaded.row.manifestPath,
+        projectMetadata: loaded.row.metadata,
         // A restarted My Kortix session must keep its runtime and config.
         platformMetaAgent: isMyKortixAgentName(session.agentName ?? ''),
         repositoryAccess,

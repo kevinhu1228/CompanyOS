@@ -1103,11 +1103,6 @@
       "count": 3
     }
   },
-  "src/llm-gateway/budgets.ts": {
-    "kortix-api/replica-local": {
-      "count": 1
-    }
-  },
   "src/llm-gateway/credentials/codex.ts": {
     "kortix-api/projects-surface": {
       "count": 1
@@ -1420,11 +1415,6 @@
       "count": 1
     }
   },
-  "src/projects/agents/parse.ts": {
-    "kortix-api/git-config-read": {
-      "count": 1
-    }
-  },
   "src/projects/change-request-governance.ts": {
     "kortix-api/git-config-read": {
       "count": 2
@@ -1545,7 +1535,7 @@
   },
   "src/projects/lib/compile-agent-config.ts": {
     "kortix-api/git-config-read": {
-      "count": 4
+      "count": 3
     }
   },
   "src/projects/lib/connector-approval-decision.ts": {
@@ -1701,7 +1691,7 @@
   },
   "src/projects/lib/trigger-scheduler.ts": {
     "no-console": {
-      "count": 8
+      "count": 6
     }
   },
   "src/projects/lib/turn-start-convergence.ts": {
@@ -1711,7 +1701,7 @@
   },
   "src/projects/maintenance.ts": {
     "no-console": {
-      "count": 25
+      "count": 12
     },
     "no-restricted-properties": {
       "count": 3
@@ -2272,9 +2262,6 @@
     }
   },
   "src/projects/trigger-entry.ts": {
-    "kortix-api/git-config-read": {
-      "count": 1
-    },
     "no-restricted-properties": {
       "count": 1
     }

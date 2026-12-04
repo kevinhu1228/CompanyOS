@@ -192,12 +192,12 @@ describe('a sign-in that cannot start', () => {
   });
 });
 
-// The Agent Authenticator: Kortix mints each account's credential when it is
+// The Kortix Vault: Kortix mints each account's credential when it is
 // created, so a new account is ready with no sign-in and no credential entry.
 describe('an account the server signs in itself', () => {
   test('is ready at once: no sign-in, no credential entry', async () => {
     serverSignsIn = true;
-    const authenticator = { ...connector, slug: 'kortix-agent-authenticator', credentialSource: 'platform' } as AdminConnector;
+    const authenticator = { ...connector, slug: 'kortix-vault', credentialSource: 'platform' } as AdminConnector;
     expect(await addAccount({ audience: 'private', label: 'Marketing keys' }, authenticator)).toBeNull();
     expect(calls).toEqual(['reconcile-member:Marketing keys']);
   });

@@ -40,16 +40,19 @@ export function ProjectAdminRoute({
   projectId,
   section,
   content,
+  agentPage = false,
 }: {
   projectId: string;
   section?: string;
   content?: ReactNode;
+  /** One agent's page (`/admin/agents/<name>`): no frame under the agent rail. */
+  agentPage?: boolean;
 }) {
   return (
     <div className="flex h-svh flex-col overflow-hidden">
       {/* One rail, no tab bar above it: the panel's title bar holds the
           sidebar opener and the panel's name only. */}
-      <SettingsFrame>
+      <SettingsFrame projectId={projectId} agentPage={agentPage}>
         <ProjectAdminDashboard projectId={projectId} section={section} content={content} hostSections={HOST_SECTIONS} />
       </SettingsFrame>
       {section === 'connectors' ? (

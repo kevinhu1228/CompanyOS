@@ -59,7 +59,10 @@ function compareGroups(
         { label: 'Advanced RBAC and audit logs', marks: [false, false, true] },
         { label: 'Deployment', marks: ['Cloud', 'Cloud', 'Cloud, VPC or on-prem'] },
         { label: 'Support', marks: [false, 'Email', 'Dedicated'] },
-        { label: 'SLA and DPA', marks: [false, false, true] },
+        // Every plan: an owner or admin signs the DPA in Settings → Security
+        // (FAQ `dpa`). The SLA is an Enterprise contract term.
+        { label: 'Data processing addendum (DPA)', marks: [true, true, true] },
+        { label: 'SLA', marks: [false, false, true] },
       ],
     },
   ];

@@ -3117,8 +3117,10 @@ export const cascade: Provider = (o, h) => {
       stopRecording()
       clearInterval(startGate)
       // A turn of this call still running in the agent stops with the call: the box's one session is shared, and its
-      // late words were spoken in the next call as if they were that call's (a drive run, 2026-11-01).
-      if (current?.streaming || job) void brain.abort(sid)
+      // late words were spoken in the next call as if they were that call's (a drive run, 2026-11-01). Not when the
+      // agent placed the call from its own turn (o.placed): that turn is its task ("call them, then report back"),
+      // and stopping it at the hang-up ended the task mid-way (a phone call, 2026-12-03).
+      if (!o.placed && (current?.streaming || job)) void brain.abort(sid)
       current?.ac.abort()
       job?.t.ac.abort()
       stt.close()

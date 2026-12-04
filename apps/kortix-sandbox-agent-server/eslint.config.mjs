@@ -70,6 +70,11 @@ const VOICE = [`${resolve(import.meta.dirname, '../../packages/voice/src').split
 const SERVICE_EXTERNALS = {
   // How the compiled agent config is carried in env (`@kortix/api-contract/compiled-agent-config-env`).
   'config-provider': API_CONTRACT,
+  // Project env delivery withholds values the process environment cannot carry.
+  'sandbox-env': [
+    `${apiContract}/secret-env-value.ts`,
+    at('../../packages/api-contract/src/secret-env-value.ts'),
+  ],
   'egress-shim': [...pkg('node-forge'), ...API_CONTRACT],
   // MONITOR_INGEST_MAX_EVENTS and the ingest body.
   monitor: API_CONTRACT,

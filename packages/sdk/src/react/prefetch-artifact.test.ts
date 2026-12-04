@@ -8,7 +8,7 @@ import { qk } from "./query-keys";
 function client(detail: unknown) {
   const fetchQuery = mock(async () => detail);
   const prefetchQuery = mock(async () => undefined);
-  return { queryClient: { fetchQuery, prefetchQuery } as unknown as QueryClient, fetchQuery, prefetchQuery };
+  return { queryClient: { fetchQuery, prefetchQuery, getQueryData: () => detail } as unknown as QueryClient, fetchQuery, prefetchQuery };
 }
 
 describe("prefetchArtifact", () => {
@@ -21,7 +21,7 @@ describe("prefetchArtifact", () => {
     expect(prefetchQuery).toHaveBeenCalledTimes(1);
     const text = (prefetchQuery.mock.calls[0] as unknown as [{ queryKey: unknown; staleTime: number }])[0];
     expect(text.queryKey).toEqual(qk.project.artifactText("p1", "a1", "v7"));
-    expect(text.staleTime).toBe(Infinity);
+    expect(text.staleTime).toBe(0);
   });
 
   test("a page: warms only the detail (its frame comes from the frame pool)", async () => {

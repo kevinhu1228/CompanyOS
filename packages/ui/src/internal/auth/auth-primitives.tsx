@@ -34,7 +34,12 @@ export const AUTH_EASE = [0.23, 1, 0.32, 1] as const;
  * is centered, and the mark a header shows by default. Every step header and
  * quiet-link row in a centered frame lines up without per-step props.
  */
-export const AuthFrameContext = createContext<{ centered: boolean; mark?: React.ReactNode }>({
+export const AuthFrameContext = createContext<{
+  centered: boolean;
+  mark?: React.ReactNode;
+  /** No mark or logo above step titles: the page around the form already shows one. */
+  noMark?: boolean;
+}>({
   centered: false,
 });
 
@@ -120,7 +125,7 @@ export function StepHeader({
   const mark = markProp ?? frame.mark;
   return (
     <div className={cn('mb-8', align === 'center' && 'text-center')}>
-      {mark ? (
+      {frame.noMark ? null : mark ? (
         <div
           className={cn(
             markOnMobile ? 'block' : 'hidden md:block',
@@ -138,7 +143,9 @@ export function StepHeader({
       )}
       <h1
         className={cn(
-          'text-foreground text-2xl tracking-tight text-balance md:mt-6',
+          // Focused only by a step change, for screen readers: no ring.
+          'text-foreground text-2xl tracking-tight text-balance outline-none',
+          !frame.noMark && 'md:mt-6',
           // The sign-in frame sets its headings in medium; other screens keep semibold.
           frame.centered ? 'font-medium' : 'font-semibold',
           mark && markOnMobile && 'mt-6',
@@ -150,6 +157,63 @@ export function StepHeader({
         <p className="text-muted-foreground mt-2 text-sm text-pretty">{description}</p>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A step-by-step flow's progress, one segment per step. A step already passed
+ * is a button that returns to it, so the flow needs no separate Back control.
+ * The current and later steps are plain segments.
+ */
+export function StepNav({
+  current,
+  total,
+  label,
+  stepLabel,
+  onSelect,
+  disabled = false,
+  className,
+}: {
+  current: number;
+  total: number;
+  /** The whole bar's name, for example "Step 2 of 4". */
+  label: string;
+  /** The name of the button that returns to step `index`. */
+  stepLabel: (index: number) => string;
+  onSelect: (index: number) => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <nav aria-label={label} className={cn('w-full', className)}>
+      <ol className="flex items-center gap-1.5">
+        {Array.from({ length: total }, (_, index) => {
+          const bar = cn(
+            'block h-1 w-full rounded-full transition-colors duration-fast',
+            index <= current ? 'bg-foreground' : 'bg-muted',
+          );
+          return (
+            <li key={index} className="flex-1" aria-current={index === current ? 'step' : undefined}>
+              {index < current ? (
+                <button
+                  type="button"
+                  aria-label={stepLabel(index)}
+                  disabled={disabled}
+                  onClick={() => onSelect(index)}
+                  className="group hit-area-y-5 block w-full cursor-pointer disabled:cursor-default"
+                >
+                  <span className={cn(bar, 'group-hover:bg-muted-foreground group-disabled:bg-foreground')} />
+                </button>
+              ) : (
+                <span className="block">
+                  <span className={bar} />
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </nav>
   );
 }
 

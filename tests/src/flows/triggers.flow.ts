@@ -2342,6 +2342,10 @@ flow(
       (await fire({ dry_run: 'yes' })).status(400);
     });
 
+    await ctx.step('a payload over 64 KiB → 413 payload_too_large: a fire never stores more than that', async () => {
+      (await fire({ dry_run: true, payload: { body: { blob: 'x'.repeat(70 * 1024) } } })).status(413).body().has('$.code', 'payload_too_large');
+    });
+
     await ctx.step('CLI: `kortix triggers fire tickets --payload … --dry-run --json` prints the dry run; `kortix triggers runs tickets --json` lists no run', async () => {
       const pat = await ctx.fixtures.pat({ name: ctx.fixtures.name('cli-trg31') });
       const sb = new CliSandbox('trg31');

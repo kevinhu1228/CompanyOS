@@ -137,6 +137,8 @@ export async function pushSessionAgentConfigToSandbox(input: {
   defaultBranch: string;
   manifestPath?: string | null;
   baseRef?: string | null;
+  /** The project row's `metadata`: the config store decides the `config_volume` flag from it with no query. */
+  projectMetadata?: unknown;
   /** Reports real operation boundaries to callers that expose progress. */
   onPhase?: (phase: 'compiling-config' | 'applying-config') => void;
 }): Promise<{
@@ -161,6 +163,7 @@ export async function pushSessionAgentConfigToSandbox(input: {
       defaultBranch: input.defaultBranch,
       manifestPath: input.manifestPath ?? 'kortix.yaml',
       gitAuthToken: null,
+      ...(input.projectMetadata === undefined ? {} : { metadata: input.projectMetadata }),
     };
     const compiled =
       !repositoryAccessFromSessionMetadata(session?.metadata) &&

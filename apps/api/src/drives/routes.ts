@@ -495,11 +495,11 @@ const sameVersion = (a: string, b: string) => bareVersion(a) === bareVersion(b);
 const baseName = (p: string) => p.split('/').filter(Boolean).pop() ?? '';
 const parentOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/';
 
-/** The agents a project declares that start sessions (subagents never own one). Best effort. */
+/** The agents a project declares. Best effort. */
 async function projectAgentNames(projectId: string): Promise<string[]> {
   try {
     const { listProjectAgents } = await import('../channels/slack/selection');
-    return (await listProjectAgents(projectId)).filter((a) => a.mode !== 'subagent').map((a) => a.name);
+    return (await listProjectAgents(projectId)).map((a) => a.name);
   } catch (err) {
     logger.warn('[drives] reading the project agents failed:', { error: err instanceof Error ? err.message : String(err) });
     return [];

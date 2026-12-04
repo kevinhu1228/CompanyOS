@@ -25,7 +25,7 @@ const retiredEnvVar = 'KORTIX_YOLO_URL';
 
 /** .env.<profile> files the repo tracks, enumerated like env-encryption guard. */
 function trackedEnvProfiles(): string[] {
-  return execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' })
+  return execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 })
     .split('\n')
     .filter(
       (file) =>

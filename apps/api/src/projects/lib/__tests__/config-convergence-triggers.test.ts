@@ -34,6 +34,13 @@ function deps(): ConvergenceTriggerDeps {
       listed.push({ projectId, branch, limit });
       return (running[`${projectId}:${branch}`] ?? []).slice(0, limit);
     },
+    listRunningSessionsOfProject: async (projectId, limit) => {
+      listed.push({ projectId, branch: '*', limit });
+      return Object.entries(running)
+        .filter(([key]) => key.startsWith(`${projectId}:`))
+        .flatMap(([, ids]) => ids)
+        .slice(0, limit);
+    },
     setTimer: (fn, ms) => {
       const id = ++nextId;
       timers.push({ fn, at: now + ms, id });
@@ -136,6 +143,33 @@ describe('base-move trigger', () => {
     await t.settled();
     expect(converged.length).toBe(20);
     expect(new Set(converged.map((c) => c.sessionId)).size).toBe(20);
+  });
+});
+
+describe('new config version trigger', () => {
+  test('fans out to every running session of the project, whatever its base ref', async () => {
+    running = { 'p1:main': ['s1'], 'p1:release': ['s2'], 'p2:main': ['s9'] };
+    const t = createConvergenceTriggers(deps());
+    t.versionSaved('p1', 'config-version');
+    await flush();
+    await t.settled();
+    expect(listed).toEqual([{ projectId: 'p1', branch: '*', limit: MAX_SESSIONS_PER_BASE_MOVE }]);
+    expect(converged.map((c) => c.sessionId).sort()).toEqual(['s1', 's2']);
+  });
+
+  test('one fan-out per window plus one trailing, apart from the branch windows', async () => {
+    running = { 'p1:main': ['s1'] };
+    const t = createConvergenceTriggers(deps());
+    t.versionSaved('p1', 'v1');
+    t.baseMoved('p1', 'main', 'push');
+    await flush();
+    t.versionSaved('p1', 'v2');
+    t.versionSaved('p1', 'v3');
+    await flush();
+    expect(listed.map((l) => l.branch)).toEqual(['*', 'main']);
+    await advance(BASE_MOVE_WINDOW_MS);
+    await t.settled();
+    expect(listed.map((l) => l.branch)).toEqual(['*', 'main', '*']);
   });
 });
 

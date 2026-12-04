@@ -70,6 +70,7 @@ mock.module('../channels/slack/link', () => ({
 
 mock.module('../shared/db', () => ({
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
+  afterDbCommit: () => false,
   db: { select: () => makeChain(), insert: () => makeChain(), update: () => makeChain(), delete: () => makeChain() },
   hasDatabase: () => true,
 }));
@@ -451,6 +452,51 @@ describe('Slack authorization matrix — project access and session visibility',
     expect(deliverCalls).toBe(1);
     expect(createSessionCalls).toBe(0);
     expect(ephemerals).toEqual([]);
+  });
+});
+
+describe('spawnAgentTurn — a message is an event only once its sender is admitted', () => {
+  test('a linked member: the message is recorded once, as that person, before the session starts', async () => {
+    config.SLACK_REQUIRE_USER_IDENTITY = true;
+    try {
+      dbResults = [
+        [project], // project account lookup
+        [{ userId: 'user-1' }], // Slack identity exists
+        [{ userId: 'user-1' }], // account membership hit
+        [], // no existing chat thread
+        [project], // createOrJoinThreadSession project lookup
+        [{ eventId: 'claim' }], // claimThreadCreate won
+        [], // re-check chat_threads -> none
+        [], // channel selection -> default policy
+        [], // remember owner participant
+      ];
+      const admitted: Array<string | null> = [];
+      await spawnAgentTurn('proj-1', envelope, { type: 'app_mention', channel: 'C1', ts: '130.1', user: 'U1', text: '<@B1> do it' } as any, {
+        onAdmitted: async (userId) => void admitted.push(userId),
+      });
+      expect(admitted).toEqual(['user-1']);
+      expect(createSessionCalls).toBe(1);
+    } finally {
+      config.SLACK_REQUIRE_USER_IDENTITY = false;
+    }
+  });
+
+  test('an unlinked sender: refused, and never an event (no handler can start from it)', async () => {
+    config.SLACK_REQUIRE_USER_IDENTITY = true;
+    try {
+      dbResults = [
+        [project], // project account lookup
+        [], // resolveSlackActor identity lookup → unlinked
+      ];
+      const admitted: Array<string | null> = [];
+      await spawnAgentTurn('proj-1', envelope, { type: 'app_mention', channel: 'C1', ts: '131.1', user: 'U9', text: '<@B1> run this' } as any, {
+        onAdmitted: async (userId) => void admitted.push(userId),
+      });
+      expect(admitted).toEqual([]);
+      expect(createSessionCalls).toBe(0);
+    } finally {
+      config.SLACK_REQUIRE_USER_IDENTITY = false;
+    }
   });
 });
 

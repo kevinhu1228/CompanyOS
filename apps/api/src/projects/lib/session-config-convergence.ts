@@ -69,6 +69,8 @@ export interface SessionConfigConvergenceTarget {
   defaultBranch: string;
   manifestPath: string | null;
   baseRef: string | null;
+  /** The project row's `metadata`: the config store decides the `config_volume` flag from it with no query. */
+  projectMetadata?: unknown;
 }
 
 export interface SessionConfigConvergenceDeps {
@@ -88,6 +90,7 @@ async function loadTarget(sessionId: string): Promise<SessionConfigConvergenceTa
       defaultBranch: projectsView.defaultBranch,
       manifestPath: projectsView.manifestPath,
       baseRef: projectSessions.baseRef,
+      projectMetadata: projectsView.metadata,
     })
     .from(projectSessions)
     .innerJoin(projectsView, eq(projectsView.projectId, projectSessions.projectId))

@@ -28,6 +28,7 @@ import {
 import type { GitBackedProject } from './types';
 import { getRequestContext } from '../../lib/request-context';
 import { timeStage } from '../../lib/server-timing';
+import { traceGitCall } from '../../lib/git-trace';
 
 export const execFileAsync = promisify(execFile);
 
@@ -703,6 +704,7 @@ export async function runGitBuffer(
   const faulted = new Set<string>();
   for (;;) {
     try {
+      traceGitCall(args, cwd);
       const result = await timeStage('git', () => execFileAsync('git', args, {
         cwd,
         encoding: 'buffer',
@@ -778,6 +780,7 @@ export async function runGitCapture(
   const faulted = new Set<string>();
   for (;;) {
     try {
+      traceGitCall(args, cwd);
       const result = await timeStage('git', () => execFileAsync('git', args, {
         cwd,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...gitAuthEnv(authToken, authHost, authHeaders), ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },

@@ -42,6 +42,7 @@ import { invalidateProjectMirror, type GitBackedProject } from '../git';
 import { resolveCommitSha } from '../git/commits';
 import { refreshMirror } from '../git/mirror';
 import { loadedFilesChangedBetween } from '../git/loaded-files';
+import { servedConfigVolumeHead } from './config-volume-head';
 import {
   agentConfigEtag,
   resolveCompiledAgentConfigForSession,
@@ -632,6 +633,7 @@ export async function latestAgentConfigEtag(
             repoUrl: projectsView.repoUrl,
             defaultBranch: projectsView.defaultBranch,
             manifestPath: projectsView.manifestPath,
+            metadata: projectsView.metadata,
           })
           .from(projectsView)
           .where(and(eq(projectsView.projectId, input.projectId), eq(projectsView.accountId, input.accountId)))
@@ -648,12 +650,14 @@ export async function latestAgentConfigEtag(
           : Promise.resolve([]),
       ]);
       if (!project?.defaultBranch) return null;
-      const gitProject: GitBackedProject = {
+      const gitProject: GitBackedProject & { metadata: unknown } = {
         projectId: input.projectId,
         repoUrl: project.repoUrl,
         defaultBranch: project.defaultBranch,
         manifestPath: project.manifestPath ?? 'kortix.yaml',
         gitAuthToken: null,
+        // The config store decides the `config_volume` flag from it with no query.
+        metadata: project.metadata,
       };
       return (
         !repositoryAccessFromSessionMetadata(session?.metadata) && session?.agentName
@@ -719,7 +723,8 @@ export function combineConfigStaleness(
  * committed without pushing, whose HEAD only the box has.
  */
 export async function isSessionConfigDirStale(input: {
-  project: GitBackedProject;
+  /** With the row's `metadata`: the `config_volume` flag costs no query. */
+  project: GitBackedProject & { metadata: unknown };
   baseRef: string;
   configDirSha: string | null;
   commitSha: string | null;
@@ -727,6 +732,10 @@ export async function isSessionConfigDirStale(input: {
   const boxSha = input.configDirSha ?? input.commitSha;
   if (!boxSha) return null;
   try {
+    // The box's sha is a git commit of its checkout (a daemon without config
+    // releases). A workspace served from its config volume has no git tip to
+    // compare it with: it cannot be told, and git is not read.
+    if (await servedConfigVolumeHead(input.project)) return null;
     const mirror = await refreshMirror(input.project);
     const tipSha = await resolveCommitSha(input.project, input.baseRef);
     return await loadedFilesChangedBetween(mirror, input.project, boxSha, tipSha);
@@ -743,6 +752,8 @@ export async function reloadSessionConfig(input: {
   defaultBranch: string;
   manifestPath?: string | null;
   baseRef?: string | null;
+  /** The project row's `metadata`: the config store decides the `config_volume` flag from it with no query. */
+  projectMetadata?: unknown;
   /**
    * Also fast-forward the session's own branch. Default true. It does NOT gate
    * the config convergence, which never touches the checkout and always runs.
@@ -953,6 +964,7 @@ export async function reloadSessionConfig(input: {
     defaultBranch: input.defaultBranch,
     manifestPath: input.manifestPath,
     baseRef: input.baseRef,
+    projectMetadata: input.projectMetadata,
     onPhase: input.onPhase,
   });
 

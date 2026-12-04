@@ -12,6 +12,7 @@ import { and, desc, eq, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { db } from '../../shared/db';
 import { projectsView } from '../../workspaces/rows';
+import { produce, typeSegment } from '../events/producers';
 
 export type GoalRow = typeof projectGoals.$inferSelect;
 export type GoalEventRow = typeof projectGoalEvents.$inferSelect;
@@ -109,7 +110,7 @@ export async function openGoalOwnedBy(sessionId: string, exceptGoalId: string, q
  * same moment cannot both pass. It throws `goal_forbidden` when one exists.
  */
 export async function insertGoal(values: typeof projectGoals.$inferInsert, event: GoalEventInput, oneOpenFor?: string): Promise<GoalRow | null> {
-  return db.transaction(async (tx) => {
+  const created = await db.transaction(async (tx) => {
     if (oneOpenFor) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`goal-chat:${oneOpenFor}`}, 0))`);
       const open = await openGoalOwnedBy(oneOpenFor, values.goalId!, tx);
@@ -120,6 +121,8 @@ export async function insertGoal(values: typeof projectGoals.$inferInsert, event
     await insertEvent(tx, row, event, null, row.state);
     return row;
   });
+  if (created) await emitGoalEvent(created, event, null, created.state);
+  return created;
 }
 
 async function insertEvent(tx: Tx, goal: GoalRow, event: GoalEventInput, from: string | null, to: string | null): Promise<boolean> {
@@ -142,9 +145,39 @@ async function insertEvent(tx: Tx, goal: GoalRow, event: GoalEventInput, from: s
   return Boolean(row);
 }
 
+/**
+ * A goal event is a workspace event too (`goal.<kind>`, subject `goal:<id>`),
+ * so a handler can react to a goal's life: `on: { event: goal.verdict }` with
+ * `filter: { event.data.to_state: done }` hears a goal that is done.
+ * Emitted after the goal's own write commits, best effort (`produce` never
+ * throws): the goal row and its history stay the source of truth. A personal goal's event reads only
+ * for its creator.
+ */
+async function emitGoalEvent(goal: GoalRow, event: GoalEventInput, from: string | null, to: string | null): Promise<void> {
+  await produce(goal.projectId, {
+    type: `goal.${typeSegment(event.kind)}`,
+    source: event.actorKind === 'session' && event.actorId ? `session:${event.actorId}` : event.actorKind === 'user' && event.actorId ? `person:${event.actorId}` : 'kortix',
+    subject: `goal:${goal.goalId}`,
+    data: {
+      goal_id: goal.goalId,
+      title: goal.title,
+      kind: event.kind,
+      from_state: from,
+      to_state: to,
+      message: event.message ?? null,
+      ...(event.data ? { data: event.data } : {}),
+    },
+    actor: event.actorKind === 'session' ? { type: 'session', id: event.actorId } : event.actorKind === 'user' ? { type: 'person', id: event.actorId } : { type: 'system' },
+    audience: goal.boxFolder.startsWith('/drives/me/') ? [`user:${goal.createdByUserId}`] : null,
+    dedupKey: event.dedupeKey ? `goal:${goal.goalId}:${event.dedupeKey}` : null,
+  });
+}
+
 /** An event with no row change (a refused wake, a notification marker). False: its dedupe key already exists. */
 export async function appendGoalEvent(goal: GoalRow, event: GoalEventInput): Promise<boolean> {
-  return db.transaction((tx) => insertEvent(tx, goal, event, goal.state, goal.state));
+  const inserted = await db.transaction((tx) => insertEvent(tx, goal, event, goal.state, goal.state));
+  if (inserted) await emitGoalEvent(goal, event, goal.state, goal.state);
+  return inserted;
 }
 
 export type GoalPatch = Partial<Omit<typeof projectGoals.$inferInsert, 'goalId' | 'projectId' | 'revision' | 'generation'>>;
@@ -179,7 +212,8 @@ export async function writeGoal(
   decide: (row: GoalRow, now: Date) => GoalDecision | Promise<GoalDecision>,
   opts: { now?: Date } = {},
 ): Promise<WriteGoalResult> {
-  return db.transaction(async (tx) => {
+  let written: { goal: GoalRow; event: GoalEventInput; from: string; to: string } | null = null;
+  const result = await db.transaction(async (tx) => {
     const [row] = await tx
       .select()
       .from(projectGoals)
@@ -209,8 +243,14 @@ export async function writeGoal(
       .where(eq(projectGoals.goalId, goalId))
       .returning();
     await insertEvent(tx, updated!, decision.event, row.state, updated!.state);
+    written = { goal: updated!, event: decision.event, from: row.state, to: updated!.state };
     return { row: updated!, before: row, deduped: false, changed: true };
   });
+  if (written) {
+    const { goal, event, from, to } = written;
+    await emitGoalEvent(goal, event, from, to);
+  }
+  return result;
 }
 
 /** Columns the platform keeps up to date without a lifecycle revision (heartbeat id, next wake). */

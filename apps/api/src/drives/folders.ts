@@ -255,11 +255,17 @@ export interface FolderMountPlan {
   skipped: string[];
 }
 
-const RESERVED_MOUNT_NAMES = new Set(['me', 'readme-md']);
+/** A Bot's folders, `/Bots/<bot_id>` (projects/lib/bots/keys.ts `botFolder`). */
+export const BOTS_DIR = '/Bots';
+
+// `bot`: only a Bot's own folder mounts as /drives/bot (keys.ts `BOT_MOUNT_PATH`).
+const RESERVED_MOUNT_NAMES = new Set(['me', 'readme-md', 'bot']);
 
 export function folderMountName(path: string): string {
   // A space's folder is named by its id; a session mounts it as /drives/space.
   if (path.startsWith(`${SESSION_GROUPS_DIR}/`) && path.split('/').length === 3) return 'space';
+  // A Bot's folder is named by its id; a Bot session mounts it as /drives/bot.
+  if (path.startsWith(`${BOTS_DIR}/`) && path.split('/').length === 3) return 'bot';
   const last = path.split('/').filter(Boolean).pop() ?? 'files';
   const slug = last
     .normalize('NFKD')
@@ -381,6 +387,12 @@ export function sessionMountCandidates(
      * (`sessionGroupDriveFolder`), mounted at /drives/space.
      */
     spaceFolder?: string | null;
+    /**
+     * With `kortix_bot` on, the folder of the Bot the session belongs to
+     * (`/Bots/<bot_id>`: a Bot chat, or a child it started), mounted
+     * read-write at /drives/bot: the Bot reads and writes its own memory there.
+     */
+    botFolder?: string | null;
   },
 ): FolderMountCandidate[] {
   const candidates: FolderMountCandidate[] = [];
@@ -403,6 +415,7 @@ export function sessionMountCandidates(
   }
   if (who.channelFolder) candidates.push({ path: who.channelFolder, level: 'write', priority: 0 });
   else if (who.spaceFolder) candidates.push({ path: who.spaceFolder, level: 'write', priority: 0 });
+  if (who.botFolder) candidates.push({ path: who.botFolder, level: level('write'), priority: 0 });
   return candidates;
 }
 

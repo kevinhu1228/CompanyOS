@@ -72,6 +72,7 @@ export function useDownloadRestriction(
     openUpgradeDialog({
       reason: 'subscription_required',
       message: tI18nComplete('textc6c90c48b495', { value0: featureName }),
+      trigger: 'download',
     });
   }, [openUpgradeDialog, options?.featureName, tI18nComplete]);
 

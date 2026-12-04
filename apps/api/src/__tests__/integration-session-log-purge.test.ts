@@ -535,6 +535,11 @@ const SESSION_TABLES: Record<string, 'purged' | 'scrubbed' | `kept: ${string}`> 
   'project_trigger_executions.session_id': 'kept: the trigger outlives the session',
   'project_trigger_runtime.session_id': 'kept: the trigger outlives the session',
   'project_monitor_events.session_id': 'kept: the monitor has its own retention',
+  // Open: the phone channel (behind its work-in-progress flag, no rows in prod) keeps a number's texts and call transcripts as that number's history; its owner decides before launch whether a purged session's share goes.
+  'phone_calls.session_id': 'kept: the number\'s call history, decision due before the phone channel launches',
+  'phone_messages.session_id': 'kept: the number\'s text history, decision due before the phone channel launches',
+  // Open: an event can carry a message's text, and the log is append-only (365-day retention). It holds no purged session's words before 2027-01-02, 30 days after the log began; the purge must scrub or drop them by then.
+  'workspace_events.session_id': 'kept: append-only event log, scrub due before 2027-01-02',
   'config_release_failures.session_id': 'kept: ids and a reason code',
   'connector_attachments.session_id': 'kept: expires on its own (cleanupExpiredConnectorAttachments)',
   'legacy_sandbox_migrations.session_id': 'kept: migration bookkeeping',

@@ -1,0 +1,38 @@
+# Supabase public-key swap in front of supa.kortix.com since the London →
+# Frankfurt Supabase project move (2026-12-03). See worker.mjs for what it does.
+#
+# LIVE in prod. supa.kortix.com is a PROXIED CNAME to the London project; this
+# route catches every request and sends it to ORIGIN (the Frankfurt project):
+#   - KEY_MAP (secret): the London publishable key and the London legacy anon
+#     JWT → the Frankfurt publishable key, so shipped web, mobile and desktop
+#     builds keep working. Set it with: wrangler secret put KEY_MAP --env prod
+#   - EXTRA_JWKS: the London signing key's PUBLIC JWK, appended to the JWKS
+#     answer so a token signed before the move verifies until it expires.
+#   - FREEZE: "auth" answers 503 to every write and to the auth write-GETs
+#     (authorize, callback, verify, sso). Set it only during a data move:
+#     wrangler deploy --env prod --var FREEZE:auth
+# Supabase sees every client as the Cloudflare Workers address, so the
+# Frankfurt project's per-IP auth rate limits are raised. OAuth, SAML and email
+# links use the Frankfurt project's own host until it has a custom domain.
+#
+# Rollback: set the supa.kortix.com record back to DNS-only (proxied=false);
+# the record keeps its CNAME to the London project.
+#
+# Auth: CLOUDFLARE_API_TOKEN with Workers Scripts:Edit + Workers Routes:Edit on
+# kortix.com.
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = false
+account_id = "9785405a992435bb0c7bd19f9b6d26d5"
+
+[env.prod]
+name = "supabase-keyswap-prod"
+# A zone ROUTE over the existing record, never custom_domain = true: a custom
+# domain would claim the record and replace its CNAME, which ends the
+# orange-to-orange path to the Supabase custom domain.
+routes = [{ pattern = "supa.kortix.com/*", zone_name = "kortix.com" }]
+
+[env.prod.vars]
+ORIGIN = "https://tajhveyfoylbislwqwpi.supabase.co"
+EXTRA_JWKS = "{\"keys\":[{\"alg\":\"ES256\",\"crv\":\"P-256\",\"ext\":true,\"key_ops\":[\"verify\"],\"kid\":\"1b9796fc-12b3-4f15-a5de-435fe70a2b60\",\"kty\":\"EC\",\"use\":\"sig\",\"x\":\"49DBnhxcz-9dLIgqaLclnIG6ty04qS2wbzqtsFfapCA\",\"y\":\"P8AbNGTbl8taoz0jLPuGtuq_4B1ytuluSZjuKAVDPgA\"}]}"
+FREEZE = "none"

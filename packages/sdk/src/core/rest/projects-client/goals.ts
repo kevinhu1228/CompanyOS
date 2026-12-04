@@ -22,6 +22,7 @@ import { generateSessionId } from '../../../platform/session-id';
 import { mintWireMessageId } from '../../session/wire-message-id';
 import type { ResourceBinding } from './manifest-spaces';
 import { readDriveFile } from './drives';
+import { isPrimaryAgent } from './project-agents';
 import type { ProjectConfigSummary } from './projects';
 import { createSessionPrompt } from './sessions';
 import type { ProjectReminder } from './session-reminders';
@@ -768,19 +769,19 @@ export interface GoalAgentConfig {
 
 function goalAgents(config: GoalAgentConfig): GoalAgentCandidate[] {
   return (config.agents ?? []).filter(
-    (a) => a.enabled !== false && !a.hidden && !a.platform && !NO_FILES_SANDBOXES.has(a.sandbox ?? '') && !NO_FILES_SANDBOXES.has(a.name),
+    (a) => a.enabled !== false && !a.platform && !NO_FILES_SANDBOXES.has(a.sandbox ?? '') && !NO_FILES_SANDBOXES.has(a.name),
   );
 }
 
 /**
  * The agent a new goal runs when none is named: the project's default agent
- * if it can work a goal, else the first primary agent that can, else the
+ * if it can work a goal, else the first `mode: primary` agent that can, else the
  * first that can. Null when none can (no agent with Files). A composer that
  * starts goals opens its agent picker on this agent.
  */
 export function defaultGoalAgent(config: GoalAgentConfig): string | null {
   const agents = goalAgents(config);
-  const pick = agents.find((a) => a.name === config.default_agent) ?? agents.find((a) => a.mode !== 'subagent') ?? agents[0];
+  const pick = agents.find((a) => a.name === config.default_agent) ?? agents.find(isPrimaryAgent) ?? agents[0];
   return pick?.name ?? null;
 }
 

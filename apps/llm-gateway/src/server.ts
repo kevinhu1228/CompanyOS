@@ -4,6 +4,7 @@ import {
   DEFAULT_MAX_REQUEST_BYTES,
   InflightBudget,
   createGateway,
+  refundHold,
 } from '@kortix/llm-gateway';
 import { wellKnownResponse } from '@kortix/shared/well-known';
 import { automaticInflightBudgetBytes } from './memory-budget';
@@ -222,11 +223,19 @@ export function buildServer(
     const result = await api.authorize(token);
     validatedIfReal(token, result.principal);
     if (!result.ok || !result.principal) return false;
+    const admitted = result.principal;
+    let budgetReservationId: string | undefined;
     try {
-      await api.assertBudget(result.principal);
+      budgetReservationId = await api.assertBudget(admitted);
       return true;
     } catch {
       return false;
+    } finally {
+      // A replay calls no provider and settles nothing: release the budget
+      // entries both checks took now, as zero holds.
+      for (const id of [admitted.budgetReservationId, budgetReservationId]) {
+        if (id) refundHold(api, { ...admitted, budgetReservationId: id }, logger);
+      }
     }
   }, { get: api.getReplay, put: api.putReplay });
   // Register fallbacks after the handlers so supported methods keep their behavior.

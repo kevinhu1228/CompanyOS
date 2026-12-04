@@ -151,12 +151,15 @@ export function AgentBreadcrumbHeader({
   title,
   badges,
   actions,
+  bare = false,
 }: {
   listHref: string;
   slug: string;
   title: ReactNode;
   badges?: ReactNode;
   actions?: ReactNode;
+  /** The agent rail (`agent_rail`): the sidebar names the agent, so the row holds the actions only. */
+  bare?: boolean;
 }) {
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
   const sidebar = useOptionalSidebar();
@@ -167,6 +170,7 @@ export function AgentBreadcrumbHeader({
       data-sidebar-collapsed={sidebar?.state === 'collapsed' || undefined}
     >
       {framed ? null : <SidebarToggle />}
+      {bare ? <div className="flex-1" /> : (
       <nav aria-label={tI18nComplete.raw('text2bd873d6c734')} className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
         <Link
           href={listHref}
@@ -180,6 +184,7 @@ export function AgentBreadcrumbHeader({
         <h1 className="text-foreground min-w-0 truncate text-sm font-medium">{title}</h1>
         {badges ? <span className="flex shrink-0 items-center gap-1.5">{badges}</span> : null}
       </nav>
+      )}
       {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
     </header>
   );
@@ -197,10 +202,13 @@ export function AgentRail({
   groups,
   active,
   dirty,
+  desktop = true,
 }: {
   groups: AgentRailGroup[];
   active: AgentRailKey;
   dirty?: readonly AgentRailKey[];
+  /** False: on desktop the workspace sidebar lists these rows (the agent rail, `agent_rail`), so only the narrow pills render. */
+  desktop?: boolean;
 }) {
   const t = useI18nTranslations('agentEditor.tabs');
   const tI18nComplete = useI18nTranslations('hardcodedUi.i18nComplete');
@@ -261,6 +269,7 @@ export function AgentRail({
           </div>
         </FadedScrollArea>
       </nav>
+      {desktop ? (
       <aside
         className="hidden min-h-0 shrink-0 flex-col border-r md:flex"
         style={{ width: SETTINGS_SIDEBAR_WIDTH_PX }}
@@ -277,6 +286,7 @@ export function AgentRail({
           ))}
         </nav>
       </aside>
+      ) : null}
     </>
   );
 }

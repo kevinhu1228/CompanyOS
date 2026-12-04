@@ -4,8 +4,6 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
-  AGENT_MODE_LABEL,
-  AGENT_MODES,
   grantSummary,
   KORTIX_PERMISSIONS_CATALOG,
   PERMISSION_ACTION_LABEL,
@@ -86,12 +84,13 @@ describe('registry grants — subagents, commands, extensions', () => {
       ['weekly-report', 'Write the weekly report.'],
     ]);
     expect(options.extensions.map((o) => o.id)).toEqual(['audit']);
-    // A subagent is a declared, enabled agent with mode subagent or all — never the agent itself.
+    // Any declared, enabled agent can be a subagent, a primary one too — never the agent itself.
     expect(options.subagents.map((o) => [o.id, o.description])).toEqual([
       ['helper', undefined],
       ['researcher', 'Looks things up.'],
     ]);
     expect(registryGrantOptions({ manifest_raw: manifest, agents }, 'helper').subagents.map((o) => o.id)).toEqual([
+      'lead',
       'researcher',
     ]);
   });
@@ -236,9 +235,8 @@ describe('mode pickers use the shared component library', () => {
 });
 
 describe('display-name maps — Select renders the value verbatim', () => {
-  test('every mode and action has a non-empty capitalized label', () => {
+  test('every action has a non-empty capitalized label', () => {
     const cases: [readonly string[], Record<string, string>][] = [
-      [AGENT_MODES, AGENT_MODE_LABEL],
       [PERMISSION_ACTIONS, PERMISSION_ACTION_LABEL],
     ];
     for (const [values, labels] of cases) {
@@ -246,7 +244,9 @@ describe('display-name maps — Select renders the value verbatim', () => {
         const label = labels[value];
         expect(label).toBeString();
         expect(label!.length).toBeGreaterThan(0);
-        expect(label![0]).toBe(value[0]!.toUpperCase());
+        // Capitalized display text, never the raw value.
+        expect(label![0]).toBe(label![0]!.toUpperCase());
+        expect(label).not.toBe(value);
       }
     }
   });

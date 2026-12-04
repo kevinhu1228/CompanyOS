@@ -19,6 +19,7 @@ import type { FeatureFlagKey } from '@kortix/api-contract';
 import { reconcileChannelConnectors } from '../connectors/sync';
 import { refreshRunningThreadNotes } from '../drives/space-folders';
 import {
+  notifyConfigSourceSwitched,
   reconcileEventSubscriptionsFromCatalog,
   recordChannelsReenabled,
   releaseProjectEventSubscriptions,
@@ -51,6 +52,7 @@ const reconcileProjectChannels: ToggleEffect = async ({ projectId }) => {
  */
 const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   email_channel: reconcileProjectChannels,
+  phone_channel: reconcileProjectChannels,
   // Off: drop every provider instance so no delivery outlives the switch.
   // On: existing triggers go live without a re-save.
   event_triggers: async ({ projectId, accountId, metadata }) => {
@@ -70,6 +72,14 @@ const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
       }
     }
     await refreshRunningThreadNotes(projectId);
+  },
+  // On or off: the workspace's config is now served from the other store (its config volume, or git).
+  // Republish the default branch's config release at once and converge every running session, so no
+  // new box boots the other kind for up to 20 days (Config Volume Plan P3.6). A write that leaves the
+  // effective state as it was (on again, or a clear to the same default) changes nothing.
+  config_volume: async ({ projectId, metadata, previousMetadata }) => {
+    if (previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'config_volume') === resolveFeatureFlag(metadata, 'config_volume')) return;
+    notifyConfigSourceSwitched(projectId, 'feature-flag:config_volume');
   },
 };
 

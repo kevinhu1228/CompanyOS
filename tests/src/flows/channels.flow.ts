@@ -35,6 +35,10 @@ async function emailProject(ctx: Parameters<Parameters<typeof flow>[2]>[0]) {
   return ctx.fixtures.project({ metadata: { experimental: { email_channel: true } } });
 }
 
+async function phoneProject(ctx: Parameters<Parameters<typeof flow>[2]>[0]) {
+  return ctx.fixtures.project({ metadata: { experimental: { phone_channel: true } } });
+}
+
 // CHN-2 — Slack installation status (read ACL).
 flow(
   "CHN-2",
@@ -2250,6 +2254,105 @@ flow(
       r.status([403, 404]);
       const anon = await ctx.client.as(ctx.P.ANON).get("/v1/workspaces/:projectId/channels/email/inboxes", params);
       anon.status(401);
+    });
+  },
+);
+
+// CHN-PH1 — Phone numbers are accounts of the kortix_phone connector: list,
+// search, add, update, remove. Only the paths that call no carrier run here (the
+// local profile has no external telephony); buying, attaching an own-key number,
+// texts and calls are proven against Telnyx by hand.
+flow(
+  "CHN-PH1",
+  {
+    domain: "channels",
+    routes: [
+      "GET /v1/workspaces/:projectId/channels/phone/numbers",
+      "GET /v1/workspaces/:projectId/channels/phone/available",
+      "POST /v1/workspaces/:projectId/channels/phone/numbers",
+      "PATCH /v1/workspaces/:projectId/channels/phone/numbers/:connectionId",
+      "DELETE /v1/workspaces/:projectId/channels/phone/numbers/:connectionId",
+    ],
+  },
+  async (ctx) => {
+    const off = await ctx.fixtures.sharedProject();
+    const p = await phoneProject(ctx);
+    const params = { params: { projectId: p.id } };
+    const missing = { params: { projectId: p.id, connectionId: "00000000-0000-4000-8000-000000000000" } };
+    // A key Telnyx would refuse: every step below answers before any carrier call.
+    const ownKey = "KEY_flow_never_sent_to_telnyx";
+
+    await ctx.step("flag off → the list is empty and off; search and add are 403 feature_disabled phone_channel", async () => {
+      const list = await ctx.client
+        .as(ctx.P.OWNER)
+        .get("/v1/workspaces/:projectId/channels/phone/numbers", { params: { projectId: off.id } });
+      list.status(200).body().has("$.numbers", []).has("$.enabled", false);
+      const search = await ctx.client
+        .as(ctx.P.OWNER)
+        .get("/v1/workspaces/:projectId/channels/phone/available", { params: { projectId: off.id } });
+      search.status(403).body().has("$.feature", "phone_channel");
+      const add = await ctx.client
+        .as(ctx.P.OWNER)
+        .post("/v1/workspaces/:projectId/channels/phone/numbers", { area_code: "415" }, { params: { projectId: off.id } });
+      add.status(403).body().has("$.feature", "phone_channel");
+    });
+    await ctx.step("flag on, no number yet → GET answers an empty list, channel on", async () => {
+      const r = await ctx.client.as(ctx.P.OWNER).get("/v1/workspaces/:projectId/channels/phone/numbers", params);
+      r.status(200).body().has("$.numbers", []).has("$.enabled", true);
+    });
+    await ctx.step("share must be me or project → 400 invalid_share before any carrier call", async () => {
+      const r = await ctx.client
+        .as(ctx.P.OWNER)
+        .post("/v1/workspaces/:projectId/channels/phone/numbers", { share: "team", api_key: ownKey }, params);
+      r.status(400).body().has("$.code", "invalid_share");
+    });
+    await ctx.step("a blank agent → 400 invalid_agent; a number that is no number → 400 invalid_phone_number", async () => {
+      const blank = await ctx.client
+        .as(ctx.P.OWNER)
+        .post("/v1/workspaces/:projectId/channels/phone/numbers", { api_key: ownKey, agent_name: "  " }, params);
+      blank.status(400).body().has("$.code", "invalid_agent");
+      const bad = await ctx.client
+        .as(ctx.P.OWNER)
+        .post("/v1/workspaces/:projectId/channels/phone/numbers", { api_key: ownKey, phone_number: "not a number" }, params);
+      bad.status(400).body().has("$.code", "invalid_phone_number");
+    });
+    await ctx.step("PATCH and DELETE of an unknown number → 404 phone_number_not_found", async () => {
+      const patch = await ctx.client
+        .as(ctx.P.OWNER)
+        .patch("/v1/workspaces/:projectId/channels/phone/numbers/:connectionId", { inbound_calls: "voicemail" }, missing);
+      patch.status(404).body().has("$.code", "phone_number_not_found");
+      const del = await ctx.client.as(ctx.P.OWNER).del("/v1/workspaces/:projectId/channels/phone/numbers/:connectionId", missing);
+      del.status(404).body().has("$.code", "phone_number_not_found");
+    });
+    await ctx.step("NONMEMBER → 403/404; ANON → 401", async () => {
+      const r = await ctx.client.as(ctx.P.NONMEMBER).get("/v1/workspaces/:projectId/channels/phone/numbers", params);
+      r.status([403, 404]);
+      const anon = await ctx.client.as(ctx.P.ANON).get("/v1/workspaces/:projectId/channels/phone/numbers", params);
+      anon.status(401);
+    });
+  },
+);
+
+// CHN-PH2 — Telnyx's webhook ignores an event about a number or call this environment does not hold.
+flow(
+  "CHN-PH2",
+  { domain: "channels", routes: ["POST /v1/webhooks/phone/telnyx"] },
+  async (ctx) => {
+    const event = { data: { event_type: "message.received", payload: { id: "m1", from: { phone_number: "+14155550199" }, to: [{ phone_number: "+14155550100" }], text: "hi" } } };
+    // No number of this environment is +14155550100, so no account key applies: the event is ignored.
+    // The 401 refusals for held numbers are in apps/api/src/channels/phone/ownership.integration.test.ts.
+    await ctx.step("an unsigned event about a number this environment does not hold → 200 ignored", async () => {
+      const r = await ctx.client.as(ctx.P.ANON).post("/v1/webhooks/phone/telnyx", event);
+      r.status(200).body().has("$.ignored", true);
+    });
+    await ctx.step("the same event with a forged signature → 200 ignored", async () => {
+      const r = await ctx.client.as(ctx.P.ANON).post("/v1/webhooks/phone/telnyx", event, {
+        headers: {
+          "telnyx-timestamp": String(Math.floor(Date.now() / 1000)),
+          "telnyx-signature-ed25519": Buffer.alloc(64, 7).toString("base64"),
+        },
+      });
+      r.status(200).body().has("$.ignored", true);
     });
   },
 );

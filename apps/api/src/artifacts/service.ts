@@ -18,6 +18,7 @@
 // threads' tokens, reach its files. Any other root under `/Channels` is an
 // ordinary folder. An artifact rooted there is viewed only
 // by them, whatever its sharing, and is never `project` or `public`.
+import { createHash } from 'node:crypto';
 import { assertDriveFilesFit, assertDriveWriteFits, forgetDriveUsage } from '../drives/limits';
 import { artifactFolders, artifacts, projectSessions } from '@kortix/db';
 import { and, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
@@ -374,6 +375,13 @@ export async function mayWrite(row: ArtifactRow, viewer: Viewer): Promise<boolea
   return accessAt(await driveOf(row), sharedPath(row), viewer, 'write');
 }
 
+/** Storage ETags are content identities. Old storage without them hashes bytes, never timestamps. */
+async function fileRevision(volume: DriveVolume, path: string, version: string | null, at?: string): Promise<string> {
+  if (version) return version;
+  const bytes = await (await readVolumeFile(volume, path, undefined, at)).arrayBuffer();
+  return createHash('sha256').update(new Uint8Array(bytes)).digest('hex');
+}
+
 /** The entry file's current version (its ETag): what `base_version` names. Null when the file is gone. */
 export async function entryVersion(row: ArtifactRow, at?: string): Promise<string | null> {
   const drive = await driveOf(row);
@@ -480,18 +488,33 @@ export async function restoreVersion(row: ArtifactRow, commit: string): Promise<
 }
 
 /** The artifact's files, now or at a commit: a folder's tree, or the single file. */
-export async function listFiles(row: ArtifactRow, at?: string): Promise<Array<{ path: string; size: number; content_type: string }>> {
+export async function listFiles(row: ArtifactRow, at?: string): Promise<Array<{ path: string; size: number; content_type: string; revision?: string }>> {
   const drive = await driveOf(row);
   return readDriveVolume(drive, async (volume) => {
     if (!row.folder) {
       const stat = await statVolumeFile(volume, entryPath(row), at);
-      return [{ path: row.entry, size: stat.size, content_type: contentTypeFor(row.entry) }];
+      return [{ path: row.entry, size: stat.size, content_type: contentTypeFor(row.entry), revision: await fileRevision(volume, entryPath(row), stat.version, at) }];
     }
     const prefix = row.root === '/' ? '/' : `${row.root}/`;
-    return (await listVolumeFiles(volume, row.root, true, undefined, at))
-      .filter((e) => e.type === 'file' && !isKortixInternalPath(e.path))
-      .map((e) => ({ path: e.path.slice(prefix.length), size: e.size, content_type: contentTypeFor(e.path) }))
-      .sort((a, b) => a.path.localeCompare(b.path));
+    const entries = (await listVolumeFiles(volume, row.root, true, undefined, at))
+      .filter((e) => e.type === 'file' && !isKortixInternalPath(e.path));
+    const files: Array<{ path: string; size: number; content_type: string; revision: string }> = [];
+    // Listing mtimes miss timestamp-preserving edits. Stat returns the storage ETag without reading bytes.
+    // ponytail: one stat per file, 16 at a time; use listing ETags if storage adds them.
+    for (let i = 0; i < entries.length; i += 16) {
+      files.push(...await Promise.all(entries.slice(i, i + 16).map(async (e) => {
+        try {
+          const stat = await statVolumeFile(volume, e.path, at);
+          return { path: e.path.slice(prefix.length), size: stat.size, content_type: contentTypeFor(e.path), revision: await fileRevision(volume, e.path, stat.version, at) };
+        } catch (err) {
+          // Files can disappear after listing, including during a versionless content read.
+          if (err instanceof DriveStorageError && err.status === 404
+            && err.code !== 'volume_not_found' && err.code !== 'read_point_gone') return null;
+          throw err;
+        }
+      })).then(files => files.filter(file => file !== null)));
+    }
+    return files.sort((a, b) => a.path.localeCompare(b.path));
   }, () => []);
 }
 

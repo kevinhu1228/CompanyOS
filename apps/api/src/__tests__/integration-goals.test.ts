@@ -149,6 +149,14 @@ describe('create', () => {
     expect(hb?.enabled).toBe(false);
     expect(hb?.sessionId).toBe(goal.ownerSessionId);
     expect(prompts.map((p) => p.key)).toEqual([`goal-start:${goalId}`]);
+    // The goal's life is in the workspace event log: a handler can react to it. A personal goal's
+    // events read only for its creator.
+    const { listEvents } = await import('../events/log');
+    const logged = await listEvents(project.projectId, { subject: `goal:${goalId}`, audiences: 'all' });
+    const history = await db.select().from(projectGoalEvents).where(eq(projectGoalEvents.goalId, goalId)).orderBy(projectGoalEvents.at);
+    expect(logged.map((event) => event.type).reverse()).toEqual(history.map((row) => `goal.${row.kind}`));
+    expect((logged.at(-1)!.data as { to_state?: string }).to_state).toBe('draft');
+    expect(await listEvents(project.projectId, { subject: `goal:${goalId}` })).toEqual([]);
 
     const again = await goals.createGoal(ctx(ana), input);
     expect(again.goalId).toBe(goalId);

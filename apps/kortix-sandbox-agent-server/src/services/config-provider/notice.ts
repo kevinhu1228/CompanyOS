@@ -33,6 +33,12 @@ export interface ConfigReleaseNotice {
   /** The commit the running release was built from. */
   sourceCommit: string | null
   /**
+   * The config volume version the running release was built from, when it
+   * was. The notice then names the version: its `sourceCommit` is a
+   * stand-in, not a commit anyone can look up.
+   */
+  sourceVersion?: string | null
+  /**
    * The repo-relative paths the release is built from, e.g. `agents`, `skills`
    * and the harness config dir. The harness adapter names them; this service
    * knows no harness layout.
@@ -122,7 +128,7 @@ export function renderConfigReleaseNotice(notice: ConfigReleaseNotice): string {
   const editedPaths =
     paths.length > 1 ? `${paths.slice(0, -1).join(', ')} or ${paths.at(-1)}` : (paths[0] ?? 'the repository')
   const reload = notice.sessionId ? `kortix sessions reload ${notice.sessionId}` : 'kortix sessions reload <session id>'
-  const at = commit ? ` at commit ${commit}` : ''
+  const at = notice.sourceVersion ? ` at config version ${notice.sourceVersion}` : commit ? ` at commit ${commit}` : ''
   const servedFrom = notice.releaseDir ?? '/opt/kortix/config/<release>'
   const repoint = notice.agentRepoint?.trim()
   return [

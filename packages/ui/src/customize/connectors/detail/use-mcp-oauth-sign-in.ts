@@ -15,7 +15,7 @@ import { autoConnectPlan } from '../../sections/connector-oauth2-auto';
  * and the row's sign-in run. Only an account the caller may change can be
  * probed; any other answer (no account, a refusal, no OAuth) is `false`, and
  * the page keeps the credential wording. A connector whose credential Kortix
- * mints (`credentialSource: 'platform'`, the Agent Authenticator) has no
+ * mints (`credentialSource: 'platform'`, Kortix Vault) has no
  * sign-in at all: it is never probed.
  */
 export function useMcpOAuthSignIn(

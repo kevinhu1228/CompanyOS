@@ -37,7 +37,7 @@ mock.module('../lib/triggers', () => ({
   fireGitTrigger: async (input: Record<string, any>) => {
     fires.push(input);
     if (fireStatus === 'retryable') return { status: 'failed', error: 'The sandbox provider is busy', retryable: true };
-    return { status: 'fired', sessionId: 'sess_synthetic', deduped: false };
+    return { status: 'fired', deduped: false };
   },
 }));
 

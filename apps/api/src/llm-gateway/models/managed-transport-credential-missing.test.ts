@@ -1,6 +1,9 @@
 import { describe, expect, mock, test } from 'bun:test';
 
 // Existing fixtures have no project inference restrictions.
+// No account here has an EU data boundary; resolveCandidates reads it when the principal does not carry it.
+const boundaryCore = await import('../../accounts/data-boundary-core');
+mock.module('../../accounts/data-boundary-core', () => ({ ...boundaryCore, accountDataBoundary: async () => null, projectDataBoundary: async () => null }));
 mock.module('../../repositories/project-model-access', () => ({
   getProjectModelAccess: async () => ({ disabledProviders: [], disabledModels: [] }),
   getProjectGatewayResolution: async () => ({ access: { disabledProviders: [], disabledModels: [] } }),

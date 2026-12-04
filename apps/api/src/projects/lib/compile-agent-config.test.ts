@@ -29,7 +29,12 @@ let transientFailurePaths = new Set<string>();
 // So the stubs below are deliberately broader than this file needs: they keep
 // the barrel's shape intact for whoever loads next. Add to them rather than
 // letting a sibling suite break.
+// Spread the real barrel: the compile also loads `config-source`, whose git
+// store imports `listRepoFiles`, `prefetchRepoFiles` and `readRepoFileBytes`
+// from it. The overrides below replace only what this file drives.
+const realGit = await import('../git');
 mock.module('../git', () => ({
+  ...realGit,
   readManifestFromRepo: async (_project: unknown, _candidates: unknown, ref: string) => {
     refsRead.push(ref);
     return manifestFile;
@@ -370,7 +375,7 @@ describe('a compiled config over 128 KiB', () => {
     const delivered = JSON.parse(readCompiledAgentConfigEnv(env)!);
     // The set also compiles OpenCode's build/plan/general/explore as `disable: true` entries.
     expect(Object.keys(delivered.agent).filter((name) => !delivered.agent[name].disable)).toHaveLength(17);
-    expect(delivered.agent['worker-14']).toMatchObject({ mode: 'subagent', model: 'kortix/test-model', variant: 'high', prompt: prose(14) });
+    expect(delivered.agent['worker-14']).toMatchObject({ mode: 'all', model: 'kortix/test-model', variant: 'high', prompt: prose(14) });
     // `permission: allow` compiles to explicit rules; the omitted skills and subagents grants deny skill and task.
     expect(delivered.agent['worker-14'].permission).toMatchObject({ bash: 'allow', edit: 'allow', skill: 'deny', task: 'deny' });
   });
@@ -561,6 +566,23 @@ agents:
     expect(researcher!.permission).toEqual({ edit: 'deny', memory: 'deny', skill: { triage: 'allow', 'kortix-system': 'allow', '*': 'deny' }, task: 'deny' });
     expect((quiet!.permission as Record<string, unknown>).bash).toBe('deny');
     expect((quiet!.permission as Record<string, unknown>).skill).toBe('deny');
+  });
+
+  test('mode restricts nothing: a primary agent is in the Task pool, a subagent can be the default', () => {
+    const set = compileAgentConfig({
+      default_agent: 'helper',
+      agents: { lead: { mode: 'primary', prompt: 'Lead.' }, helper: { mode: 'subagent', prompt: 'Help.', subagents: 'all' } },
+    })!;
+    expect(set.default_agent).toBe('helper');
+    expect((set.agent.helper!.permission as Record<string, unknown>).task).toEqual({ lead: 'allow', '*': 'deny' });
+  });
+
+  test('the compiled `mode` is visibility only: `primary` for `primary: true` or `mode: primary`, `all` otherwise; `hidden` is dropped', () => {
+    const set = compileAgentConfig({
+      agents: { a: { primary: true, prompt: 'A.' }, b: { mode: 'primary', prompt: 'B.' }, c: { mode: 'subagent', hidden: true, prompt: 'C.' }, d: { prompt: 'D.' } },
+    })!;
+    expect(['a', 'b', 'c', 'd'].map((name) => set.agent[name]!.mode)).toEqual(['primary', 'primary', 'all', 'all']);
+    expect(set.agent.c).not.toHaveProperty('hidden');
   });
 
   test('extensions and codemode compile per agent', () => {

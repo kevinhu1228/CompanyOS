@@ -4,7 +4,7 @@
  * that wakes the session that created it.
  *
  *   source  schedule (cron, every, at, in) · webhook · connector event ·
- *           App event · change request merged
+ *           App event · change request merged · workspace event log
  *   target  agent    start a new session of that agent (a kortix.yaml trigger)
  *           session  wake one existing session (a loop)
  *           app      call an App (`target: { app }`, unchanged)
@@ -23,7 +23,9 @@ import type { TriggerList } from '@kortix/api-contract';
 import { formatDurationSeconds } from '@kortix/manifest-schema';
 import { and, asc, eq, like, or, sql } from 'drizzle-orm';
 import { db } from '../../shared/db';
+import { isPlainObject } from '../../shared/json';
 import type { GitTriggerSpec, GitTriggerType } from '../triggers';
+import { parseTargetField } from '../trigger-entry';
 import { buildPublicWebhookUrl, draftToSpec, parseTriggerDraft } from './trigger-draft';
 import { normalizeString } from './serializers';
 import { type ReminderDraft, insertRuntimeTriggerRow, parseReminderDraft, reminderSpec, serializeSessionReminder } from './session-reminders';
@@ -32,8 +34,8 @@ export const RUNTIME_TRIGGER_ID_PREFIX = 'trigger.';
 /** The prefix `POST /automations` used before the rename. Still read, never written. */
 const LEGACY_RUNTIME_TRIGGER_ID_PREFIX = 'automation.';
 
-export type TriggerSource = 'schedule' | 'webhook' | 'event' | 'app' | 'change_request';
-export const TRIGGER_SOURCES: readonly TriggerSource[] = ['schedule', 'webhook', 'event', 'app', 'change_request'];
+export type TriggerSource = 'schedule' | 'webhook' | 'event' | 'app' | 'change_request' | 'log';
+export const TRIGGER_SOURCES: readonly TriggerSource[] = ['schedule', 'webhook', 'event', 'app', 'change_request', 'log'];
 
 export type TriggerTarget =
   | { kind: 'agent'; agent: string }
@@ -61,28 +63,18 @@ export function triggerTargetOf(spec: Pick<GitTriggerSpec, 'agent' | 'target' | 
   return { kind: 'agent', agent: spec.agent };
 }
 
-export interface MergedChangeRequest {
-  cr_id: string;
-  number?: number | null;
-  title?: string | null;
-  base_ref: string;
-  head_ref?: string | null;
-  merge_commit_sha?: string | null;
-}
-
-export function changeRequestMatches(spec: GitTriggerSpec, cr: Pick<MergedChangeRequest, 'cr_id' | 'base_ref'>): boolean {
-  if (spec.type !== 'change_request') return false;
-  const filter = spec.changeRequest;
-  if (filter?.crId && filter.crId !== cr.cr_id) return false;
-  if (filter?.base && filter.base !== cr.base_ref) return false;
-  return true;
-}
+// Pure and light: the event router (projects/events/match.ts) imports them without this module's graph.
+export { changeRequestMatches, type MergedChangeRequest } from './change-request-keys';
 
 export interface RuntimeTriggerBody {
   name: string | null;
   prompt: string;
   source: TriggerSource;
-  target: { kind: 'session'; session_id: string } | { kind: 'agent'; agent: string };
+  target:
+    | { kind: 'session'; session_id: string }
+    | { kind: 'agent'; agent: string }
+    /** Deterministic code: each fire calls this App route with the payload; no agent, no model. */
+    | { kind: 'app'; app: string; path?: unknown; method?: unknown; payload?: unknown };
   /** Schedule into a session: the loop draft, parsed with the loop rules. */
   reminderDraft?: ReminderDraft;
   /** Every other case: a trigger-shaped body (`POST /triggers` keys). */
@@ -103,12 +95,17 @@ export function parseRuntimeTriggerBody(body: Record<string, unknown>, now: Date
   const source = isObject(body.source) ? body.source : null;
   const target = isObject(body.target) ? body.target : null;
   if (!source) return { error: 'source is required: { type, … }' };
-  if (!target) return { error: 'target is required: { session_id } or { agent }' };
+  if (!target) return { error: 'target is required: { session_id }, { agent } or { app, path?, method? }' };
   const sessionId = normalizeString(target.session_id);
   const agent = normalizeString(target.agent);
-  if (sessionId && agent) return { error: 'target takes session_id or agent, not both' };
-  if (!sessionId && !agent) return { error: 'target is required: { session_id } or { agent }' };
-  const parsedTarget = sessionId ? { kind: 'session' as const, session_id: sessionId } : { kind: 'agent' as const, agent: agent! };
+  const app = normalizeString(target.app);
+  if ([sessionId, agent, app].filter(Boolean).length > 1) return { error: 'target takes one of session_id, agent or app' };
+  if (!sessionId && !agent && !app) return { error: 'target is required: { session_id }, { agent } or { app, path?, method? }' };
+  const parsedTarget: RuntimeTriggerBody['target'] = sessionId
+    ? { kind: 'session', session_id: sessionId }
+    : agent
+      ? { kind: 'agent', agent }
+      : { kind: 'app', app: app!, path: target.path, method: target.method, payload: target.payload };
   const type = normalizeString(source.type);
   if (!type || !(TRIGGER_SOURCES as readonly string[]).includes(type)) {
     return { error: `source.type must be one of ${TRIGGER_SOURCES.join(', ')}` };
@@ -121,7 +118,8 @@ export function parseRuntimeTriggerBody(body: Record<string, unknown>, now: Date
     if ('error' in draft) return draft;
     return { ...common, reminderDraft: draft };
   }
-  if (!prompt) return { error: 'prompt is required' };
+  // An App target receives the payload, not a prompt.
+  if (!prompt && parsedTarget.kind !== 'app') return { error: 'prompt is required' };
   switch (kind) {
     case 'schedule': {
       const at = normalizeString(source.at);
@@ -158,6 +156,21 @@ export function parseRuntimeTriggerBody(body: Record<string, unknown>, now: Date
       };
     case 'change_request':
       return { ...common, triggerBody: { type: 'change_request', cr_id: normalizeString(source.cr_id) ?? null, base: normalizeString(source.base) ?? null } };
+    case 'log':
+      // A handler on the workspace event log: `{ type: 'log', events | event, source?, subject? }`.
+      return {
+        ...common,
+        triggerBody: {
+          type: 'log',
+          events: source.events ?? source.event,
+          event_source: source.source ?? null,
+          event_subject: source.subject ?? null,
+          // An Event trigger on one App's events (`app.<slug>.…`) takes the App's silence alert too.
+          ...(source.expect_event_within != null ? { expect_event_within: source.expect_event_within } : {}),
+          // Only events whose payload matches, as on a kortix.yaml trigger: { "event.data.base_ref": "main" }.
+          ...(isPlainObject(source.filter) ? { filter: source.filter } : {}),
+        },
+      };
   }
 }
 
@@ -175,10 +188,16 @@ export function runtimeTriggerSpec(input: {
   if (body.reminderDraft && session) {
     return reminderSpec({ id, sessionId: session, agent: input.agent, draft: body.reminderDraft, now: input.now, promptAuthorUserId: input.promptAuthorUserId });
   }
-  const triggerBody = body.triggerBody ?? {};
+  const appTarget = body.target.kind === 'app'
+    ? { target: { app: body.target.app, ...(body.target.path !== undefined ? { path: body.target.path } : {}), ...(body.target.method !== undefined ? { method: body.target.method } : {}), ...(body.target.payload !== undefined ? { payload: body.target.payload } : {}) } }
+    : {};
+  const triggerBody: Record<string, unknown> = { ...(body.triggerBody ?? {}), ...appTarget };
   let spec: GitTriggerSpec;
   if (triggerBody.type === 'change_request') {
+    const target = parseTargetField(triggerBody, 'change_request');
+    if ('error' in target) return target;
     spec = {
+      ...target,
       slug: id, path: '', name: body.name ?? id, type: 'change_request', agent: input.agent, model: null, enabled: true,
       promptTemplate: body.prompt, cron: null, runAt: null, timezone: 'UTC', secretEnv: null,
       sessionMode: 'fresh', pinnedSessionId: null, sessionKey: null, filter: null,
@@ -210,7 +229,7 @@ type RuntimeRow = typeof projectTriggerRuntime.$inferSelect;
 /** The source half of a list row: its type plus the fields that type uses. */
 function sourceFields(
   projectId: string,
-  spec: Pick<GitTriggerSpec, 'slug' | 'type' | 'cron' | 'runAt' | 'timezone' | 'everySeconds' | 'secretEnv' | 'event' | 'app' | 'changeRequest' | 'reminder'>,
+  spec: Pick<GitTriggerSpec, 'slug' | 'type' | 'cron' | 'runAt' | 'timezone' | 'everySeconds' | 'secretEnv' | 'event' | 'app' | 'changeRequest' | 'reminder' | 'log' | 'expectEventWithinSeconds'>,
 ): Record<string, unknown> {
   const type = triggerSourceOf(spec.type);
   if (type === 'schedule') {
@@ -220,6 +239,12 @@ function sourceFields(
   if (type === 'webhook') return { type, secret_env: spec.secretEnv, webhook_url: buildPublicWebhookUrl(projectId, spec.slug) };
   if (type === 'event') return { type, connector: spec.event?.connector ?? null, event: spec.event?.type ?? null, account: spec.event?.account ?? null };
   if (type === 'app') return { type, app: spec.app ?? null };
+  if (type === 'log') {
+    return {
+      type, events: spec.log?.types ?? [], source: spec.log?.source ?? null, subject: spec.log?.subject ?? null,
+      ...(spec.expectEventWithinSeconds ? { expect_event_within: formatDurationSeconds(spec.expectEventWithinSeconds) } : {}),
+    };
+  }
   return { type, cr_id: spec.changeRequest?.crId ?? null, base: spec.changeRequest?.base ?? null };
 }
 
@@ -234,6 +259,7 @@ export function serializeRuntimeTrigger(row: RuntimeRow, sessionName?: string | 
     agent: spec.agent,
     source: sourceFields(row.projectId, spec),
     target: target.kind === 'session' ? { ...target, session_name: sessionName ?? null } : target,
+    created_by_session: spec.createdBySession ?? null,
   };
 }
 
@@ -249,6 +275,7 @@ export function serializeDeclaredTrigger(projectId: string, trigger: TriggerList
     secretEnv: trigger.secret_env,
     event: trigger.event ? { connector: trigger.event.connector, account: trigger.event.account, type: trigger.event.type, config: {} } : null,
     app: trigger.app,
+    log: trigger.log ?? null,
     // A kortix.yaml change_request trigger lists its branch as `filter.base` (`GET /triggers`).
     changeRequest: { crId: null, base: typeof trigger.filter?.base === 'string' ? trigger.filter.base : null },
   };

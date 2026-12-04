@@ -20,6 +20,9 @@ let upserts: Array<Record<string, unknown>>;
 let deletes: Array<Record<string, unknown>>;
 
 const realAccess = await import('../lib/access');
+// The account's EU data boundary: none, without a database read.
+const boundaryCore = await import('../../accounts/data-boundary-core');
+mock.module('../../accounts/data-boundary-core', () => ({ ...boundaryCore, accountDataBoundary: async () => null }));
 mock.module('../lib/access', () => ({
   ...realAccess,
   loadProjectForUser: async (_c: unknown, _projectId: string, action: string) => {

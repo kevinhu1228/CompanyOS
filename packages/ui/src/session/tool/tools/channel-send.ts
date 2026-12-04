@@ -17,7 +17,8 @@ import { slackPlainText } from '@kortix/shared';
 
 export interface ChannelSend {
   /** A sandbox channel CLI: there is none for email. */
-  platform: Exclude<ChannelPlatform, 'Email'>;
+  // Email and Phone reply through `kortix connectors call`, not a `<platform> send` CLI.
+  platform: Exclude<ChannelPlatform, 'Email' | 'Phone'>;
   /** The message text, or null for a bare file send. */
   text: string | null;
   /** Basename of a `--file` attachment, when one was sent. */

@@ -123,3 +123,35 @@ test('changing an immutable frame key publishes and focuses the new claim before
   expect(oldFrame.closest('[data-testid="app-preview-parking"]')).not.toBeNull();
   expect((page.document.activeElement as unknown as Element | null) === newFrame).toBe(true);
 });
+
+test('a saved revision keeps the loaded document visible until its successor loads', async () => {
+  const page = new Window({ url: 'https://app.example.test' });
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of ['window', 'document', 'navigator', 'Element', 'HTMLElement', 'HTMLIFrameElement', 'Event']) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value: Reflect.get(page, key) });
+  }
+  const { createRoot } = await import('react-dom/client');
+  const root = createRoot(document.body.appendChild(document.createElement('div')));
+  cleanup = async () => {
+    await act(async () => root.unmount());
+    pruneFrames(new Set(), undefined, true);
+    await page.happyDOM.close();
+    for (const [key, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  };
+  const render = (frameKey: string) => root.render(createElement(ArtifactFrame, {frameKey, src: `https://content.example.test/${frameKey}`, title: 'Saved page'}));
+  await act(async () => render('artifact:saved:first'));
+  const old = document.querySelector('iframe');
+  if (!old) throw new Error('missing initial frame');
+  await act(async () => old.dispatchEvent(new Event('load')));
+  await act(async () => render('artifact:saved:second'));
+  expect(document.querySelector('iframe')).toBe(old);
+  const next = document.querySelector('iframe[data-frame-key="artifact:saved:second"]');
+  if (!next) throw new Error('missing pending revision');
+  expect(next.closest('[data-testid="app-preview-parking"]')).not.toBeNull();
+  await act(async () => next.dispatchEvent(new Event('load')));
+  expect(document.querySelector('iframe') === next).toBe(true);
+});

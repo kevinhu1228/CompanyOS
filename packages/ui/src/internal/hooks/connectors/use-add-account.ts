@@ -40,7 +40,7 @@ import { useTranslations } from '../../../i18n';
  * - a direct provider starts the server's one-click OAuth when it has one,
  *   else hands the account to `onCredential` for credential entry;
  * - a connector with no auth, or one whose credential Kortix mints
- *   (`credentialSource: 'platform'`, the Agent Authenticator), is ready as
+ *   (`credentialSource: 'platform'`, Kortix Vault), is ready as
  *   soon as the account exists.
  */
 export function useAddAccount({

@@ -1,8 +1,8 @@
 'use client';
 
 import type { ChangeRequest, ChangeRequestStatus } from '@kortix/sdk';
-import { useFeatureFlag, useSessionGoal } from '@kortix/sdk/react';
-import { ArrowsSplitIcon, GitDiffIcon, RobotIcon, TargetIcon } from '@phosphor-icons/react';
+import { useFeatureFlag, useSessionGoal, useWorkspaceEvent } from '@kortix/sdk/react';
+import { ArrowsSplitIcon, BroadcastIcon, GitDiffIcon, RobotIcon, TargetIcon } from '@phosphor-icons/react';
 import { formatDistanceToNowStrict } from 'date-fns';
 import { Slot } from '../../lib/base-ui-compat';
 import { useEffect, useLayoutEffect, useRef, type ReactElement, type ReactNode } from 'react';
@@ -29,6 +29,7 @@ import {
 import { CR_ID_PREFIX } from '../review/review-actions';
 import { SessionLabelBadges } from '../sessions/session-label-badges';
 import { SOURCE_ICONS } from './session-source-icons';
+import { workspaceEventHref } from '../../customize/triggers/events/events-href';
 import { isReviewOverdue, SessionStatusMark } from '../../session/list/session-status-mark';
 import { prefersReducedMotion } from '../../internal/hooks/use-reduced-motion';
 
@@ -118,6 +119,34 @@ function RelativeCreatedTime({ createdAt }: { createdAt: string }) {
     >
       {relativeTime}
     </time>
+  );
+}
+
+/**
+ * "Started by lead.created": the workspace event that started the session, as
+ * a link to it in the Triggers page's Events tab. The type reads once the
+ * event loads; until then (or when the reader may not read it) the line says
+ * "Started by an event".
+ */
+function StartedByEvent({ projectId, eventId, onDismiss }: { projectId: string; eventId: string; onDismiss: () => void }) {
+  const t = useTranslations('workspaceEvents');
+  const type = useWorkspaceEvent(projectId, eventId).data?.event.type ?? null;
+  const href = workspaceEventHref(projectId, eventId);
+  const content = (
+    <>
+      <BroadcastIcon aria-hidden className="size-4 shrink-0" />
+      <span className="min-w-0 flex-1 truncate">
+        {type ? t.rich('startedBy', { type, code: (chunks) => <code className="font-mono">{chunks}</code> }) : t('startedByEvent')}
+      </span>
+    </>
+  );
+  const className = 'text-muted-foreground hover:text-foreground flex min-w-0 items-center gap-2 text-xs';
+  return href ? (
+    <HoverPrefetchLink href={href} onClick={onDismiss} className={className}>
+      {content}
+    </HoverPrefetchLink>
+  ) : (
+    <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">{content}</div>
   );
 }
 
@@ -259,6 +288,10 @@ export function SessionBriefContent({
             <span>{t('spawnedCount', { count: spawnedCount })}</span>
           </div>
         )}
+
+        {source.eventId ? (
+          <StartedByEvent projectId={projectId} eventId={source.eventId} onDismiss={onDismiss} />
+        ) : null}
 
         {SourceIcon ? (
           <div className="text-muted-foreground flex min-w-0 items-center gap-2 text-xs">

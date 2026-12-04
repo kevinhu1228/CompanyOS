@@ -64,13 +64,65 @@ function FolderContents({ path }: { path: string }) {
   return (
     <>
       <FolderPages name={path} count={count} />
-      {count !== null ? (
-        <span className="text-muted-foreground absolute bottom-2.5 left-3 text-base leading-none font-semibold tabular-nums">
-          {count}
-          {more ? '+' : ''}
-        </span>
-      ) : null}
+      <ItemCount count={count} more={more} />
     </>
+  );
+}
+
+function ItemCount({ count, more }: { count: number | null; more?: boolean }) {
+  if (count === null) return null;
+  return (
+    <span className="text-muted-foreground absolute bottom-2.5 left-3 text-base leading-none font-semibold tabular-nums">
+      {count}
+      {more ? '+' : ''}
+    </span>
+  );
+}
+
+/**
+ * A drive in the grid: the same neutral tile and item count as a folder, but
+ * a drive unit instead of pages, so a drive never reads as a folder. The unit
+ * is the drive glyph by its name, drawn large: a face, a seam, and status
+ * lights under the seam. It wears the drive's chalk colour, picked from its
+ * name like a folder's pages.
+ */
+export function DriveThumbnail({ path, className }: { path: string; className?: string }) {
+  const [nearRef, near] = useNearViewport<HTMLDivElement>();
+  return (
+    <div ref={nearRef} className={cn('bg-card relative overflow-hidden rounded-lg', className)}>
+      <DriveUnit name={path} />
+      {near ? <DriveCount path={path} /> : null}
+    </div>
+  );
+}
+
+function DriveCount({ path }: { path: string }) {
+  const listing = useFileExplorerSource().useFileList(path);
+  return <ItemCount count={listing.data?.length ?? null} more={listing.hasNextPage || listing.truncated} />;
+}
+
+function DriveUnit({ name }: { name: string }) {
+  const chalk = chalkColors(name.split('/').filter(Boolean).pop() ?? name);
+  const deeper = (share: number) => `color-mix(in oklch, ${chalk.foreground} ${share}%, ${chalk.border})`;
+  return (
+    <div
+      aria-hidden
+      className="absolute top-[14%] left-1/2 flex h-[50%] w-[62%] -translate-x-1/2 flex-col overflow-hidden rounded-lg border"
+      style={{ background: chalk.background, borderColor: deeper(25) }}
+    >
+      <div className="flex flex-1 flex-col justify-center gap-1.5 px-2.5">
+        {['w-[70%]', 'w-[50%]'].map((w) => (
+          <span key={w} className={cn('h-[3px] rounded-full', w)} style={{ background: chalk.border }} />
+        ))}
+      </div>
+      <div
+        className="flex h-[36%] items-center justify-end gap-1 border-t px-2.5"
+        style={{ background: chalk.border, borderColor: deeper(25) }}
+      >
+        <span className="size-1.5 rounded-full" style={{ background: deeper(40) }} />
+        <span className="size-1.5 rounded-full" style={{ background: deeper(75) }} />
+      </div>
+    </div>
   );
 }
 

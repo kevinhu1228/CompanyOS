@@ -95,6 +95,7 @@ const SURFACES: Record<string, string> = {
   telegram: 'Telegram',
   discord: 'Discord',
   email: 'email',
+  phone: 'a phone number',
   agent: 'another session',
 };
 

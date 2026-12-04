@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { basicAuthHeader, type SeedFile } from './types';
+import { traceGitCall } from '../../lib/git-trace';
 
 const execFileAsync = promisify(execFile);
 
@@ -42,8 +43,10 @@ export async function seedRepoViaGitPush(input: {
   const dir = await mkdtemp(join(tmpdir(), 'kortix-seed-'));
 
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  const run = (args: string[], extra: string[] = []) =>
-    execFileAsync('git', [...extra, ...args], { cwd: dir, env, timeout: 60_000 });
+  const run = (args: string[], extra: string[] = []) => {
+    traceGitCall([...extra, ...args], dir);
+    return execFileAsync('git', [...extra, ...args], { cwd: dir, env, timeout: 60_000 });
+  };
 
   const writeFiles = async (files: SeedFile[]) => {
     for (const file of files) {
@@ -66,6 +69,7 @@ export async function seedRepoViaGitPush(input: {
     if (input.baseFiles?.length) {
       await writeFiles(input.baseFiles);
       await run(['add', '-A']);
+      traceGitCall(['commit'], dir);
       await execFileAsync('git', ['commit', '-m', 'chore: scaffold Kortix project'],
         { cwd: dir, timeout: 60_000, env: { ...env, ...PINNED } });
     }

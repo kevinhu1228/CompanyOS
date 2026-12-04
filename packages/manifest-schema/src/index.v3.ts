@@ -21,7 +21,6 @@
 import { parseTriggerReaders, type TriggerReaders } from './trigger-readers';
 import { validateAgentPolicySetRefs } from './policy-sets';
 import {
-  AGENT_MODES_V2,
   CODEMODE_VALUES,
   CONTEXT_VALUES,
   EXTENSION_HARNESSES,
@@ -153,6 +152,9 @@ export interface AgentBlockV3 {
    */
   title?: string;
   description?: string;
+  /** Show this agent up front: in the sidebar and the composer's agent list. Nothing else differs between agents. */
+  primary?: boolean;
+  /** @deprecated Read as `primary: true` (`mode: primary`) or nothing (`all`, `subagent`): deprecation `agent-mode`. */
   mode?: 'primary' | 'subagent' | 'all';
   model?: string;
   variant?: string;
@@ -161,6 +163,7 @@ export interface AgentBlockV3 {
   steps?: number;
   options?: Record<string, unknown>;
   color?: string;
+  /** @deprecated Changes nothing: deprecation `agent-hidden`. */
   hidden?: boolean;
   prompt?: string;
   prompt_file?: string;
@@ -392,6 +395,7 @@ const BEHAVIOR_KEYS_V3 = [
 /** Every key an `agents.<name>` block may hold. The agent page maps each to a row. */
 export const AGENT_BLOCK_KEYS_V3 = [
   'title',
+  'primary',
   ...BEHAVIOR_KEYS_V3,
   'prompt',
   'prompt_file',
@@ -489,11 +493,33 @@ export function validateManifestBody(parsed: Record<string, unknown>, issues: Ma
     environments: declaredEnvironments(parsed),
   };
   const agents = validateAgentsV3(parsed.agents, 'agents', registry, issues);
+  warnOnManyPrimaryAgents(parsed.agents, 'agents', issues);
   validateBuiltinAgentsV3(parsed.builtin_agents, 'builtin_agents', agents, issues);
   validateDefaultAgentV3(parsed.default_agent, 'default_agent', agents, myKortixDeclaredOn(parsed.builtin_agents), issues);
   validateTriggerAgentRefsV2(parsed.triggers, 'triggers', [...agents.keys()], issues);
   validateAgentPolicySetRefs(parsed.agents, parsed.connectors, 'agents', issues);
   validateEvals(parsed.evals, 'evals', issues, [...agents.keys()]);
+}
+
+/** The sidebar holds this many primary agents well. */
+const PRIMARY_AGENT_LIMIT = 7;
+
+/**
+ * Warn past {@link PRIMARY_AGENT_LIMIT} enabled `primary: true` agents: each one
+ * is a row in every person's sidebar. A warning, never an error: the manifest
+ * still runs.
+ */
+function warnOnManyPrimaryAgents(node: unknown, path: string, issues: ManifestIssue[]): void {
+  if (!isTable(node)) return;
+  const primary = Object.values(node).filter(
+    (block) => isTable(block) && (block.primary === true || block.mode === 'primary') && block.enabled !== false,
+  ).length;
+  if (primary <= PRIMARY_AGENT_LIMIT) return;
+  issues.push({
+    path,
+    message: `${primary} agents have primary: true, and each one is a row in every person's sidebar. Keep ${PRIMARY_AGENT_LIMIT} or fewer: delete primary: true on the agents people do not talk to directly. Triggers, channels and other agents still start them.`,
+    severity: 'warning',
+  });
 }
 
 /**
@@ -744,8 +770,8 @@ function validatePiSourceV3(value: unknown, where: string, issues: ManifestIssue
 
 // ─── Agents ────────────────────────────────────────────────────────────────
 
-/** Declared agent name → its `mode` and `enabled`, for cross-references. */
-type AgentScanV3 = Map<string, { mode: string; enabled: boolean }>;
+/** Declared agent name → its `enabled`, for cross-references. */
+type AgentScanV3 = Map<string, { enabled: boolean }>;
 
 function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, issues: ManifestIssue[]): AgentScanV3 {
   const agents: AgentScanV3 = new Map();
@@ -760,13 +786,10 @@ function validateAgentsV3(node: unknown, path: string, registry: RegistryV3, iss
       continue;
     }
     const block = isTable(entry) ? entry : {};
-    agents.set(name, {
-      mode: typeof block.mode === 'string' ? block.mode : 'all',
-      enabled: block.enabled !== false,
-    });
+    agents.set(name, { enabled: block.enabled !== false });
   }
   // The agents any agent may start: built once, so the check grows with the agents, not agents × agents.
-  const pool = new Set([...agents].filter(([, scan]) => scan.enabled && scan.mode !== 'primary').map(([name]) => name));
+  const pool = new Set([...agents].filter(([, scan]) => scan.enabled).map(([name]) => name));
   for (const [name, entry] of Object.entries(node)) {
     if (agents.has(name)) validateAgentBlockV3(name, entry, `${path}.${name}`, registry, pool, issues);
   }
@@ -778,7 +801,7 @@ function validateAgentBlockV3(
   entry: unknown,
   where: string,
   registry: RegistryV3,
-  /** The declared, enabled agents of mode `subagent` or `all`. */
+  /** The declared, enabled agents. */
   pool: ReadonlySet<string>,
   issues: ManifestIssue[],
 ): void {
@@ -823,8 +846,8 @@ function validateAgentBlockV3(
     }
   }
   validateProgramAgentV3(entry, where, issues);
-  if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
-    issues.push({ path: `${where}.enabled`, message: 'must be a boolean.', severity: 'error' });
+  for (const key of ['enabled', 'primary'] as const) {
+    if (entry[key] !== undefined && typeof entry[key] !== 'boolean') issues.push({ path: `${where}.${key}`, message: 'must be a boolean.', severity: 'error' });
   }
   if (entry.codemode !== undefined && !(CODEMODE_VALUES as readonly unknown[]).includes(entry.codemode)) {
     issues.push({ path: `${where}.codemode`, message: `must be one of: ${CODEMODE_VALUES.join(', ')}.`, severity: 'error' });
@@ -885,7 +908,7 @@ function validateNamedGrantV3(value: unknown, where: string, label: string, know
     issues.push({
       path: where,
       message: label === 'subagents'
-        ? `not a declared, enabled subagent (mode subagent or all, not this agent): ${unknown.join(', ')}.`
+        ? `not a declared, enabled agent (not this agent): ${unknown.join(', ')}.`
         : `not registered under \`${label}\`: ${unknown.join(', ')}.`,
       severity: 'error',
     });
@@ -976,7 +999,7 @@ function validateDefaultAgentV3(node: unknown, path: string, agents: AgentScanV3
   const name = typeof node === 'string' ? node.trim() : '';
   const scan = agents.get(name);
   if (!name) {
-    issues.push({ path, message: '`default_agent` must be the name of a declared primary agent, or `mykortix`.', severity: 'error' });
+    issues.push({ path, message: '`default_agent` must be the name of a declared agent, or `mykortix`.', severity: 'error' });
   } else if (name === BUILTIN_AGENTS.my_kortix.agent) {
     // My Kortix is a default like any agent, once the file turns it on.
     if (!myKortixOn) issues.push({ path, message: `"${name}" is My Kortix, the built-in agent. Set \`builtin_agents.my_kortix: true\` to make it the default.`, severity: 'error' });
@@ -984,7 +1007,5 @@ function validateDefaultAgentV3(node: unknown, path: string, agents: AgentScanV3
     issues.push({ path, message: `"${name}" is not a declared agent.`, severity: 'error' });
   } else if (!scan.enabled) {
     issues.push({ path, message: `"${name}" has \`enabled: false\`; the default agent must be enabled.`, severity: 'error' });
-  } else if (scan.mode === 'subagent') {
-    issues.push({ path, message: `"${name}" is a subagent; the default agent has mode ${AGENT_MODES_V2.filter((mode) => mode !== 'subagent').join(' or ')}.`, severity: 'error' });
   }
 }

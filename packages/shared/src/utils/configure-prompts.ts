@@ -13,10 +13,14 @@ export type ConfigureKind = (typeof CONFIGURE_KINDS)[number];
 const NEW_PROMPTS: Record<ConfigureKind, string> = {
   agent:
     "I want to configure a new agent for this project. Ask me what it should " +
-    "specialize in and how it should behave, then create its config at " +
-    "`agents/<name>.md`, declare it in `kortix.yaml` under `agents:` with " +
-    "`file: agents/<name>.md` and only the access its job needs: the fewest " +
-    "skills, connectors, secrets, tools and Kortix permissions. Then open a " +
+    "own and how it should behave. If a skill (a better way to do a job) or a " +
+    "trigger on an existing agent (the same job on a schedule) does the job, " +
+    "propose that instead. Otherwise write its prompt at `agents/<name>.md`, " +
+    "declare it in `kortix.yaml` under `agents:` with `prompt_file: agents/<name>.md` " +
+    "and only the access its job needs: the fewest skills, connectors, secrets, " +
+    "tools and Kortix permissions. Add `primary: true` only when I say I will " +
+    "talk to it directly: it then shows in the sidebar. Every agent can be " +
+    "started by people, triggers, channels, Apps and other agents. Then open a " +
     "change request so I can review and merge it.",
   skill:
     "I want to add a new skill to this project that [describe what it should do and when it should trigger]. " +

@@ -1,11 +1,11 @@
 /**
  * `kortix spaces` — read and change a space (a channel or a private space) of the
- * project: its name, description, tabs, agents and members.
+ * project: its name, description, tabs and members.
  *
  * Inside a session the space defaults to the one the session is filed in,
  * and the token acts for the session's person: a change goes through only
  * when that person may make it (the channel's creator or a project manager
- * renames, describes and sets agents; a member adds people; the owner of a private space
+ * renames and describes; a member adds people; the owner of a private space
  * and any agent working in the space set tabs). The API decides; this
  * command never widens it. Making a channel private stays a person's step.
  */
@@ -20,7 +20,7 @@ Read and change a space of the workspace: a channel, your personal space or a
 private space with an agent. Inside
 a session <space> defaults to the space the session is filed in. A change goes
 through with the rights of the person the session works for: the channel's
-creator or a workspace manager may rename it, describe it and set its agents; a
+creator or a workspace manager may rename it and describe it; a
 member may add people; the owner of a private space and an agent working in the space may set
 its tabs. Anyone else gets 403. Making a channel private is a person's step
 (the web app). Needs Spaces (the \`chat\` feature flag) on the workspace.
@@ -30,7 +30,7 @@ your private space with that agent (dm:mykortix is your personal space).
 
 Subcommands:
   ls                                 The workspace's channels and your private spaces.
-  get [<space>]                      Name, description, agents, tabs.
+  get [<space>]                      Name, description, tabs.
   rename [<space>] <name>            Rename a channel (its slug follows).
   describe [<space>] <text>          Set a channel's description ("" clears it).
   tabs [<space>]                     List the tabs after Chat.
@@ -42,7 +42,6 @@ Subcommands:
   tabs [<space>] move <id|title> <position>
                                      Move a tab (1 = first after Chat).
   tabs [<space>] set <json>          Replace every tab: a JSON array of {id,title,kind,ref}.
-  agents [<space>] set <name>...     Set a channel's agents (the first is its default).
   post [<space>] "<text>" [--thread <thread id>] [--ask]
                                      Post into the space's main chat as this agent (a new
                                      top-level message), or into one of its threads with
@@ -67,7 +66,6 @@ Examples:
   kortix spaces rename Launch
   kortix spaces describe "Everything for the November launch"
   kortix spaces tabs add file "About" /Company/Channels/launch/about.md
-  kortix spaces agents '#launch' set researcher writer
   kortix spaces members add ana@example.com
   kortix spaces post '#launch' "The weather check is done. @ana, the report is in Files."
   kortix spaces post "Can you approve the draft? @ana" --thread 3f2a1b9c-… --ask
@@ -90,13 +88,13 @@ interface Space {
   is_default: boolean;
   dm_agent_name: string | null;
   can_edit: boolean;
-  agents: string[];
   visibility?: string;
   tabs: SpaceTab[];
 }
 
 const TAB_KINDS = ['file', 'folder', 'artifact', 'app', 'link'] as const;
-const SUBCOMMANDS = ['ls', 'list', 'get', 'rename', 'describe', 'tabs', 'agents', 'members', 'post'] as const;
+const AGENTS_DEPRECATED = '`kortix spaces agents` is deprecated and does nothing: a channel has no agents, and any agent can be called from it.';
+const SUBCOMMANDS = ['ls', 'list', 'get', 'rename', 'describe', 'tabs', 'members', 'post'] as const;
 const TAB_VERBS = new Set(['add', 'rm', 'remove', 'move', 'set']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -114,8 +112,6 @@ export function splitSpaceArg(sub: string, args: readonly string[]): { space: st
     case 'tabs':
     case 'members':
       return all.length >= 1 && !TAB_VERBS.has(all[0]!) ? takeFirst() : { space: undefined, rest: all };
-    case 'agents':
-      return all.length >= 1 && all[0] !== 'set' ? takeFirst() : { space: undefined, rest: all };
     default:
       return { space: undefined, rest: all };
   }
@@ -205,7 +201,6 @@ function writeSpace(space: Space): void {
   process.stdout.write(`\n  ${C.bold}${name}${C.reset}  ${C.dim}${space.space_id}${C.reset}\n`);
   if (space.kind === 'channel') process.stdout.write(`  Name         ${space.name}\n`);
   process.stdout.write(`  Description  ${space.description ?? C.dim + '(none)' + C.reset}\n`);
-  if (space.kind === 'channel') process.stdout.write(`  Agents       ${space.agents.length ? space.agents.join(', ') : C.dim + '(workspace default)' + C.reset}\n`);
   process.stdout.write(`  You may edit ${space.can_edit ? 'yes' : 'no'}\n`);
   writeTabs(space.tabs);
 }
@@ -268,6 +263,12 @@ export async function runSpaces(argv: string[]): Promise<number> {
     return fail((err as Error).message);
   }
   const sub = rest.shift() ?? '';
+  // Deprecated (2026-11-28): a channel has no agents; any agent can be called from it. Exit 0 so old scripts keep running.
+  if (sub === 'agents') {
+    process.stderr.write(`${status.warn(AGENTS_DEPRECATED)}\n`);
+    if (json) emitJson({ agents: [], deprecated: AGENTS_DEPRECATED });
+    return 0;
+  }
   if (!(SUBCOMMANDS as readonly string[]).includes(sub)) return fail(`Unknown subcommand "${sub}". Run \`kortix spaces --help\`.`);
   const split = splitSpaceArg(sub, rest);
   const spaceRef = flags.space ?? split.space;
@@ -320,17 +321,6 @@ export async function runSpaces(argv: string[]): Promise<number> {
       const updated = await client.patch<Space>(at, sub === 'rename' ? { name: text.trim() } : { description: text.trim() });
       if (json) return (emitJson(updated), 0);
       process.stdout.write(`${status.ok(sub === 'rename' ? `Renamed to #${updated.slug ?? updated.name}` : 'Description set')}\n`);
-      return 0;
-    }
-    if (sub === 'agents') {
-      if (args[0] !== 'set') {
-        if (json) return (emitJson({ agents: space.agents }), 0);
-        process.stdout.write(`  ${space.agents.length ? space.agents.join(', ') : `${C.dim}(workspace default)${C.reset}`}\n`);
-        return 0;
-      }
-      const updated = await client.patch<Space>(at, { agents: args.slice(1) });
-      if (json) return (emitJson(updated), 0);
-      process.stdout.write(`${status.ok(`Agents: ${updated.agents.length ? updated.agents.join(', ') : '(workspace default)'}`)}\n`);
       return 0;
     }
     if (sub === 'tabs') {

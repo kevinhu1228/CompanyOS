@@ -70,6 +70,12 @@ test('the selection limit is visible before the API rejects an eleventh key', ()
   expect(html).toMatch(/data-state="unchecked"[^>]*disabled/);
 });
 
+test('a paused key says so in the session picker, so the person knows the gateway skips it', () => {
+  const html = render({ resources: [{ ...key('Paused key'), paused_at: '2026-12-03T01:00:00.000Z' }, key('Working key')] });
+  expect(html).toMatch(/Paused key<\/span><span[^>]*>Paused<\/span>/);
+  expect(html).not.toMatch(/Working key<\/span><span[^>]*>Paused/);
+});
+
 test('read-only viewers can switch providers while selection controls stay locked', () => {
   const html = render({ resources: [key('Primary'), { ...key('Other'), provider_id: 'openai' }], canEdit: false });
   const select = html.match(/<button[^>]*role="combobox"[^>]*>/)?.[0];

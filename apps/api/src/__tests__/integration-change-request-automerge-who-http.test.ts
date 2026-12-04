@@ -57,7 +57,7 @@ describe('who auto-merges', () => {
     clearAuthorizeCaches();
     const reviewer = await world.session('reviewer', world.OWNER);
     expect(reviewer.credential).toMatchObject({ kind: 'agent_session', agentPrincipal: true });
-    world.pushBranch(reviewer.branch, { 'notes/admin-reviewer.md': 'reviewer\n' });
+    await world.pushBranch(reviewer.branch, { 'notes/admin-reviewer.md': 'reviewer\n' });
     const mainBefore = world.tip('main');
 
     const body = await open(reviewer.secret, reviewer.branch);
@@ -71,7 +71,7 @@ describe('who auto-merges', () => {
     const mine = await world.session('mykortix', world.MANAGER);
     // The production mint: grant `all`, no service account, so it acts as the person.
     expect(mine.credential.kind).toBe('pat');
-    world.pushBranch(mine.branch, { 'notes/my-kortix.md': 'asked in chat\n' });
+    await world.pushBranch(mine.branch, { 'notes/my-kortix.md': 'asked in chat\n' });
 
     const body = await open(mine.secret, mine.branch);
     expect(body.status).toBe('merged');
@@ -87,7 +87,7 @@ describe('who auto-merges', () => {
   test("My Kortix, the person's role lacks the action: stays open", async () => {
     const mine = await world.session('mykortix', world.EDITOR);
     expect(mine.credential.kind).toBe('pat');
-    world.pushBranch(mine.branch, { 'notes/editor.md': 'editor\n' });
+    await world.pushBranch(mine.branch, { 'notes/editor.md': 'editor\n' });
     const mainBefore = world.tip('main');
 
     const body = await open(mine.secret, mine.branch);
@@ -141,7 +141,7 @@ describe('who may give an agent project.config.automerge', () => {
     const next = manifestOnMain();
     expect(next.agents.reviewer!.kortix_permissions).toEqual(['project.gitops.push']);
     next.agents.reviewer!.kortix_permissions = ['project.gitops.push', 'project.config.automerge'];
-    world.pushBranch(branch, { 'kortix.yaml': stringify(next) });
+    await world.pushBranch(branch, { 'kortix.yaml': stringify(next) });
     const editor = await world.personToken(world.EDITOR);
     const cr = await open(editor, branch);
     const before = world.tip('main');

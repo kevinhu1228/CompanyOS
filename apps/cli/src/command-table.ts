@@ -247,6 +247,11 @@ export const TIERS: readonly CommandTier[] = [
             blurb: 'kortix.yaml and runtime triggers: a source (schedule, webhook, event, App, CR merged) plus a target (agent or session)',
           },
           {
+            name: 'events',
+            args: '<subcommand>',
+            blurb: 'The workspace event log: every occurrence in order. ls, show, emit a custom event, tail, types, and watch (emit an event when a command ends or a check passes)',
+          },
+          {
             name: 'loops',
             args: '<subcommand>',
             blurb: 'A schedule into one session — a loop, a trigger that wakes its session (kortix loop "…" --in 24h; alias: reminders)',

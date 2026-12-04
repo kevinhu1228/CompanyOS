@@ -375,19 +375,24 @@ function registerDiscoverToolsAndInstallRoutes(app: OpenAPIHono, deps: Connector
 }
 
 /**
- * The Kortix apps a project cannot use yet: Email and the Agent Authenticator
- * are behind their own flags (`email_channel`, `agent_authenticator`), Discord
+ * The Kortix apps a project cannot use yet: Email, Phone, Kortix Vault and
+ * Kortix Agentic Payments are behind their own flags (`email_channel`,
+ * `phone_channel`, `agent_vault`, `agent_payments`), Discord
  * needs the deployment's Kortix Discord application. Hidden from the listings,
  * and its detail answers 404.
  */
 async function hiddenKortixApps(deps: ConnectorRouterDeps, projectId: string): Promise<Set<string>> {
   const hidden = new Set<string>();
-  const [email, authenticator] = await Promise.all([
+  const [email, vault, phone, payments] = await Promise.all([
     deps.featureFlagEnabled(projectId, 'email_channel'),
-    deps.featureFlagEnabled(projectId, 'agent_authenticator'),
+    deps.featureFlagEnabled(projectId, 'agent_vault'),
+    deps.featureFlagEnabled(projectId, 'phone_channel'),
+    deps.featureFlagEnabled(projectId, 'agent_payments'),
   ]);
   if (!email) hidden.add('native:email');
-  if (!authenticator) hidden.add(`kortix:${KORTIX_AGENT_SLUGS.authenticator}`);
+  if (!phone) hidden.add('native:phone');
+  if (!vault) hidden.add(`kortix:${KORTIX_AGENT_SLUGS.vault}`);
+  if (!payments) hidden.add(`kortix:${KORTIX_AGENT_SLUGS.payments}`);
   if (deps.discordAvailable && !deps.discordAvailable()) hidden.add('native:discord');
   return hidden;
 }

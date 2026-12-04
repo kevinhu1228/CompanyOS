@@ -9,10 +9,15 @@ for (const suffix of ['', '?returnUrl=%2Fworkspaces&terms_accepted=true']) {
     const query = new URLSearchParams({ redirect_to: target, token_hash: 'synthetic-hash' });
     const response = GET(new NextRequest(`https://app.example.test/auth/confirm?${query}`));
     const location = new URL(response.headers.get('location') ?? '');
-    expect(location.pathname).toBe('/auth/callback');
+    // A mail scanner opens this link too: it lands on the page whose button
+    // spends the token, never on a callback that verifies on GET.
+    expect(location.pathname).toBe('/auth/email-link');
     expect(location.searchParams.get('token_hash')).toBe('synthetic-hash');
     expect(location.searchParams.get('type')).toBe('signup');
-    expect(location.searchParams.get('returnUrl')).toBe(suffix ? '/workspaces' : null);
+    const callback = new URL(location.searchParams.get('redirect_to') ?? '');
+    expect(callback.pathname).toBe('/auth/callback');
+    expect(callback.searchParams.get('returnUrl')).toBe(suffix ? '/workspaces' : null);
+    expect(callback.searchParams.has('token_hash')).toBe(false);
   });
 }
 

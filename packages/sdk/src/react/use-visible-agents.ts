@@ -25,8 +25,8 @@ export function useVisibleAgents(options?: {
 }
 
 /**
- * Returns all visible agents including subagents.
- * Use this when you need to show subagents too (e.g., advanced mode).
+ * The same list as `useVisibleAgents`: `mode` no longer hides an agent.
+ * Kept for callers.
  */
 export function useAllVisibleAgents(options?: {
   directory?: string;
@@ -34,8 +34,7 @@ export function useAllVisibleAgents(options?: {
 }): Agent[] {
   const { data: agents = [] } = useRuntimeAgents(options);
   return useMemo(
-    // The same rule with the subagent check lifted.
-    () => agents.filter((a) => isSelectableAgent({ ...a, mode: null })),
+    () => agents.filter(isSelectableAgent),
     [agents]
   );
 }

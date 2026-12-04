@@ -114,7 +114,7 @@ function frontmatterScalar(value: string): string {
   return trimmed;
 }
 
-type NativeAgentSummary = Omit<ProjectConfigSummary['agents'][number], 'source' | 'enabled'>;
+type NativeAgentSummary = Omit<ProjectConfigSummary['agents'][number], 'source' | 'enabled' | 'primary'>;
 
 export function resolveConfigAgents(
   nativeAgents: NativeAgentSummary[],
@@ -139,8 +139,8 @@ export function resolveConfigAgents(
           path: file ?? native?.path ?? spec.path,
           title: native?.title ?? null,
           description: native?.description ?? null,
-          mode: native?.mode ?? null,
-          ...(native?.hidden === true ? { hidden: true } : {}),
+          primary: spec.primary === true,
+          mode: spec.primary ? 'primary' : (native?.mode ?? null),
           model: native?.model ?? null,
           ...(native?.run ? { run: native.run } : {}),
           space: native?.space ?? null,
@@ -444,7 +444,6 @@ export async function loadRepoConfigSummary(
       title: text(block.title)?.trim() ?? null,
       description: text(block.description),
       mode: text(block.mode),
-      ...(block.hidden === true ? { hidden: true } : {}),
       model: text(block.model),
       run: text(block.run),
       space: text(block.space),

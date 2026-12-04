@@ -12,6 +12,7 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { Hono } from 'hono';
 import * as realWatchers from '../../notifications/watchers';
+import * as realProducers from '../events/producers';
 import * as realAccess from '../lib/access';
 import * as realLifecycle from '../session-lifecycle';
 import * as realHoldSettle from '../session-lifecycle/inbox-hold-settle';
@@ -405,6 +406,17 @@ mock.module('../session-lifecycle/inbox-hold-settle', () => ({
   },
 }));
 
+// Each send is a `session.message.received` event in the workspace log (the
+// event log's own DB suites cover the write).
+let produced: Array<{ projectId: string; type: string; subject: string | null | undefined; audience: string[] | null | undefined }> = [];
+mock.module('../events/producers', () => ({
+  ...realProducers,
+  produce: async (projectId: string, input: { type: string; subject?: string | null; audience?: string[] | null }) => {
+    produced.push({ projectId, type: input.type, subject: input.subject, audience: input.audience });
+    return 'event-id';
+  },
+}));
+
 // KRTX-1742: who starts following a session by prompting it.
 let autoWatches: Array<{ projectId: string; sessionId: string; userId: string }> = [];
 mock.module('../../notifications/watchers', () => ({
@@ -492,6 +504,12 @@ describe('POST .../prompts', () => {
     const response = await post(validBody);
     expect(response.status).toBe(202);
     expect(enqueued).toHaveLength(1);
+  });
+  test("records the send as a session.message.received event with the session's audience", async () => {
+    produced = [];
+    const response = await post(validBody);
+    expect(response.status).toBe(202);
+    expect(produced).toEqual([{ projectId: PROJECT_ID, type: 'session.message.received', subject: SESSION_ID, audience: [`session:${SESSION_ID}`] }]);
   });
   test('queues the prompt and answers 202 with the row it created', async () => {
     const response = await post(validBody);

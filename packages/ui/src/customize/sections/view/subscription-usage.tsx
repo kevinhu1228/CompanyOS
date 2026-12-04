@@ -14,6 +14,7 @@ import {
   loginLimit,
   modelName,
   USAGE_TONE_BAR,
+  usageLimitHold,
   usageTone,
   weeklyModel,
   windowLabel,
@@ -21,7 +22,7 @@ import {
 } from '../../../session/models/subscription-windows';
 import { SubscriptionRowMeter } from '../../../session/models/subscription-switcher';
 
-export { accountLine, isBlockingWindow, loginLimit, modelName, SubscriptionRowMeter, usageTone, weeklyModel, windowLabel, type UsageTone };
+export { accountLine, isBlockingWindow, loginLimit, modelName, SubscriptionRowMeter, usageLimitHold, usageTone, weeklyModel, windowLabel, type UsageTone };
 
 /** Providers whose stored value is a subscription login with plan windows. */
 const SUBSCRIPTION_PROVIDERS = new Set(['codex', 'claude-agent']);
@@ -64,7 +65,8 @@ export function isSubscriptionLogin(secret: Pick<AccountSecretResource, 'provide
   return Boolean(secret.provider_id && SUBSCRIPTION_PROVIDERS.has(secret.provider_id));
 }
 
-type RoutableFields = Pick<SubscriptionConnection, 'active' | 'needs_reauth_at' | 'status'> & Partial<Pick<SubscriptionConnection, 'verification'>>;
+type RoutableFields = Pick<SubscriptionConnection, 'active' | 'needs_reauth_at' | 'status'>
+  & Partial<Pick<SubscriptionConnection, 'verification' | 'paused_at' | 'usage_limit_percent'>>;
 
 /** A login the gateway can route to: active, readable, signed in, not forbidden by the provider. */
 export function usable(secret: RoutableFields): boolean {
@@ -78,6 +80,8 @@ export interface SubscriptionSummary {
   /** Usable logins with no usage reported yet: neither available nor limited. */
   unknown: number;
   limited: number;
+  /** Logins a person paused: they serve nothing until someone resumes them. */
+  paused: number;
   /** When the first limited login gets capacity back. */
   nextBack: string | null;
   /** The fullest blocking window across the available logins. */
@@ -92,16 +96,25 @@ export function summarizeSubscriptions(logins: Array<{ secret: RoutableFields; u
   let available = 0;
   let unknown = 0;
   let limited = 0;
+  let paused = 0;
   let nextBack: string | null = null;
   let peak: SubscriptionUsageWindow | null = null;
   for (const { secret, usage } of logins) {
     if (!usable(secret)) continue;
+    // A paused login serves nothing until it is resumed: it is neither available nor back at a reset.
+    if (secret.paused_at) {
+      paused += 1;
+      continue;
+    }
     // Only a plan window says whether the login can work; extra usage or code review alone does not.
     if (!usage || !current(usage, now).some((window) => isBlockingWindow(window.id))) {
       unknown += 1;
       continue;
     }
-    const limit = loginLimit(usage, now);
+    // The usage limit set on the login holds it like the provider's own limit, until its window resets.
+    const provider = loginLimit(usage, now);
+    const own = usageLimitHold(usage, secret.usage_limit_percent, now);
+    const limit = provider.limited ? provider : own.held ? { limited: true, until: own.until } : provider;
     if (limit.limited) {
       limited += 1;
       if (limit.until && (!nextBack || Date.parse(limit.until) < Date.parse(nextBack))) nextBack = limit.until;
@@ -112,7 +125,7 @@ export function summarizeSubscriptions(logins: Array<{ secret: RoutableFields; u
       if (isBlockingWindow(window.id) && (!peak || window.used_percent > peak.used_percent)) peak = window;
     }
   }
-  return { total: logins.length, available, unknown, limited, nextBack, peak };
+  return { total: logins.length, available, unknown, limited, paused, nextBack, peak };
 }
 
 /** Every ChatGPT and Claude login this project can use, by provider-list row. */
@@ -128,9 +141,11 @@ export function useSubscriptionLogins(accountId: string | null | undefined, proj
  */
 export function useSubscriptionRowSummary() {
   const t = useTranslations('subscriptionUsage');
+  const tPooled = useTranslations('pooledSecrets');
   const locale = useLocale();
   return useCallback((summary: SubscriptionSummary | undefined, now: number): { text: string; percent: number; tone: UsageTone } | null => {
     if (!summary || summary.total === 0) return null;
+    if (summary.paused > 0 && summary.paused === summary.total) return { text: tPooled('pausedStatus'), percent: 0, tone: 'ok' };
     const back = summary.nextBack ? formatReset(summary.nextBack, now, locale) : null;
     if (summary.limited > 0 && summary.available === 0 && summary.unknown === 0) {
       return { text: back ? t('rowAllLimitedBack', { time: back }) : t('rowAllLimited'), percent: 100, tone: 'limited' };
@@ -148,10 +163,17 @@ export function useSubscriptionRowSummary() {
       percent,
       tone: usageTone(summary.peak, false),
     };
-  }, [t, locale]);
+  }, [t, tPooled, locale]);
 }
 
-function UsageWindowMeter({ window, limited, now, modelWeekly }: { window: SubscriptionUsageWindow; limited: boolean; now: number; modelWeekly: boolean }) {
+function UsageWindowMeter({ window, limited, now, modelWeekly, limitPercent }: {
+  window: SubscriptionUsageWindow;
+  limited: boolean;
+  now: number;
+  modelWeekly: boolean;
+  /** The usage limit set on the login: a mark on each plan window's bar where Kortix stops using it. */
+  limitPercent?: number | null;
+}) {
   const t = useTranslations('subscriptionUsage');
   const locale = useLocale();
   const label = windowLabel(window.id, t, { modelWeekly });
@@ -171,12 +193,18 @@ function UsageWindowMeter({ window, limited, now, modelWeekly }: { window: Subsc
         <span className="text-foreground min-w-0 truncate">{label}</span>
         <span className={cn('shrink-0 tabular-nums', tone === 'limited' && !passed ? 'text-foreground' : 'text-muted-foreground')}>{detail}</span>
       </div>
-      <Progress
-        value={passed ? 0 : percent}
-        aria-label={t('meterLabel', { label, percent })}
-        className="bg-muted h-1"
-        indicatorClassName={passed ? 'bg-muted-foreground' : USAGE_TONE_BAR[tone]}
-      />
+      <div className="relative">
+        <Progress
+          value={passed ? 0 : percent}
+          aria-label={t('meterLabel', { label, percent })}
+          className="bg-muted h-1"
+          indicatorClassName={passed ? 'bg-muted-foreground' : USAGE_TONE_BAR[tone]}
+        />
+        {limitPercent && blocking ? (
+          <span aria-hidden data-usage-limit-mark={limitPercent}
+            className="bg-foreground absolute -top-0.5 h-2 w-px" style={{ left: `${limitPercent}%` }} />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -203,12 +231,15 @@ export function SubscriptionLoginWindows({
   loading,
   error,
   now,
+  limitPercent,
 }: {
   providerId: string | null | undefined;
   usage: SubscriptionUsage | null;
   loading: boolean;
   error: boolean;
   now: number;
+  /** The usage limit set on the login (`usage_limit_percent`), marked on each plan window's bar. */
+  limitPercent?: number | null;
 }) {
   const t = useTranslations('subscriptionUsage');
   const locale = useLocale();
@@ -224,7 +255,7 @@ export function SubscriptionLoginWindows({
   return (
     <div className="flex flex-col gap-3" data-subscription-windows="">
       {missingFiveHour ? <NotStartedWindow id="five_hour" /> : null}
-      {windows.map((window) => <UsageWindowMeter key={window.id} window={window} limited={limit.limited} now={now} modelWeekly={modelWeekly} />)}
+      {windows.map((window) => <UsageWindowMeter key={window.id} window={window} limited={limit.limited} now={now} modelWeekly={modelWeekly} limitPercent={limitPercent} />)}
       {error ? <p className="text-muted-foreground text-xs">{t('refreshFailed')}</p>
         : stale ? <p className="text-muted-foreground text-xs">{t('observed', { time: formatReset(usage!.observed_at, now, locale) })}</p> : null}
     </div>
@@ -243,6 +274,8 @@ function useLoginUsage(accountId: string, projectId: string, secretId: string, s
  */
 export function SubscriptionAccountUsage({ accountId, projectId, secret }: { accountId: string; projectId: string; secret: AccountSecretResource }) {
   const t = useTranslations('subscriptionUsage');
+  const tPooled = useTranslations('pooledSecrets');
+  const locale = useLocale();
   const live = useLoginUsage(accountId, projectId, secret.secret_id, 'account_resource', usable(secret));
   const usage = shownUsage(live.data?.usage, secret.usage);
   // The clock of the newest read, the account list's included: a failed live
@@ -250,10 +283,20 @@ export function SubscriptionAccountUsage({ accountId, projectId, secret }: { acc
   const listed = useSubscriptionLogins(accountId, projectId).dataUpdatedAt;
   const now = Math.max(live.dataUpdatedAt, listed);
   if (!usable(secret)) return null;
+  const limitPercent = secret.usage_limit_percent ?? null;
+  const hold = usageLimitHold(usage, limitPercent, now);
+  const back = hold.until ? formatReset(hold.until, now, locale) : null;
   return (
     <div className="mt-2.5 flex flex-col gap-2.5 font-normal" data-subscription-login="">
       {loginLimit(usage, now).limited ? <Badge size="sm" variant="destructive" className="self-start">{t('limitReached')}</Badge> : null}
-      <SubscriptionLoginWindows providerId={secret.provider_id} usage={usage} loading={live.isFetching} error={live.isError} now={now} />
+      {limitPercent ? (
+        <span className={cn('text-xs', hold.held ? 'text-foreground' : 'text-muted-foreground')} data-usage-limit={limitPercent}>
+          {!hold.held ? tPooled('usageLimitLine', { percent: limitPercent })
+            : back ? tPooled('usageLimitHeld', { percent: limitPercent, time: back })
+              : tPooled('usageLimitHeldUnknown', { percent: limitPercent })}
+        </span>
+      ) : null}
+      <SubscriptionLoginWindows providerId={secret.provider_id} usage={usage} loading={live.isFetching} error={live.isError} now={now} limitPercent={limitPercent} />
     </div>
   );
 }

@@ -1053,3 +1053,43 @@ test('a late model save preserves a newer composer send failure', async () => {
     persistedOutcome = {};
   }
 });
+
+// Side panels and the command palette send through the sender SessionChat
+// registers (`useChatSendStore.sendToSession`). A running turn is steered from
+// above the composer, as a composer send is; an idle session paints the send
+// in the transcript (KRTX-5388).
+test.each([
+  // Callers address the sender by the runtime id or the durable id.
+  { state: 'busy', id: 'ses_runtime_fixture', working: true, expected: { placement: 'composer', delivery: 'steer' } },
+  { state: 'idle', id: 'project-session-fixture', working: false, expected: { placement: 'transcript' } },
+])('a registered-sender send into a $state session enqueues its composer delivery', async ({ id, working, expected }) => {
+  const { Window } = await import('happy-dom');
+  const browser = new Window();
+  Object.defineProperty(globalThis, 'window', { value: browser, configurable: true });
+  Object.defineProperty(globalThis, 'document', { value: browser.document, configurable: true });
+  for (const name of ['Element', 'HTMLElement', 'Node', 'ShadowRoot']) {
+    Object.defineProperty(globalThis, name, { value: Reflect.get(browser, name), configurable: true });
+  }
+  const { act, create } = await import('react-test-renderer');
+  const { useChatSendStore } = await import('../../internal/stores/chat-send-store');
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const sent: CreateSessionPromptInput[] = [];
+  enqueuePrompt = async (input) => { sent.push(input); return { state: 'pending' }; };
+  busy = working;
+  const client = new QueryClient();
+  const tree = <QueryClientProvider client={client}><IntlTestProvider locale="en" messages={enMessages} onError={() => {}}><TestUiHost params={ROUTE} viewerId="viewer-1"><KortixWorkspaceProvider projectId="project-fixture"><SidebarProvider><SessionChat sessionId="ses_runtime_fixture" projectId="project-fixture" projectSessionId="project-session-fixture" /></SidebarProvider></KortixWorkspaceProvider></TestUiHost></IntlTestProvider></QueryClientProvider>;
+  let mounted: ReturnType<typeof create> | undefined;
+  try {
+    await act(async () => { mounted = create(tree); });
+    await act(async () => {
+      expect(await useChatSendStore.getState().sendToSession(id, 'synthetic panel ask')).toBe('sent');
+    });
+    expect(sent).toHaveLength(1);
+    expect({ placement: sent[0]?.placement, delivery: sent[0]?.delivery }).toEqual({ delivery: undefined, ...expected });
+  } finally {
+    await act(async () => mounted?.unmount());
+    enqueuePrompt = async () => undefined;
+    busy = false;
+    client.clear();
+  }
+});

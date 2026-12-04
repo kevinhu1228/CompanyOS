@@ -42,8 +42,8 @@ const NAV_RULES = [
  * forever (oven-sh/bun#34069), where no test timeout can fire. The kill
  * bounds a child that really hangs.
  */
-async function run(cmd: string[], timeout = 100_000): Promise<{ stdout: string; stderr: string; code: number }> {
-  const proc = Bun.spawn(cmd, { cwd: WEB_ROOT, stdout: 'pipe', stderr: 'pipe', timeout });
+async function run(cmd: string[], timeout = 100_000, input?: string): Promise<{ stdout: string; stderr: string; code: number }> {
+  const proc = Bun.spawn(cmd, { cwd: WEB_ROOT, stdout: 'pipe', stderr: 'pipe', timeout, stdin: input === undefined ? 'ignore' : new Blob([input]) });
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -70,29 +70,45 @@ async function candidateFiles(): Promise<string[]> {
     .filter((f) => !f.includes('.test.'));
 }
 
-type LintMessage = { ruleId: string | null; line: number; message: string };
+type LintMessage = { ruleId: string | null; line: number; message: string; fatal?: boolean };
 type LintResult = { filePath: string; messages: LintMessage[] };
 
-/** ESLint over every candidate: 16-20 s alone, minutes on a loaded packages lane. */
-async function lintNavRules(files: string[]): Promise<string[]> {
-  if (files.length === 0) return [];
+/** Run the production navigation rules without the unrelated web lint rules. */
+async function lintNavRules(files: string[], input?: string): Promise<string[]> {
+  if (files.length === 0 && input === undefined) return [];
   const { stdout: raw, stderr, code } = await run([
     resolve(WEB_ROOT, 'node_modules/.bin/eslint'),
+    '--config',
+    resolve(import.meta.dir, 'nav-contract.eslint.config.mjs'),
     '--format',
     'json',
     ...files,
-  ]);
+    ...(input === undefined ? [] : ['--stdin', '--stdin-filename', 'src/navigation-probe.tsx']),
+  ], 100_000, input);
   // eslint exits 1 when it reports problems; the JSON is still on stdout.
-  if (!raw) throw new Error(`eslint exited ${code} with no output: ${stderr}`);
+  if (!raw || code > 1) throw new Error(`eslint exited ${code}: ${stderr}`);
   const results = JSON.parse(raw) as LintResult[];
   return results.flatMap((r) =>
     r.messages
-      .filter((m) => m.ruleId !== null && NAV_RULES.includes(m.ruleId))
+      .filter((m) => m.fatal || (m.ruleId !== null && NAV_RULES.includes(m.ruleId)))
       .map((m) => `${r.filePath.replace(`${WEB_ROOT}/`, '')}:${m.line}  [${m.ruleId}]`),
   );
 }
 
 describe('nav contract — no full page reload on an in-app navigation', () => {
+  test('the isolated rules still reject both navigation hazards and accept a link', async () => {
+    const violations = await lintNavRules([], `
+      const router = { push() {} };
+      export function Menu() {
+        return <button onClick={() => router.push('/workspaces')}>Open</button>;
+      }
+      window.location.href = '/workspaces';
+    `);
+    expect(violations).toHaveLength(2);
+    for (const rule of NAV_RULES) expect(violations.some((violation) => violation.includes(rule))).toBe(true);
+    expect(await lintNavRules([], `export function Menu() { return <a href="/workspaces">Open</a>; }`)).toEqual([]);
+  }, 120_000);
+
   test('no nav control reaches a static internal href through router.push or window.location', async () => {
     expect(await lintNavRules(await candidateFiles())).toEqual([]);
   }, 120_000);

@@ -120,6 +120,7 @@ export function addMyKortixAgent(config: ProjectConfigSummary): ProjectConfigSum
         // Built in: no file in the project. Its instructions are MY_KORTIX_PROMPT, served in the compiled config.
         path: '',
         description: MY_KORTIX_DESCRIPTION,
+        primary: true,
         mode: 'primary',
         // Turned on by `builtin_agents.my_kortix` in kortix.yaml.
         source: 'kortix.yaml',

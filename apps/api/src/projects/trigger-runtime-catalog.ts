@@ -2,6 +2,7 @@ import { projectSessions, projectTriggerRuntime } from '@kortix/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../shared/db';
 import {
+  type TriggerReconcileResult,
   type TriggerRuntimeCatalogStore,
   reconcileProjectTriggerRuntimeWithStore,
 } from './trigger-runtime-catalog-core';
@@ -99,7 +100,7 @@ export async function reconcileProjectTriggerRuntime(
   projectId: string,
   specs: readonly GitTriggerSpec[],
   store: TriggerRuntimeCatalogStore = databaseStore,
-): Promise<{ upserted: number; removed: number }> {
+): Promise<TriggerReconcileResult> {
   return reconcileProjectTriggerRuntimeWithStore(projectId, specs, store);
 }
 
@@ -115,6 +116,6 @@ export async function ensureProjectTriggerRuntime(
   projectId: string,
   specs: readonly GitTriggerSpec[],
   store: TriggerRuntimeCatalogStore = databaseStore,
-): Promise<{ upserted: number; removed: number }> {
+): Promise<TriggerReconcileResult> {
   return reconcileProjectTriggerRuntimeWithStore(projectId, specs, store, { pruneStale: false });
 }

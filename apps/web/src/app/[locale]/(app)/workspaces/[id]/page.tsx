@@ -76,9 +76,10 @@ export default function ProjectIndexPage() {
     if (window.localStorage.getItem(storageKey) === '1') return;
 
     window.localStorage.setItem(storageKey, '1');
-    openUpgradeDialog(
-      billingDialogArgs('no_subscription', accountState, projectAccountId, tI18nComplete),
-    );
+    openUpgradeDialog({
+      ...billingDialogArgs('no_subscription', accountState, projectAccountId, tI18nComplete),
+      trigger: 'free_pitch',
+    });
   }, [accountState, projectAccountId, openUpgradeDialog, tI18nComplete, freeGrantUnspent]);
 
   // `/workspaces/start?q=<prompt>` forwards its query string onto this route

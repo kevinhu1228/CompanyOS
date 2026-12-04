@@ -1,5 +1,6 @@
 /**
- * The Triggers page filter: `All · Schedules · App events · Webhooks`, kept in
+ * The Triggers page filter: `All · Event triggers · Schedules · Connector
+ * events · Webhooks`, kept in
  * the URL as `?type=`, and the by-app grouping of the App events view.
  * Pure, so the counts and the groups are testable without rendering.
  */
@@ -9,10 +10,11 @@ import type { ProjectTrigger } from '@kortix/sdk';
 import { type EventApp, eventAppName, groupEventApps, indexEventApps } from './event-trigger-copy';
 import type { TriggerKind } from './schedule-copy';
 
-export type TriggerFilter = 'all' | TriggerKind;
+/** A legacy `app` or `change_request` trigger lists under `log`: it is an event trigger. */
+export type TriggerFilter = 'all' | Exclude<TriggerKind, 'app' | 'change_request'>;
 
 /** Tab order on the page; the value is the `?type=` it writes. */
-export const TRIGGER_FILTERS: readonly TriggerFilter[] = ['all', 'cron', 'event', 'app', 'webhook'];
+export const TRIGGER_FILTERS: readonly TriggerFilter[] = ['all', 'log', 'cron', 'event', 'webhook'];
 
 /** An unknown or missing `?type=` is `all`, and so is one the page does not offer (`event` while events are off). */
 export function parseTriggerFilter(
@@ -51,7 +53,10 @@ export function filterTriggers(
   triggers: ProjectTrigger[],
   filter: TriggerFilter,
 ): ProjectTrigger[] {
-  return filter === 'all' ? triggers : triggers.filter((t) => t.type === filter);
+  if (filter === 'all') return triggers;
+  // A legacy App or merge trigger is an event trigger: it reads and edits as one.
+  if (filter === 'log') return triggers.filter((t) => t.type === 'log' || t.type === 'app' || t.type === 'change_request');
+  return triggers.filter((t) => t.type === filter);
 }
 
 export interface TriggerAppGroup {

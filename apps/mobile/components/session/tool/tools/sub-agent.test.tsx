@@ -32,6 +32,8 @@ mock.module('@/components/session/session-retry-display', () => ({
 mock.module('@/components/session/SessionErrorBanner', () => ({ TurnErrorDisplay: () => null }));
 // The platform card body (#12113) pulls the router and native links; no row here draws one.
 mock.module('./platform-card-body', () => ({ hasPlatformCardBody: () => false, PlatformCardBody: () => null }));
+// Scheduling notices have their own rendered contract; this probe draws child calls only.
+mock.module('./scheduling-pause-row', () => ({ SchedulingPauseRow: () => null }));
 mock.module('../shared/infrastructure', () => ({
   ToolRunningContext: React.createContext(false),
   ToolOutcomeContext: React.createContext('ok'),

@@ -56,6 +56,13 @@ describe('denial', () => {
     [['apps', 'exec', 'db', '--', 'ls']],
     [['apps', 'token', 'main']],
     [['sessions', 'shell', 'abc']],
+    // A flag before the subcommand: the CLI splices flags out first, so the denial must not read by position.
+    [['events', '--json', 'watch', '--until', 'true']],
+    [['events', '--json', 'tail']],
+    [['drive', '--json', 'put', './a.txt', '/a.txt']],
+    [['artifacts', '--project', 'p', 'publish', './deck']],
+    [['env', '--json', 'pull']],
+    [['sessions', '--json', 'chat', 'abc']],
   ])('%j is refused with a reason and an alternative', (args) => {
     const d = denial(args);
     expect(d?.reason.length).toBeGreaterThan(5);

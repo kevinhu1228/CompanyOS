@@ -106,7 +106,7 @@ export interface KortixHost {
   compiledAgents(): Record<string, CompiledAgent>
   /** False for kortix.yaml v3: no built-in `general`/`explore`. */
   builtInSubagents(): boolean
-  /** The calling agent's `permission.task` rule for this subagent name is not `deny`. */
+  /** Not the calling agent itself, and its `permission.task` rule for this subagent name is not `deny`. */
   subagentAllowed(name: string): boolean
   /**
    * True with codemode `only`: `agent` is then declared to the model beside
@@ -319,7 +319,7 @@ const BUILT_IN: Record<string, SubagentType> = {
 export function subagentTypes(host: KortixHost): Map<string, SubagentType> {
   const types = new Map(host.builtInSubagents() ? Object.entries(BUILT_IN) : [])
   for (const [name, agent] of Object.entries(host.compiledAgents())) {
-    if (agent.disable === true || (agent.mode !== 'subagent' && agent.mode !== 'all')) continue
+    if (agent.disable === true) continue
     types.set(name, {
       description: agent.description ?? `The ${name} agent.`,
       prompt: agent.prompt?.trim() || SUBAGENT_PROMPT,

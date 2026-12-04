@@ -15,6 +15,8 @@ let executeErrorByIndex: Record<number, Error> = {};
 
 mock.module('../config', () => mockConfigModule());
 mock.module('../shared/db', () => ({
+  afterDbCommit: () => false,
+  hasDatabase: () => true,
   withDbTransaction: async (action: () => Promise<unknown>) => action(),
   db: {
     execute: async (query: unknown) => {

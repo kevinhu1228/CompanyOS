@@ -467,6 +467,18 @@ export function ShowContentRenderer({
     enabled: !!csvLoadPath,
   });
 
+  // HTML under a session drive mount (`/drives/<mount>/…`, a Bot's `/drives/bot`):
+  // the static file server serves only /workspace, so a drive page is read
+  // through the drive API (the file client resolves the mount) and drawn as
+  // inline HTML below, in the same opaque-origin frame. Relative assets of the
+  // page do not resolve there; a self-contained page renders whole.
+  const driveHtmlPath =
+    (isHtmlFile || (isHtml && !content)) && sandboxPath && sessionDriveMountPath(sandboxPath) ? sandboxPath : null;
+  const { data: driveHtmlData, error: driveHtmlError } = useFileContent(driveHtmlPath, {
+    enabled: !!driveHtmlPath,
+  });
+  const inlineHtml = (isHtml && content) || (driveHtmlPath ? (driveHtmlData?.content ?? '') : '');
+
   // HTML blob URL (inline content, no SDK call).
   //
   // Minted INSIDE the effect, never in render. `URL.createObjectURL` pins its
@@ -487,8 +499,8 @@ export function ShowContentRenderer({
   useEffect(() => {
     // No reset needed on the way out of the HTML branch: the previous run's
     // cleanup below already nulled whatever it had minted.
-    if (!isHtml || !content) return;
-    const objectUrl = URL.createObjectURL(new Blob([content], { type: 'text/html' }));
+    if (!inlineHtml) return;
+    const objectUrl = URL.createObjectURL(new Blob([inlineHtml], { type: 'text/html' }));
     setHtmlBlobUrl(objectUrl);
     return () => {
       URL.revokeObjectURL(objectUrl);
@@ -497,7 +509,7 @@ export function ShowContentRenderer({
       // observed when this effect is tearing down for good.
       setHtmlBlobUrl((current) => (current === objectUrl ? null : current));
     };
-  }, [isHtml, content]);
+  }, [inlineHtml]);
 
   // Error fallback for FileContentRenderer (used for generic 'file' type)
   const fileErrorFallback = useCallback(
@@ -588,7 +600,8 @@ export function ShowContentRenderer({
   // HTML file path → render via static file server (port 3211) as proxied iframe
   // Handles: type='file' with .html/.htm extension, OR type='html' with path only
   // ═════════════════════════════════════════════════════════════════════════
-  if ((isHtmlFile || (isHtml && !content)) && sandboxPath && LocalhostPreview) {
+  if (driveHtmlPath && driveHtmlError) return fileErrorFallback(String(driveHtmlError), driveHtmlPath);
+  if ((isHtmlFile || (isHtml && !content)) && sandboxPath && LocalhostPreview && !driveHtmlPath) {
     const staticUrl = buildStaticFileLocalUrl(sandboxPath);
     return <LocalhostPreview url={staticUrl} label={title || fileName || undefined} />;
   }
@@ -978,7 +991,7 @@ export function ShowContentRenderer({
   // ═════════════════════════════════════════════════════════════════════════
   // HTML — sandboxed iframe
   // ═════════════════════════════════════════════════════════════════════════
-  if (isHtml && content) {
+  if ((isHtml && content) || driveHtmlPath) {
     // The blob URL lands one commit after mount (see the effect above), so this
     // branch owns BOTH states. Rendering the frame's box either way keeps the
     // layout still and, more importantly, keeps the fall-through cascade below

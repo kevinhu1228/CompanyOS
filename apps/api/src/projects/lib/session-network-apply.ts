@@ -51,6 +51,7 @@ export async function applySessionNetworkPolicy(
         repoUrl: projectsView.repoUrl,
         defaultBranch: projectsView.defaultBranch,
         manifestPath: projectsView.manifestPath,
+        projectMetadata: projectsView.metadata,
       })
       .from(projectSessions)
       .innerJoin(sessionSandboxes, eq(sessionSandboxes.sessionId, projectSessions.sessionId))
@@ -63,7 +64,7 @@ export async function applySessionNetworkPolicy(
     const loaded =
       preloaded ??
       (await loadProjectAgents(
-        { projectId: row.projectId, repoUrl: row.repoUrl, defaultBranch: row.defaultBranch, manifestPath: row.manifestPath, gitAuthToken: null },
+        { projectId: row.projectId, repoUrl: row.repoUrl, defaultBranch: row.defaultBranch, manifestPath: row.manifestPath, gitAuthToken: null, metadata: row.projectMetadata },
         { rethrowReadErrors: true },
       ));
     // An agent the manifest no longer declares keeps the policy its box has: removing an agent
@@ -122,7 +123,7 @@ export function scheduleProjectNetworkApply(projectId: string, branch: string, c
 async function applyProjectNetworkPolicies(projectId: string, branch: string, context: string): Promise<void> {
   try {
     const [project] = await db
-      .select({ projectId: projectsView.projectId, repoUrl: projectsView.repoUrl, defaultBranch: projectsView.defaultBranch, manifestPath: projectsView.manifestPath })
+      .select({ projectId: projectsView.projectId, repoUrl: projectsView.repoUrl, defaultBranch: projectsView.defaultBranch, manifestPath: projectsView.manifestPath, metadata: projectsView.metadata })
       .from(projectsView)
       .where(eq(projectsView.projectId, projectId))
       .limit(1);
@@ -180,6 +181,7 @@ export async function readSessionNetwork(sessionId: string): Promise<SessionNetw
       repoUrl: projectsView.repoUrl,
       defaultBranch: projectsView.defaultBranch,
       manifestPath: projectsView.manifestPath,
+      projectMetadata: projectsView.metadata,
     })
     .from(projectSessions)
     .leftJoin(sessionSandboxes, eq(sessionSandboxes.sessionId, projectSessions.sessionId))
@@ -189,7 +191,7 @@ export async function readSessionNetwork(sessionId: string): Promise<SessionNetw
   if (!row) return null;
   const loaded = isMyKortixAgentName(row.agentName)
     ? null
-    : await loadProjectAgents({ projectId: row.projectId, repoUrl: row.repoUrl, defaultBranch: row.defaultBranch, manifestPath: row.manifestPath, gitAuthToken: null });
+    : await loadProjectAgents({ projectId: row.projectId, repoUrl: row.repoUrl, defaultBranch: row.defaultBranch, manifestPath: row.manifestPath, gitAuthToken: null, metadata: row.projectMetadata });
   const network = loaded ? networkFromLoadedAgents(row.agentName, loaded) : null;
   const spec = loaded?.specs.find((s) => s.name === (row.agentName === 'default' && loaded.defaultAgent ? loaded.defaultAgent : row.agentName));
   const provider = row.externalId && row.provider ? tryGetProvider(row.provider) : null;

@@ -77,7 +77,7 @@ export const PRICING_PLANS: PricingPlan[] = [
       'Advanced RBAC + audit logs',
       'Cloud, VPC, or on-prem',
       'BYOK, ChatGPT subscription, and managed model controls',
-      'SLA, DPA & dedicated support',
+      'SLA & dedicated support',
     ],
   },
 ];

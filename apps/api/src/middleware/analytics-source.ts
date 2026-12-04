@@ -1,12 +1,15 @@
 /**
  * The surface a request came from, as the `source` property of a product
  * analytics event (shared/product-analytics.ts). An agent session's own token
- * is `agent`; otherwise the client's `X-Kortix-Client-Version`
+ * is `agent`, also when the agent runs the Kortix CLI (its header says `cli/…`);
+ * otherwise the client's `X-Kortix-Client-Version`
  * (`web/…`, `cli/…`, `mobile/…`, `desktop/…`) names it; otherwise the
  * credential kind does. Telemetry only: a client can send any header value,
  * so this never decides access.
  */
 import type { Context } from 'hono';
+
+import { callerKortixSessionId } from './caller-session';
 
 export type AnalyticsSource =
   | 'web'
@@ -23,6 +26,7 @@ const CLIENT_SURFACES = new Set<AnalyticsSource>(['web', 'cli', 'mobile', 'deskt
 export function analyticsSource(c: Context): AnalyticsSource {
   const authType = c.get('authType') as string | undefined;
   if (authType === 'apiKey' && c.get('apiKeyType') === 'sandbox') return 'agent';
+  if (callerKortixSessionId(c)) return 'agent';
   const surface = c.req
     .header('x-kortix-client-version')
     ?.trim()

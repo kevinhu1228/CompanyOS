@@ -25,6 +25,7 @@ mock.module('../channels/slack/link', () => ({
 }));
 
 mock.module('../shared/db', () => ({
+  afterDbCommit: () => false,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   db: {
     select: () => makeChain(),

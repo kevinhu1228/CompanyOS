@@ -1,4 +1,6 @@
 /** Project settings: onboarding, deletion, feature flags, and the sandbox provider override. */
+import { accountDataBoundary, dataBoundaryRefusal } from '../../accounts/data-boundary';
+import { EU_BOUNDARY_SANDBOX_PROVIDER } from '../lib/provider-precedence';
 import { releaseProjectEventSubscriptions } from '../trigger-events/subscriptions';
 import { releaseProjectChannels } from '../../channels/install-store';
 import { ACCOUNT_ACTIONS, PROJECT_ACTIONS, assertAuthorized, authorize } from '../../iam';
@@ -63,6 +65,7 @@ import { capturePersonEvent } from './product-events';
 import { workspaceIdParam } from '../../shared/route-params';
 import { accountsView, metadataMerge, metadataMergeSubtree, projectsView, updateProjectRowsReturning } from '../../workspaces/rows';
 import { analyticsSource } from '../../middleware/analytics-source';
+import { installKortixPayments, installKortixVault } from '../../connectors/kortix-agent/provision';
 
 /** The body of a restore: the workspace's ids, name, lifecycle and deletion date. */
 function workspaceLifecycleBody(record: WorkspaceRecord) {
@@ -188,8 +191,17 @@ const patchFeatureFlagHandler = async (c: Context<AppEnv>) => {
       );
     }
   }
+  // EU data boundary: the account keeps its data in the EU, so the US region
+  // cannot be chosen. (Placement ignores the flag for such an account anyway:
+  // platform/services/sandbox-region.ts.)
+  if (feature === 'us_region' && enabled === true && (await accountDataBoundary(loaded.row.accountId))) {
+    return c.json(dataBoundaryRefusal('sandbox_region'), 403);
+  }
   const row = await writeProjectFeatureFlag(projectId, feature, enabled);
   if (!row) return c.json({ error: 'Not found' }, 404);
+  // Kortix Vault needs no install step: turning its flag on adds it for every agent.
+  if (feature === 'agent_vault' && enabled === true) await installKortixVault(projectId, loaded.row.accountId);
+  if (feature === 'agent_payments' && enabled === true) await installKortixPayments(projectId, loaded.row.accountId);
   capturePersonEvent(c, loaded, projectId, 'feature_flag_toggled', {
     key: String(feature),
     enabled: enabled === null ? 'default' : enabled,
@@ -628,6 +640,11 @@ export function registerProjectSettingsRoutes(): void {
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       // project.settings.write decides, for a person and an agent session alike.
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_SETTINGS_WRITE);
+      // EU data boundary: only Platinum runs in the EU. Clearing the pin stays allowed.
+      const target = typeof raw === 'string' ? raw.trim().toLowerCase() : null;
+      if (target && target !== EU_BOUNDARY_SANDBOX_PROVIDER && (await accountDataBoundary(loaded.row.accountId))) {
+        return c.json(dataBoundaryRefusal('sandbox_provider'), 403);
+      }
 
       // Route the change through the durable prepare→verify→activate workflow.
       // Switching to a safe target (null clear, the platform-default provider, or

@@ -50,12 +50,14 @@ import {
 
 const HELP = help`Usage: kortix triggers <subcommand> [options]
 
-A trigger is a source (a schedule, a webhook, a connector event, an App event,
-or a merged change request) plus a target (an agent, or one session to wake).
+A trigger is "when <event> → do": when an event happens (a schedule, a webhook
+call, a connector event, or any event of the workspace log: an App's
+app.<slug>.<name>, change_request.merged, a channel message, a custom one),
+run an agent, wake one session, or call an App.
 A loop is a trigger that wakes the session that created it.
+Events: kortix events --help.
 
-Manage the triggers declared in your workspace's kortix.yaml — cron
-schedules, webhooks, connector events, App events, and merged change requests. add/rm/enable/disable edit the LOCAL
+Manage the triggers declared in your workspace's kortix.yaml. add/rm/enable/disable edit the LOCAL
 manifest (the source of truth); \`kortix ship\` applies them. When kortix.yaml
 lists \`imports:\`, rm/enable/disable edit the file that declares the trigger;
 add writes to kortix.yaml. ls/fire/info
@@ -63,7 +65,7 @@ read live state from the cloud. pause/resume are a SERVER-SIDE activation
 switch (cloud state, not the manifest).
 
 Subcommands:
-  ls [--type <cron|webhook|event|app|change_request>] [--connector <slug>] [--json]
+  ls [--type <cron|webhook|event|log|app|change_request>] [--connector <slug>] [--json]
                            List triggers + runtime state. Without a filter it
                            also lists the runtime triggers (--json: \`runtime\`). --type keeps one
                            kind; --type event groups the rows by app.
@@ -71,7 +73,7 @@ Subcommands:
                            (profile). The two combine. --json respects both.
                            All connector events: \`kortix triggers ls --type event\`.
   add <slug> [options]     Add a trigger (on: + run:) to kortix.yaml: cron, webhook,
-                           event (connector event), app (App event).
+                           event (connector event), log (any workspace event).
              [--apply]     Create it on the cloud workspace now instead (commit
                            to kortix.yaml on main + reconcile).
   set <slug> [options]     Change a LIVE trigger. Only the flags you pass are
@@ -134,8 +136,13 @@ Subcommands:
                            {{ event.data.* }} prompt variables.
 
 Add options:
-  --type <cron|webhook|event|app>
-                           Trigger type (default cron).
+  --type <cron|webhook|event|log>
+                           Trigger type (default cron). log: any event of the
+                           workspace event log (--event <type glob>[,…],
+                           --source <glob>, --subject <glob>): an App's are
+                           app.<slug>.<name>, a merge is change_request.merged.
+                           --type app --app <slug> [--event <name>] still works
+                           and writes --type log --event "app.<slug>.<name|*>".
   --prompt <text>          Initial prompt for the spawned session (required).
   --agent <name>           Agent to run (default: My Kortix; default_agent when My Kortix is off).
   --cron <expr>            6-field cron (cron type), seconds first, at most
@@ -215,10 +222,10 @@ A manual \`fire\` bypasses soft limits, but counts.
                            Atomically cap every fire, including manual.
                            Failed attempts count; no implicit override.
   --expect-event-within <dur>
-                           App triggers: no App event for this long (5m or
-                           more, e.g. 30m) tells the trigger's watchers once;
-                           the App's next event clears it. On \`set\`, \`none\`
-                           removes it.
+                           On one App's events (--event "app.<slug>.…"): no
+                           App event for this long (5m or more, e.g. 30m)
+                           tells the trigger's watchers once; the App's next
+                           event clears it. On \`set\`, \`none\` removes it.
   --overlap skip|allow     skip holds a fire while the previous run is still
                            active. In reuse, pinned and keyed mode: while its
                            previous prompt still waits in the session queue.
@@ -233,14 +240,12 @@ Schedules and App targets (add, add --apply):
                            --target-path (default /). --prompt is then optional.
   --target-path <path>     The App path the fire calls.
 
-App options (--type app). The App decides when to fire: it POSTs events to
-$KORTIX_APP_EVENTS_URL with $KORTIX_APP_TOKEN (every App machine has both).
-  --app <slug>             The App whose events fire the trigger (required).
-  --event <name>           Only this event name (default: every name).
-                           The prompt reads {{ event.name }} and
-                           {{ event.data.<field> }}.
-App triggers take none of --cron, --run-at, --timezone, --secret-env,
---connector, --account or --config.
+App events. An App POSTs events to $KORTIX_APP_EVENTS_URL with
+$KORTIX_APP_TOKEN (every App machine has both); each is the workspace event
+app.<slug>.<name>. React with --type log --event "app.<slug>.<name>" (or
+"app.<slug>.*"); the prompt reads {{ event.name }}, {{ event.data.<field> }}
+(what the App posted) and {{ app.slug }}. An Event trigger takes none of
+--cron, --run-at, --timezone or --secret-env.
 
 ${RUNTIME_HELP}
 
@@ -316,6 +321,7 @@ export async function runTriggers(argv: string[]): Promise<number> {
     tf.app = eventsApp;
     tf.account = takeFlagValue(rest, ['--account']);
     tf.source = takeFlagValue(rest, ['--source']);
+    tf.subject = takeFlagValue(rest, ['--subject']);
     if (takeFlagBool(rest, ['--default-account'])) tf.defaultAccount = '1';
     tf.event = takeFlagValue(rest, ['--event']);
     tf.type = takeFlagValue(rest, ['--type']);
@@ -405,7 +411,7 @@ const RUNTIME_VERBS = new Set(['info', 'show', 'pause', 'resume', 'enable', 'dis
 /** pause/resume/run on a kortix.yaml slug, as this command names them. */
 const SLUG_VERBS: Record<string, string> = { pause: 'disable', resume: 'enable', run: 'fire' };
 
-const LS_TYPES = ['cron', 'webhook', 'event', 'app', 'change_request'] as const;
+const LS_TYPES = ['cron', 'webhook', 'event', 'app', 'change_request', 'log'] as const;
 
 export interface TriggerLsFilter {
   type?: string;

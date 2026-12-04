@@ -1,6 +1,7 @@
 import { useSyncStore } from '../../browser/stores/sync-store';
 import { infoToast } from '../../platform/ui';
 import { binaryBlobKeys, fileContentKeys, fileListKeys, gitStatusKeys } from '../file-keys';
+import { qk } from '../query-keys';
 import { ptyKeys } from '../use-runtime-pty';
 import { runtimeKeys } from '../use-runtime-sessions';
 import type { HandlerContext } from './handler-context';
@@ -86,6 +87,15 @@ export function handleWorkspaceEvent(event: RuntimeEvent, ctx: HandlerContext) {
     }
     case 'file.edited': {
       const fileProps = event.properties;
+      if (ctx.projectId) {
+        const prefix = qk.project.artifacts(ctx.projectId);
+        // Historical commits are immutable; a live edit changes current reads only.
+        queryClient.invalidateQueries({ predicate: (query) =>
+          prefix.every((part, index) => query.queryKey[index] === part) &&
+          (query.queryKey[prefix.length] === 'list' ||
+            (query.queryKey[prefix.length] === 'one' && query.queryKey.at(-1) === 'current')) });
+        queryClient.invalidateQueries({ queryKey: [...qk.project.scope(ctx.projectId), 'artifact-text'] });
+      }
       queryClient.invalidateQueries({ queryKey: fileListKeys.all, type: 'active' });
       queryClient.invalidateQueries({ queryKey: gitStatusKeys.all, type: 'active' });
       queryClient.invalidateQueries({ queryKey: runtimeKeys.vcsDiffAll(), type: 'active' });

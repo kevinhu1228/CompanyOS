@@ -11,6 +11,7 @@
  * the result.
  */
 import { describe, expect, test } from 'bun:test';
+import { buildManifestSchema } from '../json-schema';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -35,4 +36,13 @@ test('a RegExp from another realm renders as its source string too', () => {
   const foreign = runInNewContext('/^x$/') as RegExp;
   expect(foreign instanceof RegExp).toBe(false);
   expect(renderSchemaFile({ pattern: foreign })).toBe('{\n  "pattern": "^x$"\n}\n');
+});
+
+test('fresh manifest builds preserve rendered bytes after a caller mutates an earlier build', () => {
+  const baseline = renderSchemaFile(buildManifestSchema());
+  const earlier = buildManifestSchema();
+  earlier.properties.agents.additionalProperties.properties.connectors.description = 'mutated';
+  earlier.properties.agents.additionalProperties.properties.policy_sets.additionalProperties.pattern = '^mutated$';
+  expect(renderSchemaFile(buildManifestSchema())).toBe(baseline);
+  expect(renderSchemaFile(buildManifestSchema())).toBe(readFileSync(join(SCHEMA_OUT_DIR, 'kortix.schema.json'), 'utf8'));
 });

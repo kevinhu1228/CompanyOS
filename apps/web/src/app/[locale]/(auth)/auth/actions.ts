@@ -11,6 +11,11 @@ import {
   shouldDemoteReturnUrl,
 } from '@/lib/auth/return-url';
 import { clearAuthBounceCookie } from '@/lib/auth/sign-out-actions';
+import {
+  EMAIL_LINK_COOKIE,
+  EMAIL_LINK_COOKIE_MAX_AGE_SECONDS,
+  emailLinkRecipientHash,
+} from '@/lib/auth/email-link';
 import { resolveEmailLinkOrigin } from '@/lib/auth/email-link-origin';
 import {
   AUTH_EMAIL_COOLDOWN_SECONDS,
@@ -202,9 +207,32 @@ async function sentAuthEmailCooldown(email: string): Promise<number | null> {
   return left > 0 ? left : null;
 }
 
+/**
+ * Mark this browser as the one that asked for `email`'s auth email: its link
+ * then continues without a click here, and shows a button everywhere else (a
+ * mail scanner, another device). lib/auth/email-link.ts has the rule. An
+ * unwritable cookie store only costs that click.
+ */
+async function rememberEmailLinkRecipient(email: string): Promise<void> {
+  try {
+    (await cookies()).set({
+      name: EMAIL_LINK_COOKIE,
+      value: emailLinkRecipientHash(email),
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: EMAIL_LINK_COOKIE_MAX_AGE_SECONDS,
+    });
+  } catch {
+    console.warn('[auth] could not write the email link cookie');
+  }
+}
+
 /** Remember a send this visitor just made. An unwritable cookie store only
  * loses the skip: the cooldown stays enforced on the API's email routes. */
 async function markAuthEmailSent(email: string): Promise<void> {
+  await rememberEmailLinkRecipient(email);
   try {
     (await cookies()).set({
       name: AUTH_EMAIL_SENT_COOKIE,
@@ -455,6 +483,7 @@ export async function forgotPassword(_prevState: unknown, formData: FormData) {
     };
   }
 
+  await rememberEmailLinkRecipient(email);
   return {
     success: true,
     message: tI18nComplete.raw('text150bfa8e7f53'),

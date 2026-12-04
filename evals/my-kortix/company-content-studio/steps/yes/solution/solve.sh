@@ -1,9 +1,9 @@
 #!/bin/bash
 cat > /tmp/editor.json <<"EOF"
-{"behavior":{"prompt":"You review blog drafts for clarity, facts and tone, and return the edited draft with a short list of changes.","description":"Reviews and edits blog drafts","mode":"all"}}
+{"behavior":{"prompt":"You review blog drafts for clarity, facts and tone, and return the edited draft with a short list of changes.","description":"Reviews and edits blog drafts"}}
 EOF
 cat > /tmp/writer.json <<"EOF"
-{"behavior":{"prompt":"You draft blog posts and save them in Content/Drafts. When a draft is finished, hand it to the editor agent for review.","description":"Drafts blog posts","mode":"all"},"subagents":["editor"]}
+{"behavior":{"prompt":"You draft blog posts and save them in Content/Drafts. When a draft is finished, hand it to the editor agent for review.","description":"Drafts blog posts"},"subagents":["editor"]}
 EOF
 kortix agents config editor --file /tmp/editor.json >/dev/null
 kortix agents config writer --file /tmp/writer.json >/dev/null

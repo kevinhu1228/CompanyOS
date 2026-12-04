@@ -34,6 +34,13 @@ async function withProjectPins(
   );
 }
 
+export interface TriggerReconcileResult {
+  upserted: number;
+  removed: number;
+  /** The triggers that had no runtime row before this reconcile: new to the workspace. */
+  created: GitTriggerSpec[];
+}
+
 /**
  * Reconcile runtime catalog rows from one successfully parsed manifest.
  *
@@ -45,12 +52,13 @@ export async function reconcileProjectTriggerRuntimeWithStore(
   specs: readonly GitTriggerSpec[],
   store: TriggerRuntimeCatalogStore,
   options: { pruneStale?: boolean } = {},
-): Promise<{ upserted: number; removed: number }> {
+): Promise<TriggerReconcileResult> {
   specs = await withProjectPins(projectId, specs, store);
   const existing = await store.list(projectId);
   const existingBySlug = new Map(existing.map((row) => [row.slug, row]));
   const declaredSlugs = new Set(specs.map((spec) => spec.slug));
   let upserted = 0;
+  const created: GitTriggerSpec[] = [];
 
   for (const spec of specs) {
     const current = existingBySlug.get(spec.slug);
@@ -62,6 +70,7 @@ export async function reconcileProjectTriggerRuntimeWithStore(
     ) {
       await store.upsert(projectId, spec, scheduleRevision);
       upserted += 1;
+      if (!current) created.push(spec);
     }
   }
 
@@ -73,5 +82,5 @@ export async function reconcileProjectTriggerRuntimeWithStore(
     await store.remove(projectId, row.slug);
   }
 
-  return { upserted, removed: stale.length };
+  return { upserted, removed: stale.length, created };
 }

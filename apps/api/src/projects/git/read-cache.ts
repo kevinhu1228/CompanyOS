@@ -18,6 +18,7 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { traceGitCall } from '../../lib/git-trace';
 
 const execFileAsync = promisify(execFile);
 
@@ -172,6 +173,7 @@ export async function resolveRefSha(repoPath: string, ref: string): Promise<stri
   }
   stats.refFallbacks += 1;
   try {
+    traceGitCall(['rev-parse'], repoPath);
     const { stdout } = await execFileAsync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{object}`], {
       cwd: repoPath,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
