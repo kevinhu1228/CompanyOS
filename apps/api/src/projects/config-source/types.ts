@@ -2,9 +2,9 @@
  * The seams between the API and the store that holds a workspace's config
  * (`kortix.yaml`, `agents/`, `skills/`, prompts, `workflows/`, `tools/` …).
  *
- * Two stores implement them: git, and the config volume (reads only, for a
- * project with the `config_volume` flag and a volume head: the rule is in
- * ./index.ts; the volume writer is plan task P4.1). Code above the seam
+ * Two stores implement them: git, and the config volume (for a project with
+ * the `config_volume` flag and a volume head: the rule is in ./index.ts; the
+ * volume save is `applyConfigChange`, ./apply-change.ts). Code above the seam
  * reads and writes config without knowing which store is behind it. Get one
  * with `configSourceFor` / `configWriterFor` (./index.ts).
  *

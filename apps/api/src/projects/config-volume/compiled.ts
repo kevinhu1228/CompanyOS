@@ -411,6 +411,43 @@ async function compileOnce(cv: ConfigVolume, projectId: string, versionId: strin
   return row;
 }
 
+/* ─── The write path (P4.1) ─────────────────────────────────────────────── */
+
+/**
+ * A reader of version `at` of the workspace's config volume, for the write
+ * path: it answers from the version's stored compile record first (one
+ * query, no Platinum call for what the record holds) and reads the rest from
+ * Platinum, adding each read to `record`. Throws `ConfigVersionInvalidError`
+ * on the first read of a version the volume does not know.
+ */
+export async function versionReaderOf(cv: ConfigVolume, at: string): Promise<{ reader: VersionReader; record: CompileRecord }> {
+  const stored = cv.projectId ? (await loadRecords(cv.projectId, [at])).get(at) : undefined;
+  const record: CompileRecord = isCompileRecord(stored) ? (JSON.parse(JSON.stringify(stored)) as CompileRecord) : emptyRecord();
+  return { reader: volumeReader(cv, at, record), record };
+}
+
+/**
+ * Store `record` as the compile record of `versionId`: what a write read
+ * when it compiled the tree it then saved as that version. Answers the
+ * version derived from the stored record; a valid version moves the
+ * last-valid pointer when it is the head (the rule of {@link compileConfigVersion}).
+ */
+export async function storeCompiledVersion(
+  cv: ConfigVolume,
+  versionId: string,
+  record: CompileRecord,
+  opts: { manifestPath: string | null; now?: Date },
+): Promise<CompiledVersion> {
+  const projectId = cv.projectId;
+  if (!projectId) throw new Error(`The config volume ${cv.volume.name} belongs to no workspace: a compile record is stored per workspace`);
+  await storeRecord(projectId, versionId, record, opts.now ?? new Date());
+  const derived = await deriveFromRecord(JSON.parse(JSON.stringify(record)) as CompileRecord, versionId, opts.manifestPath);
+  if (!derived) throw new Error(`The compile record of config version ${versionId} does not answer its own compile`);
+  const row = memoSet(memoKey(projectId, versionId, opts.manifestPath), derived);
+  if (row.valid) await moveLastValid(projectId, versionId);
+  return row;
+}
+
 /* ─── Read ──────────────────────────────────────────────────────────────── */
 
 /**

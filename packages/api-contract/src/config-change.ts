@@ -51,3 +51,65 @@ export const ConfigChangeAppliedSchema = z.object({
   version: ConfigVersionSchema,
 });
 export type ConfigChangeApplied = z.infer<typeof ConfigChangeAppliedSchema>;
+
+/**
+ * A change to save as one version (Config Volume Plan P4.1): the files it
+ * writes, whole, and the paths it removes. A change carries only the files it
+ * changed, so it never writes back an old copy of another file.
+ */
+export const ConfigChangeRequestSchema = z.object({
+  files: z.array(ConfigChangeFileSchema),
+  /** Repo-relative paths to remove; a rename is one remove plus one file. */
+  removes: z.array(z.string().min(1)),
+  /** The version the writer read. */
+  base: ConfigVersionIdSchema,
+  message: z.string(),
+  /** A person who checked a secret finding saves anyway. Ignored for anything but a person's full identity. */
+  allow_secrets: z.boolean().optional(),
+});
+export type ConfigChangeRequest = z.infer<typeof ConfigChangeRequestSchema>;
+
+/** One secret a change adds: the file, the line and the rule, never the value. */
+export const ConfigSecretFindingSchema = z.object({
+  file: z.string(),
+  line: z.number().int(),
+  rule: z.string(),
+  label: z.string(),
+});
+
+/** One reason a config does not validate. */
+export const ConfigChangeIssueSchema = z.object({
+  path: z.string(),
+  message: z.string(),
+  severity: z.string().optional(),
+  line: z.number().int().optional(),
+  column: z.number().int().optional(),
+});
+
+/**
+ * A change that was not saved, and why. `http_status` and `code` name the
+ * refusal; the other fields carry its detail:
+ * - 400 `config_path_invalid`, `config_path_not_found`, `config_change_empty`,
+ *   `config_file_too_large`, `config_base_invalid`, `config_base_unknown`: `paths` or `base`;
+ * - 403 a denial reason (`role`, `agent_scope_insufficient`, …) with `action`,
+ *   or `agent_grant_escalation`, or `config_secret_override_refused`;
+ * - 409 `config_conflict`: `files`, the paths that changed since `base`;
+ * - 422 `MANIFEST_INVALID`: `issues`, `issue_count`; `config_secret_detected`: `findings`, `findings_total`;
+ * - 503 `config_busy`: `retryable`.
+ */
+export const ConfigChangeRefusedSchema = z.object({
+  status: z.literal('refused'),
+  http_status: z.union([z.literal(400), z.literal(403), z.literal(409), z.literal(422), z.literal(503)]),
+  code: z.string(),
+  error: z.string(),
+  action: z.string().optional(),
+  paths: z.array(z.string()).optional(),
+  base: z.string().optional(),
+  files: z.array(z.string()).optional(),
+  issues: z.array(ConfigChangeIssueSchema).optional(),
+  issue_count: z.number().int().optional(),
+  findings: z.array(ConfigSecretFindingSchema).optional(),
+  findings_total: z.number().int().optional(),
+  retryable: z.boolean().optional(),
+});
+export type ConfigChangeRefused = z.infer<typeof ConfigChangeRefusedSchema>;

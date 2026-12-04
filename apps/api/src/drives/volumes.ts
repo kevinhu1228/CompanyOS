@@ -828,10 +828,12 @@ export async function putVolumeUploadBlock(volume: DriveVolume, uploadId: string
   });
 }
 
-export async function commitVolumeUpload(volume: DriveVolume, uploadId: string): Promise<unknown> {
+/** Commit a block upload. `body` rides as JSON when given (the config save's `base_id`); a shared-volume upload ignores it. */
+export async function commitVolumeUpload(volume: DriveVolume, uploadId: string, body?: Record<string, unknown>): Promise<unknown> {
   if (isSharedUploadId(uploadId)) return commitSharedUpload(volume, uploadId);
   return callJson<unknown>(volume, `${v(volume)}/files/upload/${encodeURIComponent(uploadId)}/commit`, {
     method: 'POST',
+    ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
   });
 }

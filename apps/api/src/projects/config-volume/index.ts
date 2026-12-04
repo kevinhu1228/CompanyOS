@@ -17,13 +17,14 @@
  *   `base` answers `head_moved`; one without a base applies on top.
  * - A save that landed answers `applied` only after Postgres serves it.
  *
- * Limits until Platinum ships plan tasks P2.2 and P2.3:
- * - One writer per volume. Platinum takes no base version yet (P2.3), so two
- *   saves that start from one head can both land; the `base` check here is
- *   a pre-check, not an atomic one.
- * - No removals (P2.3): a removal would be a second commit, and Platinum's
- *   head could show half a change. A save with `removes` throws
- *   {@link ConfigRemovesUnsupportedError} before any call.
+ * Platinum's contract of plan task P2.3, which a save needs:
+ * - A save with a `base` sends it as `base_id` on the upload plan and the
+ *   commit, so the check is atomic at Platinum. A Platinum that does not echo
+ *   `base_id` fails the save closed ({@link ConfigBaseUnsupportedError}).
+ * - A save with `removes` sends them in the same plan: one commit. A
+ *   Platinum without removals fails it ({@link ConfigRemovesUnsupportedError}).
+ *
+ * Limits until Platinum ships plan task P2.2:
  * - Retention (P2.2): a volume created before P2.2 is live keeps Platinum's
  *   default history (the newest 50 commits and every commit of the last 7
  *   days, thinned to one per 10 minutes once older than an hour). When P2.2
@@ -102,14 +103,39 @@ export const CONFIG_SAVE_MAY_HAVE_LANDED = {
   queued: 'config_save_queued',
   headNotRecorded: 'config_head_not_recorded',
   unreadable: 'config_save_unreadable',
+  /** Platinum answered `merged` to a commit that named `base_id`: its contract says it never does. */
+  merged: 'config_save_merged',
 } as const;
 
-/** A save that names files to remove: Platinum cannot remove in the same commit until plan task P2.3. */
+/**
+ * A save with `removes` on a Platinum whose upload plan predates removals (its
+ * plan answer has no `removes` count). The plan was cancelled; nothing was
+ * saved. A remove is never dropped.
+ */
 export class ConfigRemovesUnsupportedError extends Error {
+  readonly code = 'removes_unsupported';
   constructor(readonly removes: string[]) {
-    super('A config volume save cannot remove files until Platinum takes a base version and removals in one commit (plan task P2.3)');
+    super('The storage service does not take removals in a config save (plan task P2.3); nothing was saved');
     this.name = 'ConfigRemovesUnsupportedError';
   }
+}
+
+/**
+ * A save with a `base` on a Platinum whose upload plan does not echo
+ * `base_id`: it would not check the base. The plan was cancelled; nothing was
+ * saved. A save never lands without its base check.
+ */
+export class ConfigBaseUnsupportedError extends Error {
+  readonly code = 'base_unsupported';
+  constructor(readonly base: string) {
+    super('The storage service does not check a base version on a config save (plan task P2.3); nothing was saved');
+    this.name = 'ConfigBaseUnsupportedError';
+  }
+}
+
+/** Platinum's `409 head_moved`: the volume's head is not the save's base, and nothing changed. */
+function isHeadMoved(err: unknown): boolean {
+  return err instanceof DriveStorageError && err.status === 409 && err.code === 'head_moved';
 }
 
 /** One workspace's config volume, as every call here takes it. */
@@ -472,8 +498,16 @@ function isUnknownOutcome(err: unknown): boolean {
   return err instanceof DriveStorageError && (err.status === 503 || (err.status === 404 && err.code !== 'volume_not_found'));
 }
 
-/** True when every file holds exactly these bytes at `at`. */
-async function holdsFiles(cv: ConfigVolume, files: PlannedFile[], at: string): Promise<boolean> {
+/** True when every file holds exactly these bytes at `at`, and no path of `removes` is there. */
+async function holdsFiles(cv: ConfigVolume, files: PlannedFile[], removes: string[], at: string): Promise<boolean> {
+  for (const path of removes) {
+    try {
+      await whileIndexPending(() => readVolumeFile(cv.volume, path, undefined, at));
+      return false;
+    } catch (err) {
+      if (!isMissingPath(err)) throw err;
+    }
+  }
   for (const f of files) {
     let got: Uint8Array;
     try {
@@ -487,27 +521,42 @@ async function holdsFiles(cv: ConfigVolume, files: PlannedFile[], at: string): P
   return true;
 }
 
+/** What one upload saves: the files, the volume paths to remove, and the commit it must land on (`base_id`). */
+interface StagedSave {
+  files: PlannedFile[];
+  removes: string[];
+  base?: string;
+}
+
 /**
  * Plan the upload and send the blocks storage lacks; answers the upload id.
  * `on_behalf_of` and `message` ride in the plan, as Platinum PR #3899
- * defines (production ignores both until it ships). No `base`: Platinum's
- * upload routes take none yet (P2.3). A plan Platinum answers 400 is sent
- * once more with the plainest attribution (a rule attribution.ts does not
- * know yet must not fail the save). A failed block cancels the upload: an
- * open upload holds one of the org's few upload slots until it lapses.
+ * defines (production ignores both until it ships). `removes` and `base_id`
+ * ride in the plan when the save has them (plan task P2.3):
+ * - a plan answer with no `removes` count (a Platinum that predates removals)
+ *   is cancelled and throws {@link ConfigRemovesUnsupportedError};
+ * - a plan answer that does not echo `base_id` (a Platinum that would not
+ *   check it) is cancelled and throws {@link ConfigBaseUnsupportedError};
+ * - `409 head_moved` (the head is not `base_id`; nothing staged) throws.
+ * A plan Platinum answers 400 is sent once more with the plainest
+ * attribution (a rule attribution.ts does not know yet must not fail the
+ * save). A failed block cancels the upload: an open upload holds one of the
+ * org's few upload slots until it lapses.
  */
 async function stageUpload(
   cv: ConfigVolume,
-  files: PlannedFile[],
+  save: StagedSave,
   blocks: Map<string, Uint8Array<ArrayBuffer>>,
   said: VolumeAttribution,
 ): Promise<string> {
   const body = (s: VolumeAttribution) => ({
-    files: files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks, ...(f.mode !== undefined ? { mode: f.mode } : {}) })),
+    files: save.files.map((f) => ({ path: f.path, size: f.size, blocks: f.blocks, ...(f.mode !== undefined ? { mode: f.mode } : {}) })),
+    ...(save.removes.length ? { removes: save.removes } : {}),
+    ...(save.base !== undefined ? { base_id: save.base } : {}),
     overwrite: true,
     ...s,
   });
-  let plan: { upload_id: string; missing?: string[] };
+  let plan: { upload_id: string; missing?: string[]; removes?: unknown; base_id?: unknown };
   try {
     plan = (await planVolumeUpload(cv.volume, body(said))) as typeof plan;
   } catch (err) {
@@ -515,6 +564,17 @@ async function stageUpload(
     if (!(err instanceof DriveStorageError && err.status === 400) || JSON.stringify(plain) === JSON.stringify(said)) throw err;
     logger.warn(`[config-volume] Platinum refused the upload plan of ${cv.volume.name} (400 ${err.code ?? ''}); sending it with the plainest attribution`);
     plan = (await planVolumeUpload(cv.volume, body(plain))) as typeof plan;
+  }
+  const refusal =
+    save.removes.length && typeof plan.removes !== 'number'
+      ? new ConfigRemovesUnsupportedError(save.removes)
+      : save.base !== undefined && plan.base_id !== save.base
+        ? new ConfigBaseUnsupportedError(save.base)
+        : null;
+  if (refusal) {
+    logger.error(`[config-volume] the upload plan of ${cv.volume.name} answered without ${refusal.code === 'removes_unsupported' ? 'a removes count' : 'the base_id echo'}; cancelled it, saved nothing`);
+    await cancelVolumeUpload(cv.volume, plan.upload_id).catch(() => undefined);
+    throw refusal;
   }
   try {
     const missing = [...new Set(plan.missing ?? [])];
@@ -534,24 +594,26 @@ async function stageUpload(
  * `503`, or the `404 upload not found` its retry answers), the head is read.
  * When it moved and holds every file, the save landed as that head;
  * otherwise the whole upload is sent exactly once more. A 2xx commit answer
- * is final.
+ * is final. The commit names `base_id` when the save has a base: Platinum
+ * then lands it only with that parent, on the head, and answers `409
+ * head_moved` otherwise (thrown; nothing changed, the upload is released).
  */
 async function commitFiles(
   cv: ConfigVolume,
-  files: PlannedFile[],
+  save: StagedSave,
   blocks: Map<string, Uint8Array<ArrayBuffer>>,
   said: VolumeAttribution,
   before: string | null,
 ): Promise<VolumeWriteCommit> {
   for (let attempt = 0; ; attempt++) {
-    const uploadId = await stageUpload(cv, files, blocks, said);
+    const uploadId = await stageUpload(cv, save, blocks, said);
     let raw: unknown;
     try {
-      raw = await commitVolumeUpload(cv.volume, uploadId);
+      raw = await commitVolumeUpload(cv.volume, uploadId, save.base !== undefined ? { base_id: save.base } : undefined);
     } catch (err) {
       if (!isUnknownOutcome(err) || attempt > 0) throw err;
       const head = await platinumHead(cv.volume);
-      if (head && head !== before && (await holdsFiles(cv, files, head))) {
+      if (head && head !== before && (await holdsFiles(cv, save.files, save.removes, head))) {
         logger.info(`[config-volume] a save on ${cv.volume.name} whose commit answered ${(err as DriveStorageError).status} landed as ${head}`);
         return { commit_id: head, outcome: 'fast', head_commit_id: head };
       }
@@ -567,11 +629,19 @@ async function commitFiles(
 }
 
 /**
- * Save `files` (exact bytes) as ONE version with `author` and `message`.
+ * Save `files` (exact bytes) and `removes` as ONE version with `author` and
+ * `message`.
  *
  * - Reconciles first (the write path's only head read), then checks `base`
  *   against Platinum's head: a different head answers `head_moved` and saves
- *   nothing.
+ *   nothing. The base also rides to Platinum as `base_id` on the plan and the
+ *   commit, so two API replicas that both pass this check cannot both land:
+ *   Platinum's `409 head_moved` answers `head_moved` too. A Platinum that does
+ *   not echo `base_id` throws {@link ConfigBaseUnsupportedError}; one that
+ *   answers `merged` to a commit with `base_id` throws `config_save_merged`.
+ * - `removes` ride in the same commit. A Platinum without removals throws
+ *   {@link ConfigRemovesUnsupportedError}; a remove of a path the head does
+ *   not hold throws Platinum's `409 path_not_found`. Either saves nothing.
  * - `applied` names this save's own commit. Its `created_at` is the API's
  *   clock; the version list shows Platinum's time.
  * - A save that changes nothing makes a new version today: production
@@ -580,9 +650,8 @@ async function commitFiles(
  *   when Platinum sends `noop`, which plan task P2.3 asks for.
  * - A commit Platinum `queued` behind another write throws 409
  *   `config_save_queued`; the next save reconciles.
- * - A commit Platinum `merged` with another write is recorded at the merge
- *   head, with a warning: only one writer may write a config volume until
- *   P2.3.
+ * - A commit with no base that Platinum `merged` with another write is
+ *   recorded at the merge head, with a warning.
  * - Throws `ConfigPathInvalidError` before any call for a path that names
  *   no file, {@link ConfigFileTooLargeError} for a file over
  *   {@link CONFIG_FILE_MAX_BYTES}, and `config_head_not_recorded` when the
@@ -596,14 +665,21 @@ async function commitFiles(
  */
 export async function saveConfigVersionBytes(
   cv: ConfigVolume,
-  write: { files: ConfigFileBytes[]; base?: string; author: ConfigWrite['author']; message: string },
+  write: { files: ConfigFileBytes[]; removes?: string[]; base?: string; author: ConfigWrite['author']; message: string },
 ): Promise<ConfigWriteResult> {
-  if (!write.files.length) throw new Error('A config save names at least one file');
+  const removes = (write.removes ?? []).map(volumePath);
+  if (!write.files.length && !removes.length) throw new Error('A config save names at least one file or one removal');
   const blocks = new Map<string, Uint8Array<ArrayBuffer>>();
   const files = planFiles(write.files, blocks);
   const head = await reconcileConfigHead(cv);
   if (write.base !== undefined && write.base !== head) return { status: 'head_moved' };
-  const commit = await commitFiles(cv, files, blocks, configAttribution(write.author, write.message), head);
+  let commit: VolumeWriteCommit;
+  try {
+    commit = await commitFiles(cv, { files, removes, ...(write.base !== undefined ? { base: write.base } : {}) }, blocks, configAttribution(write.author, write.message), head);
+  } catch (err) {
+    if (write.base !== undefined && isHeadMoved(err)) return { status: 'head_moved' };
+    throw err;
+  }
   switch (commit.outcome) {
     case 'queued':
       throw new DriveStorageError(409, `The config save ${commit.commit_id} on ${cv.volume.name} is queued behind another write`, CONFIG_SAVE_MAY_HAVE_LANDED.queued);
@@ -613,7 +689,12 @@ export async function saveConfigVersionBytes(
       return { status: 'applied', version: listedVersion(await getVolumeCommit(cv.volume, at)) };
     }
     case 'merged':
-      logger.warn(`[config-volume] a second writer wrote ${cv.volume.name} during a save; only one writer may write a config volume until Platinum checks a base version`);
+      if (write.base !== undefined) {
+        // Platinum's contract: a commit that names base_id lands on it or answers head_moved, never merged.
+        logger.error(`[config-volume] Platinum merged a save on ${cv.volume.name} that named base_id ${write.base}; the next write reconciles`);
+        throw new DriveStorageError(503, `The storage service merged the config save ${commit.commit_id} on ${cv.volume.name} instead of checking its base`, CONFIG_SAVE_MAY_HAVE_LANDED.merged);
+      }
+      logger.warn(`[config-volume] a second writer wrote ${cv.volume.name} during a save with no base`);
       await recordHead(cv, head, commit.head_commit_id ?? (await platinumHead(cv.volume)) ?? commit.commit_id);
       break;
     case 'fast':
@@ -631,14 +712,13 @@ export async function saveConfigVersionBytes(
  * file's UTF-8 bytes (a leading byte order mark in the text is written as
  * `EF BB BF`). Text cannot carry bytes that are not valid UTF-8: a caller
  * that needs exact bytes uses {@link saveConfigVersionBytes} and
- * {@link readConfigFileBytes}. A write with `removes` throws
- * {@link ConfigRemovesUnsupportedError} before any call (no removals until P2.3).
+ * {@link readConfigFileBytes}. `removes` ride in the same commit.
  */
 export async function saveConfigVersion(cv: ConfigVolume, write: ConfigWrite): Promise<ConfigWriteResult> {
-  if (write.removes.length) throw new ConfigRemovesUnsupportedError(write.removes);
   const encoder = new TextEncoder();
   return saveConfigVersionBytes(cv, {
     files: write.files.map((f) => ({ path: f.path, bytes: encoder.encode(f.content) })),
+    removes: write.removes,
     ...(write.base !== undefined ? { base: write.base } : {}),
     author: write.author,
     message: write.message,

@@ -41,6 +41,8 @@ export interface FakePlan {
   files: Array<{ path: string; size: number; blocks: string[]; mode?: number }>;
   on_behalf_of?: unknown;
   message?: string;
+  /** The commit the save must land on (Platinum's P2.3 contract): echoed, and checked against the head. */
+  base_id?: string;
 }
 
 export const platinum = {
@@ -97,9 +99,15 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
   if (method === 'POST' && rest === 'files/upload') {
     const plan = JSON.parse(String(body)) as FakePlan;
     platinum.plans.push(plan);
+    if (plan.base_id !== undefined && plan.base_id !== headOf(vol).id) return refuse(409, 'head_moved');
     const id = `up_${++seq}`;
     uploads.set(id, { vol, plan });
-    return answer({ upload_id: id, missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)) });
+    return answer({
+      upload_id: id,
+      missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)),
+      ...(plan.base_id !== undefined ? { base_id: plan.base_id } : {}),
+      removes: 0,
+    });
   }
   if (method === 'PUT' && /^files\/upload\/[^/]+\/blocks\//.test(rest)) {
     blocks.set(parts[5]!, new Uint8Array(body as Uint8Array));
@@ -109,6 +117,8 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
     const upload = uploads.get(parts[3]!);
     if (!upload) return refuse(404, 'not_found');
     uploads.delete(parts[3]!);
+    const { base_id } = (body ? JSON.parse(String(body)) : {}) as { base_id?: string };
+    if (base_id !== undefined && base_id !== headOf(vol).id) return refuse(409, 'head_moved');
     const files = new Map(headOf(vol).files);
     for (const f of upload.plan.files) files.set(f.path, { bytes: new Uint8Array(Buffer.concat(f.blocks.map((b) => blocks.get(b)!))), mode: f.mode ?? 0o644 });
     if (platinum.extraOnCommit) files.set(platinum.extraOnCommit, { bytes: new TextEncoder().encode('Not from the upload.\n'), mode: 0o644 });
