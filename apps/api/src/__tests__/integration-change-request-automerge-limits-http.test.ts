@@ -73,9 +73,14 @@ describe('a hold a person resolved', () => {
 
     const manager = await world.personToken(world.MANAGER);
     // The internal keys stay internal: the hold is the top-level field only.
+    // The session's create marks the request as its own, and the hold is activity.
     const held = (await world.get(`${crs()}/${body.cr_id}`, manager)) as { change_request: { metadata: Record<string, unknown>; auto_merge?: unknown } };
-    expect(Object.keys((await world.row(body.number)).metadata as object)).toEqual(expect.arrayContaining(['auto_merge', 'auto_merge_origin']));
-    for (const key of ['auto_merge', 'auto_merge_lease', 'auto_merge_origin']) expect(Object.keys(held.change_request.metadata)).not.toContain(key);
+    expect(Object.keys((await world.row(body.number)).metadata as object)).toEqual(
+      expect.arrayContaining(['auto_merge', 'auto_merge_origin', 'opened_by_session', 'last_activity_at']),
+    );
+    for (const key of ['auto_merge', 'auto_merge_lease', 'auto_merge_origin', 'opened_by_session', 'last_activity_at']) {
+      expect(Object.keys(held.change_request.metadata)).not.toContain(key);
+    }
     expect(held.change_request.auto_merge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_NOT_PERMITTED' });
 
     const merged = await world.post(`${crs()}/${body.number}/merge`, manager, {});
@@ -87,16 +92,18 @@ describe('a hold a person resolved', () => {
     expect((read.change_request.metadata as Record<string, unknown>).auto_merge).toBeUndefined();
   });
 
-  test('a request with none of the internal keys serves its metadata as stored', async () => {
+  test("a person's request serves its stored metadata without the internal keys", async () => {
     const manager = await world.personToken(world.MANAGER);
     const branch = `person-${crypto.randomUUID().slice(0, 8)}`;
     await world.pushBranch(branch, { 'notes/person.md': 'person\n' });
     const body = await open(manager, branch);
     const asked = await world.post(`${crs()}/${body.cr_id}/request-changes`, manager, { feedback: 'Name the file.' });
     expect(asked.status, await asked.clone().text()).toBe(200);
-    const stored = (await world.row(body.number)).metadata;
+    // The request for changes is activity: its time is stored, never served.
+    const { last_activity_at: activity, ...visible } = (await world.row(body.number)).metadata as Record<string, unknown>;
+    expect(typeof activity).toBe('string');
     const read = (await world.get(`${crs()}/${body.cr_id}`, manager)) as { change_request: { metadata: unknown } };
-    expect(read.change_request.metadata).toEqual(stored);
+    expect(read.change_request.metadata).toEqual(visible);
     expect(read.change_request.metadata).toHaveProperty('requested_changes');
   });
 });
