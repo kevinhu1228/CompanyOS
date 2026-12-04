@@ -66,8 +66,8 @@ A change request (CR) is the only way to the default branch. Do every step:
    change. Keep big files out of Git (`<machine>`).
 3. Push: `git push origin HEAD`. Rejected because the remote branch moved?
    `git fetch origin && git push --force-with-lease origin HEAD`. Force only your own session branch.
-4. Open: `kortix cr open --title "<imperative summary>" --description "<what, why, how you tested,
-   risks>"` (head: `$KORTIX_BRANCH_NAME`). `422 CR_HEAD_NOT_AHEAD`: the push did not land; push, then retry.
+4. Open: `kortix cr open --title "<imperative summary>" --description "<what, why, how you tested, risks>"` (head: `$KORTIX_BRANCH_NAME`).
+   If it answers `422 CR_HEAD_NOT_AHEAD` (the push did not land), `422 MANIFEST_INVALID` (fix the kortix.yaml issues it lists) or `409 MERGE_CONFLICT` (merge the base branch into yours, resolve the files it lists): do that, push, open again.
 5. Read the one outcome line it prints (`kortix cr show <n>` prints it again) and do what it says:
    - `Merged …`: live in new sessions and, when idle, in running ones. Report it; ask nobody to approve it.
    - `Not merged. … Fix it and push`: fix it on your branch and push (a key: `CR_SECRET_DETECTED`
