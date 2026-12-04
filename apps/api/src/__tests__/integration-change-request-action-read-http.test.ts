@@ -118,7 +118,7 @@ afterAll(async () => {
   await db.execute(sql`delete from auth.users where id = ${WRITER}::uuid`);
 });
 
-describe('a caller with the permission who may not read the request gets GET`s 404, and nothing changes', () => {
+describe("a caller with the permission who may not read the request gets GET's 404, and nothing changes", () => {
   test('merge: the request stays open and the base branch does not move', async () => {
     await request(1, 'foreign');
     const tip = world.tip('main');
@@ -169,7 +169,7 @@ describe('a caller with the permission who may not read the request gets GET`s 4
     expect((await world.row(5)).title).toBe('Change 5');
   });
 
-  test('request-changes: no feedback is recorded and no message goes to the request`s session', async () => {
+  test("request-changes: no feedback is recorded and no message goes to the request's session", async () => {
     await request(6, 'foreign');
     const res = await send('POST', '6/request-changes', writer, { feedback: 'Please rename the file.' });
     await expectAnswerOfGet(res, 6);
