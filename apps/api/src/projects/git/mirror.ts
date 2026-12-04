@@ -801,6 +801,24 @@ export async function runGitCapture(
   }
 }
 
+/**
+ * The blobs of a `git ls-tree -z` output: NUL-separated records, each name as
+ * it is (never quoted). A blob id is 40 hex (SHA-1) or 64 hex (SHA-256), as
+ * the push manifest check reads one. The import reader and its prefetch, the
+ * object fetches, the commit writer's revision check and the push manifest
+ * check parse here. A reader that passes paths runs `--literal-pathspecs
+ * ls-tree -z`: a name from a manifest, an import or a request is never a
+ * pathspec and never quoted.
+ */
+export function lsTreeBlobs(stdout: string): Array<{ path: string; revision: string }> {
+  const entries: Array<{ path: string; revision: string }> = [];
+  for (const record of stdout.split('\0')) {
+    const match = /^\d+ blob ([0-9a-f]{40}(?:[0-9a-f]{24})?)\t([\s\S]+)$/.exec(record);
+    if (match?.[1] && match[2]) entries.push({ path: match[2], revision: match[1] });
+  }
+  return entries;
+}
+
 /** Re-export so callers that spawn directly (archive streaming) share one import surface. */
 export { spawn };
 
@@ -912,11 +930,7 @@ export async function ensurePathObjects(
   // Literal: a path from a repository-controlled manifest is never a pathspec.
   const listed = await runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', rev, '--', ...paths], repoPath);
   if (listed.exitCode !== 0) return;
-  const blobs = listed.stdout
-    .split('\0')
-    .map((record) => /^\d+ blob ([0-9a-f]{40})\t/.exec(record)?.[1])
-    .filter((id): id is string => Boolean(id));
-  await ensureStoreObjects(repoPath, blobs, options);
+  await ensureStoreObjects(repoPath, lsTreeBlobs(listed.stdout).map((entry) => entry.revision), options);
 }
 
 /**
@@ -941,10 +955,7 @@ export async function ensureTreeContents(
   const tree = (await runGitCapture(['rev-parse', '--verify', '--quiet', `${treeish}^{tree}`], repoPath)).stdout.trim();
   const listed = await runGitCapture(['ls-tree', '-r', '-z', treeish], repoPath);
   if (listed.exitCode !== 0) return;
-  const blobs = listed.stdout
-    .split('\0')
-    .map((record) => /^\d+ blob ([0-9a-f]{40})\t/.exec(record)?.[1])
-    .filter((id): id is string => Boolean(id));
+  const blobs = lsTreeBlobs(listed.stdout).map((entry) => entry.revision);
   await withOverLimitMemo(repoPath, `tree:${tree || treeish}`, options, () => ensureStoreObjects(repoPath, blobs, options));
 }
 

@@ -13,13 +13,28 @@
  * Every path that writes an agent grant checks the grants before and after
  * the write: a route through `assertNoGrantEscalation`
  * (`middleware/agent-grant-ceiling.ts`), the change request merge service
- * through `assertNoGrantEscalationBy` here. Only ADDED items are checked:
- * narrowing or removing an agent is always allowed. Humans and sessions that
- * borrow a human's authority are not affected.
+ * and the config write path through `assertNoGrantEscalationBy` here. Only
+ * ADDED items are checked: narrowing, disabling or removing an agent is
+ * allowed. An agent dropped from a governed manifest resolves to an empty
+ * grant: a narrowing.
+ *
+ * Two grants are not per agent. Both sides of every write path come from the
+ * shared builder (`grantsByAgent`, an `AgentGrantMap`), which carries them:
+ * - Governance. A manifest that declares agents (or holds an agent error, or
+ *   does not read) governs them; one that declares none runs every agent with
+ *   no grant (unrestricted up to the launcher's role, `grantFromLoadedAgents`).
+ *   A write from governed to ungoverned is a widening, allowed only to a
+ *   writer that holds every grant (`holdsEveryGrant`).
+ * - The `default` session. It runs with the grant of `default_agent`, or with
+ *   no restriction when none names an enabled agent. It is checked as one
+ *   more target: removing `default_agent`, or pointing it at a wider agent,
+ *   adds what the writer must hold.
+ * Humans and sessions that borrow a human's authority are not affected.
  */
 import { canonicalizeGrantActions } from './agent-scope';
 import type { AgentGrant } from '@kortix/db';
 import { AGENT_DEFAULT_CEILING } from './agent-principal';
+import { AgentGrantMap } from './agent-grant-map';
 import { authorize } from './authorize';
 import { buildDenialError } from './denial-message';
 import type { Actor } from './actor';
@@ -40,8 +55,13 @@ import type { Actor } from './actor';
  * `subagents` (an explicit list) lets a session with no person behind it start
  * those agents (KRTX-5366). A writer may name only agents it may start that way
  * itself: its own agent or one its own list names.
+ *
+ * `governance`: the write leaves a governed manifest ungoverned, so every
+ * agent runs with no grant (see the header); `item` is `agents`.
+ *
+ * The `default` session is the target `default` (no agent is ever named so).
  */
-export type GrantDimension = 'permissions' | 'connectors' | 'secrets' | 'apps' | 'policy_sets' | 'subagents';
+export type GrantDimension = 'permissions' | 'connectors' | 'secrets' | 'apps' | 'policy_sets' | 'subagents' | 'governance';
 export interface GrantEscalation {
   target: string;
   dimension: GrantDimension;
@@ -49,7 +69,7 @@ export interface GrantEscalation {
 }
 type Items = string[] | 'all';
 
-type ListDimension = Exclude<GrantDimension, 'policy_sets' | 'subagents'>;
+type ListDimension = Exclude<GrantDimension, 'policy_sets' | 'subagents' | 'governance'>;
 const DIMENSIONS: ListDimension[] = ['permissions', 'connectors', 'secrets', 'apps'];
 /** The IAM permission that may change `policy_sets` (see `GrantDimension`). Not an audit action. */
 export const POLICY_SET_WRITE_PERMISSION = 'project.connector.write';
@@ -89,6 +109,11 @@ export function grantAdditions(before: AgentGrant | undefined, after: AgentGrant
   return added;
 }
 
+/** The `default` target: no agent is ever named so (`DEFAULT_AGENT_SENTINEL`). */
+const DEFAULT_TARGET = 'default';
+/** The grant of a session with no restriction (an ungoverned agent, a `default` session with no `default_agent`). */
+const UNRESTRICTED: AgentGrant = { agent: DEFAULT_TARGET, permissions: 'all', connectors: 'all', env: 'all', apps: 'all' };
+
 /** The first item some agent's grant gains that the writer does not hold, or null. */
 export async function findGrantEscalation(input: {
   writer: AgentGrant;
@@ -100,8 +125,9 @@ export async function findGrantEscalation(input: {
 }): Promise<GrantEscalation | null> {
   const mine = dimensionsOf(input.writer);
   const mayStart = new Set([input.writer.agent, ...(input.writer.subagents ?? [])]);
-  for (const [target, grant] of input.after) {
-    const added = grantAdditions(input.before.get(target), grant);
+  // What one target's grant gains from `was` to `now` that the writer does not hold.
+  const gains = async (target: string, was: AgentGrant | undefined, now: AgentGrant): Promise<GrantEscalation | null> => {
+    const added = grantAdditions(was, now);
     const actions = added.permissions === 'all' ? [...input.allPermissions] : added.permissions;
     for (const action of actions) {
       if (!(await input.writerMayPerform(action))) return { target, dimension: 'permissions', item: action };
@@ -114,13 +140,23 @@ export async function findGrantEscalation(input: {
       const missing = (added[d] as string[]).find((item) => !keys.has(KEY[d](item)));
       if (missing !== undefined) return { target, dimension: d, item: missing };
     }
-    const had = new Set(input.before.get(target)?.subagents ?? []);
-    const named = (grant.subagents ?? []).find((agent) => agent !== target && !had.has(agent) && !mayStart.has(agent));
+    const had = new Set(was?.subagents ?? []);
+    const named = (now.subagents ?? []).find((agent) => agent !== target && !had.has(agent) && !mayStart.has(agent));
     if (named !== undefined) return { target, dimension: 'subagents', item: named };
-    const changed = changedPolicySet(input.before.get(target), grant);
+    const changed = changedPolicySet(was, now);
     if (changed !== null && !(await input.writerMayPerform(POLICY_SET_WRITE_PERMISSION))) {
       return { target, dimension: 'policy_sets', item: changed };
     }
+    return null;
+  };
+  const governance = input.before instanceof AgentGrantMap && input.after instanceof AgentGrantMap ? { before: input.before.governance, after: input.after.governance } : null;
+  // Governed before, ungoverned after: every agent runs with no grant (a widening).
+  if (governance?.before.governed && !governance.after.governed && !(await holdsEveryGrant(input.writer, input.writerMayPerform))) {
+    return { target: [...input.before.keys()].sort()[0] ?? DEFAULT_TARGET, dimension: 'governance', item: 'agents' };
+  }
+  for (const [target, grant] of input.after) {
+    const escalation = await gains(target, input.before.get(target), grant);
+    if (escalation) return escalation;
   }
   // Removing an agent that runs under a set removes that set: without this,
   // delete-then-declare-again moves the agent onto the base rules.
@@ -131,6 +167,8 @@ export async function findGrantEscalation(input: {
       return { target, dimension: 'policy_sets', item: slug };
     }
   }
+  // The `default` session: the grant of `default_agent` before and after (no restriction when none resolves).
+  if (governance) return gains(DEFAULT_TARGET, governance.before.defaultGrant ?? UNRESTRICTED, governance.after.defaultGrant ?? UNRESTRICTED);
   return null;
 }
 
@@ -182,6 +220,26 @@ export async function holdsEveryGrant(
   return escalation === null;
 }
 
+/**
+ * The 403 text for the `default` target, worded from the outcome: what a
+ * default session would run with after the change, and why (`default_agent`
+ * is missing, names no enabled agent, or names an agent with a wider grant).
+ */
+function defaultSessionDenial(writer: string, escalation: GrantEscalation, after: AgentGrantMap['governance'] | null): string {
+  const item = escalation.dimension === 'permissions' ? `"${escalation.item}"` : `${escalation.dimension} "${escalation.item}"`;
+  const unrestricted = after !== null && after.defaultGrant === null;
+  const name = after?.defaultAgent ?? null;
+  const why = !after
+    ? 'default_agent changed'
+    : name === null
+      ? 'kortix.yaml sets no default_agent'
+      : unrestricted
+        ? `default_agent "${name}" names no enabled agent`
+        : `default_agent "${name}" names an agent with a wider grant`;
+  const runs = unrestricted ? `no restriction (it would gain ${item})` : item;
+  return `After this change a default session would run with ${runs}, which agent "${writer}" does not hold: ${why}. Only a writer that holds it may make this change.`;
+}
+
 /** A governed agent principal that writes a grant: the request's actor and its own agent grant. */
 export interface GovernedAgentWriter {
   actor: Actor;
@@ -210,6 +268,20 @@ export async function assertNoGrantEscalationBy(
     after,
   });
   if (!escalation) return;
+  if (escalation.dimension === 'governance') {
+    throw buildDenialError(
+      'project.agent.write',
+      'agent_grant_escalation',
+      `Agent "${writer.agent}" cannot leave the workspace with no agent in its agents map: every agent would then run with no grant. Only a writer that holds every grant may.`,
+    );
+  }
+  if (escalation.target === DEFAULT_TARGET && escalation.dimension !== 'policy_sets') {
+    throw buildDenialError(
+      escalation.dimension === 'permissions' ? escalation.item : 'project.agent.write',
+      'agent_grant_escalation',
+      defaultSessionDenial(writer.agent, escalation, after instanceof AgentGrantMap ? after.governance : null),
+    );
+  }
   if (escalation.dimension === 'policy_sets') {
     throw buildDenialError(
       POLICY_SET_WRITE_PERMISSION,

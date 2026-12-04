@@ -38,9 +38,32 @@ export const ConfigVersionSchema = z.object({
 });
 export type ConfigVersion = z.infer<typeof ConfigVersionSchema>;
 
+/**
+ * The most paths one change names (files plus removes) and the most bytes
+ * its files hold in all (UTF-8): the bounds of one config import request, so
+ * a change never holds more than an import may.
+ */
+export const CONFIG_CHANGE_MAX_PATHS = 500;
+export const CONFIG_CHANGE_MAX_BYTES = 25 * 1024 * 1024;
+/** The most bytes (UTF-8) the message of one change holds: it is written into the record of every path the change names. */
+export const CONFIG_CHANGE_MAX_MESSAGE_BYTES = 4096;
+
+/** A C0 control character (U+0000–U+001F), DEL (U+007F) or a C1 control character (U+0080–U+009F): never part of a config path. */
+export const CONFIG_PATH_CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** What git reads as a pathspec, not a path: a segment that starts with `:` (pathspec magic such as `:(top)`), or a leading `-` (an option). Never part of a config path. */
+export const CONFIG_PATH_PATHSPEC = /(?:^|\/):|^-/;
+
+/** A repo-relative config path: not empty, no control character, nothing git reads as a pathspec. */
+const ConfigChangePathSchema = z
+  .string()
+  .min(1)
+  .refine((path) => !CONFIG_PATH_CONTROL_CHARACTER.test(path), { message: 'A config path holds no control character.' })
+  .refine((path) => !CONFIG_PATH_PATHSPEC.test(path), { message: 'No segment of a config path starts with ":", and the path does not start with "-".' });
+
 /** One file a change writes: its repo-relative path and its whole new text. */
 export const ConfigChangeFileSchema = z.object({
-  path: z.string().min(1),
+  path: ConfigChangePathSchema,
   content: z.string(),
 });
 export type ConfigChangeFile = z.infer<typeof ConfigChangeFileSchema>;
@@ -51,3 +74,84 @@ export const ConfigChangeAppliedSchema = z.object({
   version: ConfigVersionSchema,
 });
 export type ConfigChangeApplied = z.infer<typeof ConfigChangeAppliedSchema>;
+
+/**
+ * A change to save as one version (Config Volume Plan P4.1): the files it
+ * writes, whole, and the paths it removes. A change carries only the files it
+ * changed, so it never writes back an old copy of another file.
+ */
+export const ConfigChangeRequestSchema = z
+  .object({
+    files: z.array(ConfigChangeFileSchema),
+    /** Repo-relative paths to remove; a rename is one remove plus one file. */
+    removes: z.array(ConfigChangePathSchema),
+    /** The version the writer read. */
+    base: ConfigVersionIdSchema,
+    /** At most {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes (UTF-8). */
+    message: z.string().refine((message) => new TextEncoder().encode(message).byteLength <= CONFIG_CHANGE_MAX_MESSAGE_BYTES, {
+      message: `The message of a change holds at most ${CONFIG_CHANGE_MAX_MESSAGE_BYTES} bytes.`,
+    }),
+    /** A person who checked a secret finding saves anyway. Ignored for anything but a person's full identity. */
+    allow_secrets: z.boolean().optional(),
+  })
+  .refine((change) => change.files.length + change.removes.length <= CONFIG_CHANGE_MAX_PATHS, {
+    message: `A change names at most ${CONFIG_CHANGE_MAX_PATHS} paths.`,
+  })
+  .refine((change) => configChangeBytes(change.files) <= CONFIG_CHANGE_MAX_BYTES, {
+    message: `The files of a change hold at most ${CONFIG_CHANGE_MAX_BYTES} bytes in all.`,
+  });
+export type ConfigChangeRequest = z.infer<typeof ConfigChangeRequestSchema>;
+
+/** The UTF-8 bytes the files of a change hold in all. */
+export function configChangeBytes(files: ReadonlyArray<{ content: string }>): number {
+  const encoder = new TextEncoder();
+  let total = 0;
+  for (const file of files) total += encoder.encode(file.content).byteLength;
+  return total;
+}
+
+/** One secret a change adds: the file, the line and the rule, never the value. */
+export const ConfigSecretFindingSchema = z.object({
+  file: z.string(),
+  line: z.number().int(),
+  rule: z.string(),
+  label: z.string(),
+});
+
+/** One reason a config does not validate. */
+export const ConfigChangeIssueSchema = z.object({
+  path: z.string(),
+  message: z.string(),
+  severity: z.string().optional(),
+  line: z.number().int().optional(),
+  column: z.number().int().optional(),
+});
+
+/**
+ * A change that was not saved, and why. `http_status` and `code` name the
+ * refusal; the other fields carry its detail:
+ * - 400 `config_path_invalid`, `config_path_not_found`, `config_change_empty`,
+ *   `config_file_too_large`, `config_base_invalid`, `config_base_unknown`: `paths` or `base`;
+ *   `config_change_too_large`: over {@link CONFIG_CHANGE_MAX_PATHS}, {@link CONFIG_CHANGE_MAX_BYTES} or {@link CONFIG_CHANGE_MAX_MESSAGE_BYTES};
+ * - 403 a denial reason (`role`, `agent_scope_insufficient`, …) with `action`,
+ *   or `agent_grant_escalation`, or `config_secret_override_refused`;
+ * - 409 `config_conflict`: `files`, the paths that changed since `base`;
+ * - 422 `MANIFEST_INVALID`: `issues`, `issue_count`; `config_secret_detected`: `findings`, `findings_total`;
+ * - 503 `config_busy`: `retryable`.
+ */
+export const ConfigChangeRefusedSchema = z.object({
+  status: z.literal('refused'),
+  http_status: z.union([z.literal(400), z.literal(403), z.literal(409), z.literal(422), z.literal(503)]),
+  code: z.string(),
+  error: z.string(),
+  action: z.string().optional(),
+  paths: z.array(z.string()).optional(),
+  base: z.string().optional(),
+  files: z.array(z.string()).optional(),
+  issues: z.array(ConfigChangeIssueSchema).optional(),
+  issue_count: z.number().int().optional(),
+  findings: z.array(ConfigSecretFindingSchema).optional(),
+  findings_total: z.number().int().optional(),
+  retryable: z.boolean().optional(),
+});
+export type ConfigChangeRefused = z.infer<typeof ConfigChangeRefusedSchema>;

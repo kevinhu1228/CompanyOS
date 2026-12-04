@@ -7,7 +7,7 @@
 //   - the secrets its commits add (`secret-scan.ts`).
 // Both read one head commit, and the merge lands that commit and no later one.
 
-import type { AgentGrant } from '@kortix/db';
+import type { AgentGrantMap } from '../iam/agent-grant-map';
 import { grantsOfManifestText } from './agents/grants';
 import { requiredManifestActions } from './change-request-policy';
 import { validateRef } from './git-ref';
@@ -55,8 +55,8 @@ export interface MergeClassification {
   /** Manifest permissions the change needs; `[]` when it changes none of the governed sections. */
   required: string[];
   /** Every agent's grant before and after, for the non-escalation check (iam/agent-grant-ceiling.ts). */
-  grantsBefore: Map<string, AgentGrant>;
-  grantsAfter: Map<string, AgentGrant>;
+  grantsBefore: AgentGrantMap;
+  grantsAfter: AgentGrantMap;
   /** What the change's commits add that looks like a secret; `unscanned` when it could not read them all. */
   secrets: SecretScan;
 }

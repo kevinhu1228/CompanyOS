@@ -42,10 +42,13 @@
  * The volume head is read per call, never pinned: a caller that wants one
  * view reads `head()` and passes `at`.
  *
- * The writer: every project keeps the git writer (the volume write path is
- * plan task P4.1). A workspace served from its config volume that is then
- * written through git diverges: the write lands in git, and reads keep
- * serving the volume. A known limit until the write path lands.
+ * The writer: `configWriterFor` is the git writer for every project. The one
+ * write path is `applyConfigChange` (./apply-change.ts): it picks the store by
+ * the read rule above, runs the merge's checks on either store, and saves a
+ * volume version or a git commit.
+ * Until plan task P4.2 moves the writers onto it, a workspace served from its
+ * config volume that is written through `configWriterFor` diverges: the write
+ * lands in git, and reads keep serving the volume.
  */
 import { featureFlagDef, resolveFeatureFlag } from '../../feature-flags/registry';
 import { projectFeatureFlagEnabled } from '../../feature-flags/for-project';

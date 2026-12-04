@@ -41,6 +41,19 @@ function commit(files: Record<string, string>) {
   return { update: { oldSha, newSha }, pack: new Uint8Array(pack), oldSha };
 }
 
+/** Add `path`, a file main does not hold, on top of the upstream's main and return the push it makes. */
+function add(path: string, content: string) {
+  git('reset', '-q', '--hard', 'main');
+  const oldSha = git('rev-parse', 'HEAD');
+  writeFileSync(join(work, path), content);
+  git('add', '-A');
+  git('commit', '-q', '-m', `add ${path}`);
+  const newSha = git('rev-parse', 'HEAD');
+  const pack = execFileSync('git', ['pack-objects', '--thin', '--stdout', '--revs', '-q'], { cwd: work, input: `${newSha}\n^${oldSha}\n` });
+  git('reset', '-q', '--hard', oldSha);
+  return { update: { oldSha, newSha }, pack: new Uint8Array(pack) };
+}
+
 describe('refDeltaBases', () => {
   test('names the old file version a thin pack deltas against', () => {
     const { pack, oldSha } = commit({ 'big.txt': `${BIG}\nline 2000` });
@@ -73,6 +86,19 @@ describe('pushedManifestSyntaxError', () => {
   test('a push that does not change kortix.yaml passes', async () => {
     const { update, pack } = commit({ 'big.txt': `${BIG}\nline 2001` });
     expect(await pushedManifestSyntaxError(project, update, pack)).toBeNull();
+  });
+
+  test('a manifest path git quotes (a non-ASCII byte) is read: a duplicate key there is the error', async () => {
+    const { update, pack } = add('kortix-ü.yaml', `${GOOD}  site:\n    always_on: false\n`);
+    const error = await pushedManifestSyntaxError({ ...project, manifestPath: 'kortix-ü.yaml' }, update, pack);
+    expect(error).toEqual({ path: 'kortix-ü.yaml', message: 'Map keys must be unique at line 8, column 3', line: 8, column: 3 });
+  });
+
+  test('a manifest path git would read as a pathspec (`:(top)kortix.yaml`) is read as named, never as the root kortix.yaml', async () => {
+    // `manifest_path` is any string the project create route accepts; the root kortix.yaml stays valid.
+    const { update, pack } = add(':(top)kortix.yaml', `${GOOD}  site:\n    always_on: false\n`);
+    const error = await pushedManifestSyntaxError({ ...project, manifestPath: ':(top)kortix.yaml' }, update, pack);
+    expect(error).toEqual({ path: ':(top)kortix.yaml', message: 'Map keys must be unique at line 8, column 3', line: 8, column: 3 });
   });
 
   test('a pack the check cannot read passes: the gate never blocks on its own failure', async () => {

@@ -18,6 +18,7 @@ import {
   invalidateProjectMirror,
   isGitOperationError,
   isRemotePushPolicyRejection,
+  lsTreeBlobs,
   normalizeTreePath,
   refreshMirror,
   retryTransientGitMirror,
@@ -204,6 +205,20 @@ function normalizeExpectedFileRevision(opts: {
 }
 
 /**
+ * The blob of each of `paths` at `parentSha`, by path, listed as the import
+ * reader lists them (`git/files.ts`): `-z`, so a name git would quote (a
+ * non-ASCII byte, a `"`, a control byte) is read as it is, and
+ * `--literal-pathspecs`, so a name such as `:(top)agents.yaml` is that file,
+ * never a pathspec. Listed any other way, such a name never matches its pin.
+ */
+async function blobsAt(repoPath: string, parentSha: string | null, paths: readonly string[], forPath: string): Promise<Map<string, string>> {
+  if (!parentSha) return new Map();
+  const listed = await runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', parentSha, '--', ...paths], repoPath);
+  if (listed.exitCode !== 0) throw new Error(`Failed to read current revision for "${forPath}"`);
+  return new Map(lsTreeBlobs(listed.stdout).map((entry) => [entry.path, entry.revision]));
+}
+
+/**
  * Verify the branch tip still carries the exact revisions the caller read,
  * before any blob is written. `expectedFileRevision` picks the winner among
  * its logical candidates; `alsoExpect` pins extra blobs (a manifest's imported
@@ -220,20 +235,7 @@ async function assertExpectedRevisions(
     if (!expectedFileRevision.candidatePaths.includes(expectedFileRevision.path)) {
       expectedFileRevision.candidatePaths.push(expectedFileRevision.path);
     }
-    const current = parentSha
-      ? await runGitCapture(
-          ['ls-tree', parentSha, '--', ...expectedFileRevision.candidatePaths],
-          repoPath,
-        )
-      : { stdout: '', stderr: '', exitCode: 0 };
-    if (current.exitCode !== 0) {
-      throw new Error(`Failed to read current revision for "${expectedFileRevision.path}"`);
-    }
-    const revisions = new Map<string, string>();
-    for (const line of current.stdout.split('\n')) {
-      const match = line.match(/^\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/);
-      if (match?.[1] && match[2]) revisions.set(match[2], match[1]);
-    }
+    const revisions = await blobsAt(repoPath, parentSha, expectedFileRevision.candidatePaths, expectedFileRevision.path);
     const currentWinner =
       expectedFileRevision.candidatePaths.find((path) => revisions.has(path)) ?? null;
     const expectedWinner = expectedFileRevision.sha === null ? null : expectedFileRevision.path;
@@ -245,20 +247,12 @@ async function assertExpectedRevisions(
       .map((entry) => ({ path: normalizeTreePath(entry.path), sha: entry.sha }))
       .filter((entry): entry is { path: string; sha: string } => Boolean(entry.path));
     if (alsoExpect.length > 0) {
-      const listed = parentSha
-        ? await runGitCapture(
-            ['ls-tree', parentSha, '--', ...alsoExpect.map((entry) => entry.path)],
-            repoPath,
-          )
-        : { stdout: '', stderr: '', exitCode: 0 };
-      if (listed.exitCode !== 0) {
-        throw new Error(`Failed to read current revision for "${alsoExpect[0]?.path}"`);
-      }
-      const tipRevisions = new Map<string, string>();
-      for (const line of listed.stdout.split('\n')) {
-        const match = line.match(/^\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/);
-        if (match?.[1] && match[2]) tipRevisions.set(match[2], match[1]);
-      }
+      const tipRevisions = await blobsAt(
+        repoPath,
+        parentSha,
+        alsoExpect.map((entry) => entry.path),
+        alsoExpect[0]!.path,
+      );
       for (const entry of alsoExpect) {
         if (tipRevisions.get(entry.path) !== entry.sha) {
           throw new GitFileRevisionConflictError(entry.path);

@@ -33,14 +33,15 @@ const CONFIG_FILES: Record<string, string> = {
 };
 
 describe('config import refusals', () => {
-  test('a config file deleted in git is refused, naming it: removals arrive with Platinum task P2.3', async () => {
+  test('a config file deleted in git is refused, naming it: the import cannot remove files yet', async () => {
     const { projectId, repo } = await workspace('config-import-delete', { ...CONFIG_FILES });
     await importWorkspaceConfigFromGit(projectId);
     await repo.push({ 'workflows/nightly.yaml': null, 'agents/agent-0.md': 'Agent 0, changed.\n' });
     platinum.reset();
     const refused = await refusalOf(importWorkspaceConfigFromGit(projectId));
     expect(refused).toMatchObject({ code: 'config_import_removes_unsupported', status: 409, detail: { paths: ['workflows/nightly.yaml'] } });
-    expect(refused!.message).toContain('until then this workspace cannot be imported again');
+    expect(refused!.message).toContain('The import cannot remove files from the config volume yet');
+    expect(refused!.message).not.toContain('P2.3');
     expect(platinum.writes()).toEqual([]);
   });
 

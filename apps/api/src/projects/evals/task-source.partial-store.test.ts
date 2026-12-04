@@ -1,12 +1,60 @@
 import { afterEach, expect, test } from 'bun:test';
-import { readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createLocalGitUpstream } from '../../__tests__/helpers/local-git-upstream';
 import { createPartialStoreFixture, type PartialStoreFixture } from '../git/__tests__/partial-store-fixture';
-import { discoverTasks, projectTree } from './task-source';
+import { discoverTasks, gitTree, projectTree } from './task-source';
 import { ConfigVersionInvalidError, configSourceFor } from '../config-source';
 
 let fixture: PartialStoreFixture | null = null;
 afterEach(async () => { await fixture?.cleanup(); fixture = null; });
+
+/** Add one git config entry for every git this process starts, after any already set. Returns the undo. */
+function gitConfigEnv(key: string, value: string): () => void {
+  const index = Number(process.env.GIT_CONFIG_COUNT ?? 0);
+  process.env[`GIT_CONFIG_KEY_${index}`] = key;
+  process.env[`GIT_CONFIG_VALUE_${index}`] = value;
+  process.env.GIT_CONFIG_COUNT = String(index + 1);
+  return () => {
+    delete process.env[`GIT_CONFIG_KEY_${index}`];
+    delete process.env[`GIT_CONFIG_VALUE_${index}`];
+    if (index === 0) delete process.env.GIT_CONFIG_COUNT;
+    else process.env.GIT_CONFIG_COUNT = String(index);
+  };
+}
+
+test('a git task folder named like a pathspec (`:(top)evals`) is listed and discovered as named, never as the root folder git would read', async () => {
+  const upstream = createLocalGitUpstream('task-source-pathspec', {
+    ':(top)evals/named/task.toml': 'version = "1.0"\n',
+    ':(top)evals/named/instruction.md': 'Solve the task in the folder named like a pathspec.',
+    ':(top)evals/named/tests/test.sh': 'echo 1',
+    'evals/root/task.toml': 'version = "1.0"\n',
+    'evals/root/instruction.md': 'Solve the task in the root folder.',
+    'evals/root/tests/test.sh': 'echo 1',
+  });
+  // git reads the public https URL from the local repository: the tree's own fetch runs, with no network.
+  const url = `https://github.com/example/eval-tasks-${crypto.randomUUID()}.git`;
+  const sha = execFileSync('git', ['rev-parse', 'main'], { cwd: upstream.repoUrl }).toString().trim();
+  const restore = gitConfigEnv(`url.file://${upstream.repoUrl}.insteadOf`, url);
+  try {
+    const tree = gitTree(url, sha);
+    const named = [':(top)evals/named/instruction.md', ':(top)evals/named/task.toml', ':(top)evals/named/tests/test.sh'];
+    expect(await tree.list(':(top)evals')).toEqual(named);
+    expect((await tree.listSized(':(top)evals')).map((entry) => entry.path)).toEqual(named);
+    const tasks = await discoverTasks(tree, ':(top)evals', (path) => ({ kind: 'git', git_url: url, commit: sha, path }));
+    expect(tasks.map((task) => [task.ref, task.task?.instruction, task.error])).toEqual([
+      [{ kind: 'git', git_url: url, commit: sha, path: ':(top)evals/named' }, 'Solve the task in the folder named like a pathspec.', null],
+    ]);
+  } finally {
+    restore();
+    // The tree's cache entry for this URL and commit.
+    await rm(join(tmpdir(), 'kortix-evals-git', createHash('sha256').update(`${url}\n${sha}`).digest('hex').slice(0, 32)), { recursive: true, force: true });
+    upstream.remove();
+  }
+});
 
 test('cold repo task discovery batches metadata fetches without downloading task payloads', async () => {
   const files: Record<string, string> = {};

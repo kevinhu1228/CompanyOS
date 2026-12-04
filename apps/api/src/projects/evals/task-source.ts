@@ -214,14 +214,15 @@ export function gitTree(gitUrl: string, commit: string): TaskTree {
   return {
     async list(path) {
       const dir = await fetchedRepo(gitUrl, sha);
-      const args = ['ls-tree', '-r', '-z', '--name-only', sha, '--'];
+      // Literal: a task folder from kortix.yaml or a request is never a pathspec.
+      const args = ['--literal-pathspecs', 'ls-tree', '-r', '-z', '--name-only', sha, '--'];
       if (path) args.push(path);
       const { stdout } = await runGit(args, dir, false);
       return stdout.split('\0').filter(Boolean);
     },
     async listSized(path) {
       const dir = await fetchedRepo(gitUrl, sha);
-      const args = ['ls-tree', '-r', '-z', '-l', sha, '--'];
+      const args = ['--literal-pathspecs', 'ls-tree', '-r', '-z', '-l', sha, '--'];
       if (path) args.push(path);
       const { stdout } = await runGit(args, dir, false);
       // `<mode> <type> <object> <size>\t<path>`

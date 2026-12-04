@@ -6,7 +6,9 @@
  * Knobs of the fake (`platinum.reset()` sets each back): `listModes` false
  * lists files without `mode` (an older host); `pendingAfterCommit` reads
  * answer `409 index_pending` right after each commit; `extraOnCommit` adds a
- * file to each commit (a store that holds more than the upload sent).
+ * file to each commit (a store that holds more than the upload sent);
+ * `legacy` answers a plan as a Platinum that predates the P2.3 contract: no
+ * `base_id` echo (and no base check), no `removes` count.
  */
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -41,6 +43,8 @@ export interface FakePlan {
   files: Array<{ path: string; size: number; blocks: string[]; mode?: number }>;
   on_behalf_of?: unknown;
   message?: string;
+  /** The commit the save must land on (Platinum's P2.3 contract): echoed, and checked against the head. */
+  base_id?: string;
 }
 
 export const platinum = {
@@ -58,6 +62,8 @@ export const platinum = {
   extraOnCommit: null as string | null,
   /** Every listing: the version it asked for (`at`) and its status. */
   listings: [] as Array<{ at: string | null; status: number }>,
+  /** A Platinum that predates the P2.3 contract: the plan answer has no `base_id` echo (no base check) and no `removes` count. */
+  legacy: { noBaseEcho: false, noRemovesCount: false },
   reset() {
     this.requests = [];
     this.plans = [];
@@ -67,6 +73,7 @@ export const platinum = {
     this.pending = 0;
     this.extraOnCommit = null;
     this.listings = [];
+    this.legacy = { noBaseEcho: false, noRemovesCount: false };
   },
   writes() {
     return this.requests.filter((r) => /^(POST|PUT|DELETE) /.test(r));
@@ -97,9 +104,20 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
   if (method === 'POST' && rest === 'files/upload') {
     const plan = JSON.parse(String(body)) as FakePlan;
     platinum.plans.push(plan);
+    const legacy = platinum.legacy;
+    if (!legacy.noBaseEcho && plan.base_id !== undefined && plan.base_id !== headOf(vol).id) return refuse(409, 'head_moved');
     const id = `up_${++seq}`;
-    uploads.set(id, { vol, plan });
-    return answer({ upload_id: id, missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)) });
+    uploads.set(id, { vol, plan: legacy.noBaseEcho ? { ...plan, base_id: undefined } : plan });
+    return answer({
+      upload_id: id,
+      missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)),
+      ...(plan.base_id !== undefined && !legacy.noBaseEcho ? { base_id: plan.base_id } : {}),
+      ...(legacy.noRemovesCount ? {} : { removes: 0 }),
+    });
+  }
+  if (method === 'DELETE' && /^files\/upload\/[^/]+$/.test(rest)) {
+    uploads.delete(parts[3]!);
+    return answer({ upload_id: parts[3], cancelled: true });
   }
   if (method === 'PUT' && /^files\/upload\/[^/]+\/blocks\//.test(rest)) {
     blocks.set(parts[5]!, new Uint8Array(body as Uint8Array));
@@ -109,6 +127,8 @@ function serve(method: string, url: URL, body: Uint8Array | string | undefined):
     const upload = uploads.get(parts[3]!);
     if (!upload) return refuse(404, 'not_found');
     uploads.delete(parts[3]!);
+    const { base_id } = (body ? JSON.parse(String(body)) : {}) as { base_id?: string };
+    if (base_id !== undefined && base_id !== headOf(vol).id) return refuse(409, 'head_moved');
     const files = new Map(headOf(vol).files);
     for (const f of upload.plan.files) files.set(f.path, { bytes: new Uint8Array(Buffer.concat(f.blocks.map((b) => blocks.get(b)!))), mode: f.mode ?? 0o644 });
     if (platinum.extraOnCommit) files.set(platinum.extraOnCommit, { bytes: new TextEncoder().encode('Not from the upload.\n'), mode: 0o644 });

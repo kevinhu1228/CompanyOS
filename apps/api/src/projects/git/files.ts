@@ -29,6 +29,7 @@ import {
   isGitOperationError,
   isGitPathNotFoundError,
   isGitRefNotFoundError,
+  lsTreeBlobs,
   normalizeTreePath,
   refreshMirror,
   runGit,
@@ -86,7 +87,8 @@ export async function listRepoFiles(
     const sha = await resolveRefSha(repoPath, treeRef);
     const listTree = (at: string) => {
       // -z: NUL-separated, unquoted paths (a unicode name is not octal-escaped).
-      const args = ['ls-tree', '-r', '-z', at, '--'];
+      // Literal: the requested folder is never a pathspec (`:(top)…`).
+      const args = ['--literal-pathspecs', 'ls-tree', '-r', '-z', at, '--'];
       if (treePath) args.push(treePath);
       return runGit(args, repoPath, false).then((result) => result.stdout);
     };
@@ -229,8 +231,8 @@ export async function listRepoDirectory(
       // The trailing slash lists the folder's children, not the folder itself.
       // -l adds each blob's size, read from the blob itself: a file the store
       // has not fetched prints `BAD`, and the listing omits its size rather
-      // than download it.
-      const args = ['ls-tree', '-z', '-l', at, '--'];
+      // than download it. Literal: the requested folder is never a pathspec.
+      const args = ['--literal-pathspecs', 'ls-tree', '-z', '-l', at, '--'];
       if (treePath) args.push(`${treePath}/`);
       return runGit(args, repoPath, false).then((result) => result.stdout);
     };
@@ -378,10 +380,7 @@ export async function grepRepoFiles(
 async function fetchSearchableFiles(repoPath: string, treeRef: string): Promise<void> {
   const listed = await runGitCapture(['ls-tree', '-r', '-z', treeRef], repoPath);
   if (listed.exitCode !== 0) return;
-  const blobs = listed.stdout
-    .split('\0')
-    .map((record) => /^\d+ blob ([0-9a-f]{40})\t/.exec(record)?.[1])
-    .filter((id): id is string => Boolean(id));
+  const blobs = lsTreeBlobs(listed.stdout).map((entry) => entry.revision);
   let budget = CONTENT_SEARCH_MAX_BYTES;
   for (let start = 0; start < blobs.length && budget > 0; start += SEARCH_FETCH_BATCH) {
     try {
@@ -657,12 +656,12 @@ export async function readManifestFromRepo(
   // (order-agnostic), so we pick the highest-priority one ourselves.
   const treeSha = await resolveRefSha(repoPath, treeRef);
   const listed = treeSha
-    ? await cachedGitRead(repoPath, treeSha, 'ls-tree-candidates', normalized.join('\u0000'), async () => {
-        const captured = await runGitCapture(['ls-tree', treeSha, '--', ...lookup], repoPath);
+    ? await cachedGitRead(repoPath, treeSha, 'ls-tree-candidates-z', normalized.join('\u0000'), async () => {
+        const captured = await runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', treeSha, '--', ...lookup], repoPath);
         if (captured.exitCode !== 0) throw new Error(captured.stderr || 'ls-tree failed');
         return captured;
-      }).catch(() => runGitCapture(['ls-tree', treeRef, '--', ...lookup], repoPath))
-    : await runGitCapture(['ls-tree', treeRef, '--', ...lookup], repoPath);
+      }).catch(() => runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', treeRef, '--', ...lookup], repoPath))
+    : await runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', treeRef, '--', ...lookup], repoPath);
   if (listed.exitCode !== 0 && opts?.strictRef) {
     // A ref that does not resolve is NOT "the manifest is absent". Returning
     // null here made an unreadable mirror indistinguishable from a blank
@@ -678,11 +677,7 @@ export async function readManifestFromRepo(
       `git ls-tree ${treeRef} failed (exit ${listed.exitCode}): ${listed.stderr.trim() || 'no output'}`,
     );
   }
-  const revisions = new Map<string, string>();
-  for (const line of listed.stdout.split('\n')) {
-    const match = line.match(/^\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/);
-    if (match?.[1] && match[2]) revisions.set(match[2], match[1]);
-  }
+  const revisions = new Map(lsTreeBlobs(listed.stdout).map((entry) => [entry.path, entry.revision]));
   const winner = normalized.find((p) => revisions.has(p)) ?? (tomlPath && revisions.has(tomlPath) ? tomlPath : undefined);
   if (!winner) return null;
   const revision = revisions.get(winner);
@@ -778,9 +773,9 @@ export async function findLastGoodManifestCommit(
   for (const commit of commits) {
     // A nested manifest path needs the trees that lead to it.
     if (normalized.includes('/')) await ensurePathObjects(repoPath, commit, [normalized]);
-    const tree = await runGitCapture(['ls-tree', commit, '--', normalized], repoPath);
+    const tree = await runGitCapture(['--literal-pathspecs', 'ls-tree', '-z', commit, '--', normalized], repoPath);
     if (tree.exitCode !== 0) throw new Error(tree.stderr.trim() || `git ls-tree ${commit} failed`);
-    const blob = /^\d+ blob ([0-9a-f]{40})\t/m.exec(tree.stdout)?.[1];
+    const blob = lsTreeBlobs(tree.stdout).find((entry) => entry.path === normalized)?.revision;
     if (!blob) return null;
     const version = opts.everyCommit ? commit : blob;
     if (checked.has(version)) continue;
@@ -887,10 +882,9 @@ async function fetchDeclaredImports(repoPath: string, ref: string, paths: string
   // `-r`: a directory import reads every YAML file under it.
   const listed = await runGitCapture(['--literal-pathspecs', 'ls-tree', '-r', '-z', ref, '--', ...paths], repoPath);
   if (listed.exitCode !== 0) return;
-  const blobs = listed.stdout
-    .split('\0')
-    .map((record) => /^\d+ blob ([0-9a-f]{40})\t.+\.ya?ml$/i.exec(record)?.[1])
-    .filter((id): id is string => Boolean(id))
+  const blobs = lsTreeBlobs(listed.stdout)
+    .filter((entry) => /\.ya?ml$/i.test(entry.path))
+    .map((entry) => entry.revision)
     // The resolver reads at most this many files; past it the import fails anyway.
     .slice(0, MAX_IMPORT_FILES);
   await ensureStoreObjects(repoPath, blobs, { maxBytes: FILE_READ_MAX_BYTES });
@@ -904,17 +898,16 @@ function gitManifestImportReader(repoPath: string, ref: string): ManifestImportR
     /^[0-9a-f]{40}$/.test(ref) ? cachedGitRead(repoPath, ref, op, arg, load) : load();
   return {
     async list(path) {
-      const listed = await cache('import-ls-tree', path, () => runGitCapture(['ls-tree', '-r', ref, '--', path], repoPath));
+      // `--literal-pathspecs`: the import names a path, never pathspec magic. `-z`: every name as it is
+      // (git quotes a name with a non-ASCII byte, a `"` or a control byte otherwise). The write path's
+      // checks list the same way (`listRepoFiles`), so what is checked is what is served.
+      const listed = await cache('import-ls-tree-z', path, () => runGitCapture(['--literal-pathspecs', 'ls-tree', '-r', '-z', ref, '--', path], repoPath));
       if (listed.exitCode !== 0) {
         throw new Error(
           `git ls-tree ${ref} -- ${path} failed (exit ${listed.exitCode}): ${listed.stderr.trim() || 'no output'}`,
         );
       }
-      const entries: Array<{ path: string; revision: string }> = [];
-      for (const line of listed.stdout.split('\n')) {
-        const match = line.match(/^\d+\s+blob\s+([0-9a-f]{40})\t(.+)$/);
-        if (match?.[1] && match[2]) entries.push({ path: match[2], revision: match[1] });
-      }
+      const entries = lsTreeBlobs(listed.stdout);
       // The resolver reads every file it lists: fetch them in one request.
       await ensureStoreObjects(repoPath, entries.map((entry) => entry.revision), { maxBytes: FILE_READ_MAX_BYTES });
       return entries;

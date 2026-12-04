@@ -50,6 +50,7 @@
  * beyond what `ensureConfigVolume` and `saveConfigVersionBytes` write, and it
  * never changes the `config_volume` flag.
  */
+import { CONFIG_CHANGE_MAX_BYTES, CONFIG_CHANGE_MAX_PATHS } from '@kortix/api-contract';
 import { createHash } from 'node:crypto';
 import { DriveStorageError, getVolumeCommit, listVolumeFilesPage, type VolumeEntry } from '../../drives/volumes';
 import { explicitOverride, resolveFeatureFlag } from '../../feature-flags/registry';
@@ -70,7 +71,7 @@ import { loadProjectRow } from '../lib/project-access';
 import { ensureConfigVolume, readConfigFileBytes, reconcileConfigHead, saveConfigVersionBytes, whileIndexPending, type ConfigVolume } from './index';
 import { recordVersionPaths, versionRecords } from './paths';
 
-export { CONFIG_SAVE_MAY_HAVE_LANDED, ConfigFileTooLargeError } from './index';
+export { CONFIG_SAVE_MAY_HAVE_LANDED, ConfigBaseUnsupportedError, ConfigFileTooLargeError, ConfigRemovesUnsupportedError } from './index';
 export { DriveStorageError };
 export {
   CONFIG_IMPORT_FILE_MAX_BYTES,
@@ -103,8 +104,10 @@ export interface ConfigImportLimits {
  * one web server (every file is held twice: git's bytes and the upload's).
  * On a synthetic test volume a first import of 300 new files took about 12 s
  * and of 600 files about 23 s. A larger tree goes through the batch script.
+ * The same bounds cap one config change (`ConfigChangeRequestSchema`): a
+ * change never holds more than an import may.
  */
-export const CONFIG_IMPORT_ROUTE_LIMITS: ConfigImportLimits = { files: 500, bytes: 25 * 1024 * 1024 };
+export const CONFIG_IMPORT_ROUTE_LIMITS: ConfigImportLimits = { files: CONFIG_CHANGE_MAX_PATHS, bytes: CONFIG_CHANGE_MAX_BYTES };
 
 /** Volume reads in flight per import. */
 const READ_CONCURRENCY = 8;
@@ -243,7 +246,7 @@ export async function importGitTipIntoVolume(cv: ConfigVolume, reader: GitConfig
     throw new ConfigImportRefusedError(
       'config_import_removes_unsupported',
       409,
-      `The config volume holds ${removes.length} file(s) that are no config path in git at ${tip.sha} any more (${removes.slice(0, 5).join(', ')}). Removals arrive with Platinum task P2.3; until then this workspace cannot be imported again.`,
+      `The config volume holds ${removes.length} file(s) that are no config path in git at ${tip.sha} any more (${removes.slice(0, 5).join(', ')}). The import cannot remove files from the config volume yet, so this workspace cannot be imported again until it can.`,
       { git_sha: tip.sha, paths: removes.slice(0, 200) },
     );
   }

@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AgentGrant } from '@kortix/db';
 import { findGrantEscalation, grantAdditions } from './agent-grant-ceiling';
+import { AgentGrantMap } from './agent-grant-map';
 
 const grant = (agent: string, over: Partial<AgentGrant> = {}): AgentGrant => ({
   agent,
@@ -95,7 +96,7 @@ describe('findGrantEscalation', () => {
     });
   });
 
-  test('narrowing or removing an agent never escalates', async () => {
+  test('narrowing or removing an agent while others stay never escalates', async () => {
     const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
     expect(await escalation([writer, wide], [writer, grant('w', { permissions: ['project.read'] })])).toBeNull();
     expect(await escalation([writer, wide], [writer])).toBeNull();
@@ -138,5 +139,66 @@ describe('findGrantEscalation', () => {
       after: new Map([['n', grant('n', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' })]]),
     });
     expect(result).toBeNull();
+  });
+});
+
+describe('findGrantEscalation: governance and the default agent (grant maps from the shared builder)', () => {
+  const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+  const narrow = grant('n', { permissions: ['project.read'] });
+  const governed = (grants: AgentGrant[], defaultGrant: AgentGrant | null) => new AgentGrantMap(grants.map((g) => [g.agent, g]), { governed: true, defaultGrant });
+  const ungoverned = () => new AgentGrantMap([], { governed: false, defaultGrant: null });
+  const full = grant('root', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+  const verdict = (before: AgentGrantMap, after: AgentGrantMap, by: AgentGrant = writer, may: (action: string) => boolean = (a) => holds.has(a)) =>
+    findGrantEscalation({ writer: by, writerMayPerform: async (action) => may(action), allPermissions: ALL, before, after });
+
+  test('governed before, ungoverned after (the agents map gone): refused, naming the governance rule', async () => {
+    expect(await verdict(governed([writer, wide], writer), ungoverned())).toEqual({ target: 'merger', dimension: 'governance', item: 'agents' });
+  });
+
+  test('a writer that holds every grant may leave the workspace ungoverned', async () => {
+    expect(await verdict(governed([full, wide], full), ungoverned(), full, () => true)).toBeNull();
+  });
+
+  test('every agent disabled (still governed, the default agent unchanged): not a widening', async () => {
+    expect(await verdict(governed([writer, wide], null), governed([], null))).toBeNull();
+  });
+
+  test('ungoverned before and after: nothing was governed, nothing widens', async () => {
+    expect(await verdict(ungoverned(), ungoverned())).toBeNull();
+  });
+
+  test('default_agent removed while agents remain: the default session widens to no restriction, refused', async () => {
+    expect(await verdict(governed([writer, wide], writer), governed([writer, wide], null))).toEqual({
+      target: 'default',
+      dimension: 'permissions',
+      item: 'project.delete',
+    });
+  });
+
+  test('default_agent pointed at an agent with a grant the writer does not hold: refused', async () => {
+    expect(await verdict(governed([writer, wide], writer), governed([writer, wide], wide))).toMatchObject({ target: 'default', dimension: 'permissions' });
+  });
+
+  test('default_agent pointed at an agent whose grant the writer holds: passes', async () => {
+    expect(await verdict(governed([writer, narrow], writer), governed([writer, narrow], narrow))).toBeNull();
+  });
+
+  test('a writer that holds every grant may remove default_agent or point it anywhere', async () => {
+    expect(await verdict(governed([full, wide], full), governed([full, wide], null), full, () => true)).toBeNull();
+    expect(await verdict(governed([full, narrow], narrow), governed([full, narrow], full), full, () => true)).toBeNull();
+  });
+
+  test('maps that do not come from the builder carry no governance: removing every agent there is a removal', async () => {
+    expect(await escalation([writer, wide], [])).toBeNull();
+  });
+
+  test('My Kortix turned on (builtin_agents.my_kortix): a governed writer without every grant is refused; a writer that holds every grant may', async () => {
+    const { grantsOfManifestText } = await import('../projects/agents/grants');
+    const manifest = 'default_agent: merger\nagents:\n  merger:\n    kortix_permissions: [project.read]\n';
+    const before = grantsOfManifestText(manifest);
+    const after = grantsOfManifestText(`builtin_agents:\n  my_kortix: true\n${manifest}`);
+    expect(await verdict(before, after)).toMatchObject({ target: 'mykortix', dimension: 'permissions' });
+    expect(await verdict(before, after, full, () => true)).toBeNull();
+    expect(await verdict(after, before)).toBeNull();
   });
 });

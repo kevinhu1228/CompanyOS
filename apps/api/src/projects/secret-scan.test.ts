@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { describeSecretFindings, MAX_SECRET_FINDINGS, scanAddedLines, secretRulesInLine } from './secret-scan';
+import { describeSecretFindings, MAX_SECRET_FINDINGS, scanAddedLines, scanFilePatches, secretRulesInLine } from './secret-scan';
 
 // Every token below is synthetic and assembled at runtime, so this file never
 // carries a literal a secret scanner (gitleaks, GitHub push protection) flags.
@@ -159,5 +159,40 @@ describe('scanAddedLines — what a diff adds, by file and new line number', () 
     expect(scan.findings).toHaveLength(MAX_SECRET_FINDINGS);
     expect(scan.total).toBe(MAX_SECRET_FINDINGS + 7);
     expect(describeSecretFindings(scan, 2)).toBe(`k:1 (GitHub token), k:2 (GitHub token) and ${MAX_SECRET_FINDINGS + 5} more`);
+  });
+});
+
+describe('scanFilePatches — each file on its own', () => {
+  test('a path that holds a forged file header or hunk header never moves another file\'s lines', () => {
+    for (const forged of ['agents/x.md\n+++ b/x\n@@ -0,9999 +0,9999 @@', 'agents/x.md\ndiff --git a/x b/x\n@@ -0,9999 +0,9999 @@']) {
+      const scan = scanFilePatches([
+        { path: forged, lines: ['@@ -0,0 +1,1 @@', '+hello'] },
+        { path: 'kortix.yaml', lines: ['@@ -0,0 +1,1 @@', `+key: ${TOKENS.anthropic_api_key}`] },
+      ]);
+      expect(scan.total).toBe(1);
+      expect(scan.findings.map((f) => [f.file, f.line, f.rule])).toEqual([['kortix.yaml', 1, 'anthropic_api_key']]);
+    }
+  });
+
+  test('a path with a newline, a forged +++ b/other header and an added line: its text is never scanned; the file\'s own lines are, at their own line numbers', () => {
+    const forged = `agents/x.md\n+++ b/other\n@@ -0,0 +1,1 @@\n+key: ${TOKENS.github_token}`;
+    const scan = scanFilePatches([{ path: forged, lines: ['@@ -0,0 +1,3 @@', '+hello', '+world', `+key: ${TOKENS.anthropic_api_key}`] }]);
+    expect(scan.total).toBe(1);
+    expect(scan.findings.map((f) => [f.file, f.line, f.rule])).toEqual([['agents/x.md\\u000a+++ b/other\\u000a@@ -0,0 +1,1 @@\\u000a+key: ' + TOKENS.github_token, 3, 'anthropic_api_key']]);
+  });
+
+  test('a finding names its path in printable form: a control character is written as \\uXXXX', () => {
+    const scan = scanFilePatches([{ path: 'agents/a\x1b[2J.md', lines: ['@@ -0,0 +1,1 @@', `+key: ${TOKENS.github_token}`] }]);
+    expect(scan.findings.map((f) => f.file)).toEqual(['agents/a\\u001b[2J.md']);
+  });
+
+  test('the totals of every file add up; the findings stay capped', () => {
+    const many = Array.from({ length: MAX_SECRET_FINDINGS }, () => `+${TOKENS.github_token}`);
+    const scan = scanFilePatches([
+      { path: 'a.md', lines: [`@@ -0,0 +1,${many.length} @@`, ...many] },
+      { path: 'b.md', lines: ['@@ -0,0 +1,1 @@', `+${TOKENS.slack_token}`] },
+    ]);
+    expect(scan.total).toBe(MAX_SECRET_FINDINGS + 1);
+    expect(scan.findings).toHaveLength(MAX_SECRET_FINDINGS);
   });
 });
