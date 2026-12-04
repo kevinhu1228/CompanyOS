@@ -16,10 +16,14 @@
  * for the folder and every path in it, `GET` answers `grantable: false` there,
  * and a shared folder never moves into it (409 `project_folder_not_shareable`).
  * Restore: a project admin who cannot write `/Project` gets 403
- * `restore_crosses_project_folder`.
+ * `restore_crosses_project_folder`. One who can restores once the account's
+ * oversight is on: a restore rewrites people's own folders too (403
+ * `restore_crosses_people_folders` before that).
  */
 import { describe, expect, test } from 'bun:test';
+import { eq } from 'drizzle-orm';
 import {
+  ACCOUNT,
   accessOf,
   ADMIN,
   codeOf,
@@ -43,6 +47,15 @@ import {
 } from './helpers/project-folder-access';
 
 const { headOf, platinum } = await import('./helpers/config-import');
+const { accounts } = await import('@kortix/db');
+const { db } = await import('../shared/db');
+const { invalidateSessionOversight } = await import('../iam/session-oversight');
+
+/** The account's oversight policy: lets its admins open people's own folders. */
+async function setOversight(on: boolean) {
+  await db.update(accounts).set({ adminsSeeAllSessions: on }).where(eq(accounts.accountId, ACCOUNT));
+  invalidateSessionOversight();
+}
 
 installProjectFolderAccessSuite('project-folder-people');
 
@@ -140,11 +153,20 @@ describe('nobody shares /Project', () => {
 });
 
 describe('a restore rewrites /Project', () => {
-  test('a project admin who cannot write /Project gets 403 restore_crosses_project_folder; one who can restores', async () => {
+  test('a project admin who cannot write /Project gets 403 restore_crosses_project_folder; one who can restores once the account oversight is on', async () => {
     const head = headOf(platinum.volumes.get(volumeName)!).id;
     const refused = await restore(ADMIN, head);
     expect(refused.status).toBe(403);
     expect(await codeOf(refused)).toBe('restore_crosses_project_folder');
-    expect((await restore(OWNER, head)).status).toBe(204);
+    // The restore also rewrites every person's own folder: private from the owner until oversight is on.
+    const people = await restore(OWNER, head);
+    expect(people.status).toBe(403);
+    expect(await codeOf(people)).toBe('restore_crosses_people_folders');
+    await setOversight(true);
+    try {
+      expect((await restore(OWNER, head)).status).toBe(204);
+    } finally {
+      await setOversight(false);
+    }
   });
 });
