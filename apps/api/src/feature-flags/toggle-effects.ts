@@ -21,6 +21,7 @@ import { refreshRunningThreadNotes } from '../drives/space-folders';
 import {
   notifyConfigSourceSwitched,
   reconcileEventSubscriptionsFromCatalog,
+  recordChangeRequestLifecycleOn,
   recordChannelsReenabled,
   releaseProjectEventSubscriptions,
   turnOnChannels,
@@ -80,6 +81,14 @@ const TOGGLE_EFFECTS: Partial<Record<FeatureFlagKey, ToggleEffect>> = {
   config_volume: async ({ projectId, metadata, previousMetadata }) => {
     if (previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'config_volume') === resolveFeatureFlag(metadata, 'config_volume')) return;
     notifyConfigSourceSwitched(projectId, 'feature-flag:config_volume');
+  },
+  // Off to on: record the time. The 7-day expiry counts idle time from no earlier than it, so
+  // turning the flag on closes no backlog at once (projects/change-request-expiry.ts). On again
+  // (on before the write) keeps the first time. Off: the time stays; the next on replaces it.
+  change_request_lifecycle: async ({ projectId, metadata, previousMetadata, writtenAt }) => {
+    if (!resolveFeatureFlag(metadata, 'change_request_lifecycle')) return;
+    if (previousMetadata !== undefined && resolveFeatureFlag(previousMetadata, 'change_request_lifecycle')) return;
+    await recordChangeRequestLifecycleOn(projectId, writtenAt ?? new Date());
   },
 };
 

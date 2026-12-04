@@ -26,6 +26,9 @@ import { logger } from '../lib/logger';
 import { flushAuditEvents } from '../shared/audit';
 import { db } from '../shared/db';
 import { insertIntoView } from './helpers/compat-views';
+import { toggleEffectsSettled } from '../feature-flags/toggle-effects';
+import { writeProjectFeatureFlag } from '../feature-flags/write';
+import { projectsView } from '../workspaces/rows';
 import { removeSeeded, seedProject, seedSession, type SeededProject } from './helpers/integration-fixtures';
 
 const NOW = new Date('2026-12-04T12:00:00.000Z');
@@ -334,5 +337,39 @@ describe('change request expiry', () => {
     expect(await reaped()).toEqual([]);
     expect(await runChangeRequestExpiryTick(NOW)).toBe(2);
     expect(await reaped()).toEqual([expiredOnly.sessionId]);
+  });
+});
+
+describe('turning the flag on does not close the backlog at once', () => {
+  test('the idle clock starts no earlier than the flag-on time: a 20-day-idle request stays open now and closes 7 days after the flag went on', async () => {
+    const late = await seedProject('cr-expiry-late-on');
+    try {
+      await insertIntoView(db, accountMembers, [{ userId: OWNER, accountId: late.account_id, accountRole: 'member', isSuperAdmin: false }]);
+      await insertIntoView(db, projectMembers, [{ accountId: late.account_id, projectId: late.project_id, userId: OWNER, projectRole: 'manager' }]);
+      const session = await seedSession(late, OWNER);
+      const backlog = await seedRequest(late, { originSessionId: session, headRef: `session/${session}`, createdAt: new Date(Date.now() - 20 * DAY) });
+
+      const row = await writeProjectFeatureFlag(late.project_id, 'change_request_lifecycle', true);
+      await toggleEffectsSettled();
+      const onAt = row!.updatedAt;
+      const [stored] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, late.project_id));
+      expect((stored!.metadata as Record<string, unknown>).change_request_lifecycle_on_at).toBe(onAt.toISOString());
+
+      // The next tick: 20 days idle, but the flag went on a moment ago.
+      await runChangeRequestExpiryTick(new Date(onAt.getTime() + 60_000));
+      expect(await statusOf(backlog.crId)).toBe('open');
+      // A tick 7 days after the flag-on time closes it.
+      await runChangeRequestExpiryTick(new Date(onAt.getTime() + 7 * DAY + 60_000));
+      expect(await statusOf(backlog.crId)).toBe('closed');
+    } finally {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`set local kortix.audit_maintenance = 'on'`);
+        await tx.delete(auditEvents).where(eq(auditEvents.projectId, late.project_id));
+      });
+      await db.delete(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.projectId, late.project_id));
+      await db.delete(changeRequests).where(eq(changeRequests.projectId, late.project_id));
+      await db.delete(projectSessions).where(eq(projectSessions.projectId, late.project_id));
+      await removeSeeded([late]);
+    }
   });
 });
