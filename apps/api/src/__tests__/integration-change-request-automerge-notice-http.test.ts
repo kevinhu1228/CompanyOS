@@ -63,16 +63,21 @@ async function noticeTexts(sessionId: string, count: number): Promise<string[]> 
 }
 
 let info: ReturnType<typeof spyOn<typeof logger, 'info'>>;
+const SKIPPED = '[cr-merge] merge notices skipped';
+/** Resolves the next `awaitSkipped` when the merge logs its skip line. */
+let onSkipped: ((counts: unknown) => void) | null = null;
 
 /**
- * Wait (up to 5 s) for the skip log of a merge: counts only. The notices are
- * decided before any is sent, so after this line no skipped notice can arrive.
+ * The skip log of a merge: counts only. The notices are decided before any is
+ * sent, so after this line no skipped notice can arrive. Awaits the log line
+ * itself (the logger spy resolves it), never the clock.
  */
 async function awaitSkipped(counts: { caller: number; creator: number }): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  const found = () => info.mock.calls.find((call) => call[0] === '[cr-merge] merge notices skipped');
-  while (!found() && Date.now() < deadline) await Bun.sleep(50);
-  expect(found()?.[1]).toEqual(counts);
+  const logged = info.mock.calls.find((call) => call[0] === SKIPPED);
+  const found = logged ? logged[1] : await new Promise<unknown>((resolve) => {
+    onSkipped = resolve;
+  });
+  expect(found).toEqual(counts);
 }
 
 /** Session A opens request A; session B opens request B on top of A's head. Merging B carries A. */
@@ -90,11 +95,20 @@ async function stack(tag: string, flagForB: boolean) {
 beforeAll(async () => {
   world = await createAutomergeWorld('cr-automerge-notice');
   await world.setFlag(true);
-  info = spyOn(logger, 'info');
+  const realInfo = logger.info.bind(logger);
+  info = spyOn(logger, 'info').mockImplementation((message: string, ...rest: unknown[]) => {
+    if (message === SKIPPED && onSkipped) {
+      const resolve = onSkipped;
+      onSkipped = null;
+      resolve(rest[0]);
+    }
+    return (realInfo as (...args: unknown[]) => void)(message, ...rest);
+  });
 });
 
 afterEach(() => {
   setAutoMergeSleepForTests(null);
+  onSkipped = null;
   info.mockClear();
 });
 
