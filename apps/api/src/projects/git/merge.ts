@@ -7,8 +7,8 @@ import {
   hostFromRepoUrl,
   invalidateProjectMirror,
   isRemotePushPolicyRejection,
+  isTransientGitMirrorError,
   refreshMirror,
-  retryTransientGitMirror,
   runGit,
   runGitBuffer,
   runGitCapture,
@@ -474,6 +474,58 @@ export async function previewMerge(
 }
 
 /**
+ * The longest the push of a base move takes, all attempts and the pauses
+ * between them included, when the caller gives no budget. The merge and the
+ * revert give their own (`CR_LAND_WINDOW_MS`, change-request-merge.ts): both
+ * answer before the 25 s request deadline of their routes.
+ */
+export const BASE_PUSH_BUDGET_MS = 18_000;
+/** The remote tip read after a push that failed: the rule that decides whether it landed. */
+export const BASE_PUSH_TIP_READ_MS = 3_000;
+/** The shortest push attempt worth starting; also the first attempt's floor. */
+const BASE_PUSH_MIN_ATTEMPT_MS = 2_000;
+/** Each attempt's own bound: git's default timeout. */
+const BASE_PUSH_ATTEMPT_MS = 30_000;
+const BASE_PUSH_ATTEMPTS = 5;
+const BASE_PUSH_RETRY_DELAY_MS = 2_000;
+
+/** The clock of the push budget. Tests replace it (`setBasePushClockForTests`). */
+interface BasePushClock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+const realClock: BasePushClock = { now: () => Date.now(), sleep: (ms) => Bun.sleep(ms) };
+let basePushClock = realClock;
+
+/** Test seam: the clock the push budget reads and waits on. Null restores the real one. */
+export function setBasePushClockForTests(clock: BasePushClock | null): void {
+  basePushClock = clock ?? realClock;
+}
+
+/**
+ * Push with retries of a transient failure, inside `budgetMs`: each attempt's
+ * git timeout is what the budget leaves (at least `BASE_PUSH_MIN_ATTEMPT_MS`
+ * for the first), and no attempt starts with less than that left. A remote
+ * that hangs ends the push when the budget does, with git's timeout error.
+ */
+async function pushWithinBudget(project: GitBackedProject, repoPath: string, args: string[], budgetMs: number): Promise<void> {
+  const clock = basePushClock;
+  const endsAt = clock.now() + budgetMs;
+  for (let attempt = 1; ; attempt += 1) {
+    const left = endsAt - clock.now();
+    try {
+      await authGitPush(project, repoPath, args, Math.min(BASE_PUSH_ATTEMPT_MS, Math.max(BASE_PUSH_MIN_ATTEMPT_MS, left)));
+      return;
+    } catch (error) {
+      if (attempt >= BASE_PUSH_ATTEMPTS || !isTransientGitMirrorError(error)) throw error;
+      const pause = Math.min(BASE_PUSH_RETRY_DELAY_MS, endsAt - clock.now() - BASE_PUSH_MIN_ATTEMPT_MS);
+      if (pause < 0) throw error;
+      await clock.sleep(pause);
+    }
+  }
+}
+
+/**
  * Move `baseRef` from `fromSha` to `toSha`, a descendant of it (a merge or a
  * revert): compare-and-set the mirror's ref, then push with a lease on
  * `fromSha`. The remote sees a fast-forward, so a protected branch still takes
@@ -481,6 +533,12 @@ export async function previewMerge(
  * meanwhile, in the mirror or on the remote, throws `HeadMovedError` and
  * nothing lands. A push that failed after the remote took the commit counts as
  * landed. A remote branch rule rejection rethrows as is.
+ *
+ * The push takes at most `pushBudgetMs` (`BASE_PUSH_BUDGET_MS` by default),
+ * and the remote tip read after a failed push at most `BASE_PUSH_TIP_READ_MS`.
+ * When a remote that hangs uses the budget up, the same rule decides: its tip
+ * is `toSha`, so the move landed; otherwise the ref goes back and git's
+ * timeout error rethrows (a transient git mirror error: a retryable 503).
  */
 export async function moveBaseBranch(
   project: GitBackedProject,
@@ -488,6 +546,7 @@ export async function moveBaseBranch(
   baseRef: string,
   fromSha: string,
   toSha: string,
+  options: { pushBudgetMs?: number } = {},
 ): Promise<void> {
   validateRef(baseRef);
   validateSha(fromSha);
@@ -522,14 +581,16 @@ export async function moveBaseBranch(
   // of each file the move changes to delta against it.
   const pushArgs = ['push', '--no-thin', `--force-with-lease=refs/heads/${baseRef}:${fromSha}`, 'origin', `${toSha}:refs/heads/${baseRef}`];
   try {
-    await retryTransientGitMirror({ run: () => authGitPush(project, repoPath, pushArgs) });
+    await pushWithinBudget(project, repoPath, pushArgs, options.pushBudgetMs ?? BASE_PUSH_BUDGET_MS);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
     if (isRemotePushPolicyRejection(error)) {
       await restoreRef(repoPath, baseRef, fromSha, toSha);
       throw error;
     }
-    const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl)).catch(() => undefined);
+    const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl), BASE_PUSH_TIP_READ_MS).catch(
+      () => undefined,
+    );
     if (remoteTip === toSha) return;
     await restoreRef(repoPath, baseRef, fromSha, toSha);
     if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
@@ -595,7 +656,7 @@ export async function mergeBranches(
 
   // Fast-forward: just advance base to head and push.
   if (mergeBase === baseShaBefore) {
-    await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, headSha);
+    await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, headSha, { pushBudgetMs: options.pushBudgetMs });
     return {
       merge_commit_sha: headSha,
       fast_forward: true,
@@ -638,7 +699,7 @@ export async function mergeBranches(
     throw new Error('commit-tree did not return a valid commit SHA');
   }
 
-  await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, mergeCommitSha);
+  await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, mergeCommitSha, { pushBudgetMs: options.pushBudgetMs });
 
   return {
     merge_commit_sha: mergeCommitSha,

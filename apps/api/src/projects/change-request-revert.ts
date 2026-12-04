@@ -44,6 +44,7 @@ import {
   checkChange,
   CR_MERGE_ATTEMPTS,
   CR_MERGE_RETRY_WINDOW_MS,
+  landPushBudgetMs,
   refuse,
   secretCheckRecord,
   type MergeCaller,
@@ -237,7 +238,9 @@ async function landRevert(
     // failed write throws, and nothing is pushed.
     await recordRevertPending(merge, checked.commitSha);
     try {
-      await moveBaseBranch(projectForGit, checked.repoPath, cr.baseRef, checked.tipSha, checked.commitSha);
+      await moveBaseBranch(projectForGit, checked.repoPath, cr.baseRef, checked.tipSha, checked.commitSha, {
+        pushBudgetMs: landPushBudgetMs(startedAt),
+      });
       return checked;
     } catch (error) {
       if (error instanceof HeadMovedError) {

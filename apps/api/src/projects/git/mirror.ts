@@ -776,6 +776,7 @@ export async function runGitCapture(
   extraEnv?: Record<string, string>,
   authHost = 'github.com',
   authHeaders?: Record<string, string>,
+  timeoutMs: number = GIT_DEFAULT_TIMEOUT_MS,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const faulted = new Set<string>();
   for (;;) {
@@ -785,7 +786,7 @@ export async function runGitCapture(
         cwd,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...gitAuthEnv(authToken, authHost, authHeaders), ...(extraEnv || {}), ...NO_LAZY_FETCH_ENV },
         maxBuffer: 10 * 1024 * 1024,
-        timeout: 30_000,
+        timeout: timeoutMs,
       }));
       return { stdout: result.stdout.toString(), stderr: result.stderr.toString(), exitCode: 0 };
     } catch (error) {

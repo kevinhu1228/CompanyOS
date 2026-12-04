@@ -68,7 +68,7 @@ export function isExpectedFileRevisionRace(error: unknown): boolean {
  * host derived from the repo URL, and the project's auth headers. Shared with
  * merge.ts so the 8-argument `runGit` incantation lives once.
  */
-export function authGitPush(project: GitBackedProject, repoPath: string, args: string[]) {
+export function authGitPush(project: GitBackedProject, repoPath: string, args: string[], timeoutMs?: number) {
   return runGit(
     args,
     repoPath,
@@ -76,17 +76,21 @@ export function authGitPush(project: GitBackedProject, repoPath: string, args: s
     project.gitAuthToken,
     undefined,
     hostFromRepoUrl(project.repoUrl),
-    undefined,
+    timeoutMs,
     project.gitAuthHeaders,
   );
 }
 
-/** The remote's tip of `branch`: null when it has none, undefined when the remote did not answer. */
+/**
+ * The remote's tip of `branch`: null when it has none, undefined when the
+ * remote did not answer within `timeoutMs` (git's default when absent).
+ */
 export async function readRemoteBranchTip(
   project: GitBackedProject,
   repoPath: string,
   branch: string,
   authHost: string,
+  timeoutMs?: number,
 ): Promise<string | null | undefined> {
   const remote = await runGitCapture(
     ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`],
@@ -95,6 +99,7 @@ export async function readRemoteBranchTip(
     undefined,
     authHost,
     project.gitAuthHeaders,
+    timeoutMs,
   );
   if (remote.exitCode !== 0) return undefined;
   const sha = remote.stdout.trim().split(/\s+/, 1)[0] ?? '';

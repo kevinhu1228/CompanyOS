@@ -203,6 +203,8 @@ export interface MergeOptions {
   expectedHeadSha?: string;
   /** The base commit the caller checked; a base that moved throws `HeadMovedError` too. */
   expectedBaseSha?: string;
+  /** The longest the push of the base may take, all attempts (`moveBaseBranch`). */
+  pushBudgetMs?: number;
 }
 
 export interface MergeResult {

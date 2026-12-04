@@ -57,7 +57,7 @@ import {
   readManifestFromRepo,
 } from './git';
 import type { MergeResult } from './git/types';
-import { existingProjectMirrorPath, isGitOperationError, runGit } from './git/mirror';
+import { existingProjectMirrorPath, isGitOperationError, isTransientGitMirrorError, runGit } from './git/mirror';
 
 type ChangeRequestRow = typeof changeRequests.$inferSelect;
 
@@ -65,6 +65,18 @@ type ChangeRequestRow = typeof changeRequests.$inferSelect;
 export const CR_MERGE_ATTEMPTS = 3;
 /** No new attempt starts this late: the API answers every request within 25 s. */
 export const CR_MERGE_RETRY_WINDOW_MS = 12_000;
+/**
+ * Every push of a merge or a revert ends this long after the first check
+ * started, a hanging remote included (`moveBaseBranch`). With the remote tip
+ * read after it (`BASE_PUSH_TIP_READ_MS`, 3 s), the route answers within
+ * 21 s of that start: before its 25 s request deadline.
+ */
+export const CR_LAND_WINDOW_MS = 18_000;
+
+/** What a push that starts now may take: the time `CR_LAND_WINDOW_MS` leaves since `startedAt`. */
+export function landPushBudgetMs(startedAt: number, now = Date.now()): number {
+  return Math.max(0, startedAt + CR_LAND_WINDOW_MS - now);
+}
 
 /** Who merges, as the request authenticated it. */
 export interface MergeCaller {
@@ -445,6 +457,7 @@ async function landMerge(
         authorEmail: 'noreply@kortix.ai',
         expectedHeadSha: change.headSha,
         expectedBaseSha: change.baseSha,
+        pushBudgetMs: landPushBudgetMs(startedAt),
       });
       return { change, result };
     } catch (error) {
@@ -466,6 +479,10 @@ async function landMerge(
         return { ...refuse(409, error.code, { error: error.message, code: error.code, conflicts: error.conflicts }), headSha: change.headSha };
       }
       rethrowDatabaseError(error);
+      // A person's merge against a git host that is down or hangs: the global
+      // error handler answers the retryable 503 `git_mirror_unavailable`, as
+      // the revert does. Nothing landed (`moveBaseBranch` read the remote tip).
+      if (input.mode === 'manual' && isTransientGitMirrorError(error)) throw error;
       if (input.mode === 'auto') {
         // A git failure's message can name the remote URL: an automatic
         // merge stores a fixed sentence and logs the error's name only.
