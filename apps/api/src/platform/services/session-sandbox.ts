@@ -991,21 +991,6 @@ async function recordAttemptBoot(
   };
 }
 
-/**
- * The session stopped during the create, and the stopped box's row now
- * records what it mounted. A change while the box was created found no
- * record: a lowered `/Project` level, or a share that takes the person's
- * folders away. The box follows the session of now (drives/service.ts
- * `followBootedBox`). A box that goes live follows it before that, in
- * `activateBootedBox`. Never throws.
- */
-async function followBootedDrives(sandboxId: string, boot: AttemptBoxMetadata): Promise<void> {
-  if (!boot.mountedDrives.length) return;
-  await import('../../drives/service')
-    .then(({ followBootedBox }) => followBootedBox(sandboxId, boot.mountedDrives))
-    .catch((err) => logger.error("[drives] the new box did not follow its session's access", { sandboxId, error: err instanceof Error ? err.message : String(err) }));
-}
-
 /** The Files folder mounts a create left out (`metadata.droppedVolumes`). */
 function droppedFolderMounts(plan: SessionDriveMounts | undefined, result: ProvisionResult): DroppedVolume[] {
   const raw = result.metadata?.droppedVolumes;
@@ -1210,25 +1195,33 @@ async function settleSandboxStoppedDuringCreate(
       );
     });
     const snapshot = sandbox.metadata as Record<string, unknown> | null;
-    await transitionSandbox('stop', sandbox.sandboxId, {
-      columns: { externalId: result.externalId, baseUrl: result.baseUrl || null },
-      metadata: sandboxInitMetadataPatch(snapshot, {
-        ...buildSandboxInitSuccessMetadata(
-          snapshot,
-          {
-            ...result.metadata,
-            provisionTimeline: timeline,
-            providerExternalId: result.externalId,
-            ...boot.box,
-          },
-          attempts,
-          state.lastProvisionMaxAttempts,
-        ),
-        stoppedDuringProvisioning: true,
-        stoppedAt: new Date().toISOString(),
+    const stopMetadata = {
+      ...buildSandboxInitSuccessMetadata(
+        snapshot,
+        {
+          ...result.metadata,
+          provisionTimeline: timeline,
+          providerExternalId: result.externalId,
+          ...boot.box,
+        },
+        attempts,
+        state.lastProvisionMaxAttempts,
+      ),
+      stoppedDuringProvisioning: true,
+      stoppedAt: new Date().toISOString(),
+    };
+    // The stopped box keeps only what its session may use now, as a box that
+    // goes live does (drives/service.ts `recordBootedBox`): a share during the
+    // create takes the person's folders out before this write, and a lowered
+    // `/Project` level is followed after it. A folder that does not leave the
+    // box throws, and the failure path removes the box.
+    const { recordBootedBox } = await import('../../drives/service');
+    await recordBootedBox(sandbox.sandboxId, { provider: providerName, externalId: result.externalId }, boot.mountedDrives, (kept) =>
+      transitionSandbox('stop', sandbox.sandboxId, {
+        columns: { externalId: result.externalId, baseUrl: result.baseUrl || null },
+        metadata: sandboxInitMetadataPatch(snapshot, kept === boot.mountedDrives ? stopMetadata : { ...stopMetadata, driveMounts: kept }),
       }),
-    });
-    await followBootedDrives(sandbox.sandboxId, boot);
+    );
     tl.mark('row-stopped-during-provision');
     tl.log({ provider: providerName, attempts, stoppedDuringProvisioning: true });
     const stoppedTl = tl.summary();
@@ -1305,12 +1298,12 @@ async function activateProvisionedSandbox(
   // `archived`.
   //
   // The box goes live with what its session may use now, and the session
-  // reads as running only after it (drives/service.ts `activateBootedBox`): a
+  // reads as running only after it (drives/service.ts `recordBootedBox`): a
   // share during the create takes the person's folders out first, and a
   // lowered `/Project` level is followed. A folder that does not leave the box
   // throws, and the failure path removes the box.
-  const { activateBootedBox } = await import('../../drives/service');
-  const finished = await activateBootedBox(
+  const { recordBootedBox } = await import('../../drives/service');
+  const finished = await recordBootedBox(
     sandbox.sandboxId,
     { provider: providerName, externalId: result.externalId },
     boot.mountedDrives,

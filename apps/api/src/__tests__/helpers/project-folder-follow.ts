@@ -18,7 +18,7 @@ import type { AgentGrant } from '@kortix/db';
 import { accountMembers, accounts, iamRoleActions, iamRoles, projectMembers, projectSessions, projects, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { config } from '../../config';
-import { DRIVE_MOUNTS_METADATA_KEY, type RecordedDriveMount, activateBootedBox, enforceDriveMounts, ensureProjectDrive, openVolumeFor, sessionVolumeMounts } from '../../drives/service';
+import { DRIVE_MOUNTS_METADATA_KEY, type RecordedDriveMount, enforceDriveMounts, ensureProjectDrive, openVolumeFor, recordBootedBox, sessionVolumeMounts } from '../../drives/service';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { db } from '../../shared/db';
 import { insertIntoView } from './compat-views';
@@ -240,11 +240,11 @@ export async function call(key: string, method: string, path: string, body?: unk
 /**
  * A session of `launcher` whose box Platinum creates now (`session`, or a new
  * one): the create planned the launcher's mounts, and the box row has no
- * record yet. `activate` is the end of the create: Platinum holds the planned
- * volumes, and the box goes live through `activateBootedBox` as the create
- * path does, its activation write recording the mounts it keeps; it answers
- * what the box booted with. `stop` ends the create of a session stopped
- * meanwhile: the stopped box's row records every planned mount.
+ * record yet. `activate` and `stop` end the create as the create path does:
+ * Platinum holds the planned volumes, and the box row is written through
+ * `recordBootedBox`, recording the mounts the box keeps. `activate` writes it
+ * live; `stop` writes it stopped, for a session stopped meanwhile. Each
+ * answers what the box booted with.
  */
 export async function creatingBox(
   w: World,
@@ -257,29 +257,19 @@ export async function creatingBox(
   await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
   const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
   const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
-  // Platinum created the box with the planned volumes.
-  const holdPlanned = () =>
+  const end = (status: 'active' | 'stopped') => async () => {
+    // Platinum created the box with the planned volumes.
     platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
-  const activate = async () => {
-    holdPlanned();
-    await activateBootedBox(sessionId, { provider: 'platinum', externalId: ext }, plan!.mounts, async (kept) => {
+    await recordBootedBox(sessionId, { provider: 'platinum', externalId: ext }, plan!.mounts, async (kept) => {
       const [row] = await db
         .update(sessionSandboxes)
-        .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: kept })}::jsonb` })
+        .set({ status, externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: kept })}::jsonb` })
         .where(eq(sessionSandboxes.sandboxId, sessionId))
         .returning({ sandboxId: sessionSandboxes.sandboxId });
       return row ?? null;
     });
     return plan!.mounts;
   };
-  const stop = async () => {
-    holdPlanned();
-    await db
-      .update(sessionSandboxes)
-      .set({ status: 'stopped', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
-      .where(eq(sessionSandboxes.sandboxId, sessionId));
-    return plan!.mounts;
-  };
   platinum.reset();
-  return { box, activate, stop };
+  return { box, activate: end('active'), stop: end('stopped') };
 }
