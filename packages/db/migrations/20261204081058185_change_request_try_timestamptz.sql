@@ -8,7 +8,8 @@ set lock_timeout = '2s';
 set statement_timeout = '30s';
 
 -- kortix.try_timestamptz(text): the text as a timestamptz, or NULL when it is
--- NULL or does not parse.
+-- NULL, does not parse, or is not finite ('infinity', '-infinity': JavaScript
+-- reads neither as a time, so the SQL rules and the code agree).
 --
 -- The change request expiry tick and the auto-merge lease read two timestamps
 -- out of change_requests.metadata (last_activity_at and
@@ -31,8 +32,14 @@ language plpgsql
 stable
 set search_path = pg_catalog
 as $$
+declare
+  parsed timestamptz;
 begin
-  return value::timestamptz;
+  parsed := value::timestamptz;
+  if not isfinite(parsed) then
+    return null;
+  end if;
+  return parsed;
 exception when others then
   return null;
 end;

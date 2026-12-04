@@ -118,9 +118,11 @@ function lifecycleOnAt(metadata: unknown): Date | null {
  * The idle clock of a request starts no earlier than the time the flag went
  * on: a request idle for 20 days when the flag goes on is idle for 0 days.
  * So a project whose flag went on less than `CHANGE_REQUEST_IDLE_DAYS` before
- * `now` has no due request, and the tick skips it. A project with no recorded
- * time (the flag went on before the time was recorded) counts from the last
- * activity alone.
+ * `now` has no due request, and the tick skips it. A project with the flag on
+ * and no readable time (the toggle effect did not run, an older API build
+ * turned the flag on, or the flag is on by default) gets the tick's time as
+ * its "first seen on" time, and the tick skips it: the first tick that sees
+ * the flag on closes nothing there.
  */
 async function flaggedProjectIds(now: Date): Promise<string[]> {
   const stored = sql`${projectsView.metadata} -> 'experimental' ->> ${FLAG}`;
@@ -131,10 +133,28 @@ async function flaggedProjectIds(now: Date): Promise<string[]> {
     .from(projectsView)
     .where(onByDefault ? sql`coalesce(${stored}, '') <> 'false'` : sql`${stored} = 'true'`);
   const idleBefore = now.getTime() - CHANGE_REQUEST_IDLE_DAYS * DAY_MS;
-  return rows
-    .filter((row) => resolveFeatureFlag(row.metadata, FLAG))
-    .filter((row) => (lifecycleOnAt(row.metadata)?.getTime() ?? Number.NEGATIVE_INFINITY) < idleBefore)
+  const on = rows.filter((row) => resolveFeatureFlag(row.metadata, FLAG));
+  const unrecorded = on.filter((row) => lifecycleOnAt(row.metadata) === null).map((row) => row.projectId);
+  if (unrecorded.length > 0) await recordFirstSeenOn(unrecorded, now);
+  return on
+    .filter((row) => {
+      const onAt = lifecycleOnAt(row.metadata);
+      return onAt !== null && onAt.getTime() < idleBefore;
+    })
     .map((row) => row.projectId);
+}
+
+/**
+ * Record `now` as the flag-on time of `projectIds`, only where no readable
+ * time is stored: a time the toggle effect wrote meanwhile stays.
+ */
+async function recordFirstSeenOn(projectIds: string[], now: Date): Promise<void> {
+  const stored = sql`kortix.try_timestamptz(${projectsView.metadata} ->> ${CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY})`;
+  await updateProjectRows(
+    and(inArray(projectsView.projectId, projectIds), sql`${stored} is null`)!,
+    { metadata: metadataMerge({ [CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY]: now.toISOString() }) },
+  );
+  logger.info('[cr-expiry] recorded the flag-on time of projects first seen with the flag on', { count: projectIds.length });
 }
 
 /**

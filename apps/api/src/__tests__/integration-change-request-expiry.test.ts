@@ -35,6 +35,9 @@ const NOW = new Date('2026-12-04T12:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (days: number, minutes = 0) => new Date(NOW.getTime() - days * DAY - minutes * 60_000);
 
+/** The flag went on long before every tick of these tests. */
+const LONG_ON = { change_request_lifecycle_on_at: '2026-01-01T00:00:00.000Z' };
+
 /** A member of the flagged project who may prompt the sessions it starts. */
 const OWNER = crypto.randomUUID();
 const PERSON = crypto.randomUUID();
@@ -110,11 +113,11 @@ async function stoppedSession(project: SeededProject): Promise<{ sessionId: stri
 beforeAll(async () => {
   // The notices stay queued for the assertions: no delivery during the test.
   setNoticeBatchHoldForTests(60_000);
-  flagged = await seedProject('cr-expiry-on', { metadata: { experimental: { change_request_lifecycle: true } } });
+  flagged = await seedProject('cr-expiry-on', { metadata: { experimental: { change_request_lifecycle: true }, ...LONG_ON } });
   await insertIntoView(db, accountMembers, [{ userId: OWNER, accountId: flagged.account_id, accountRole: 'member', isSuperAdmin: false }]);
   await insertIntoView(db, projectMembers, [{ accountId: flagged.account_id, projectId: flagged.project_id, userId: OWNER, projectRole: 'manager' }]);
   unflagged = await seedProject('cr-expiry-off');
-  bulk = await seedProject('cr-expiry-bulk', { metadata: { experimental: { change_request_lifecycle: true } } });
+  bulk = await seedProject('cr-expiry-bulk', { metadata: { experimental: { change_request_lifecycle: true }, ...LONG_ON } });
 });
 
 afterAll(async () => {
@@ -308,8 +311,11 @@ describe('change request expiry', () => {
     const badYoung = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-bad-young`, createdAt: daysAgo(1), metadata: { last_activity_at: 'x' } });
     // An unparsable lease end: no live lease.
     const badLease = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-bad-lease`, createdAt: daysAgo(8), metadata: { auto_merge_lease: { token: 't', expires_at: 'x' } } });
+    // A lease end that parses but is not finite blocks nothing: it counts as absent.
+    const endless = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-endless`, createdAt: daysAgo(8), metadata: { auto_merge_lease: { token: 't', expires_at: 'infinity' } } });
     const due = await seedRequest(flagged, { originSessionId: session, headRef: `${branch}-due`, createdAt: daysAgo(8) });
-    expect(await runChangeRequestExpiryTick(NOW)).toBe(3);
+    expect(await runChangeRequestExpiryTick(NOW)).toBe(4);
+    expect(await statusOf(endless.crId)).toBe('closed');
     expect(await statusOf(badOld.crId)).toBe('closed');
     expect(await statusOf(badYoung.crId)).toBe('open');
     expect(await statusOf(badLease.crId)).toBe('closed');
@@ -370,6 +376,32 @@ describe('turning the flag on does not close the backlog at once', () => {
       await db.delete(changeRequests).where(eq(changeRequests.projectId, late.project_id));
       await db.delete(projectSessions).where(eq(projectSessions.projectId, late.project_id));
       await removeSeeded([late]);
+    }
+  });
+
+  test('a project with the flag on and no recorded time: the first tick records it and closes nothing; a tick 7 days later closes the idle request', async () => {
+    const unrecorded = await seedProject('cr-expiry-unrecorded', { metadata: { experimental: { change_request_lifecycle: true } } });
+    try {
+      const session = await seedSession(unrecorded, OWNER);
+      const backlog = await seedRequest(unrecorded, { originSessionId: session, headRef: `session/${session}`, createdAt: daysAgo(20) });
+      await runChangeRequestExpiryTick(NOW);
+      expect(await statusOf(backlog.crId)).toBe('open');
+      const [stored] = await db.select({ metadata: projectsView.metadata }).from(projectsView).where(eq(projectsView.projectId, unrecorded.project_id));
+      expect((stored!.metadata as Record<string, unknown>).change_request_lifecycle_on_at).toBe(NOW.toISOString());
+      // A later tick inside the 7 days keeps the first-seen time and the request.
+      await runChangeRequestExpiryTick(new Date(NOW.getTime() + DAY));
+      expect(await statusOf(backlog.crId)).toBe('open');
+      await runChangeRequestExpiryTick(new Date(NOW.getTime() + 7 * DAY + 60_000));
+      expect(await statusOf(backlog.crId)).toBe('closed');
+    } finally {
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`set local kortix.audit_maintenance = 'on'`);
+        await tx.delete(auditEvents).where(eq(auditEvents.projectId, unrecorded.project_id));
+      });
+      await db.delete(sessionLifecycleCommands).where(eq(sessionLifecycleCommands.projectId, unrecorded.project_id));
+      await db.delete(changeRequests).where(eq(changeRequests.projectId, unrecorded.project_id));
+      await db.delete(projectSessions).where(eq(projectSessions.projectId, unrecorded.project_id));
+      await removeSeeded([unrecorded]);
     }
   });
 });
