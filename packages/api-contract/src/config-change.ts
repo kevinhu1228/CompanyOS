@@ -166,10 +166,28 @@ export const CONFIG_CHANGE_NEEDS_REVIEW_CODE = 'config_change_needs_review';
 export const CONFIG_VERSION_NOT_FOUND_CODE = 'config_version_not_found';
 /** A version id that is not one (`vc_` and 26 characters): 400. */
 export const CONFIG_VERSION_INVALID_CODE = 'config_version_invalid';
+/** A revert of the first version of a config: there is no version before it. 400. */
+export const CONFIG_VERSION_NO_PARENT_CODE = 'config_version_no_parent';
+/** A restore path that neither the version nor the head holds: 400. */
+export const CONFIG_PATH_NOT_FOUND_CODE = 'config_path_not_found';
+/** A restore or a revert would write bytes that are not UTF-8 text: 422, nothing saved. */
+export const CONFIG_FILE_NOT_TEXT_CODE = 'config_file_not_text';
+/** Another write changed a path the change writes, removes or relies on since the version it read: 409, nothing saved. */
+export const CONFIG_CONFLICT_CODE = 'config_conflict';
+/** A write that touches a path the caller's agent and skill scope hides: 404 that names no path, nothing saved. */
+export const CONFIG_FILE_HIDDEN_CODE = 'config_file_not_found';
 
 /** Versions per page of `GET /config/versions` when `limit` is not sent, and the most one page holds. */
 export const CONFIG_VERSIONS_PAGE_DEFAULT = 20;
 export const CONFIG_VERSIONS_PAGE_MAX = 100;
+/**
+ * The most versions one page holds when the caller's agent and skill scope
+ * applies: each version's paths are filtered by the scope at that version and
+ * at its parent, one config read per version, so the page is smaller.
+ */
+export const CONFIG_VERSIONS_SCOPED_PAGE_MAX = 20;
+/** The most files `GET /config/versions/:id` lists, the first in byte order; `files_truncated` says when the version holds more. */
+export const CONFIG_VERSION_FILES_MAX = 1000;
 /**
  * The most bytes, both sides together, of a file whose change
  * `GET /config/versions/:id` answers as a unified text diff. Over it, or for a
@@ -190,6 +208,8 @@ export type ConfigVersionEntry = z.infer<typeof ConfigVersionEntrySchema>;
 export const ConfigVersionListSchema = z.object({
   versions: z.array(ConfigVersionEntrySchema),
   next_cursor: z.string().nullable(),
+  /** The current version (the head), on every page. */
+  head: z.string(),
 });
 export type ConfigVersionList = z.infer<typeof ConfigVersionListSchema>;
 
@@ -218,7 +238,10 @@ export type ConfigVersionDiffFile = z.infer<typeof ConfigVersionDiffFileSchema>;
 /** `GET /config/versions/:id`: the version, every file it holds, and its diff against its parent. */
 export const ConfigVersionDetailSchema = z.object({
   version: ConfigVersionEntrySchema,
+  /** At most {@link CONFIG_VERSION_FILES_MAX}, the first in byte order. */
   files: z.array(ConfigVersionFileSchema),
+  /** True when the version holds more files than `files` lists. */
+  files_truncated: z.boolean(),
   diff: z.array(ConfigVersionDiffFileSchema),
 });
 export type ConfigVersionDetail = z.infer<typeof ConfigVersionDetailSchema>;
@@ -247,3 +270,14 @@ export const ConfigChangeResultSchema = ConfigChangeAppliedSchema.extend({
   noop: z.boolean(),
 });
 export type ConfigChangeResult = z.infer<typeof ConfigChangeResultSchema>;
+
+/**
+ * A refusal of a config version route, in the write path's shape
+ * ({@link ConfigChangeRefusedSchema}), with 404 for a version the config does
+ * not hold or a path the caller's scope hides.
+ */
+export const ConfigRouteRefusedSchema = ConfigChangeRefusedSchema.extend({
+  http_status: z.union([z.literal(400), z.literal(403), z.literal(404), z.literal(409), z.literal(422), z.literal(503)]),
+  version: z.string().optional(),
+});
+export type ConfigRouteRefused = z.infer<typeof ConfigRouteRefusedSchema>;

@@ -11,15 +11,20 @@
  * - `POST /{workspaceId}/config/versions/{versionId}/revert` (`ConfigRevertRequestSchema`)
  *
  * Reads take the read permission of `GET /files` (`project.file.read`) and
- * hide the paths the caller's agent and skill scope hides. Writes load the
- * project for read, keep an agent session inside its workspace, then ask
- * `directApplyRefusal` who may save directly. A workspace whose config is in
+ * hide the paths the caller's agent and skill scope hides at the head and at
+ * the versions they read (`resourceDenierAtRef`, as `GET /commits/:sha`).
+ * Writes load the project for read, take `project.file.read` too (a write
+ * reads the files it restores or reverts), keep an agent session inside its
+ * workspace, then ask `directApplyRefusal` who may save directly; the service
+ * refuses a write that touches a hidden path. A workspace whose config is in
  * git answers 409 `config_volume_off` on every route.
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import {
+  CONFIG_VERSION_FILES_MAX,
   CONFIG_VERSIONS_PAGE_DEFAULT,
   CONFIG_VERSIONS_PAGE_MAX,
+  CONFIG_VERSIONS_SCOPED_PAGE_MAX,
   ConfigChangeRequestSchema,
   ConfigChangeResultSchema,
   ConfigRestoreRequestSchema,
@@ -49,11 +54,13 @@ import {
   type ConfigRouteAnswer,
   type ConfigRouteRefusal,
   type ConfigWriter,
+  type ListScope,
+  type ScopeAt,
 } from '../config-versions/service';
 import { projectsApp } from '../lib/app';
 import { servedConfigVolume } from '../lib/config-volume-files';
-import { assertAgentSessionWorkspaceAllowsRepository, assertProjectCapability, loadProjectForUser } from '../lib/http-project-access';
-import { resourceDenierForRequest } from '../lib/project-resources';
+import { assertProjectCapability, loadProjectForUser } from '../lib/http-project-access';
+import { resourceDenierAtRef, resourceDeniersAtVersions, resourceScopeApplies } from '../lib/project-resources';
 
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
@@ -90,16 +97,38 @@ async function forRead(c: Context<AppEnv>) {
   return { projectId, loaded, cv };
 }
 
-/** The caller's agent and skill scope, as `GET /files` applies it: a path it answers false for is hidden. */
-async function visibleTo(c: Context<AppEnv>, loaded: Loaded): Promise<((path: string) => boolean) | undefined> {
-  const denier = await resourceDenierForRequest({
-    userId: loaded.userId,
-    accountId: loaded.row.accountId,
-    projectId: loaded.row.projectId,
-    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
-    row: loaded.row,
-  });
-  return denier ? (path: string) => !denier.isDenied(path) : undefined;
+/** The request context of the caller's agent and skill scope. */
+const scopeContext = (c: Context<AppEnv>, loaded: Loaded) => ({
+  userId: loaded.userId,
+  accountId: loaded.row.accountId,
+  projectId: loaded.row.projectId,
+  actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
+  row: loaded.row,
+});
+
+/** The caller's scope at the head and at `refs` (a version and its parent), as `GET /commits/:sha` builds it. */
+function hiddenAt(c: Context<AppEnv>, loaded: Loaded): ScopeAt {
+  return async (refs) => {
+    const denier = await resourceDenierAtRef(scopeContext(c, loaded), async () => refs);
+    return denier ? (path: string) => denier.isDenied(path) : null;
+  };
+}
+
+/** The most configs one scoped list page reads: each version and its parent. */
+const SCOPED_PAGE_CONFIG_READS = 2 * CONFIG_VERSIONS_SCOPED_PAGE_MAX + 1;
+
+/** The caller's scope for a list page: each version's config read once (see `resourceDeniersAtVersions`). */
+function listScope(c: Context<AppEnv>, loaded: Loaded): ListScope {
+  return async (refs) => {
+    const deniers = await resourceDeniersAtVersions(scopeContext(c, loaded), refs, SCOPED_PAGE_CONFIG_READS);
+    if (!deniers) return null;
+    return {
+      at: (ref) => {
+        const denier = deniers.at(ref);
+        return denier === undefined ? undefined : denier ? (path: string) => denier.isDenied(path) : null;
+      },
+    };
+  };
 }
 
 /** The project, its served config volume and the writer for a write; a response when it may not write. */
@@ -107,7 +136,10 @@ async function forWrite(c: Context<AppEnv>) {
   const projectId = workspaceIdParam(c);
   const loaded = await loadProjectForUser(c, projectId, 'read');
   if (!loaded) return { response: c.json({ error: 'Not found' }, 404) as Response };
-  await assertAgentSessionWorkspaceAllowsRepository(c, loaded.row.accountId, projectId);
+  // A write reads the files it restores or reverts: the read right of `GET /files` first. As a
+  // repository action it also runs `assertAgentSessionWorkspaceAllowsRepository` (an agent session
+  // whose workspace has no repository access: 403 `session_repository_access_denied`).
+  await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_FILE_READ);
   const cv = await servedConfigVolume(loaded.row);
   if (!cv) return { response: refuse(c, configVolumeOff()) };
   const writer: ConfigWriter = {
@@ -115,6 +147,7 @@ async function forWrite(c: Context<AppEnv>) {
     authType: (c.get('authType') as string | undefined) ?? '',
     sessionPrincipal: isProjectSessionPrincipal(c),
     agentGrant: getAgentGrant(c),
+    hiddenAt: hiddenAt(c, loaded),
   };
   const denied = await directApplyRefusal(writer, loaded.row);
   if (denied) return { response: refuse(c, denied) };
@@ -127,7 +160,9 @@ const WRITE_ANSWERS =
   'Refusals of the one write path are sent unchanged: the body is the refusal (`status: "refused"`, `http_status`, `code`, `error` and its detail). ' +
   '409 `config_volume_off`: the workspace keeps its config in git. 409 `config_change_needs_review`: an agent session may not save without review ' +
   '(the flag `change_request_automerge` is off, or the agent does not hold `project.config.automerge`); nothing was saved. ' +
-  "403 for a person without `project.gitops.push`.";
+  '403 without `project.file.read`, and for a person without `project.gitops.push`. ' +
+  '404 `config_file_not_found`, naming no path: the write touches a file the caller\'s agent and skill scope hides; nothing was saved. ' +
+  'Every refusal has the shape `status: "refused"`, `http_status`, `code`, `error` and its detail.';
 
 export function registerConfigVersionRoutes(): void {
   projectsApp.openapi(
@@ -171,7 +206,9 @@ export function registerConfigVersionRoutes(): void {
       path: '/{workspaceId}/config/versions',
       tags: ['config'],
       summary: 'List config versions, newest first',
-      description: `Each version with its id, parent, author, message, time and the paths it changed. \`limit\` from 1 to ${CONFIG_VERSIONS_PAGE_MAX} (default ${CONFIG_VERSIONS_PAGE_DEFAULT}); send \`next_cursor\` as \`cursor\` for the next page.`,
+      description:
+        `Each version with its id, parent, author, message, time and the paths it changed, and \`head\`, the current version. \`limit\` from 1 to ${CONFIG_VERSIONS_PAGE_MAX} (default ${CONFIG_VERSIONS_PAGE_DEFAULT}); send \`next_cursor\` as \`cursor\` for the next page. ` +
+        `Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out; when that scope applies, a page holds at most ${CONFIG_VERSIONS_SCOPED_PAGE_MAX} versions, and a version whose config cannot be read lists no paths.`,
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string() }),
@@ -186,14 +223,17 @@ export function registerConfigVersionRoutes(): void {
       const ready = await forRead(c);
       if ('response' in ready) return ready.response as never;
       const query = c.req.valid('query');
+      const scoped = await resourceScopeApplies(scopeContext(c, ready.loaded));
+      const asked = query.limit ?? CONFIG_VERSIONS_PAGE_DEFAULT;
+      const limit = scoped ? Math.min(asked, CONFIG_VERSIONS_SCOPED_PAGE_MAX) : asked;
       return (await answering(c, ready.projectId, async () =>
         send(
           c,
           await listConfigVersionPage(
             ready.cv,
             ready.projectId,
-            { limit: query.limit ?? CONFIG_VERSIONS_PAGE_DEFAULT, ...(query.cursor !== undefined ? { cursor: query.cursor } : {}) },
-            await visibleTo(c, ready.loaded),
+            { limit, ...(query.cursor !== undefined ? { cursor: query.cursor } : {}) },
+            scoped ? listScope(c, ready.loaded) : null,
           ),
         ),
       )) as never;
@@ -207,7 +247,8 @@ export function registerConfigVersionRoutes(): void {
       tags: ['config'],
       summary: 'Read one config version: its files and its diff',
       description:
-        'The version, every file it holds (sha256, size, mode), and its diff against its parent: per path `added`, `removed` or `changed`, with a unified text diff for a text file under the bound (`patch_omitted` says why there is none). ' +
+        `The version, its files (sha256, size, mode; the first ${CONFIG_VERSION_FILES_MAX} in byte order, \`files_truncated\` when it holds more), and its diff against its parent: per path \`added\`, \`removed\` or \`changed\`, with a unified text diff for a text file under the bound (\`patch_omitted\` says why there is none). ` +
+        "Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out. " +
         '400 `config_version_invalid` for a malformed id; 404 `config_version_not_found` for a version the config does not hold.',
       ...auth,
       request: { params: VersionIdParams },
@@ -219,7 +260,7 @@ export function registerConfigVersionRoutes(): void {
       if ('response' in ready) return ready.response as never;
       const invalid = versionIdRefusal(versionId);
       if (invalid) return refuse(c, invalid) as never;
-      return (await answering(c, ready.projectId, async () => send(c, await readConfigVersionDetail(ready.cv, ready.projectId, versionId, await visibleTo(c, ready.loaded))))) as never;
+      return (await answering(c, ready.projectId, async () => send(c, await readConfigVersionDetail(ready.cv, ready.projectId, versionId, hiddenAt(c, ready.loaded))))) as never;
     },
   );
 
@@ -232,6 +273,7 @@ export function registerConfigVersionRoutes(): void {
       description:
         'Makes the head equal to `version` for `paths` (every path when omitted) as one new version, with the message `Restore <paths or all> to <version>` and the caller\'s `message` after it. ' +
         'Every check of a change applies. Paths that already match: 200 with `noop`. More paths than one change names: 400 `config_change_too_large`, nothing saved. ' +
+        "Without `paths`, the paths the caller's agent and skill scope hides are left out. A path that already matched and that another write moves before the save: 409 `config_conflict`, nothing saved. " +
         WRITE_ANSWERS,
       ...auth,
       request: {

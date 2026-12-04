@@ -397,6 +397,61 @@ export async function resourceDenierAtRef(
   };
 }
 
+/** Whether the agent and skill scope applies to this caller (see `scopeApplies`): no config is read. */
+export async function resourceScopeApplies(ctx: ResourceAccessContext): Promise<boolean> {
+  return scopeApplies(ctx);
+}
+
+/** The configs {@link resourceDeniersAtVersions} reads at once. */
+const VERSION_CONFIG_READS_AT_ONCE = 4;
+
+/**
+ * {@link resourceDenierAtRef} for many versions at once (a list of config
+ * versions): the head config is read once, and the config at each of `refs`
+ * once, at most `max` of them. Null when the scope does not apply to the
+ * caller. `at(ref)` answers the denier of a read at that ref (the head
+ * config's and the ref's; null when neither denies a path), or `undefined`
+ * when the ref's config failed to load or `ref` is past `max`: the caller
+ * cannot decide that ref's paths and hides them.
+ */
+export async function resourceDeniersAtVersions(
+  ctx: ScopedRequest,
+  refs: string[],
+  max: number,
+): Promise<{ at: (ref: string) => ResourceDenier | null | undefined } | null> {
+  if (!(await scopeApplies(ctx))) return null;
+  const scope = await headScope(ctx);
+  const head = scope && buildResourceDenier(scope.config, scope.okAgents, scope.okSkills);
+  const versions = [...new Set(refs.filter((ref) => !!ref && ref !== ctx.row.defaultBranch))].slice(0, Math.max(0, max));
+  let gitProject: ReturnType<typeof withProjectGitAuth> | undefined;
+  const git = () => (gitProject ??= withProjectGitAuth(ctx.row));
+  const loaded = new Map<string, ResourceDenier | null | undefined>();
+  for (let i = 0; i < versions.length; i += VERSION_CONFIG_READS_AT_ONCE) {
+    await Promise.all(versions.slice(i, i + VERSION_CONFIG_READS_AT_ONCE).map(async (ref) => {
+      try {
+        loaded.set(ref, await denierFromConfig(await declaredResourcesAt(ctx.row, ref, git), ctx));
+      } catch (err) {
+        logger.warn('[resource-denier] config load at a version failed; its paths stay hidden', { projectId: ctx.projectId, error: errorMessage(err) });
+        loaded.set(ref, undefined);
+      }
+    }));
+  }
+  return {
+    at: (ref) => {
+      if (ref === ctx.row.defaultBranch) return head;
+      const atRef = loaded.get(ref);
+      if (atRef === undefined) return undefined;
+      const deniers = [head, atRef].filter((d): d is ResourceDenier => d !== null);
+      if (deniers.length <= 1) return deniers[0] ?? null;
+      return {
+        isDenied: (path) => deniers.some((d) => d.isDenied(path)),
+        containsDenied: (subtree) => deniers.some((d) => d.containsDenied(subtree)),
+        denied: deniers.flatMap((d) => d.denied),
+      };
+    },
+  };
+}
+
 /** A committed resource mutation must not leave the IAM picker on its old catalog. */
 export function invalidateProjectResourceConfig(projectId: string): void {
   configWithFilesMemo.invalidate(projectId);
