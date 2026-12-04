@@ -19,6 +19,7 @@ import {
   featureNotSupportedResponse,
 } from './shared';
 import { workspaceIdParam } from '../../shared/route-params';
+import { requestConfigWriter } from '../../middleware/config-writer';
 
 export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: ConnectorRouterDeps): void {
   // ── Admin: re-materialize from kortix.yaml ───────────────────────────────
@@ -60,7 +61,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       },
       responses: {
         200: json(CrudOkSchema, 'Mode updated'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -88,10 +89,10 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
           400,
         );
       }
-      const result = await deps.setCredentialMode(projectId, admin.accountId, slug, mode);
+      const result = await deps.setCredentialMode(projectId, admin.accountId, slug, mode, requestConfigWriter(c, admin.accountId));
       return result.ok
         ? c.json({ ok: true, sync: result.sync })
-        : c.json({ error: result.error }, result.status as 400 | 409 | 502);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 
@@ -148,7 +149,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       },
       responses: {
         200: json(CrudOkSchema, 'Sensitive flag updated'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -166,10 +167,10 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       if (typeof body?.sensitive !== 'boolean') {
         return c.json({ error: 'sensitive must be a boolean' }, 400);
       }
-      const result = await deps.setSensitive(projectId, admin.accountId, slug, body.sensitive);
+      const result = await deps.setSensitive(projectId, admin.accountId, slug, body.sensitive, requestConfigWriter(c, admin.accountId));
       return result.ok
         ? c.json({ ok: true, sync: result.sync })
-        : c.json({ error: result.error }, result.status as 400 | 409 | 502);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 
@@ -187,7 +188,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       },
       responses: {
         200: json(CrudOkSchema, 'Renamed'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -204,10 +205,10 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       }
       const name = typeof body?.name === 'string' ? body.name : '';
       if (!name.trim()) return c.json({ error: '`name` is required' }, 400);
-      const result = await deps.setConnectorName(projectId, admin.accountId, slug, name);
+      const result = await deps.setConnectorName(projectId, admin.accountId, slug, name, requestConfigWriter(c, admin.accountId));
       return result.ok
         ? c.json({ ok: true, sync: result.sync })
-        : c.json({ error: result.error }, result.status as 400 | 409 | 502);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 
@@ -282,7 +283,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       },
       responses: {
         200: json(CrudOkSchema, 'Policies updated'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -302,7 +303,7 @@ export function registerConnectorSettingsRoutes(app: OpenAPIHono, deps: Connecto
       if (!policies) return c.json({ error: '`policies` must be an array' }, 400);
       const policySet = policySetQueryOf(c);
       if (policySet && 'error' in policySet) return c.json(policySet, 400);
-      const result = await deps.setConnectorPolicies(projectId, admin.accountId, slug, policies, policySet?.name ?? null);
+      const result = await deps.setConnectorPolicies(projectId, admin.accountId, slug, policies, policySet?.name ?? null, requestConfigWriter(c, admin.accountId));
       return crudResponse(c, result);
     },
   );
@@ -375,7 +376,7 @@ function crudResponse(
   extra: Record<string, unknown> = {},
 ) {
   if (!result.ok) {
-    return c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 502);
+    return c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
   }
   return c.json({ ok: true, sync: result.sync, ...extra }, 200);
 }
@@ -426,7 +427,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       },
       responses: {
         200: json(OpaqueSchema, 'Policy set saved'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: Context) => {
@@ -468,7 +469,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
         );
         rules = templatePolicies(body.template, connector?.actions ?? [], connector?.provider);
       }
-      const result = await deps.upsertConnectorPolicySet(projectId, admin.accountId, slug, name, description, rules);
+      const result = await deps.upsertConnectorPolicySet(projectId, admin.accountId, slug, name, description, rules, requestConfigWriter(c, admin.accountId));
       return crudResponse(
         c,
         result,
@@ -492,7 +493,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       },
       responses: {
         200: json(OpaqueSchema, 'Policy set renamed'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: Context) => {
@@ -509,7 +510,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       }
       const to = typeof body?.name === 'string' ? body.name.trim() : '';
       if (!to) return c.json({ error: '`name` is required', code: 'invalid_policy_set_name' }, 400);
-      const result = await deps.renameConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, to);
+      const result = await deps.renameConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, to, requestConfigWriter(c, admin.accountId));
       return crudResponse(c, result);
     },
   );
@@ -524,7 +525,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       request: { params: ProjectSlugPolicySetParam },
       responses: {
         200: json(OpaqueSchema, 'Policy set deleted'),
-        ...errors(400, 403, 404, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: Context) => {
@@ -533,7 +534,7 @@ function registerConnectorPolicySetRoutes(app: OpenAPIHono, deps: ConnectorRoute
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.deleteConnectorPolicySet) return featureNotSupportedResponse(c, 'connector_policy_sets');
-      const result = await deps.deleteConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!);
+      const result = await deps.deleteConnectorPolicySet(projectId, admin.accountId, slug, c.req.param('name')!, requestConfigWriter(c, admin.accountId));
       return crudResponse(c, result);
     },
   );
@@ -579,7 +580,7 @@ export function registerProjectPolicyRoutes(app: OpenAPIHono, deps: ConnectorRou
       },
       responses: {
         200: json(CrudOkSchema, 'Policies replaced'),
-        ...errors(400, 403, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     // Manual parse kept: original does per-policy validation with indexed error
@@ -641,10 +642,11 @@ export function registerProjectPolicyRoutes(app: OpenAPIHono, deps: ConnectorRou
         admin.accountId,
         policies,
         defaultMode,
+        requestConfigWriter(c, admin.accountId),
       );
       return result.ok
         ? c.json({ ok: true, sync: result.sync })
-        : c.json({ error: result.error }, result.status as 400 | 409 | 502);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 }

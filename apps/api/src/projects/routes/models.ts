@@ -37,7 +37,7 @@ import { agentNotDeclaredError } from '../agents';
 import { hiddenResourcesForRequest } from '../lib/project-resources';
 import { builtinAgentWriteRefusal, enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
 import { readAgentBlockV2 } from '../lib/agent-config-v2';
-import { loadManifestForEdit } from '../lib/triggers';
+import { loadManifestForEdit, manifestReadRefusal } from '../lib/triggers';
 import { rethrowConfigVolumeUnavailable } from '../config-source';
 import type { ProjectRow } from '../lib/serializers';
 import { rethrowDatabaseError } from '../../shared/database-errors';
@@ -517,6 +517,8 @@ export function registerModelsRoutes(): void {
         } catch (e) {
           rethrowDatabaseError(e);
           rethrowConfigVolumeUnavailable(e);
+          const readRefused = manifestReadRefusal(e);
+          if (readRefused) return c.json(readRefused.body, readRefused.status);
           return c.json(
             { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
             400,

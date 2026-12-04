@@ -41,6 +41,7 @@ import {
 import { rethrowDatabaseError } from '../../shared/database-errors';
 import { captureConnectorEvent, connectorAppLabel } from '../analytics';
 import { workspaceIdParam } from '../../shared/route-params';
+import { requestConfigWriter } from '../../middleware/config-writer';
 
 
 
@@ -254,7 +255,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       },
       responses: {
         200: json(CrudOkSchema, 'Created/updated'),
-        ...errors(400, 403, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     // Manual parse kept: the connector draft is an opaque record validated
@@ -305,7 +306,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         }
       }
       try {
-        const result = await deps.createConnector(projectId, admin.accountId, body, admin.userId);
+        const result = await deps.createConnector(projectId, admin.accountId, body, admin.userId, requestConfigWriter(c, admin.accountId));
         // `app` is the catalog app (gmail); `slug` is the customer's own name and stays out.
         if (result.ok) {
           captureConnectorEvent(c, {
@@ -319,7 +320,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         }
         return result.ok
           ? c.json({ ok: true, sync: result.sync, authDiscovery })
-          : c.json(result.body ?? { error: result.error }, result.status as 400 | 403 | 409 | 502);
+          : c.json(result.body ?? { error: result.error }, result.status as 400 | 403 | 404 | 409 | 422 | 502 | 503);
       } catch (err) {
         const validation = allowedSourceValidationResponse(c, err);
         if (validation) return validation;
@@ -339,7 +340,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       request: { params: ProjectSlugParam },
       responses: {
         200: json(OkSchema, 'Deleted'),
-        ...errors(400, 403, 409, 501, 502),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -348,10 +349,10 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       const admin = await deps.resolveAdmin(c, projectId);
       if (!admin) return c.json({ error: 'forbidden' }, 403);
       if (!deps.deleteConnector) return featureNotSupportedResponse(c, 'connector_delete');
-      const result = await deps.deleteConnector(projectId, slug);
+      const result = await deps.deleteConnector(projectId, slug, requestConfigWriter(c, admin.accountId));
       return result.ok
         ? c.json({ ok: true })
-        : c.json({ error: result.error }, result.status as 400 | 409 | 502);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 
@@ -505,7 +506,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       },
       responses: {
         200: json(CrudOkSchema, 'Binding updated, with the MCP re-sync it ran'),
-        ...errors(400, 403, 404, 409, 501),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -532,10 +533,11 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
         projectId,
         slug,
         parsed.data.secret_identifier,
+        requestConfigWriter(c, admin.accountId),
       );
       return result.ok
         ? c.json({ ok: true, ...(result.sync ? { sync: result.sync } : {}) })
-        : c.json({ error: result.error }, result.status as 404 | 409);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 

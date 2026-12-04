@@ -12,14 +12,17 @@
  * What the caller owns, before it calls: loading the project with read
  * access (`loadProjectForUser(..., 'read')`), the agent-session workspace
  * check (`assertAgentSessionWorkspaceAllowsRepository`), and the right to
- * land the change: `project.gitops.push` for a direct write, the merge rules
- * for a change-request merge, `project.config.automerge` for an automerge.
- * An automerge caller never passes `allowSecrets`.
+ * land the change: a direct writer checks its route's action (only the file
+ * editor also checks `project.gitops.push`, as it does on git), the merge
+ * rules for a change-request merge, `project.config.automerge` for an
+ * automerge. An automerge caller never passes `allowSecrets`.
  *
  * Both stores run the same checks, in the same order, on what they read
- * through the store that will be written; only the save differs. One change
- * by one actor has the same outcome on both stores: a flag flip never changes
- * who may write what.
+ * through the store that will be written; only the save differs. Today's
+ * direct git writes do not come through here and run none of these checks,
+ * so on the volume a direct writer also takes the section checks below: the
+ * writers whose answer differs are listed in the header of
+ * `projects/lib/config-save.ts`.
  *
  * First, once, before any storage call: the change itself (a path that names
  * no file, holds a control character (C0, DEL, C1), holds what git reads as

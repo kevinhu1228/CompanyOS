@@ -64,8 +64,9 @@ export const CONFIG_VOLUME_UNAVAILABLE_CODE = 'config_volume_unavailable';
  * or busy (`503`, `429`; `drives/volumes.ts` reads a network failure, and a
  * `403` or `422` that is not a quota or size refusal, as `503`), a file index
  * still building after the read's waits (`409 index_pending`), the volume
- * gone (`404 volume_not_found`, `gone`), or the read deadline passed
- * ({@link ConfigReadDeadlineError}). This store throws it for every such read,
+ * gone (`404 volume_not_found`, `gone`), the read deadline passed
+ * ({@link ConfigReadDeadlineError}), or a manifest read whose version is still
+ * uncompiled after its compiles. This store throws it for every such read,
  * a manifest read without `rethrowReadErrors` included: an outage is never
  * "no manifest". Every route answers it with {@link configVolumeUnavailableBody}:
  * `503` and `Retry-After: 10` (http-errors.ts, the file routes), never a `500`.
@@ -321,7 +322,10 @@ export function volumeConfigReader(project: { projectId: string; manifestPath: s
       for (let compiles = 0; ; compiles++) {
         const read = await deadline.within(readCompiledConfig(projectId, { manifestPath, ...(at !== undefined ? { at } : {}) }), null);
         if (read === null || read.status !== 'uncompiled') return read;
-        if (compiles === MAX_COMPILES) throw new Error(`The config of project ${projectId} is still uncompiled after ${MAX_COMPILES} compiles (version ${read.versionId})`);
+        // A state a retry can outlast (the head moved on under each compile): 503, never a 400 or "no manifest".
+        if (compiles === MAX_COMPILES) {
+          throw new ConfigVolumeUnavailableError(projectId, `The config of project ${projectId} is still uncompiled after ${MAX_COMPILES} compiles (version ${read.versionId})`);
+        }
         cv ??= await deadline.within(findConfigVolume(projectId), null);
         if (!cv) return null;
         await compile(cv, read.versionId, deadline);

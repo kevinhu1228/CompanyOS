@@ -3,7 +3,7 @@
  * (or clearing it) commits the change to the file before the row changes.
  */
 import { eq } from 'drizzle-orm';
-import { withProjectGitAuth } from '../projects/surface';
+import { servedConfigVolumeHead, withProjectGitAuth, type ConfigWriterRef } from '../projects/surface';
 import { db } from '../shared/db';
 import { mutateManifestWithRetry, type ManifestCommitResult } from './manifest-mutation';
 import { projectsView } from '../workspaces/rows';
@@ -20,14 +20,17 @@ export function withAuthSecret(entry: Row, secret: string | null): Row {
   return Object.keys(auth).length ? { ...rest, auth } : rest;
 }
 
-export async function commitConnectorAuthSecret(projectId: string, slug: string, secret: string | null): Promise<ManifestCommitResult> {
+export async function commitConnectorAuthSecret(projectId: string, slug: string, secret: string | null, writer?: ConfigWriterRef): Promise<ManifestCommitResult> {
   const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
-  let project: Awaited<ReturnType<typeof withProjectGitAuth>>;
-  try {
-    project = await withProjectGitAuth(row);
-  } catch (error) {
-    return { ok: false, error: (error as Error).message || 'failed to read kortix.yaml', status: 409 };
+  // Served from its config volume: the store is decided first, and no git credential is resolved (as `commitProjectName`).
+  let project: Parameters<typeof mutateManifestWithRetry>[0] = row;
+  if (!(await servedConfigVolumeHead(row))) {
+    try {
+      project = await withProjectGitAuth(row);
+    } catch (error) {
+      return { ok: false, error: (error as Error).message || 'failed to read kortix.yaml', status: 409 };
+    }
   }
   return mutateManifestWithRetry(project, `the connector ${slug} credential was being bound`, (manifest) => {
     const list = Array.isArray(manifest.raw.connectors) ? [...(manifest.raw.connectors as Row[])] : [];
@@ -39,5 +42,5 @@ export async function commitConnectorAuthSecret(projectId: string, slug: string,
     list[index] = next;
     manifest.raw.connectors = list;
     return { ok: true, commitMessage: `chore: ${secret ? 'bind' : 'unbind'} connector ${slug} credential` };
-  });
+  }, writer);
 }

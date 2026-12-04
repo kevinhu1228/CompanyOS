@@ -28,7 +28,7 @@ import {
 } from '../projects/connectors';
 import { type GitBackedProject, isRepoFileNotFoundError } from '../projects/git';
 import { mapWithConcurrency } from '../shared/map-with-concurrency';
-import { MANIFEST_PROJECT_NAME_KEY, configReaderAt, configSourceFor, metadataMerge, projectNameAction, renameAccountOfSoleProject, withProjectGitAuth } from '../projects/surface';
+import { MANIFEST_PROJECT_NAME_KEY, configReaderAt, configSourceFor, metadataMerge, projectNameAction, renameAccountOfSoleProject, servedConfigVolumeHead, withProjectGitAuth } from '../projects/surface';
 import { extractProjectPolicies } from '../projects/policies';
 import { hideSupersededSlack } from './channel-rules';
 import {
@@ -283,7 +283,10 @@ export async function discoverDraftConnectorAuth(
 ): Promise<ConnectorAuthDiscovery> {
   const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   if (!row) throw new Error('project not found');
-  return discoverConnectorAuthFromSource(await withProjectGitAuth(row), draft);
+  // Served from its config volume: the store is decided first, and the spec
+  // reader reads the volume (`gitAuth: 'none'`), so no git credential is resolved.
+  const project: GitBackedProject = (await servedConfigVolumeHead(row)) ? { ...row, gitAuthToken: null } : await withProjectGitAuth(row);
+  return discoverConnectorAuthFromSource(project, draft);
 }
 
 /** Exported for contract tests (`unit-connector-spec-load-discovery.test.ts`). */
@@ -544,19 +547,23 @@ async function syncProjectConnectorsFenced(
   const errors: SyncResult['errors'] = [];
   // No credential when it cannot be resolved: the git store then resolves it
   // itself (`ensureMirrorAccess`). The null token keeps the config source from
-  // resolving it a second time.
+  // resolving it a second time. A workspace served from its config volume is
+  // decided first: every read below reads the volume, so no git credential is
+  // resolved and none can fail.
   let gitProject: GitBackedProject = { ...row, gitAuthToken: null };
-  try {
-    gitProject = await withTimeout(
-      withProjectGitAuth(row),
-      connectorAuthTimeoutMs(),
-      `resolve git auth ${projectId}`,
-    );
-  } catch (error) {
-    errors.push({
-      slug: '(git-auth)',
-      error: error instanceof Error ? error.message : String(error),
-    });
+  if (!(await servedConfigVolumeHead(row))) {
+    try {
+      gitProject = await withTimeout(
+        withProjectGitAuth(row),
+        connectorAuthTimeoutMs(),
+        `resolve git auth ${projectId}`,
+      );
+    } catch (error) {
+      errors.push({
+        slug: '(git-auth)',
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
   }
 
   let manifest: ParsedManifest | null = null;

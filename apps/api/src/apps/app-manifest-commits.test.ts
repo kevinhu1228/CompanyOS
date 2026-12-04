@@ -17,6 +17,8 @@ mock.module('../shared/db', () => ({
 }));
 const git = { error: null as Error | null };
 mock.module('../projects/surface', () => ({
+  // Not served from a config volume: the git path, which resolves the git credential.
+  servedConfigVolumeHead: async () => null,
   withProjectGitAuth: async () => {
     if (git.error) throw git.error;
     return { row: 'project' };

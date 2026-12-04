@@ -1650,3 +1650,59 @@ flow(
     }
   },
 );
+
+// ── AGP-16 — a governed agent points the default agent only at a grant it holds ──
+// Every `default` session runs with the default agent's grant. An agent with
+// project.agent.write may move the default only to an agent whose grant it
+// holds itself (the shared grant ceiling, iam/agent-grant-ceiling.ts).
+flow(
+  'AGP-16',
+  {
+    domain: 'agent-principals',
+    requires: ['database'],
+    timeoutMs: 180_000,
+    routes: ['PUT /v1/workspaces/:projectId/default-agent', 'GET /v1/workspaces/:projectId/files/content'],
+  },
+  async (ctx) => {
+    const { world } = await governedWorld(ctx);
+    const roster = manifest({
+      worker: { kortix_permissions: ['project.agent.write', 'project.file.read'], connectors: [], secrets: [] },
+      narrow: { kortix_permissions: ['project.agent.write'], connectors: [], secrets: [] },
+      wide: { kortix_permissions: ['project.agent.write', 'project.file.read', 'project.secret.read'], connectors: [], secrets: [] },
+    });
+    const setDefault = (client: AgentSession['client'], agent: string) =>
+      client.put('/v1/workspaces/:projectId/default-agent', { agent }, { params: { projectId: world.projectId } });
+    const committedManifest = async () =>
+      (await world.owner.get('/v1/workspaces/:projectId/files/content', { params: { projectId: world.projectId }, query: { path: 'kortix.yaml' } }))
+        .status(200)
+        .json<{ content: string }>().content;
+    const mirrored = async () =>
+      (await world.db.query("SELECT metadata->>'default_agent' AS agent FROM kortix.projects WHERE project_id = $1", [world.projectId])).rows[0]?.agent ?? null;
+    try {
+      let worker!: AgentSession;
+      await ctx.step('commit agents worker, narrow and wide (wide also holds project.secret.read); a session of worker', async () => {
+        await world.writeManifest(roster);
+        worker = await world.mintAgentSession({ agent: 'worker', launcher: ctx.P.OWNER });
+      });
+
+      await ctx.step('worker points the default at wide → 403 agent_grant_escalation naming project.secret.read; kortix.yaml and the mirror unchanged', async () => {
+        const before = await committedManifest();
+        const mirrorBefore = await mirrored();
+        assertDenial(await setDefault(worker.client, 'wide'), 'agent_grant_escalation', 'project.secret.read');
+        if ((await committedManifest()) !== before) throw new Error('a refused default-agent change was committed');
+        if ((await mirrored()) !== mirrorBefore) throw new Error(`the default-agent mirror changed to ${await mirrored()}`);
+      });
+
+      await ctx.step('worker points the default at narrow (a grant it holds) → 200, kortix.yaml names narrow', async () => {
+        (await setDefault(worker.client, 'narrow')).status(200).body().has('$.default_agent', 'narrow');
+        if (!/^default_agent: narrow$/m.test(await committedManifest())) throw new Error('kortix.yaml does not name narrow');
+      });
+
+      await ctx.step('the owner (a person) points the default at wide → 200', async () => {
+        (await setDefault(world.owner, 'wide')).status(200).body().has('$.default_agent', 'wide');
+      });
+    } finally {
+      await world.close();
+    }
+  },
+);

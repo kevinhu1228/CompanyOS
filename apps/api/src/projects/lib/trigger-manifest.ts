@@ -6,7 +6,13 @@ import { commitMultipleFilesToBranch } from '../git/branches';
 import { isRemotePushPolicyRejection, isTransientGitMirrorError } from '../git/mirror';
 import { MANIFEST_FILENAME, type GitTriggerSpec, type ParsedManifest, manifestWrites, synthesizeBlankManifest, triggerSpecToOnRunEntry, triggerSpecToFlatEntry } from '../triggers';
 import { configReaderAt, type ConfigRefReader } from '../config-source';
+import { ConfigVolumeNoManifestError } from '../config-source/volume';
+import { DriveStorageError } from '../../drives/volumes';
 import { withProjectGitAuth } from './git';
+import { isVolumeVersion, saveConfigChange, type ConfigWriterRef } from './config-save';
+
+/** A manifest write that did not land: its status, and on a config volume refusal its code and response body. */
+export type ManifestCommitFailure = { error: string; status: number; code?: string; body?: Record<string, unknown> };
 import type { ProjectRow } from './serializers';
 
 /**
@@ -65,13 +71,30 @@ async function gitAuthOr502<T>(
  * unforced read on another replica serves the manifest from before the save.
  * Editor reads are not a hot path; one `git fetch` per read is the price of
  * showing what was committed. A workspace served from its config volume reads
- * the volume head (`configReaderAt`): never stale, and a write of its config is
- * refused (409 `served_from_config_volume`) until the volume takes writes.
+ * the volume head (`configReaderAt`): never stale, and the manifest carries the
+ * version it was read at (`commit`, `vc_…`), which `commitManifest` saves on.
  * `reader`: the caller's reader of the default branch, when it reads more
  * files with it (one git-auth resolve for all of them).
- * `rethrowReadErrors`: a read that failed throws instead of answering the
- * blank manifest. A reader of rules sets it on a workspace its config volume
- * serves (`readRulesManifest`): there a failed read is never "no rule".
+ * `rethrowReadErrors`: on git, a read that failed throws instead of answering
+ * the blank manifest.
+ *
+ * On the config volume the blank manifest is never the answer: its `worker`
+ * agent holds every grant, and a writer that saved it plus its edit would
+ * replace kortix.yaml. So the volume read is always strict:
+ * - a read that failed throws the store's error (an outage: its 503;
+ *   anything else: `manifestReadRefusal` gives its status and code);
+ * - a version with no manifest at `manifest_path` throws
+ *   `ConfigVolumeNoManifestError` (409 `config_volume_no_manifest`).
+ * Git keeps the blank manifest for a repository without kortix.yaml: its
+ * save sends `revision: null`, which the commit refuses when a file exists.
+ *
+ * Known gap: an edit saves only the files it changed, with no guard on the
+ * files the manifest imports. `manifestWrites().alsoExpect` is not sent
+ * (`applyConfigChange` has no guard-paths option yet, and a volume read
+ * carries no blob revisions, so the list is empty there). A concurrent edit
+ * of an imported file that the merged result rejects answers 409
+ * `manifest_invalid`, which the retrying funnel does not retry; git answered
+ * a revision conflict and retried.
  */
 export async function loadManifestForEdit(
   project: ManifestProject,
@@ -79,9 +102,30 @@ export async function loadManifestForEdit(
   opts?: { rethrowReadErrors?: boolean },
 ): Promise<ParsedManifest> {
   const at = reader ?? (await configReaderAt(project, project.defaultBranch, { gitAuth: 'eager' }));
-  const existing = await at.readServedManifest({ forceRefresh: true, ...(opts?.rethrowReadErrors ? { rethrowReadErrors: true } : {}) });
+  const strict = opts?.rethrowReadErrors === true || at.store === 'volume';
+  const existing = await at.readServedManifest({ forceRefresh: true, ...(strict ? { rethrowReadErrors: true } : {}) });
   if (existing) return existing;
+  if (at.store === 'volume') throw new ConfigVolumeNoManifestError(project.projectId, at.version ?? '');
   return synthesizeBlankManifest({ name: project.name, manifestPath: project.manifestPath });
+}
+
+/** The body of the 409 a version with no kortix.yaml answers (as session create, session-create.ts). */
+export const CONFIG_VOLUME_NO_MANIFEST_BODY = { error: 'The workspace config has no kortix.yaml.', code: 'config_volume_no_manifest' } as const;
+
+/**
+ * The answer to a failed `loadManifestForEdit` on the config volume: a version
+ * with no manifest is 409 `config_volume_no_manifest`; a storage refusal of a
+ * read (400, 404, 409) keeps its own status and code. Null for any other
+ * error: the caller answers it as before. An outage (503, 429, 409
+ * `index_pending`, a gone volume) never reaches here: call
+ * `rethrowConfigVolumeUnavailable` first, so it answers its 503.
+ */
+export function manifestReadRefusal(error: unknown): { status: 400 | 404 | 409; body: { error: string; code: string } } | null {
+  if (error instanceof ConfigVolumeNoManifestError) return { status: 409, body: { ...CONFIG_VOLUME_NO_MANIFEST_BODY } };
+  if (error instanceof DriveStorageError && (error.status === 400 || error.status === 404 || error.status === 409)) {
+    return { status: error.status, body: { error: `The workspace config cannot be read: ${error.message}`, code: error.code ?? 'config_read_failed' } };
+  }
+  return null;
 }
 
 /** Insert or replace a trigger by slug inside the manifest's triggers array. */
@@ -236,7 +280,14 @@ export async function commitManifest(
   project: ManifestProject,
   manifest: ParsedManifest,
   message: string,
-): Promise<{ ok: true } | { error: string; status: number }> {
+  /**
+   * Who writes. A manifest read from the config volume (`manifest.commit` is
+   * a version id) is saved there, as this writer, with that version as base
+   * (projects/lib/config-save.ts). Without one, the write goes to git, which
+   * refuses a served workspace (409 `served_from_config_volume`).
+   */
+  writer?: ConfigWriterRef,
+): Promise<{ ok: true } | ManifestCommitFailure> {
   // Write back to the SAME file we read (kortix.yaml, kortix.yml, or a custom
   // path) — never a hardcoded name, or the edit would land in a second file
   // the runtime doesn't read.
@@ -248,6 +299,12 @@ export async function commitManifest(
   const writes = manifestWrites(manifest, manifestFile);
   const [first, ...rest] = writes.files;
   if (!first) return { ok: true };
+  if (writer && isVolumeVersion(manifest.commit)) {
+    // `writes.alsoExpect` is not sent: no guard-paths option yet (the known gap in `loadManifestForEdit`).
+    const saved = await saveConfigChange(writer, project, { files: writes.files, removes: writes.deletes, base: manifest.commit, message }, manifestFile);
+    if (saved.ok) return { ok: true };
+    return saved.conflict ? { error: saved.error, status: saved.status } : { error: saved.error, status: saved.status, code: saved.code, body: saved.body };
+  }
   return commitRepoFile(
     project,
     first.path,

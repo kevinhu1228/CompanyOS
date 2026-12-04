@@ -13,6 +13,7 @@ import type { ChannelPlatform } from '../projects/connectors';
 import { db } from '../shared/db';
 import { validateConnectorSecretBinding } from './connector-secret-binding';
 import { commitConnectorAuthSecret } from './manifest-auth-secret';
+import type { ConfigWriterRef } from '../projects/surface';
 import { credentialExists, ensureDefaultConnection } from './credentials';
 import {
   getConnectorConfigFromManifest,
@@ -57,6 +58,7 @@ export async function setConnectorSecretBinding(
   projectId: string,
   slug: string,
   secretIdentifier: string | null,
+  writer?: ConfigWriterRef,
 ) {
   const [connector] = await db
     .select()
@@ -66,8 +68,8 @@ export async function setConnectorSecretBinding(
   if (!connector) return { ok: false as const, error: 'connector not found', status: 404 };
 
   if (secretIdentifier === null) {
-    const declared = await commitConnectorAuthSecret(projectId, slug, null);
-    if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 404 | 409 };
+    const declared = await commitConnectorAuthSecret(projectId, slug, null, writer);
+    if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 400 | 404 | 409 | 422 | 502 | 503, ...(declared.body ? { body: declared.body } : {}) };
     await db
       .update(connectors)
       .set({ authSecret: null, updatedAt: new Date() })
@@ -100,8 +102,8 @@ export async function setConnectorSecretBinding(
 
   // kortix.yaml owns connectors[].auth.secret: commit it first, so a later
   // sync applies the same value and the file never disagrees with the row.
-  const declared = await commitConnectorAuthSecret(projectId, slug, secretIdentifier);
-  if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 404 | 409 };
+  const declared = await commitConnectorAuthSecret(projectId, slug, secretIdentifier, writer);
+  if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 400 | 404 | 409 | 422 | 502 | 503, ...(declared.body ? { body: declared.body } : {}) };
   await db
     .update(connectors)
     .set({ authSecret: secretIdentifier, updatedAt: new Date() })

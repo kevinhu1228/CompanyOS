@@ -114,5 +114,17 @@ export async function seedConfigWriters(projectId: string, accountId: string, pr
   const person = (userId: string): Actor => ({ userId, accountId, credential: { kind: 'jwt' }, ctx: {} });
   const agent: Actor = { userId: owner, accountId, credential: await tokenCredential(token.tokenId, accountId, sessionId), ctx: {} };
   const automerger: Actor = { userId: owner, accountId, credential: await tokenCredential(automergeToken.tokenId, accountId, automergeSessionId), ctx: {} };
-  return { owner: person(owner), editor: person(editor), filer: person(filer), agentWriter: person(agentWriter), agent, automerger, sessionId, ownerId: owner };
+  return {
+    owner: person(owner),
+    editor: person(editor),
+    filer: person(filer),
+    agentWriter: person(agentWriter),
+    agent,
+    automerger,
+    sessionId,
+    ownerId: owner,
+    filerId: filer,
+    /** The governed session's bearer, for a request over HTTP. */
+    agentToken: token.secretKey,
+  };
 }

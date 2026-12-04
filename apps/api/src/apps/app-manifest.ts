@@ -15,7 +15,7 @@ import { appLinks, apps } from '@kortix/db';
 import { validateAppsV2, type ManifestIssue } from '@kortix/manifest-schema';
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import { mutateManifestWithRetry, type ManifestCommitResult } from '../connectors/manifest-mutation';
-import { withProjectGitAuth, withoutAppTriggers } from '../projects/surface';
+import { servedConfigVolumeHead, withProjectGitAuth, withoutAppTriggers, type ConfigWriterRef } from '../projects/surface';
 import { db } from '../shared/db';
 import { AppLimitError, assertAppMachineWithinLimits } from './limits';
 import { UnknownLinkedAppError, resolveAppLinks, writeAppLinks } from './links';
@@ -39,7 +39,7 @@ const isRow = (value: unknown): value is Row => typeof value === 'object' && val
 
 /** The project a manifest commit loaded, or the answer it must return. */
 type ProjectLoad =
-  | { ok: true; project: Awaited<ReturnType<typeof withProjectGitAuth>> }
+  | { ok: true; project: Parameters<typeof mutateManifestWithRetry>[0] }
   | { ok: false; error: string; status: number };
 
 /** The fields of an App update that kortix.yaml can declare. */
@@ -74,11 +74,14 @@ export function declaredAppFields(block: unknown): AppManifestFields {
 /**
  * The project row and git session a manifest commit reads kortix.yaml
  * through: 404 when the project does not exist, 400 when the file cannot be
- * read. Both commits (write and remove) answer the same refusals.
+ * read. Both commits (write and remove) answer the same refusals. A workspace
+ * served from its config volume is decided first and resolves no git
+ * credential (as `commitProjectName`).
  */
 async function loadManifestProject(projectId: string): Promise<ProjectLoad> {
   const [row] = await db.select().from(projectsView).where(eq(projectsView.projectId, projectId)).limit(1);
   if (!row) return { ok: false, error: 'project not found', status: 404 };
+  if (await servedConfigVolumeHead(row)) return { ok: true, project: row };
   try {
     return { ok: true, project: await withProjectGitAuth(row) };
   } catch (error) {
@@ -90,7 +93,7 @@ async function loadManifestProject(projectId: string): Promise<ProjectLoad> {
  * Commit `fields` to `apps.<slug>` in the project's kortix.yaml (adding the
  * block when the App has none). Nothing is committed for an empty change.
  */
-export async function commitAppFields(projectId: string, slug: string, fields: AppManifestFields): Promise<ManifestCommitResult> {
+export async function commitAppFields(projectId: string, slug: string, fields: AppManifestFields, writer?: ConfigWriterRef): Promise<ManifestCommitResult> {
   if (Object.keys(fields).length === 0) return { ok: true };
   const loaded = await loadManifestProject(projectId);
   if (!loaded.ok) return loaded;
@@ -110,7 +113,7 @@ export async function commitAppFields(projectId: string, slug: string, fields: A
     if (error) return { ok: false, error: `${error.path} ${error.message}`, status: 400 };
     manifest.raw.apps = appsNode;
     return { ok: true, commitMessage: `chore: update App ${slug}` };
-  });
+  }, writer);
 }
 
 /** `appsNode` without `slug`, and without every reference to it (`uses`, `display.parent`). */
@@ -140,7 +143,7 @@ export type AppRemovalResult = (ManifestCommitResult & { ok: false }) | { ok: tr
  * `mayRemoveTriggers` a file with such triggers is refused (403), so an App
  * delete never removes a trigger its caller could not delete.
  */
-export async function commitAppRemoval(projectId: string, slug: string, options: { mayRemoveTriggers: boolean }): Promise<AppRemovalResult> {
+export async function commitAppRemoval(projectId: string, slug: string, options: { mayRemoveTriggers: boolean }, writer?: ConfigWriterRef): Promise<AppRemovalResult> {
   const loaded = await loadManifestProject(projectId);
   if (!loaded.ok) return loaded;
   const project = loaded.project;
@@ -162,7 +165,7 @@ export async function commitAppRemoval(projectId: string, slug: string, options:
     if (!declared && removedTriggers.length === 0) return { ok: true, commitMessage: null };
     const triggers = removedTriggers.length > 0 ? ` and its triggers ${removedTriggers.join(', ')}` : '';
     return { ok: true, commitMessage: declared ? `chore: remove App ${slug}${triggers}` : `chore: remove the triggers of App ${slug}: ${removedTriggers.join(', ')}` };
-  });
+  }, writer);
   return result.ok ? { ok: true, removedTriggers } : result;
 }
 

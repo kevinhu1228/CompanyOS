@@ -140,8 +140,12 @@ export {
   runProjectTriggerSweep,
   schedulerSweepIsStale,
   loadManifestForEdit,
+  manifestReadRefusal,
   commitManifest,
 } from './lib/triggers';
+// A config volume version with no kortix.yaml (`loadManifestForEdit` throws it; readers of rules read it as no rule).
+export { ConfigVolumeNoManifestError } from './config-source/volume';
+export { synthesizeBlankManifest } from './manifest-io';
 
 // Every declared agent's grant (consumed by the connectors rules matrix).
 export { extractAgents, grantsByAgent, loadProjectAgents } from './agents';
@@ -331,6 +335,7 @@ export {
 // A manifest write refused while the default branch's kortix.yaml is not YAML (consumed by the HTTP error handler).
 export { CONFIG_VOLUME_SERVED_CODE, ConfigServedFromVolumeError, ManifestWriteRefusedError } from './manifest-io';
 export { refusedServedConfigPaths, servedConfigVolumeHead, volumeServedWriteRule } from './lib/config-volume-head';
+export { isVolumeVersion, saveConfigChange, systemConfigWriter, type ConfigSaveResult, type ConfigWriterContext, type ConfigWriterRef } from './lib/config-save';
 export { notifyConfigSourceSwitched } from './lib/config-convergence-triggers';
 
 // The transfer engine and the workspace split's data movement (consumed by workspaces/split).

@@ -17,7 +17,7 @@ import { db } from '../../shared/db';
 import { logger } from '../../lib/logger';
 import { assignRole, SYSTEM_ACTOR } from '../../iam/assignments';
 import { ensureAgentServiceAccount } from '../../repositories/service-accounts';
-import { ConfigVolumeUnavailableError } from '../../projects/surface';
+import { ConfigVolumeUnavailableError, systemConfigWriter } from '../../projects/surface';
 import { rulesMatrixFromManifest } from '../manifest-policies';
 import { DEFAULT_SLOT_KEY } from '../connection-identity';
 import { connectConnection, revokeConnections } from '../connection-status';
@@ -76,7 +76,7 @@ export async function installKortixVault(projectId: string, accountId: string): 
       provider: 'mcp',
       url: kortixAgentMcpUrl('vault'),
       create_only: true,
-    });
+    }, { writer: systemConfigWriter(accountId) });
     if (!result.ok) logger.warn('[kortix-vault] install on flag failed', { projectId, error: result.error });
     await provisionAgentVaults(projectId, accountId);
   } catch (error) {
@@ -188,7 +188,7 @@ export async function installKortixPayments(projectId: string, accountId: string
       provider: 'mcp',
       url: kortixAgentMcpUrl('payments'),
       create_only: true,
-    });
+    }, { writer: systemConfigWriter(accountId) });
     if (!result.ok) logger.warn('[kortix-payments] install on flag failed', { projectId, error: result.error });
   } catch (error) {
     logger.warn('[kortix-payments] install on flag failed', { projectId, error: error instanceof Error ? error.message : String(error) });
