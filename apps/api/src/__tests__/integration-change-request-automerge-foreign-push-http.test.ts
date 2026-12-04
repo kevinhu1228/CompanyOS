@@ -165,7 +165,7 @@ describe('a push by anyone else to a session branch', () => {
     expect((await fixRun.release()).map((row) => row.status)).toEqual(['open']);
     const held = await autoMergeOf(cr.number);
     expect(held).toMatchObject(FOREIGN_HOLD);
-    expect((held as { reason: string }).reason).toContain('a person must');
+    expect((held as { reason: string }).reason).toContain('moved outside this session\'s own pushes');
     // The stored record names neither commit nor the person.
     for (const named of [fix.slice(0, 12), foreign.slice(0, 12), world.MANAGER]) expect(JSON.stringify(held)).not.toContain(named);
     expect(world.tip('main')).toBe(mainBefore);

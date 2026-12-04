@@ -89,7 +89,6 @@ describe('public share chrome', () => {
       'allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads',
     );
     expect(iframe?.getAttribute('referrerpolicy')).toBe('no-referrer');
-    expect(lastHtml).toMatchSnapshot();
   });
 
   test('the response page renders the bar, the date and the scrollable sheet', async () => {

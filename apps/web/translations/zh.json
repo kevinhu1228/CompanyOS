@@ -28292,7 +28292,8 @@
       "memory": "记忆",
       "members": "成员",
       "review": "审核",
-      "setup": "完成设置"
+      "setup": "完成设置",
+      "bots": "机器人"
     },
     "sections": {
       "agents": "智能体",

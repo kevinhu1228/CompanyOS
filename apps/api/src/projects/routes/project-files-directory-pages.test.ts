@@ -26,7 +26,10 @@ let mirrorDown = false;
 /** Paths the visibility denier hides. */
 let hidden: (path: string) => boolean = () => false;
 
+// Spread the real module: modules this test loads read its other exports (afterDbCommit).
+const realDb = await import('../../shared/db');
 mock.module('../../shared/db', () => ({
+  ...realDb,
   withDbTransaction: <T,>(action: () => Promise<T>): Promise<T> => action(),
   hasDatabase: () => true,
   db: new Proxy({}, {
@@ -65,6 +68,7 @@ const realResources = await import('../lib/project-resources');
 mock.module('../lib/project-resources', () => ({
   ...realResources,
   resourceDenierForRequest: async () => ({ isDenied: (path: string) => hidden(path), containsDenied: () => false }),
+  resourceDenierAtRef: async () => ({ isDenied: (path: string) => hidden(path), containsDenied: () => false }),
 }));
 
 const { projectsApp } = await import('../lib/app');

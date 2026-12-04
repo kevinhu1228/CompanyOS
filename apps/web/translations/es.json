@@ -28292,7 +28292,8 @@
       "memory": "Memoria",
       "members": "Miembros",
       "review": "Revisión",
-      "setup": "Terminar la configuración"
+      "setup": "Terminar la configuración",
+      "bots": "Bots"
     },
     "sections": {
       "agents": "Agentes",
