@@ -427,6 +427,13 @@ describe('the content ends at the visible edge', () => {
   const margin = () => (Array.isArray(content().props.style) ? Object.assign({}, ...content().props.style) : content().props.style).marginBottom;
   const layout = (height: number) => act(() => avoider().props.onLayout({ nativeEvent: { layout: { height } } }));
 
+  test('a fixed sheet bounds its viewport before the native host reports a size', () => {
+    mount({ snapPoints: ['100%'], enableDynamicSizing: false });
+    call((r) => r.present());
+    expect(avoider().props.style.height).toBe(734);
+    expect(avoider().props.style.maxHeight).toBe(734);
+  });
+
   test('a box laid out at the full detent ends the content above the part below the screen (the picker tabs)', () => {
     mount({ snapPoints: ['85%'], enableDynamicSizing: false });
     call((r) => r.present());

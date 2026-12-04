@@ -2021,6 +2021,10 @@ mod tests {
             title: String::new(),
             rect: None,
         };
+        // The first walk of a process pays UI Automation's one-time setup
+        // (~265 ms on a shared windows-latest runner, 2026-12-04, twice in a
+        // row); the budget is for the walks capture makes after that.
+        let _ = ax_tree(&fg, 40, 4000);
         let started = Instant::now();
         let ax = ax_tree(&fg, 40, 4000).expect("an accessibility tree");
         let took = started.elapsed();

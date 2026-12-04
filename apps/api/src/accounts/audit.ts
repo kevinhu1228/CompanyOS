@@ -13,7 +13,7 @@
 //   - DELETE /:accountId/audit/webhooks/:id
 
 import { callerKortixSessionId } from '../middleware/caller-session';
-import { redactPrivateAuditRows } from '../projects/surface';
+import { auditSearchOpenToSql, redactPrivateAuditRows } from '../projects/surface';
 import { createRoute, z } from '@hono/zod-openapi';
 import { auditEventsAll, auditWebhookDeliveries, auditWebhooks } from '@kortix/db';
 import { and, desc, eq, isNull, or } from 'drizzle-orm';
@@ -51,6 +51,7 @@ import type { Context } from 'hono';
 import type { AppEnv } from '../types';
 import { buildFilters } from './audit-filters';
 import { auditIam, requireEntitlement } from './iam/http-helpers';
+import { encodeCsvField } from '../shared/csv-field';
 import { readJsonObject } from '../shared/http-body';
 import { accountIdParam } from '../shared/route-params';
 
@@ -250,6 +251,10 @@ auditRouter.openapi(
     if (pathWorkspaceId && c.get('pathWorkspaceSplitPending') === true && !projectId) {
       conditions.push(or(eq(auditEventsAll.projectId, pathWorkspaceId), isNull(auditEventsAll.projectId))!);
     }
+    const reader = await auditReader(c, accountId);
+    const managesProject = managesProjectOf(c, accountId);
+    const searchOpen = q ? await auditSearchOpenToSql({ accountId, reader, projectIds: projectId ? [projectId] : undefined, managesProject }) : undefined;
+    if (searchOpen) conditions.push(searchOpen);
 
     const rows = await db
       .select()
@@ -263,11 +268,8 @@ auditRouter.openapi(
     const last = fetchedPage[fetchedPage.length - 1];
     const nextCursor = hasMore && last ? `${last.occurredAt.toISOString()}|${last.eventId}` : null;
     // Sessions closed to the reader (private, or in a private channel they are not in): metadata only.
-    const page = await redactPrivateAuditRows(
-      fetchedPage,
-      await auditReader(c, accountId),
-      { searching: Boolean(q), managesProject: managesProjectOf(c, accountId) },
-    );
+    // With `q` the query already left their rows out (`auditSearchOpenToSql`), so the page and cursor count only shown rows.
+    const page = searchOpen ? fetchedPage : await redactPrivateAuditRows(fetchedPage, reader, { searching: Boolean(q), managesProject });
     const names = await auditCredentialNames(page);
 
     return c.json({
@@ -382,15 +384,15 @@ auditRouter.openapi(
 
 const EXPORT_MAX = 10_000;
 
-function csvEscape(value: unknown): string {
+/**
+ * One audit field as a CSV cell (`encodeCsvField`): a number stays a number,
+ * any other value is text, quoted when it needs it, and text a spreadsheet
+ * would run as a formula (`=`, `+`, `-`, `@`) is written as inert text.
+ * `user_agent` and `correlation_id` are request headers.
+ */
+function csvCell(value: unknown): string {
   if (value === null || value === undefined) return '';
-  let s = typeof value === 'string' ? value : JSON.stringify(value);
-  // Quote any field that contains a delimiter, quote, or newline. Quoting
-  // rule: wrap in quotes and double internal quotes (RFC 4180).
-  if (/[",\n\r]/.test(s)) {
-    s = `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
+  return encodeCsvField(typeof value === 'number' || typeof value === 'string' ? value : JSON.stringify(value));
 }
 
 const CSV_HEADERS = [
@@ -528,6 +530,12 @@ auditRouter.openapi(
     }
 
     await flushAuditEvents({ waitMs: AUDIT_READ_FLUSH_BARRIER_MS });
+    const reader = await auditReader(c, accountId);
+    const managesProject = managesProjectOf(c, accountId);
+    // With `q`, rows of sessions closed to the reader never enter the page: the PostgreSQL read leaves
+    // them out in SQL, the archive read drops them before it counts a row. So `X-Audit-Next-Cursor` and
+    // `X-Audit-Complete` follow from the rows this response holds.
+    const searchOpen = q ? await auditSearchOpenToSql({ accountId, reader, projectIds: projectId ? [projectId] : undefined, managesProject }) : undefined;
 
     // Ascending, across the archive (weeks older than HOT_DAYS, S3) and PostgreSQL. A bucket that is
     // not configured means PostgreSQL only.
@@ -537,6 +545,9 @@ auditRouter.openapi(
         accountId,
         cursor: parsedCursor,
         limit: exportLimit,
+        visible: searchOpen
+          ? { where: searchOpen, keep: (events) => redactPrivateAuditRows(events, reader, { searching: true, managesProject }) }
+          : undefined,
         filters: {
           actor,
           actorType,
@@ -556,11 +567,7 @@ auditRouter.openapi(
         },
       },
     );
-    const rows = await redactPrivateAuditRows(
-      page.rows,
-      await auditReader(c, accountId),
-      { searching: Boolean(q), managesProject: managesProjectOf(c, accountId) },
-    );
+    const rows = searchOpen ? page.rows : await redactPrivateAuditRows(page.rows, reader, { searching: Boolean(q), managesProject });
     const hasMore = page.nextCursor !== null;
     const nextCursor = page.nextCursor;
 
@@ -587,7 +594,7 @@ auditRouter.openapi(
     for (const r of rows) {
       const event = serializeAuditEvent(r);
       lines.push(
-        CSV_HEADERS.map((header) => csvEscape(event[header as keyof typeof event])).join(','),
+        CSV_HEADERS.map((header) => csvCell(event[header as keyof typeof event])).join(','),
       );
     }
     return new Response(lines.join('\n'), {

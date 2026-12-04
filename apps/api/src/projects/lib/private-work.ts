@@ -9,11 +9,12 @@
  * session oversight (`hasAccountSessionOversight`, the owner-only Security
  * setting) opens every one, as it opens the sessions themselves.
  */
-import { projectSessions } from '@kortix/db';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { auditEventsAll, projectSessions } from '@kortix/db';
+import { type SQL, and, eq, inArray, or, sql } from 'drizzle-orm';
 import { hasAccountSessionOversight } from '../../iam/session-oversight';
 import { db } from '../../shared/db';
 import { hiddenSpaceIds } from '../../shared/space-access';
+import { projectsView } from '../../workspaces/rows';
 import { sessionListViewerSql } from './session-list';
 
 export interface PrivateWorkReader {
@@ -73,6 +74,66 @@ export async function sessionsClosedTo(input: {
   return closed;
 }
 
+/**
+ * The audit rows a free-text search may return to the reader, as a condition
+ * on `audit_events_all`: no row of a session closed to them. It is the rule
+ * `redactPrivateAuditRows` applies when `searching`, moved into the query, so
+ * the page, `next_cursor` and the export's cursor count only rows the reader
+ * is shown: an empty page never carries a cursor past hidden rows.
+ * `undefined`: no row is closed (session oversight).
+ *
+ * A row is judged by the session it names, in that session's own project,
+ * whatever project the row names (as `redactPrivateAuditRows` judges it).
+ * `projectIds`: the projects whose sessions the rows can name (default: every
+ * project of the account). A session outside them is closed: its private
+ * channels are not known here. So every row `redactPrivateAuditRows` would
+ * drop from a search is already out: a caller need not redact a page this
+ * condition selected.
+ */
+export async function auditSearchOpenToSql(input: {
+  accountId: string;
+  reader: PrivateWorkReader;
+  projectIds?: readonly string[];
+  managesProject: (projectId: string) => Promise<boolean>;
+}): Promise<SQL | undefined> {
+  const { userId, bound } = input.reader;
+  if (bound === null && (await hasAccountSessionOversight(userId, input.accountId))) return undefined;
+  const projectIds = input.projectIds
+    ?? (await db.select({ projectId: projectsView.projectId }).from(projectsView).where(eq(projectsView.accountId, input.accountId))).map((row) => row.projectId);
+  // A session's private channel belongs to its project, so one union serves every project.
+  const hidden = new Set<string>();
+  const managed: string[] = [];
+  const unmanaged: string[] = [];
+  // One project at a time: the IAM memos the first check fills serve the next ones.
+  for (const projectId of projectIds) {
+    for (const id of await hiddenSpaceIds(projectId, userId, bound)) hidden.add(id);
+    (bound === null && (await input.managesProject(projectId)) ? managed : unmanaged).push(projectId);
+  }
+  const s = projectSessions;
+  const inProjects = (ids: string[], canManageProject: boolean) =>
+    ids.length === 0
+      ? undefined
+      : and(
+          inArray(s.projectId, ids),
+          sessionListViewerSql({
+            scope: 'project',
+            allowDeleted: true,
+            viewerId: userId,
+            boundCredentialSessionId: bound,
+            agentPrincipal: input.reader.agentPrincipal,
+            canManageProject,
+            accountSessionOversight: false,
+            hiddenSpaceIds: hidden,
+          }),
+        );
+  const open = or(inProjects(managed, true), inProjects(unmanaged, false)) ?? sql`false`;
+  // NULL is not "open" (see `sessionsClosedTo`). The lookup is one primary-key probe per candidate row.
+  return sql`(${auditEventsAll.sessionId} is null or not exists (
+    select 1 from ${projectSessions}
+     where ${s.sessionId} = ${auditEventsAll.sessionId}
+       and not coalesce((${open}), false)))`;
+}
+
 type AuditLikeRow = {
   accountId: string | null;
   resourceId: string | null;
@@ -107,23 +168,26 @@ export async function redactPrivateAuditRows<T extends AuditLikeRow>(
   reader: PrivateWorkReader,
   opts: { searching: boolean; managesProject: (projectId: string) => Promise<boolean> },
 ): Promise<T[]> {
-  // A row can name a session and no project: its session's project decides.
-  const unplaced = [...new Set(rows.filter((row) => row.sessionId && !row.projectId).map((row) => row.sessionId!))];
-  const projectOfSession = new Map<string, string>();
-  if (unplaced.length > 0) {
+  // A row is judged by its session's own project, never by the project the
+  // row names: the two can differ (a request path names one project, its
+  // credential's session lives in another), and a row with no project still
+  // names its session. The row's account is the log being read: session
+  // oversight there opens it.
+  const accountOf = new Map<string, string>();
+  for (const row of rows) if (row.sessionId && row.accountId && !accountOf.has(row.sessionId)) accountOf.set(row.sessionId, row.accountId);
+  const named = [...accountOf.keys()];
+  const byProject = new Map<string, { accountId: string; sessionIds: string[] }>();
+  // Far below the 65,535 bind-parameter limit per statement.
+  for (let i = 0; i < named.length; i += 5_000) {
     const placed = await db
       .select({ sessionId: projectSessions.sessionId, projectId: projectSessions.projectId })
       .from(projectSessions)
-      .where(inArray(projectSessions.sessionId, unplaced));
-    for (const row of placed) projectOfSession.set(row.sessionId, row.projectId);
-  }
-  const byProject = new Map<string, { accountId: string; sessionIds: string[] }>();
-  for (const row of rows) {
-    const projectId = row.projectId ?? (row.sessionId ? projectOfSession.get(row.sessionId) : undefined);
-    if (!row.accountId || !projectId || !row.sessionId) continue;
-    const entry: { accountId: string; sessionIds: string[] } = byProject.get(projectId) ?? { accountId: row.accountId, sessionIds: [] };
-    entry.sessionIds.push(row.sessionId);
-    byProject.set(projectId, entry);
+      .where(inArray(projectSessions.sessionId, named.slice(i, i + 5_000)));
+    for (const row of placed) {
+      const entry = byProject.get(row.projectId) ?? { accountId: accountOf.get(row.sessionId)!, sessionIds: [] };
+      entry.sessionIds.push(row.sessionId);
+      byProject.set(row.projectId, entry);
+    }
   }
   const closed = new Set<string>();
   for (const [projectId, { accountId, sessionIds }] of byProject) {
