@@ -109,6 +109,13 @@ describe('session principal', () => {
     const [other] = evaluateRefUpdates(session, ctx, [update('refs/heads/dev')]);
     expect(other!.requires).toEqual(['project.gitops.ref.any']);
   });
+
+  test('a push to the default branch needs the actions a trigger on a capability event needs', () => {
+    // A trigger on `change_request.merged` or `handler.failed` landed straight
+    // on main skips the merge gate, which asks for these (requiredManifestActions).
+    const [denial] = evaluateRefUpdates(session, ctx, [update('refs/heads/main')]);
+    expect(denial!.requires).toEqual(expect.arrayContaining(['project.gitops.read', 'project.trigger.read']));
+  });
 });
 
 describe('user principal', () => {

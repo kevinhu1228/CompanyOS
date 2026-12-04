@@ -486,9 +486,12 @@ async function landMerge(
       return { headSha: change.headSha, secrets, result };
     } catch (error) {
       // The stored move is cleared only when git knows its push did not land
-      // (lease or remote rejected, conflict, head moved): a later direct push
-      // of the same commit is then no merge of this request. Any other failure
-      // may hide a push the remote took, so the move stays for the next merge.
+      // (`pushKnownNotLanded`: no earlier attempt of the push had an unknown
+      // outcome, and git refused the ref or the remote tip lacks the move): a
+      // later direct push of the same commit is then no merge of this request.
+      // Any other failure may hide a push the remote took: the move stays for
+      // the next merge, and `moveBaseBranch` throws no `HeadMovedError` for
+      // it, so this loop never merges the same head a second time.
       if (stored && pushKnownNotLanded(error)) {
         await clearMergePending(cr.crId, stored).catch((clearError: unknown) =>
           logger.warn('[cr-merge] could not clear the stored move of a push that did not land', {

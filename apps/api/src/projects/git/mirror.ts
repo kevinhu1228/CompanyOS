@@ -524,13 +524,22 @@ export function isTransientGitMirrorError(err: unknown): err is GitOperationErro
   return TRANSIENT_MIRROR_ERROR_PATTERN.test(text);
 }
 
-/** git's own words for a ref the remote refused, or a lease it rejected. */
-const PUSH_REFUSAL_PATTERN = /\[(?:remote )?rejected\]|stale info/i;
+/**
+ * git's own words for a ref the remote refused, or a lease it rejected; and
+ * for a push the remote refused before it read any ref: the credentials
+ * (HTTP 401 or 403, "Authentication failed", "Permission ... denied") or a
+ * repository it does not serve ("Repository not found").
+ */
+const PUSH_REFUSAL_PATTERN =
+  /\[(?:remote )?rejected\]|stale info|requested url returned error: 40[13]\b|authentication failed|permission (?:to \S+ )?denied|repository not found|repository '[^']*' not found/i;
 
 /**
  * A push the remote answered with a refusal: a ref it rejected for any
- * reason (a branch rule, its own server error) or a lease it rejected. That
- * push did not land. Any other failure says nothing about the remote.
+ * reason (a branch rule, its own server error), a lease it rejected, or a
+ * push it refused before reading a ref (the credentials, a repository it does
+ * not serve). That push did not land. Any other failure says nothing about the
+ * remote. A `push` only: the same words from another git command say nothing
+ * about a push.
  */
 export function isPushRefusal(err: unknown): boolean {
   if (!isGitOperationError(err) || err.gitArgs[0] !== 'push') return false;

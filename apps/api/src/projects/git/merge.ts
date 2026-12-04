@@ -518,8 +518,19 @@ export function setBasePushClockForTests(clock: BasePushClock | null): void {
  * git timeout is what the budget leaves (at least `BASE_PUSH_MIN_ATTEMPT_MS`
  * for the first), and no attempt starts with less than that left. A remote
  * that hangs ends the push when the budget does, with git's timeout error.
+ *
+ * `attempts.earlierUnknown` keeps the error of the first attempt, before the
+ * one that throws, that failed without a refusal (`isPushRefusal`): that
+ * attempt may have landed, so a later refusal (its lease names a base the
+ * earlier attempt moved) says nothing about the move.
  */
-async function pushWithinBudget(project: GitBackedProject, repoPath: string, args: string[], budgetMs: number): Promise<void> {
+async function pushWithinBudget(
+  project: GitBackedProject,
+  repoPath: string,
+  args: string[],
+  budgetMs: number,
+  attempts: { earlierUnknown?: unknown },
+): Promise<void> {
   const clock = basePushClock;
   const endsAt = clock.now() + budgetMs;
   for (let attempt = 1; ; attempt += 1) {
@@ -531,6 +542,7 @@ async function pushWithinBudget(project: GitBackedProject, repoPath: string, arg
       if (attempt >= BASE_PUSH_ATTEMPTS || !isTransientGitMirrorError(error)) throw error;
       const pause = Math.min(BASE_PUSH_RETRY_DELAY_MS, endsAt - clock.now() - BASE_PUSH_MIN_ATTEMPT_MS);
       if (pause < 0) throw error;
+      if (!isPushRefusal(error)) attempts.earlierUnknown ??= error;
       await clock.sleep(pause);
     }
   }
@@ -543,7 +555,9 @@ async function pushWithinBudget(project: GitBackedProject, repoPath: string, arg
  * it. A `toSha` that does not descend from `fromSha`, or a base that moved
  * meanwhile, in the mirror or on the remote, throws `HeadMovedError` and
  * nothing lands. A push that failed after the remote took the commit counts as
- * landed. A remote branch rule rejection rethrows as is.
+ * landed. A remote branch rule rejection rethrows as is. A push whose outcome
+ * git cannot know (`settleFailedPush`) rethrows git's error, never
+ * `HeadMovedError`.
  *
  * The push takes at most `pushBudgetMs` (`BASE_PUSH_BUDGET_MS` by default),
  * and the remote tip read after a failed push at most `BASE_PUSH_TIP_READ_MS`.
@@ -576,7 +590,8 @@ export async function moveBaseBranch(
   );
   if (ancestry.exitCode === 1) {
     invalidateProjectMirror(project.projectId);
-    throw new HeadMovedError(fromSha, toSha);
+    // Before any push: nothing landed.
+    throw knownNotLanded(new HeadMovedError(fromSha, toSha));
   }
   if (ancestry.exitCode !== 0) {
     throw new Error(`git merge-base --is-ancestor failed (exit ${ancestry.exitCode}): ${ancestry.stderr.trim().slice(0, 500)}`);
@@ -585,34 +600,54 @@ export async function moveBaseBranch(
     await runGit(['update-ref', `refs/heads/${baseRef}`, toSha, fromSha], repoPath, false);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
-    if (isExpectedFileRevisionRace(error)) throw new HeadMovedError(fromSha, 'unknown');
+    // The mirror's compare-and-set lost, before any push: nothing landed.
+    if (isExpectedFileRevisionRace(error)) throw knownNotLanded(new HeadMovedError(fromSha, 'unknown'));
     throw error;
   }
   // `--no-thin`: see commit-writer.ts. A thin pack reads the previous version
   // of each file the move changes to delta against it.
   const pushArgs = ['push', '--no-thin', `--force-with-lease=refs/heads/${baseRef}:${fromSha}`, 'origin', `${toSha}:refs/heads/${baseRef}`];
+  const attempts: { earlierUnknown?: unknown } = {};
   try {
-    await pushWithinBudget(project, repoPath, pushArgs, options.pushBudgetMs ?? BASE_PUSH_BUDGET_MS);
+    await pushWithinBudget(project, repoPath, pushArgs, options.pushBudgetMs ?? BASE_PUSH_BUDGET_MS, attempts);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
-    await settleFailedPush(project, repoPath, baseRef, fromSha, toSha, error);
+    await settleFailedPush(project, repoPath, baseRef, fromSha, toSha, error, attempts.earlierUnknown);
   }
 }
 
+/** The errors of a base move git knows did not land (`pushKnownNotLanded`). */
+const notLanded = new WeakSet<object>();
+
+function knownNotLanded<T extends object>(error: T): T {
+  notLanded.add(error);
+  return error;
+}
+
 /**
- * True when git knows the base move behind `error` did not land: the remote
- * refused the push or its lease (`isPushRefusal`), the base or the head moved
- * (`HeadMovedError`: the lease names the old tip, so the push cannot land
- * later), or the merge conflicts. Any other failure, a timeout or a text no
- * rule knows, may hide a push the remote took.
+ * True when git knows the base move behind `error` did not land. Only
+ * `moveBaseBranch` says so: a failure before its push, or a push where no
+ * earlier attempt had an unknown outcome and either git refused the ref
+ * (`isPushRefusal`) or the remote tip is known and does not contain the move.
+ * Every other failure (a timeout, a text no rule knows, an unknown tip, a tip
+ * that contains the move) may hide a push the remote took.
  */
 export function pushKnownNotLanded(error: unknown): boolean {
-  return error instanceof HeadMovedError || error instanceof MergeConflictError || isPushRefusal(error);
+  return typeof error === 'object' && error !== null && notLanded.has(error);
 }
 
 /**
  * After a failed push: returns when the remote holds `toSha` (it landed),
- * else puts the mirror's ref back and throws what decides the answer.
+ * else puts the mirror's ref back and throws.
+ *
+ * The move is known not to have landed only when no earlier attempt had an
+ * unknown outcome (`earlierUnknown`) and git refused the ref, or the remote
+ * tip is known and lacks the move. Then the error is tagged
+ * (`pushKnownNotLanded`): `HeadMovedError` when the remote tip moved (the
+ * merge checks again), else git's refusal. Otherwise the outcome is unknown:
+ * the unknown-outcome git error rethrows (the earlier attempt's, else this
+ * one), never `HeadMovedError`, so nothing merges the head again and the
+ * stored move stays for the next merge of the request.
  */
 async function settleFailedPush(
   project: GitBackedProject,
@@ -621,20 +656,42 @@ async function settleFailedPush(
   fromSha: string,
   toSha: string,
   error: unknown,
+  earlierUnknown: unknown,
 ): Promise<void> {
-  if (isRemotePushPolicyRejection(error)) {
-    await restoreRef(repoPath, baseRef, fromSha, toSha);
-    throw error;
-  }
   const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl), BASE_PUSH_TIP_READ_MS).catch(
     () => undefined,
   );
   if (remoteTip === toSha) return;
+  const known =
+    earlierUnknown === undefined &&
+    (isPushRefusal(error) || (remoteTip !== undefined && (await tipLacks(project, repoPath, remoteTip, fromSha, toSha))));
   await restoreRef(repoPath, baseRef, fromSha, toSha);
-  if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
-    throw new HeadMovedError(fromSha, remoteTip ?? 'unknown');
-  }
-  throw error;
+  if (!known) throw earlierUnknown ?? error;
+  const thrown =
+    !isRemotePushPolicyRejection(error) && ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error))
+      ? new HeadMovedError(fromSha, remoteTip ?? 'unknown')
+      : error;
+  if (typeof thrown === 'object' && thrown !== null) knownNotLanded(thrown);
+  throw thrown;
+}
+
+/**
+ * Does the remote tip `tip` lack `toSha`? True for the tip the push started
+ * from, for a missing branch, and for a tip the mirror holds that does not contain it. False when
+ * it contains it, or when the mirror cannot say (the tip is not fetched).
+ */
+async function tipLacks(project: GitBackedProject, repoPath: string, tip: string | null, fromSha: string, toSha: string): Promise<boolean> {
+  // `null`: the remote has no such branch, so it lacks the move.
+  if (tip === null || tip === fromSha) return true;
+  const ancestry = await runGitCapture(
+    ['merge-base', '--is-ancestor', toSha, tip],
+    repoPath,
+    project.gitAuthToken,
+    undefined,
+    hostFromRepoUrl(project.repoUrl),
+    project.gitAuthHeaders,
+  ).catch(() => null);
+  return ancestry?.exitCode === 1;
 }
 
 /** Put the mirror's ref back on `fromSha` when the push did not land `toSha`. */

@@ -9,7 +9,8 @@
  * sanctioned way to move commits onto another branch and the merge writes that
  * branch SERVER-side, never passing through the proxy at all.
  */
-import { parseManifestText } from '@kortix/manifest-schema';
+import { normalizeTriggerEntry, parseManifestText } from '@kortix/manifest-schema';
+import { CAPABILITY_EVENTS, capabilitiesSourceNeeds, type TriggerSource } from './events/capability-events';
 import { describeSecretFindings, type SecretFinding, type SecretScan } from './secret-scan';
 
 /** Which branch does a change request opened from a session target? */
@@ -166,6 +167,9 @@ export const MANIFEST_WRITE_ACTIONS = [
   'project.sandbox.write',
   'project.secret.write',
   'project.settings.write',
+  // A trigger whose source can match a capability event (`capabilitiesSourceNeeds`).
+  'project.gitops.read',
+  'project.trigger.read',
 ] as const;
 
 const SECTION_ACTION = new Map(MANIFEST_SECTION_ACTIONS);
@@ -200,9 +204,13 @@ export function requiredManifestActions(baseText: string | null, headText: strin
   if (keysRemoved(before.skills, after.skills)) required.add('project.agent.write');
   const was = triggersByKey(before.triggers);
   const now = triggersByKey(after.triggers);
-  for (const [key, value] of now) {
-    if (!was.has(key)) required.add('project.trigger.create');
-    else if (was.get(key) !== value) required.add('project.trigger.update');
+  for (const [key, { json, item }] of now) {
+    if (was.get(key)?.json === json) continue;
+    required.add(was.has(key) ? 'project.trigger.update' : 'project.trigger.create');
+    // A trigger that can hear a capability event: what its route asks
+    // (lib/trigger-source-access.ts). One that cannot be read asks them all.
+    const source = triggerSource(item);
+    for (const action of source ? capabilitiesSourceNeeds(source) : Object.values(CAPABILITY_EVENTS)) required.add(action);
   }
   for (const key of was.keys()) if (!now.has(key)) required.add('project.trigger.delete');
   return MANIFEST_WRITE_ACTIONS.filter((action) => required.has(action));
@@ -244,17 +252,33 @@ function agentFieldChanged(before: unknown, after: unknown, field: string): bool
 }
 
 /** Triggers keyed by slug (a list of `{slug}` or a slug-keyed map), each as canonical JSON. */
-function triggersByKey(value: unknown): Map<string, string> {
-  const out = new Map<string, string>();
+function triggersByKey(value: unknown): Map<string, { json: string; item: unknown }> {
+  const out = new Map<string, { json: string; item: unknown }>();
   if (Array.isArray(value)) {
     value.forEach((item, index) => {
       const slug = item && typeof item === 'object' ? (item as Record<string, unknown>).slug : undefined;
-      out.set(typeof slug === 'string' ? slug : `#${index}`, canonicalJson(item));
+      out.set(typeof slug === 'string' ? slug : `#${index}`, { json: canonicalJson(item), item });
     });
   } else if (value && typeof value === 'object') {
-    for (const [key, item] of Object.entries(value)) out.set(key, canonicalJson(item));
+    for (const [key, item] of Object.entries(value)) out.set(key, { json: canonicalJson(item), item });
   }
   return out;
+}
+
+/**
+ * A kortix.yaml trigger entry's source, read as the trigger parser reads it
+ * (`on:` forms normalized, `type` and `events` trimmed). Null when the entry
+ * names no type, or a log entry no event type.
+ */
+function triggerSource(item: unknown): TriggerSource | null {
+  const row = normalizeTriggerEntry(item);
+  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
+  const { type, events } = row as Record<string, unknown>;
+  if (typeof type !== 'string' || !type.trim()) return null;
+  if (type.trim() !== 'log') return { type: type.trim() };
+  const raw = Array.isArray(events) ? events : typeof events === 'string' ? [events] : [];
+  const types = raw.map((value) => (typeof value === 'string' ? value.trim() : '')).filter(Boolean);
+  return types.length ? { type: 'log', log: { types } } : null;
 }
 
 function canonicalJson(value: unknown): string {

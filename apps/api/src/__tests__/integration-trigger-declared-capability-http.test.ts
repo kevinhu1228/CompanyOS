@@ -8,8 +8,14 @@
  * kortix.yaml handler counts as holding every capability, and a merge whose
  * origin is a private session reaches whoever may open that session.
  *
- * A PATCH checks the source only when it changes it: disabling a trigger or
- * editing its prompt is not a new source.
+ * A PATCH skips the check only when every key it sends is one that cannot
+ * change which events the trigger hears or where a run delivers them
+ * (`DELIVERY_SAFE_PATCH_KEYS`: enabled, name, timezone, the run caps). The
+ * prompt, the agent, the target, a session field and the filter decide where
+ * a merge's payload goes: the trigger they leave is checked.
+ *
+ * A trigger that lands in kortix.yaml through a change-request merge asks the
+ * same actions at the merge gate (`requiredManifestActions`).
  *
  * The events with such a grant: `change_request.merged`
  * (`perm:project.gitops.read`, a request no private session opened) and
@@ -20,13 +26,14 @@
  * Real HTTP routes, real PostgreSQL, a local git upstream with a kortix.yaml.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { accountMembers, projectTriggerRuntime, projects } from '@kortix/db';
-import { eq, sql } from 'drizzle-orm';
+import { accountMembers, changeRequests, projectTriggerRuntime, projects } from '@kortix/db';
+import { and, eq, sql } from 'drizzle-orm';
+import { syncProjectConnectors } from '../connectors/sync';
 import { app } from '../index';
 import { clearAuthorizeCaches } from '../iam/authorize';
 import { upsertResourceGrant } from '../iam/resource-grants';
 import { db } from '../shared/db';
-import { createAutomergeWorld, type AutomergeWorld } from './helpers/automerge-world';
+import { MANIFEST, createAutomergeWorld, type AutomergeWorld } from './helpers/automerge-world';
 import { insertIntoView } from './helpers/compat-views';
 
 let world: AutomergeWorld;
@@ -35,7 +42,10 @@ let manager = '';
 const people: Array<{ userId: string; roleId: string }> = [];
 
 async function personWithout(without: string[]): Promise<string> {
-  const userId = crypto.randomUUID();
+  return personWithoutAs(crypto.randomUUID(), without);
+}
+
+async function personWithoutAs(userId: string, without: string[]): Promise<string> {
   const roleId = crypto.randomUUID();
   const accountId = world.project.account_id;
   const projectId = world.project.project_id;
@@ -88,6 +98,22 @@ const MERGE_FORMS: Array<{ name: string; source: Record<string, unknown> }> = [
   { name: 'log *', source: { type: 'log', events: ['*'] } },
 ];
 
+/**
+ * PATCH bodies that change where or how a merge trigger's runs deliver what
+ * they hear. `cr_id`: no field of a kortix.yaml trigger, so any key outside
+ * the allowlist checks.
+ */
+const DELIVERY_PATCHES: Array<Record<string, unknown>> = [
+  { prompt_template: 'Merged into {{ change_request.base_ref }}' },
+  { agent: 'builder' },
+  { target: { app: 'merge-sink', path: '/hook' } },
+  { session_key: 'merges' },
+  { session_mode: 'fresh' },
+  { filter: { base: 'main' } },
+  { cr_id: '00000000-0000-4000-8000-000000000000' },
+  { enabled: false, prompt_template: 'Merged into {{ change_request.base_ref }}' },
+];
+
 let slugs = 0;
 const nextSlug = () => `declared-${(slugs += 1)}`;
 const triggerBody = (slug: string, source: Record<string, unknown>) => ({ name: slug, slug, prompt_template: 'Look at {{ event.type }}', agent: 'builder', ...source });
@@ -127,6 +153,75 @@ afterAll(async () => {
   else process.env.KORTIX_LOCAL_DEV = localDevBefore;
 });
 
+// First in the file: `main` still holds the world's MANIFEST and no trigger.
+describe('a trigger that lands through a change-request merge', () => {
+  /** Opens request `number` by `createdBy`: its branch adds one trigger to kortix.yaml. */
+  async function requestAdding(number: number, createdBy: string, trigger: string[]): Promise<void> {
+    world.providerPush(`cr-${number}`, { 'kortix.yaml': `${MANIFEST}triggers:\n${trigger.map((line, i) => `${i === 0 ? '  - ' : '    '}${line}\n`).join('')}` });
+    await db.insert(changeRequests).values({
+      accountId: world.project.account_id,
+      projectId: world.project.project_id,
+      number,
+      title: `Change ${number}`,
+      baseRef: 'main',
+      headRef: `cr-${number}`,
+      status: 'open',
+      createdBy,
+    });
+  }
+  const merge = (number: number, token: string) => world.post(`/v1/projects/${world.project.project_id}/change-requests/${number}/merge`, token, {});
+  /** The trigger runtime after the reconcile a merge starts in the background, run here to its end. */
+  async function runtimeHas(slug: string): Promise<boolean> {
+    await syncProjectConnectors(world.project.project_id, world.project.account_id);
+    const rows = await db
+      .select({ slug: projectTriggerRuntime.slug })
+      .from(projectTriggerRuntime)
+      .where(and(eq(projectTriggerRuntime.projectId, world.project.project_id), eq(projectTriggerRuntime.slug, slug)));
+    return rows.length > 0;
+  }
+  test('a member who may merge, without project.gitops.read: a trigger on change_request.merged is refused, not in the runtime', async () => {
+    const userId = crypto.randomUUID();
+    const token = await personWithoutAs(userId, ['project.gitops.read']);
+    await requestAdding(1, userId, ['slug: merge-watch', 'type: change_request', 'prompt: Merged {{ change_request.number }}', 'agent: builder']);
+    const before = world.tip('main');
+    const res = await merge(1, token);
+    const body = await res.text();
+    expect(res.status, body).toBe(403);
+    expect(body).toContain('project.gitops.read');
+    expect(world.tip('main')).toBe(before);
+    expect((await world.row(1)).status).toBe('open');
+    expect(await runtimeHas('merge-watch')).toBe(false);
+  });
+
+  test('a member who may merge, without project.trigger.read: a log trigger on handler.failed is refused, not in the runtime', async () => {
+    const userId = crypto.randomUUID();
+    const token = await personWithoutAs(userId, ['project.trigger.read']);
+    await requestAdding(2, userId, ['slug: failure-watch', 'type: log', 'events: [handler.failed]', 'prompt: A run failed', 'agent: builder']);
+    const before = world.tip('main');
+    const res = await merge(2, token);
+    const body = await res.text();
+    expect(res.status, body).toBe(403);
+    expect(body).toContain('project.trigger.read');
+    expect(world.tip('main')).toBe(before);
+    expect((await world.row(2)).status).toBe('open');
+    expect(await runtimeHas('failure-watch')).toBe(false);
+  });
+
+  test('a member who holds the actions: merged, and the trigger is in the runtime', async () => {
+    await requestAdding(3, world.MANAGER, [
+      'slug: merge-watch-held',
+      'type: change_request',
+      'prompt: Merged {{ change_request.number }}',
+      'agent: builder',
+    ]);
+    const res = await merge(3, manager);
+    expect(res.status, await res.text()).toBe(200);
+    expect((await world.row(3)).status).toBe('merged');
+    expect(world.fileOnMain('kortix.yaml')).toContain('merge-watch-held');
+    expect(await runtimeHas('merge-watch-held')).toBe(true);
+  });
+});
+
 describe('a caller without project.gitops.read', () => {
   let noRead = '';
   beforeAll(async () => {
@@ -160,21 +255,30 @@ describe('a caller without project.gitops.read', () => {
     });
   }
 
-  test("a merge trigger someone else wrote: disabling it and editing its prompt answer 200; moving it to another merge source answers 403", async () => {
+  test('a merge trigger someone else wrote: disabling, renaming, a new timezone or new run caps answer 200', async () => {
     const slug = nextSlug();
     const created = await send('POST', '', manager, triggerBody(slug, { type: 'change_request' }));
     expect(created.status, await created.text()).toBe(201);
-    const disabled = await send('PATCH', `/${slug}`, noRead, { enabled: false });
-    expect(disabled.status, await disabled.text()).toBe(200);
-    const edited = await send('PATCH', `/${slug}`, noRead, { prompt_template: 'Merged: {{ change_request.number }}' });
-    expect(edited.status, await edited.text()).toBe(200);
-    expect(world.fileOnMain('kortix.yaml')).toContain('Merged: {{ change_request.number }}');
-    const before = world.tip('main');
-    const moved = await send('PATCH', `/${slug}`, noRead, { type: 'log', events: ['change_request.*'] });
-    const body = await moved.text();
-    expect(moved.status, body).toBe(403);
-    expect(body).toContain('gitops.read');
-    expect(world.tip('main')).toBe(before);
+    for (const patch of [{ enabled: false }, { name: 'Renamed merge watch' }, { timezone: 'Europe/Berlin' }, { max_runs_per_hour: 5, max_runs_per_day: 20 }]) {
+      const res = await send('PATCH', `/${slug}`, noRead, patch);
+      expect(res.status, `${JSON.stringify(patch)} ${await res.text()}`).toBe(200);
+    }
+    expect(world.fileOnMain('kortix.yaml')).toContain('Renamed merge watch');
+  });
+
+  test('a merge trigger someone else wrote: a new prompt, agent, target, session field, base filter or any other key answers 403 naming project.gitops.read; nothing stored', async () => {
+    const slug = nextSlug();
+    const created = await send('POST', '', manager, triggerBody(slug, { type: 'change_request' }));
+    expect(created.status, await created.text()).toBe(201);
+    for (const patch of DELIVERY_PATCHES) {
+      const before = world.tip('main');
+      const res = await send('PATCH', `/${slug}`, noRead, patch);
+      const body = await res.text();
+      expect(res.status, `${JSON.stringify(patch)} ${body}`).toBe(403);
+      expect(body).toContain('project.gitops.read');
+      expect(world.tip('main')).toBe(before);
+    }
+    expect(world.fileOnMain('kortix.yaml')).not.toContain('Merged into {{ change_request.base_ref }}');
   });
 
   test('PATCH that turns a schedule into a merge trigger: 403; a schedule edit and an unrelated log trigger still work', async () => {
@@ -247,6 +351,21 @@ describe('a runtime trigger (POST /triggers/runtime)', () => {
 });
 
 describe('a caller who holds the actions keeps today\'s behavior', () => {
+  test('a merge trigger: each PATCH that changes delivery passes the capability check', async () => {
+    const slug = nextSlug();
+    const created = await send('POST', '', manager, triggerBody(slug, { type: 'change_request' }));
+    expect(created.status, await created.text()).toBe(201);
+    for (const patch of DELIVERY_PATCHES) {
+      const res = await send('PATCH', `/${slug}`, manager, patch);
+      const body = await res.text();
+      // The target names an App this workspace does not have: the App check answers, after the capability check.
+      if ('target' in patch) {
+        expect(res.status, body).toBe(400);
+        expect(body).toContain('merge-sink');
+      } else expect(res.status, `${JSON.stringify(patch)} ${body}`).toBe(200);
+    }
+  });
+
   for (const form of MERGE_FORMS) {
     test(`${form.name}: POST 201, PATCH 200`, async () => {
       const slug = nextSlug();

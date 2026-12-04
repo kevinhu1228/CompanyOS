@@ -6,48 +6,34 @@
  * Its own module, not a route file: a route module never imports another one.
  */
 import type { Context } from 'hono';
-import { HTTPException } from 'hono/http-exception';
-import { globMatches } from '../../events/envelope';
-import { CAPABILITY_EVENTS } from '../events/capability-events';
+import { capabilitiesSourceNeeds } from '../events/capability-events';
 import type { GitTriggerSpec } from '../triggers';
 import { assertProjectCapability, type loadProjectForUser } from './access';
 import { readableCr } from './change-request-read';
 
 type SourceSpec = Pick<GitTriggerSpec, 'type' | 'log' | 'changeRequest'>;
 
-/**
- * The actions a trigger with this source needs: one per capability event it
- * can match. Type `change_request` fires on `change_request.merged`. Type
- * `log` matches on the event type first; its source and subject globs are
- * not read here, so a type pattern that can match counts.
- */
-export function capabilitiesSourceNeeds(spec: SourceSpec): string[] {
-  const needs = new Set<string>();
-  if (spec.type === 'change_request') needs.add(CAPABILITY_EVENTS['change_request.merged']);
-  if (spec.type === 'log' && spec.log) {
-    for (const [type, action] of Object.entries(CAPABILITY_EVENTS)) {
-      if (spec.log.types.some((pattern) => globMatches(pattern, type))) needs.add(action);
-    }
-  }
-  return [...needs];
-}
-
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
 /**
- * True when `after` hears other events than `before`: another type, other log
- * event patterns, source or subject, or another named change request. A PATCH
- * checks the source only then: disabling a trigger or editing its prompt
- * stores no new source.
+ * The trigger PATCH keys that cannot change which events a trigger hears, or
+ * where and how a run delivers what it heard. A PATCH of only these keys skips
+ * the source check (`patchNeedsSourceCheck`). Every other key (the prompt, the
+ * agent, the target, a session field, the filter, the Space) decides where a
+ * merge's payload goes, so the trigger it leaves is checked as a create is.
  */
-export function sourceChanged(before: SourceSpec, after: SourceSpec): boolean {
-  const key = (spec: SourceSpec) =>
-    JSON.stringify([
-      spec.type,
-      spec.type === 'log' ? [[...(spec.log?.types ?? [])].sort(), spec.log?.source ?? null, spec.log?.subject ?? null] : null,
-      spec.type === 'change_request' ? (spec.changeRequest?.crId ?? null) : null,
-    ]);
-  return key(before) !== key(after);
+export const DELIVERY_SAFE_PATCH_KEYS: Readonly<Record<string, string>> = {
+  enabled: 'turns runs on or off; a run that starts still goes where the trigger sends it',
+  name: 'the label people read; no run reads it',
+  timezone: 'when a schedule fires; it selects no event and no recipient',
+  max_runs_per_hour: 'how many runs may start; it selects no event and no recipient',
+  max_runs_per_day: 'how many runs may start; it selects no event and no recipient',
+  hard_run_caps: 'how many runs may start; it selects no event and no recipient',
+};
+
+/** True when a trigger PATCH with this body must check its source (`triggerSourceProblem`). */
+export function patchNeedsSourceCheck(body: Record<string, unknown>): boolean {
+  return Object.keys(body).some((key) => !Object.hasOwn(DELIVERY_SAFE_PATCH_KEYS, key));
 }
 
 /**
@@ -62,8 +48,8 @@ export function sourceChanged(before: SourceSpec, after: SourceSpec): boolean {
  * `project.gitops.read`.
  *
  * A named change request must be one the caller may read, as GET reads it.
- * One it may not read (or no `project.gitops.read` at all) answers exactly as
- * an unknown id. The canonical id replaces the one the caller sent, so a
+ * One it may not read answers exactly as an unknown id. A caller without
+ * `project.gitops.read` gets the loop's 403 for any id, known or not. The canonical id replaces the one the caller sent, so a
  * `#12` or `12` matches the merge's `cr_id`.
  */
 export async function triggerSourceProblem(
@@ -76,10 +62,8 @@ export async function triggerSourceProblem(
   }
   const crId = spec.type === 'change_request' ? spec.changeRequest?.crId : null;
   if (!crId) return null;
-  const cr = await readableCr(c, loaded, crId).catch((error: unknown) => {
-    if (error instanceof HTTPException && error.status === 403) return null;
-    throw error;
-  });
+  // `readableCr` asks `project.gitops.read` again; the loop above asked it.
+  const cr = await readableCr(c, loaded, crId);
   if (!cr) return { status: 400, error: `Change request "${crId}" was not found in this project.` };
   spec.changeRequest = { ...spec.changeRequest!, crId: cr.crId };
   return null;

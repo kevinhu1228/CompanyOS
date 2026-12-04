@@ -45,9 +45,37 @@ let fakeNow = 0;
  * the push with a branch rule. `refuses-5xx`: the remote refuses it with its
  * own server error. `took-unknown`: the push lands, git fails with a text no
  * rule knows, and the tip read gives no answer.
+ *
+ * `took-then-stale`: attempt 1 lands and git loses the connection (a
+ * transient error with an unknown outcome; a timeout would use the whole
+ * budget and leave no attempt 2), attempt 2 gets git's lease refusal (its
+ * lease names the base attempt 1 moved), and the tip read gives no answer. `took-then-stale-ontop`: the same, but someone pushes on
+ * top of the merge after attempt 1, and the tip read answers that later tip.
+ * `refuses-text`: the remote refuses the push with `refusalText`, and the tip
+ * read gives no answer (a remote that refuses the credentials refuses the
+ * read too): only git's words say the push did not land.
+ * `fails-unknown`: nothing lands, git fails with a text no rule knows, and the
+ * tip read answers. `took-unknown-ontop`: the push lands, someone pushes on top
+ * of it, git fails with a text no rule knows, and the tip read answers.
  */
-let remote: 'answers' | 'hang' | 'took' | 'took-silent' | 'rejects' | 'refuses-5xx' | 'took-unknown' = 'answers';
+let remote:
+  | 'answers'
+  | 'hang'
+  | 'took'
+  | 'took-silent'
+  | 'rejects'
+  | 'refuses-5xx'
+  | 'took-unknown'
+  | 'took-then-stale'
+  | 'took-then-stale-ontop'
+  | 'refuses-text'
+  | 'fails-unknown'
+  | 'took-unknown-ontop' = 'answers';
 let pushes = 0;
+/** What the remote answers in `refuses-text` mode. */
+let refusalText = '';
+/** The file the push on top of a merge adds (`*-ontop` modes). */
+let ontopFile = '';
 
 const timedOut = (args: readonly string[]) =>
   new GitOperationError({ kind: 'timeout', message: `git ${args[0]} timed out`, gitArgs: args, signal: 'SIGTERM' });
@@ -80,6 +108,21 @@ mock.module('../projects/git/commit-writer', () => ({
         stderr: ' ! [remote rejected] main -> main (internal server error)',
       });
     }
+    const failed = (stderr: string, exitCode = 1) =>
+      new GitOperationError({ kind: 'failed', message: 'git push failed', gitArgs: args[2], exitCode, stderr });
+    if (remote === 'took-then-stale' || remote === 'took-then-stale-ontop') {
+      if (pushes > 1) throw failed(' ! [rejected]        main -> main (stale info)');
+      await realAuthGitPush(...args);
+      if (remote === 'took-then-stale-ontop') pushOnto('main', ontopFile);
+      throw failed('fatal: the remote end hung up unexpectedly', 128);
+    }
+    if (remote === 'refuses-text') throw failed(refusalText, 128);
+    if (remote === 'fails-unknown') throw failed('send-pack: unexpected disconnect while reading sideband packet', 128);
+    if (remote === 'took-unknown-ontop') {
+      await realAuthGitPush(...args);
+      pushOnto('main', ontopFile);
+      throw failed('send-pack: unexpected disconnect while reading sideband packet', 128);
+    }
     if (remote === 'took-unknown') {
       await realAuthGitPush(...args);
       throw new GitOperationError({
@@ -95,7 +138,9 @@ mock.module('../projects/git/commit-writer', () => ({
     throw timedOut(args[2]);
   },
   readRemoteBranchTip: async (...args: Parameters<typeof realReadRemoteBranchTip>) => {
-    if (remote !== 'hang' && remote !== 'took-silent' && remote !== 'took-unknown') return realReadRemoteBranchTip(...args);
+    if (remote !== 'hang' && remote !== 'took-silent' && remote !== 'took-unknown' && remote !== 'took-then-stale' && remote !== 'refuses-text') {
+      return realReadRemoteBranchTip(...args);
+    }
     fakeNow += (args as unknown[])[4] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[4]);
     return undefined;
   },
@@ -376,6 +421,8 @@ describe('a merge that landed on the remote while the route answered 503', () =>
     expect(row.status).toBe('merged');
     expect(row.headCommitSha).toBe(landed);
     expect(row.mergeCommitSha).toBe(landed);
+    // A person's merge writes no auto-merge record: its 409 says it.
+    expect(Object.keys(row.metadata ?? {})).not.toContain('auto_merge');
 
     const reverted = await post('6/revert');
     expect(reverted.status, await reverted.text()).toBe(200);
@@ -436,7 +483,120 @@ describe('a merge that landed on the remote while the route answered 503', () =>
   });
 });
 
+describe('a push attempt with an unknown outcome, then a lease refusal', () => {
+  /**
+   * Attempt 1 lands on the remote and git loses the connection. Attempt 2 gets git's lease
+   * refusal, because attempt 1 moved the base. The refusal says nothing about
+   * the move: the stored move stays, the route answers the retryable 503, and
+   * the next merge records the move once.
+   */
+  async function landedThenRefused(number: number, mode: 'took-then-stale' | 'took-then-stale-ontop') {
+    const before = mainTip();
+    ontopFile = `ontop-${number}.txt`;
+    const { res, pushes: attempts } = await againstHangingRemote(mode, () => post(`${number}/merge`));
+    const body = (await res.json()) as { code?: string };
+    expect(res.status, JSON.stringify(body)).toBe(503);
+    expect(body.code).toBe('git_mirror_unavailable');
+    expect(attempts).toBeGreaterThanOrEqual(2);
+    const tip = mainTip();
+    expect(tip).not.toBe(before);
+    const held = await rowOf(number);
+    expect(held.status).toBe('open');
+    expect(Object.keys(held.metadata ?? {})).toContain('merge_pending');
+
+    const retry = await post(`${number}/merge`);
+    const merged = (await retry.json()) as { merge: { merge_commit_sha: string; fast_forward: boolean; base_sha_before: string } };
+    expect(retry.status, JSON.stringify(merged)).toBe(200);
+    expect(merged.merge.base_sha_before).toBe(before);
+    // Nothing new on the base: no second merge commit.
+    expect(mainTip()).toBe(tip);
+    expect(onMain(merged.merge.merge_commit_sha)).toBe(true);
+    const row = await rowOf(number);
+    expect(row.status).toBe('merged');
+    expect(row.mergeCommitSha).toBe(merged.merge.merge_commit_sha);
+    expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+    return { merge: merged.merge, before, tip };
+  }
+
+  test('a fast-forward, tip read silent: the stored move stays; the next merge records it, 200', async () => {
+    await openRequest(13, 'feature-13.txt');
+    const head = headOf('cr-13');
+    const { merge: m, tip } = await landedThenRefused(13, 'took-then-stale');
+    expect(m.fast_forward).toBe(true);
+    expect(m.merge_commit_sha).toBe(head);
+    expect(tip).toBe(head);
+  });
+
+  test('a merge commit, tip read silent: recorded once, no second, empty merge commit', async () => {
+    await openRequest(14, 'feature-14.txt');
+    pushCommit('main', 'direct-14.txt');
+    const { merge: m, before, tip } = await landedThenRefused(14, 'took-then-stale');
+    expect(m.fast_forward).toBe(false);
+    expect(m.merge_commit_sha).toBe(tip);
+    // The merge commit and the request's one commit: nothing else.
+    expect(git(upstream.repoUrl, 'rev-list', '--count', `${before}..main`).trim()).toBe('2');
+  });
+
+  test('a fast-forward with a later push on top of it: the stored move stays; the next merge records it, 200', async () => {
+    await openRequest(15, 'feature-15.txt');
+    const head = headOf('cr-15');
+    const { merge: m, tip } = await landedThenRefused(15, 'took-then-stale-ontop');
+    expect(m.fast_forward).toBe(true);
+    expect(m.merge_commit_sha).toBe(head);
+    expect(tip).not.toBe(head);
+    expect(filesOnMain()).toContain('ontop-15.txt');
+  });
+
+  test('a merge commit with a later push on top of it: recorded once, no second, empty merge commit', async () => {
+    await openRequest(16, 'feature-16.txt');
+    pushCommit('main', 'direct-16.txt');
+    const { merge: m, before } = await landedThenRefused(16, 'took-then-stale-ontop');
+    expect(m.fast_forward).toBe(false);
+    // The merge commit, the request's commit and the push on top: nothing else.
+    expect(git(upstream.repoUrl, 'rev-list', '--count', `${before}..main`).trim()).toBe('3');
+  });
+});
+
 describe('a merge whose push failed with a text no rule knows', () => {
+  test('the remote tip is the one the push started from: nothing landed, the stored move is cleared', async () => {
+    await openRequest(18, 'feature-18.txt');
+    const head = headOf('cr-18');
+    const before = mainTip();
+    const { res } = await againstHangingRemote('fails-unknown', () => post('18/merge'));
+    expect(res.status, await res.text()).not.toBe(200);
+    expect(mainTip()).toBe(before);
+    const row = await rowOf(18);
+    expect(row.status).toBe('open');
+    expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+
+    // A later direct push of the head is no merge of this request.
+    pushToMain(head);
+    const next = await post('18/merge');
+    expect(next.status, await next.text()).not.toBe(200);
+    expect((await rowOf(18)).mergeCommitSha).toBeNull();
+  });
+
+  test('the remote tip contains the move (a push on top of it): the stored move stays; the next merge records it once', async () => {
+    await openRequest(19, 'feature-19.txt');
+    const head = headOf('cr-19');
+    const before = mainTip();
+    ontopFile = 'ontop-19.txt';
+    const { res } = await againstHangingRemote('took-unknown-ontop', () => post('19/merge'));
+    expect(res.status, await res.text()).not.toBe(200);
+    const tip = mainTip();
+    expect(onMain(head)).toBe(true);
+    expect(Object.keys((await rowOf(19)).metadata ?? {})).toContain('merge_pending');
+
+    const retry = await post('19/merge');
+    const merged = (await retry.json()) as { merge: { merge_commit_sha: string; base_sha_before: string } };
+    expect(retry.status, JSON.stringify(merged)).toBe(200);
+    expect(merged.merge.merge_commit_sha).toBe(head);
+    expect(merged.merge.base_sha_before).toBe(before);
+    expect(mainTip()).toBe(tip);
+    expect((await rowOf(19)).status).toBe('merged');
+  });
+
+
   test('keeps the stored move: the push landed, and the next merge records it', async () => {
     await openRequest(10, 'feature-10.txt');
     const head = headOf('cr-10');
@@ -456,6 +616,36 @@ describe('a merge whose push failed with a text no rule knows', () => {
 });
 
 describe('a merge whose push the remote refused', () => {
+  test('with a branch rule text and no ref line: clears the stored move', async () => {
+    await openRequest(17, 'feature-17.txt');
+    const before = mainTip();
+    refusalText = 'remote: error: GH013: Repository rule violations found for refs/heads/main.\nerror: failed to push some refs';
+    const { res } = await againstHangingRemote('refuses-text', () => post('17/merge'));
+    expect(res.status, await res.text()).toBe(409);
+    expect(mainTip()).toBe(before);
+    expect(Object.keys((await rowOf(17)).metadata ?? {})).not.toContain('merge_pending');
+  });
+
+  for (const [number, name, text] of [
+    [20, 'HTTP 403', "fatal: unable to access 'https://git.example.test/acme/repo.git/': The requested URL returned error: 403"],
+    [21, 'HTTP 401', "fatal: unable to access 'https://git.example.test/acme/repo.git/': The requested URL returned error: 401"],
+    [22, 'Authentication failed', "remote: Invalid username or token.\nfatal: Authentication failed for 'https://git.example.test/acme/repo.git/'"],
+    [23, 'Permission denied', 'remote: Permission to acme/repo.git denied to example-bot.\nfatal: unable to access the repository'],
+    [24, 'repository not found', "remote: Repository not found.\nfatal: repository 'https://git.example.test/acme/repo.git/' not found"],
+  ] as const) {
+    test(`with ${name}: clears the stored move`, async () => {
+      await openRequest(number, `feature-${number}.txt`);
+      const before = mainTip();
+      refusalText = text;
+      const { res } = await againstHangingRemote('refuses-text', () => post(`${number}/merge`));
+      expect(res.status, await res.text()).not.toBe(200);
+      expect(mainTip()).toBe(before);
+      const row = await rowOf(number);
+      expect(row.status).toBe('open');
+      expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+    });
+  }
+
   test('with its own server error: clears the stored move', async () => {
     await openRequest(11, 'feature-11.txt');
     const before = mainTip();

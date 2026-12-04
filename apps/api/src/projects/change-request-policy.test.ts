@@ -149,6 +149,27 @@ describe('requiredManifestActions — a merge needs what the direct route assert
     expect(requiredManifestActions(withTrigger, base)).toEqual(['project.trigger.delete']);
   });
 
+  test('a trigger that can hear a capability event also needs that action, as its route asks it', () => {
+    const entry = (lines: string[]) => `${base}triggers:\n  - slug: watch\n${lines.map((line) => `    ${line}\n`).join('')}    prompt: look\n    agent: a\n`;
+    const merges = entry(['type: change_request']);
+    expect(requiredManifestActions(base, merges)).toEqual(['project.trigger.create', 'project.gitops.read']);
+    expect(requiredManifestActions(base, entry(['type: log', 'events: [change_request.*]']))).toEqual(['project.trigger.create', 'project.gitops.read']);
+    expect(requiredManifestActions(base, entry(['type: log', 'events: handler.failed']))).toEqual(['project.trigger.create', 'project.trigger.read']);
+    expect(requiredManifestActions(base, entry(['type: log', 'events: ["*"]']))).toEqual([
+      'project.trigger.create',
+      'project.gitops.read',
+      'project.trigger.read',
+    ]);
+    // The `on:` form reads as the flat form.
+    expect(requiredManifestActions(base, entry(['on: { event: handler.failed }']))).toEqual(['project.trigger.create', 'project.trigger.read']);
+    // An edit of a merge trigger asks it again; a removal does not.
+    expect(requiredManifestActions(merges, merges.replace('prompt: look', 'prompt: sweep'))).toEqual(['project.trigger.update', 'project.gitops.read']);
+    expect(requiredManifestActions(merges, base)).toEqual(['project.trigger.delete']);
+    // A trigger that cannot hear one asks nothing more; one whose source cannot be read asks every one.
+    expect(requiredManifestActions(base, entry(['type: log', 'events: [lead.*]']))).toEqual(['project.trigger.create']);
+    expect(requiredManifestActions(base, entry(['type: log']))).toEqual(['project.trigger.create', 'project.gitops.read', 'project.trigger.read']);
+  });
+
   test('switching default_agent needs project.agent.write', () => {
     const two = `${base}  b: {}\n`;
     expect(requiredManifestActions(two, two.replace('default_agent: a', 'default_agent: b'))).toEqual([
