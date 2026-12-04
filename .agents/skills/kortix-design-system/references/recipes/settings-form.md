@@ -101,7 +101,11 @@ group with hairlines between them. The primitives are
   setting joins the section above it. Two exceptions: Danger zone (always the
   last section), and a one-field form with its own Save (Branding above).
 - **No panel around the group and no card per row.** The group is the one
-  border (`bg-popover rounded-md border divide-y`). Never nest it in a `Card`.
+  card (`SETTINGS_ROW_GROUP_CLASS` in `settings-row.tsx`). From `sm` it hangs
+  `-mx-4` into the gutter, so every row label starts on the page title's
+  text edge. Never nest it in a `Card` and never cancel the hang.
+- **An empty list** in a settings section is `SettingsEmpty` (one muted line,
+  an optional `action`), not `EmptyState`.
 
 ### Saving
 
