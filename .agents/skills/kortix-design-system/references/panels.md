@@ -302,48 +302,28 @@ Use `weight="fill"` icons at `size-5` inside `size-8`/`size-9` tiles. Pair with 
 
 ## Modal pattern (canonical — use `modal.tsx`)
 
-From `secrets-view.tsx` / `channels-view.tsx` — **not** raw Dialog:
+The recipe, the widths and the footer rule are in
+[`overlays.md`](overlays.md). The short form:
 
-```tsx
-<Modal open={open} onOpenChange={setOpen}>
-  <ModalContent className="lg:max-w-lg">
-    <ModalHeader>
-      <ModalTitle>Title</ModalTitle>
-      <ModalDescription>Description</ModalDescription>
-    </ModalHeader>
-    <form onSubmit={handleSubmit}>
-      <ModalBody className="max-h-[60vh] overflow-y-auto">
-        {/* fields */}
-      </ModalBody>
-      <ModalFooter className="sm:justify-between">
-        <Button
-          type="button"
-          variant="outline-ghost"
-          onClick={() => setOpen(false)}
-        >
-          Cancel
-        </Button>
-        <Button type="submit" disabled={pending}>
-          {pending ? <Loading /> : null}
-          Save
-        </Button>
-      </ModalFooter>
-    </form>
-  </ModalContent>
-</Modal>
-```
-
-Destructive confirms → `ConfirmDialog`, not a red-styled `Modal` trigger.
+- `Modal` > `ModalContent` > `ModalHeader` (`ModalTitle`, optional
+  `ModalDescription`) > `form` > `ModalBody` > `ModalFooter`. Never raw `Dialog`.
+- Width is `lg:max-w-*` on `ModalContent`. `sm:max-w-*` does nothing.
+- The footer is Cancel (`outline-ghost`) and the action, together at the
+  right, with no `className`. Do not write `sm:justify-between` or `pb-*`.
+- `ModalContent` draws the `×`. Add no Close button.
+- A destructive confirm is a `ConfirmDialog`, not a red-styled `Modal`.
 
 ## Tabs pattern
 
-- **Default `TabsList`:** the segmented control (recessed track, raised `shadow-xs` chip). A vertical list (a settings rail) is never segmented (`packages/ui/src/primitives/tabs.tsx`).
-- **Primary section tabs:** `TabsList type="underline"` + `TabsTrigger className="w-fit flex-none"` (`channels-view.tsx`)
-- **Filter / status tabs inside a panel or a list toolbar:** `TabsList size="xs"` + `TabsTrigger`. In a page filter bar beside a search field, the tabs take no size (33px, see `controls.md`, Filter bar) (`project-sessions-view.tsx`, `secrets-view.tsx`)
-- **Tabs in a side panel or a modal:** `TabsList type="underline" size="sm"` with `border-b border-border px-5 justify-start gap-4`, and `Tabs className="gap-0"` so the content meets the rule.
-- **A two-way switch in a sidebar header (Chat / Sessions):** `TabsList variant="secondary" size="sm"`.
-- Tab badge count: `<CountBadge count={n} />` inside trigger
-- **Transparent tabs:** `<TabsList variant="secondary">` gives a `bg-secondary` active tab. Use `size="xs"` for small tabs. Compact tab components are removed.
+The four looks, the sizes and the recipes are in
+[`tabs-and-search.md`](tabs-and-search.md). The short form:
+
+- **A view switch or a pick of a few values:** `TabsList` with no `type` (the segmented track). A vertical list (a settings rail) is never segmented.
+- **Sections of a page or a detail view:** `TabsList type="underline"` + `TabsTrigger className="w-fit flex-none"`.
+- **Sections in a side panel, a sheet or a modal:** `TabsList type="underline" size="sm"` with `w-full justify-start gap-4 px-5`, and `Tabs className="gap-0"` so the content meets the rule.
+- **A filter above a list:** `TabsList type="secondary" size="sm"`. Beside a search field the tabs take no size (33px, see `controls.md`, Filter bar).
+- Write `type` on the list, never `variant`. Write nothing on a trigger.
+- A count in a tab is `<CountBadge count={n} />` inside the trigger.
 
 ## Side panels, chat rows and overlays
 
@@ -382,7 +362,7 @@ Never give one row its own `ml-*` or `pl-*` to line it up. Change the container.
 
 One row per item: the logo (`ConnectorLogo size="sm"`), the name (`truncate text-sm`), then a `Switch`. The row is a `<label>`, so a click anywhere on it toggles. The switch saves at once and shows the new state before the server answers. The row opens no detail view. A search field (`InputGroup`) sits above the list when the list can pass 8 rows.
 
-Reference: `BotApps` in `packages/ui/src/workspace/spaces/bot-settings-tabs.tsx`.
+Reference: `BotApps` in `packages/ui/src/workspace/bots/bot-apps.tsx`.
 
 ### Message rows
 

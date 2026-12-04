@@ -251,6 +251,44 @@ scan "Deprecated or legacy Button size or variant" \
   'sizes: icon-sm for icon, xs for base. Variants: default, outline, secondary, ghost, destructive, link; outline-ghost for Cancel (kortix-design-system references/controls.md, Button variants)' \
   app
 
+# The floating primitives draw their own surface, border, radius and shadow
+# (menu-recipe.ts, modal.tsx, sheet.tsx). Line-based, like the scans above.
+scan "Floating panel restyled" \
+  '<(DropdownMenuContent|DropdownMenuSubContent|ContextMenuContent|PopoverContent|HoverCardContent|SelectContent|ModalContent)[[:space:]][^>]*className="([^"]* )?(shadow|rounded|bg)-' \
+  'the primitive draws the surface, radius and shadow: delete the class (kortix-design-system references/menus-and-popovers.md, The surface is shared)' \
+  app '(/primitives/)'
+
+scan "Modal width that does nothing" \
+  '<ModalContent[[:space:]][^>]*className="([^"]* )?((sm|md):)?max-w-' \
+  'ModalContent is lg:max-w-lg by default; only lg:max-w-* changes it (kortix-design-system references/overlays.md, Modal)' \
+  app '(/primitives/)'
+
+scan "Modal footer restyled" \
+  '<ModalFooter[[:space:]][^>]*className="([^"]* )?(sm:justify-between|justify-between|pb-[0-9]|py-[0-9]|border-t)' \
+  'the footer is Cancel and the action together at the right, with no className (kortix-design-system references/overlays.md, Modal)' \
+  app '(/primitives/)'
+
+# The menu floor is min-w-[14rem]; w-32 to w-60 sit under it and do nothing.
+scan "Dropdown width under the 14rem floor" \
+  '<DropdownMenu(Sub)?Content[[:space:]][^>]*className="([^"]* )?w-(3[2-9]|[45][0-9]|60)([ "]|$)' \
+  'write no width, or min-w-40 for a narrower menu, w-76 for a wider one (kortix-design-system references/menus-and-popovers.md, DropdownMenu)' \
+  app '(/primitives/)'
+
+scan "Tabs look set in the wrong place" \
+  '<TabsList[[:space:]]([^>]*[[:space:]])?variant=|<TabsTrigger[[:space:]]([^>]*[[:space:]])?(variant|size)=' \
+  'write type on TabsList (underline, secondary, or none); a TabsTrigger takes its look and size from the list (kortix-design-system references/tabs-and-search.md)' \
+  app '(/primitives/)'
+
+scan "Search field with no size" \
+  '<InputGroupSearchInput[[:space:]][^>]*>' \
+  'with no size it renders 37px: size="sm" in a 33px row, size="xs" in a 29px row (kortix-design-system references/tabs-and-search.md, Search)' \
+  app '([[:space:]]size=|/primitives/)'
+
+scan "Badge size that does nothing, or a restyled Badge" \
+  '<Badge[[:space:]]([^>]*[[:space:]])?(size="(sm|xs|default)"|className="([^"]* )?(rounded|border|uppercase|normal-case|font)-?)' \
+  'sm, xs and default render the same: write variant only, and no className for font, radius, case or border (kortix-design-system references/feedback.md, Badge)' \
+  app '(/primitives/)'
+
 scan "Raw z-index on a layer" \
   '\bz-\[[0-9]+\]' \
   'overlay layers come from @kortix/ui/lib/z-stack; in-flow stacking uses z-10 / z-20' \

@@ -61,8 +61,9 @@ artifact, Files, Calendar, Inbox, Memory) opens with `ProjectPageHeader`
    page: a page with a filter row under the header (Goals' All / Assigned to
    me, Artifacts' scope tabs) puts a plain `InputGroupSearch` (`sm:w-64`) at
    the end of that row, never in the header. A page with no filter row
-   (Spaces, Apps) puts `ExpandableSearch` (`size="sm"`,
-   `buttonVariant="outline"`) in the header, before sort.
+   (Spaces) puts `ExpandableSearch` (`size="sm"`,
+   `buttonVariant="outline"`) in the header, before sort
+   ([`tabs-and-search.md`](tabs-and-search.md), Search).
 4. **Sizes.** Every action is 29px tall: `size="sm"` for a labelled button,
    `size="icon-base"` for an icon button. No `xs`, no `icon-sm` in a page
    header. An icon inside a button takes no size class: the Button sets

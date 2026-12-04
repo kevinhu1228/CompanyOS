@@ -29,7 +29,7 @@ Example domain: one scheduled trigger.
         <dt className="text-muted-foreground">Schedule</dt><dd className="text-muted-foreground truncate">Mondays 09:00</dd>
         …
       </dl>
-      <TabsList type="underline" size="md" className="w-full justify-start gap-4 border-b border-border px-3">
+      <TabsList type="underline" className="w-full justify-start gap-4 border-b border-border px-3">
         <TabsTrigger value="runs" className="w-fit flex-none gap-1.5 px-0">
           Runs
           <span className="inline-flex w-6 justify-end">
@@ -41,7 +41,7 @@ Example domain: one scheduled trigger.
       <TabsContent value="runs" className="min-h-0 flex-1 overflow-y-auto pt-4">{/* groups, see list-rows.md */}</TabsContent>
     </main>
     <aside className="hidden w-72 shrink-0 overflow-y-auto border-l border-border lg:block">
-      <h2 className="text-muted-foreground flex h-10 items-center border-b border-border px-3 text-xs font-medium">Properties</h2>
+      <h2 className="text-muted-foreground flex h-9 items-center border-b border-border px-3 text-xs font-medium">Properties</h2>
       <DefinitionList className="px-3 py-3">
         <DefinitionRow label="Status" labelWidth={64}>
           {/* a word, no glyph: every rail value starts on one x */}
@@ -61,8 +61,8 @@ Example domain: one scheduled trigger.
 
 - The header is the identity. No icon tile, no `text-2xl` name, no
   description block in the body. A one-line purpose goes in the rail as a fact.
-- The rail heading row has the tab bar's exact height (`h-10`, the height of
-  `TabsList size="md"`) and the same
+- The rail heading row has the tab bar's exact height (`h-9`, 33px, the height of
+  `TabsList type="underline"` with no size) and the same
   `border-b`, so one hairline runs across the main column and the rail.
 - **Rail geometry.** `w-72` rail, `px-3` (the page inset, so the rail adds
   no text edge), every `DefinitionRow` with

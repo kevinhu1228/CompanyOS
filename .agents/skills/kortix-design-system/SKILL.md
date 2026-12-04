@@ -1,6 +1,6 @@
 ---
 name: kortix-design-system
-description: "Use when building or editing a visual surface in apps/web or @kortix/ui (a page, list, panel, modal, form or state) to pick which component to compose, the size and variant of every Button, Input and Select, and which primitives are banned. Values come from kortix-brand."
+description: "Use when building, editing or reviewing any visual surface in apps/web or @kortix/ui: a page, list, settings screen, form, modal, confirm dialog, sheet, split sheet, popover, hover card, tooltip, dropdown menu, select, command picker, tabs, search field, alert, callout, toast, badge, empty or loading state. Gives the component to compose, its size and variant, a clutter budget and a delete pass so the screen is clean and not crowded. Also use when a screen looks crowded, boxed or generic. Values come from kortix-brand."
 ---
 
 # Kortix Design System
@@ -51,6 +51,40 @@ border and renders 2px taller):
 - **Variants:** `default` (the one primary action per surface), `outline` (secondary action, empty-state call to action, search, sort, view), `secondary` (item actions, settings-row actions), `ghost` (icon buttons, toolbars, close, row actions), `destructive` (the `ConfirmDialog` confirm only), `link` (inline). Cancel is `outline-ghost`; a `Disclosure` trigger is `popover`. The other 24 variants are legacy.
 - **Never:** `h-*`, `py-*`, `px-*`, `size-*` or `rounded-*` on a control; a size class on an icon inside a control; a size name from memory (`md`, "`lg` is 32px").
 
+## Clean, not crowded
+
+A crowded screen is made of correct parts, and too many of them. **A surface
+is finished when you cannot remove anything else.** The full budget, the
+delete pass and the counter-arguments are in
+[`restraint.md`](references/restraint.md). The short form, per surface (a
+page, one overlay, one menu):
+
+| Count | Budget |
+| --- | --- |
+| Filled (`default`) buttons | 1. 0 is normal on a settings page |
+| Footer buttons in a modal or a sheet | 2: Cancel and the action, together at the right |
+| Close controls on an overlay | 1: the `×` the overlay draws. No Close or Done button beside it |
+| Boxes | No box inside a box. An overlay holds at most one bordered group. A section is a label and space |
+| Helper lines | Page: 1 subtitle. Row: 1. Field: 0 unless the label cannot say it. At most 80 characters |
+| Alerts | 1, and only for a state the person must act on. Never always-on |
+| Tab bars | 1 |
+| Badges | Only on the rows that differ from the normal state |
+| Glyphs | An icon-only button, a state, a slot every row shares, a menu row (all rows or none). Never on a title, a label or a tab of sections |
+| Separators | 0 between sections. At most 2 in a menu |
+| Text sizes / weights | 3 sizes; `font-medium` only |
+| Fields in a modal | 6. More is a sheet or a page |
+
+Every floating part (`ModalContent`, `SheetContent`, `PopoverContent`,
+`DropdownMenuContent`, `HoverCardContent`) already draws its surface, border,
+radius, shadow, padding and close button. **Add none of them again.**
+
+```bash
+node .agents/skills/kortix-design-system/scripts/clutter.mjs <changed .tsx files>
+```
+
+It counts each surface against this budget and prints `ok` or `OVER` with
+line numbers.
+
 ## The ten laws (summary)
 
 The full text, with exact classes and widths, is
@@ -78,7 +112,13 @@ out a list, feed or detail page.
 | A settings form or settings tab | [`recipes/settings-form.md`](references/recipes/settings-form.md) |
 | Loading, empty, error or search-empty states | [`recipes/four-states.md`](references/recipes/four-states.md) |
 | Page width, page header, list-row columns, spacing values | [`page-layout.md`](references/page-layout.md) |
-| A card, panel, grouped rows, disclosure, danger zone, `ActionBar`, modal, tabs, side panel, hover card | [`panels.md`](references/panels.md) |
+| The clutter budget, the delete pass | [`restraint.md`](references/restraint.md) |
+| A modal, a confirm dialog, a sheet, a split sheet: which one, the recipe, what the parts already draw | [`overlays.md`](references/overlays.md) |
+| A dropdown menu, a select, a command picker, a popover, a hover card, a tooltip | [`menus-and-popovers.md`](references/menus-and-popovers.md) |
+| Tabs (the four looks and their one job each), a fold (`Disclosure`), a search field | [`tabs-and-search.md`](references/tabs-and-search.md) |
+| An alert, a callout, a toast, a badge, an empty, error or loading state, a card or a box, a settings row, a form field | [`feedback.md`](references/feedback.md) |
+| The real props, variants, sizes and defaults of any primitive, printed from the code on this branch | `node .agents/skills/kortix-design-system/scripts/primitive.mjs <name>…` (`--list` for the names) |
+| A card, panel, grouped rows, config disclosure, danger zone, `ActionBar`, side panel | [`panels.md`](references/panels.md) |
 | The size and variant of a `Button`, `Input`, `SelectTrigger`, `TabsList` or search field; `ButtonGroup`; copy-paste control recipes; cursor; icons; copy buttons | [`controls.md`](references/controls.md) |
 | The control height ladder, printed from the primitive code on this branch | `node .agents/skills/kortix-design-system/scripts/controls.mjs` |
 | Any animation in a component, the icon-swap morph | [`component-motion.md`](references/component-motion.md), then brand `motion.md` |
@@ -98,15 +138,21 @@ Every primitive is in `packages/ui/src/primitives/<name>.tsx`. apps/web imports 
 | Job | Use | Never |
 | --- | --- | --- |
 | Tooltip on an icon button | `Hint` | `Tooltip*` in feature code |
-| Dialog or sheet | `Modal` (`modal.tsx`) | `Dialog` / `DialogContent` in feature code |
+| A short task, at most 6 fields | `Modal`, width by `lg:max-w-*` | `Dialog` / `DialogContent`; `sm:max-w-*`; a Close button; a third footer button |
+| Edit or inspect one item while its list stays in view | `SplitSheet` | A `Modal` over the list |
+| A long editor that needs the window height | `Sheet side="right"`, one `FadedScrollArea`, a footer only while editing | A bottom Close button, a card per section, a nested scroller |
+| Actions on a thing | `DropdownMenu` from a ghost `⋯`, `align` set, no width class | Three resting buttons; mixed glyph and bare rows |
+| Pick from a short fixed list / a long or growing list | `Select` / `CommandPopover` | A `Select` for data that grows |
+| Sections / a list filter / a view switch | `TabsList type="underline"` / `type="secondary"` / no `type` | `variant` on the list; anything on a trigger; two tab bars |
 | Confirm a destructive action | `ConfirmDialog`, or the inline Cancel/confirm swap (`channels-view.tsx`) | A mutation from one click |
 | Toast | `successToast`, `errorToast`, `infoToast`, … from `@kortix/ui/toast` | Raw `sonner`, `toast.success()`, `@/lib/toast` |
 | Pending spinner | `Loading` (`@kortix/ui/loading`) | `CircleNotchIcon`, `SpinnerIcon`, any `animate-spin` icon |
 | A list loading | `Skeleton` rows in the loaded layout | A spinner |
-| Empty tab, folder or list | `EmptyState` + `EmptyArt`, one title, one sentence, outline buttons | Any other tile or illustration |
+| Empty page, tab or folder | `EmptyState size="sm"`, one title, one sentence, at most one outline button | Any other tile or illustration |
+| Empty settings list / empty small area | `SettingsEmpty` / one muted `text-sm` line | `EmptyState` (it always draws art and `p-12`) |
 | Load failure | `ErrorState size="sm"` with Try again | `Alert` for a load failure |
-| Inline alert in a loaded view | `Alert` | A hand-colored banner |
-| Status chip | `Badge` | A hand-rolled `<span>` chip |
+| A state the person must act on | One conditional `Alert` with `variant`; it draws its own glyph | An always-on alert, two alerts, an icon passed in, a toast for the same event |
+| Status chip | `Badge` with a `variant`, only on rows that differ | A hand-rolled `<span>` chip; `size` or `className` on it; a badge on every row |
 | Count beside a label | `CountBadge` | Muted text or a `Badge` |
 | Status in a row | A bare `size-4` glyph in `STATUS_TEXT` | A tinted tile in a row |
 | Button size and variant | The step for the surface and the six variants (Controls, above) | `h-*`/`py-*`/`px-*` overrides, legacy variants, sizes from memory |
@@ -114,8 +160,9 @@ Every primitive is in `packages/ui/src/primitives/<name>.tsx`. apps/web imports 
 | A settings row | `SettingsRowGroup` + `SettingsRow` (label left, control right) | A label stacked over a full-width field |
 | Form field | `Field`, `FieldLabel`, `FieldGroup` | A raw `<label>` |
 | Search field | `InputGroupSearch` + `InputGroupSearchInput size="sm"` (`xs` in a header); `ExpandableSearch size="sm"` in a page header | A hand-built search input; no `size` (it renders 37px) |
-| Expandable config | `Disclosure` + `Button variant="popover"` | A custom accordion |
-| Panel | `Card`, or `bg-popover rounded-md border px-4 py-5` | `SectionCard` |
+| Expandable config / optional fields | `Disclosure` + `Button variant="popover"` / a ghost `sm` trigger | A custom accordion, `Collapsible` |
+| A group of rows | `SettingsRowGroup` (or `SETTINGS_ROW_GROUP_CLASS`), `Table` | A hand-rolled `rounded-md border p-4` card, a box in a box, `SectionCard` |
+| A section | A small heading and space | A card around it, a `Separator` above it |
 | List on a page | Hairline rows (list-rows recipe) | `List` / `ListRow`, a card per row |
 | Bulk selection, unsaved edits | `SelectionBar` / `ActionBar` in an `ActionBarDock` | A sticky footer, a Save button in the header |
 | New capability page | `CapabilityPageShell` | `CustomizeSectionWrapper` outside `customize/sections/view/` |
@@ -137,20 +184,26 @@ until the check passes.
    Check: every container, row and state in your plan maps to a named primitive or recipe line.
 4. **Pick every control's size and variant.** Run `node .agents/skills/kortix-design-system/scripts/controls.mjs`. For each row of controls, name its height from "Controls" above, then read each control's prop from the ladder in [`controls.md`](references/controls.md).
    Check: each row has one height; each `Button` variant is in the list; no control carries a height, padding or radius class; no icon inside a control carries a size class.
-5. **Build.** Values from the brand allowlists, components from this skill. Motion last: count how often a user sees it. Constant use gets none.
-6. **Run the audit on your paths.** `bash .agents/skills/kortix-brand/scripts/audit.sh <changed paths>`.
+5. **Read the guide and the real props of every component you will use.** Open the family file from "Find the file" (overlays, menus and popovers, tabs and search, feedback). Run `node .agents/skills/kortix-design-system/scripts/primitive.mjs <names>` for the props.
+   Check: every prop and variant you plan to write is in the script's output, and you can say what each part already draws.
+6. **Build.** Values from the brand allowlists, components from this skill. Start from the shape in [`restraint.md`](references/restraint.md): name, then the thing, then at most one action. Motion last: count how often a user sees it. Constant use gets none.
+7. **Delete.** Do the ten-question delete pass in [`restraint.md`](references/restraint.md), then run `node .agents/skills/kortix-design-system/scripts/clutter.mjs <changed .tsx files>`.
+   Check: every surface prints `ok`, or each `OVER` is named with its reason in the handoff.
+8. **Run the audit on your paths.** `bash .agents/skills/kortix-brand/scripts/audit.sh <changed paths>`.
    Check: the last line is `✓ clean`, or each remaining hit is justified in the PR body.
-7. **Typecheck.** `pnpm --filter Kortix-Computer-Frontend typecheck` for apps/web.
+9. **Typecheck.** `pnpm --filter Kortix-Computer-Frontend typecheck` for apps/web.
    Check: no new error in the files you touched, compared with `origin/dev`.
-8. **Run the self-check below** in the browser at 1440px and 720px, light and dark.
+10. **Run the self-check below** in the browser at 1440px and 720px, light and dark.
    Check: every item passes.
-9. **A new primitive?** Tokens only, a small API, and add it to `/design-system`.
+11. **A new primitive?** Tokens only, a small API, and add it to `/design-system`.
    Check: it renders on `/design-system` with one `Spec` and one `SpecRow` per variant.
 
 ## Self-check (measure, do not eyeball)
 
 `audit.sh` checks banned imports, control resizing, legacy Button sizes and
-variants, raw `z-[n]`, colors, spacing, radius, durations and easing. Check the rest by hand:
+variants, restyled floating panels, dead overlay widths, raw `z-[n]`, colors,
+spacing, radius, durations and easing. `clutter.mjs` counts the budget. Check
+the rest by hand:
 
 1. Group headers, day headers and row names start on the same x. The leading glyph and the caret share one `w-5` slot.
 2. No name and no rail prose truncates at 1440px. At 720px, names keep at least half the row and every fact in the facts line is readable whole. Only two text edges: the inset (11px) and the list edge (about 40px).
@@ -167,7 +220,11 @@ variants, raw `z-[n]`, colors, spacing, radius, durations and easing. Check the 
 13. Replay each interaction ten times. If you still notice the animation, it is too much.
 14. In DevTools, read the `offsetHeight` of every control in each row. One row, one step: 33 (`Input` row), 29 (header) or 26 (toolbar). An `outline` or `outline-ghost` text button reads 2px more: that is the primitive's border, not your defect.
 15. Every `Button` variant is `default`, `outline`, `secondary`, `ghost`, `destructive`, `link`, `outline-ghost` or `popover`, and each surface has at most one `default`.
-16. Read your whole diff, because `audit.sh` sees only a literal `className="…"` on the tag's own line (not multi-line JSX, not `cn(…)`): no size class on an icon inside a control, and no `h-*`, `py-*`, `px-*` or `rounded-*` on a `Button`, `Input` or `SelectTrigger`.
+16. On each overlay: one `×` and no other close control; at most two footer buttons, together at the right; no heading that repeats the title; no box inside the one group; no `shadow-*`, `border-*`, `rounded-*` or `bg-*` on a floating `*Content`.
+17. On each menu: every row has a glyph or none has; at most two separators; no width class from `w-40` to `w-56`; `align` is set.
+18. Read every helper line aloud after its label. One that repeats the label is deleted. None is over 80 characters.
+19. Count the alerts, the badges and the filled buttons on the surface at rest. More than one alert, a badge on every row, or two filled buttons is a defect.
+20. Read your whole diff, because `audit.sh` sees only a literal `className="…"` on the tag's own line (not multi-line JSX, not `cn(…)`): no size class on an icon inside a control, and no `h-*`, `py-*`, `px-*` or `rounded-*` on a `Button`, `Input` or `SelectTrigger`.
 
 ## Failures and fixes
 
@@ -186,6 +243,11 @@ variants, raw `z-[n]`, colors, spacing, radius, durations and easing. Check the 
 | Typecheck rejects `size="md"` on a `Button` | `md` is not a Button size. Pick the step: `sm` 29px, no prop 33px, `lg` 37px. |
 | A row needs a 29px select | `SelectTrigger` has no 29px size. Make the row 33px: drop `size` from every control in it. |
 | `/design-system` or a JSDoc example shows a legacy variant, a sized icon or `h-8` on an `Input` | Those examples predate the ladder. Follow [`controls.md`](references/controls.md). |
+| `clutter.mjs` prints `OVER` | Read the listed lines. Cut, or fold the extra actions into one `⋯` menu. Two branches of one `if` can count twice: say so in the handoff. |
+| `clutter.mjs` exits `2` | It could not read the file. Check the path and that the file is `.tsx`. |
+| `primitive.mjs` prints no defaults for a part | The default is set in the function body. Read the primitive file; the guide for its family names the known ones. |
+| A shipped screen does the thing a guide forbids (a `sm:justify-between` modal footer, a bottom Close, a boxed section) | The guide is newer than that screen. Follow the guide and do not copy the screen. |
+| The surface "looks empty" after the delete pass | Empty is the look. Do not add a hero, tiles, icons or a centered column. |
 | Typecheck shows `TS2786` | That is a duplicate `@types/react`. Investigate it. Do not ignore it. |
 
 ## Where the old sections went

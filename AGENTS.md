@@ -900,6 +900,9 @@ the `audit.sh` command, the typecheck and the self-check. The rules live in
 those skills only; do not restate them here. Control sizes, variants and radii
 come from the primitives on your branch
 (`node .agents/skills/kortix-design-system/scripts/controls.mjs`), not from
-memory rules: memory holds the unmerged `design-system-v2` ladder. If the
-result does not look native beside the existing product UI, keep iterating
+memory rules: memory holds the unmerged `design-system-v2` ladder. A clean
+screen is the bar, not a full one: before handoff, do the delete pass and run
+`node .agents/skills/kortix-design-system/scripts/clutter.mjs <changed .tsx files>`
+(one filled button, one close control, no box in a box, no always-on alert).
+If the result does not look native beside the existing product UI, keep iterating
 before shipping.
