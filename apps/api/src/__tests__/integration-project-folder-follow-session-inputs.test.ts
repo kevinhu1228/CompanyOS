@@ -9,7 +9,9 @@
  *
  * - A turn starts for another person (`bindSessionTurnIdentity`): the box
  *   follows the person the session's tokens act as, both ways. A turn of the
- *   same person, or a change of `on_behalf_of` alone, reaches no box.
+ *   same person, or a change of `on_behalf_of` alone, reaches no box. A bind
+ *   that waits on the row lock of another turn's bind compares the person it
+ *   replaces, not the one its statement first read.
  * - The project's default branch moves (`PATCH /v1/projects/:id`): the
  *   session's change no longer lands without a person. The answer waits on
  *   one statement that queues each box holding `/Project` writable as a
@@ -20,20 +22,25 @@
  *   is reactivated (`healSupersededSessionToken`), or a legacy box's key is
  *   replaced by a new session token (`rotateKortixToken`). The box remounts
  *   `/Project` read-only.
+ * - The level drops while the session's box is created: the drop's follow
+ *   finds no record in the box row. The create path's row write records the
+ *   mounts the create planned, and the box follows the level of now
+ *   (`followBootedBox`).
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
-const { accountTokens, driveMountRevocations, sessionSandboxes } = await import('@kortix/db');
+const { accountTokens, driveMountRevocations, projectSessions, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { authorizedSyncMounts, retryMountRevocations } = await import('../drives/service');
+const { DRIVE_MOUNTS_METADATA_KEY, authorizedSyncMounts, followBootedBox, retryMountRevocations, sessionVolumeMounts } = await import('../drives/service');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { invalidateProjectMirror } = await import('../projects/git/mirror');
 const { healSupersededSessionToken } = await import('../projects/lib/heal-session-token');
 const { buildLegacyBootstrapDeps } = await import('../projects/lib/legacy-runtime-bootstrap-wiring');
 const { bindSessionTurnIdentity, clearSessionOnBehalfOfForPrompt } = await import('../projects/lib/on-behalf-of');
 const { cleanupFixtures, platinum } = await import('./helpers/config-import');
-const { READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, person, runningBox, world } = await import('./helpers/project-folder-follow');
+const { interleave } = await import('./helpers/interleave');
+const { READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, mountOf, person, runningBox, startSession, world } = await import('./helpers/project-folder-follow');
 const { READER_PERMISSIONS, expectReadWrite, manifest, remintWorld } = await import('./helpers/project-folder-follow-remint');
 
 installFollowSuite('project-folder-follow-session-inputs');
@@ -71,6 +78,27 @@ describe('a turn starts for another person (bindSessionTurnIdentity)', () => {
     expect(await clearSessionOnBehalfOfForPrompt({ accountId: w.accountId, sessionId: box.sessionId, prompterUserId: null })).toBe(true);
     expect(await turnOf(w, box, launcher)).toBe(true);
     expect(platinum.requests).toEqual([]);
+  });
+
+  test("a reader's bind that waits on the launcher's bind replaces the launcher: read-only when it returns", async () => {
+    const w = await world('turn-overlap');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const reader = await person(w, 'reader');
+    await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+    const box = await runningBox(w, launcher);
+    await db.update(projectSessions).set({ visibility: 'project' }).where(eq(projectSessions.sessionId, box.sessionId));
+    // The token as a turn of the reader and then a turn of an automation left it: the reader's, with no
+    // on_behalf_of. The box is read-write, as the follow of the launcher's bind below leaves it.
+    await db.update(accountTokens).set({ userId: reader.userId, onBehalfOfUserId: null }).where(eq(accountTokens.tokenId, box.tokenId));
+    // The launcher's bind holds the token's row lock. The reader's statement starts while the token is still the
+    // reader's, waits on that lock, and replaces the launcher when the launcher's bind commits.
+    const bound = await interleave(
+      (tx) => tx.query('update kortix.account_tokens set user_id = $1, on_behalf_of_user_id = $1 where token_id = $2', [launcher.userId, box.tokenId]),
+      () => turnOf(w, box, reader),
+      'kortix.account_tokens',
+    );
+    expect(bound).toBe(true);
+    await expectReadOnly(box);
   });
 });
 
@@ -144,5 +172,53 @@ describe('a live token with a reading grant joins the session', () => {
     const deps = buildLegacyBootstrapDeps({ sandboxId: box.sessionId, sessionId: box.sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', externalId: box.ext, metadata: null });
     expect(await deps.rotateKortixToken?.()).toMatch(/^kortix_/);
     await expectReadOnly(box);
+  });
+});
+
+/**
+ * A session of `launcher` whose box Platinum creates now: the create planned
+ * the launcher's mounts, and the box row has no record yet. `activate` is the
+ * end of the create: Platinum holds the planned volumes, and the row records
+ * them (the activation write); it answers what the box booted with.
+ */
+async function creatingBox(w: World, launcher: Person) {
+  const { sessionId, tokenId } = await startSession(w, launcher);
+  const plan = await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' });
+  expect(plan?.mounts.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: false });
+  await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
+  const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
+  const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
+  const activate = async () => {
+    platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
+    await db
+      .update(sessionSandboxes)
+      .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
+      .where(eq(sessionSandboxes.sandboxId, sessionId));
+    return plan!.mounts;
+  };
+  platinum.reset();
+  return { box, activate };
+}
+
+describe('the level drops while the box is created (followBootedBox)', () => {
+  test("a reader's turn during the create finds no record; after the activation write the box follows: read-only", async () => {
+    const w = await world('boot-drop');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const reader = await person(w, 'reader');
+    await bindRole(w, { type: 'user', id: reader.userId }, await customRole(w, 'reader', READER_ACTIONS));
+    const { box, activate } = await creatingBox(w, launcher);
+    expect(await turnOf(w, box, reader)).toBe(true);
+    expect(platinum.requests).toEqual([]);
+    await followBootedBox(box.sessionId, await activate());
+    await expectReadOnly(box);
+  });
+
+  test('a box whose level did not drop keeps what it booted with: no provider call', async () => {
+    const w = await world('boot-same');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, activate } = await creatingBox(w, launcher);
+    await followBootedBox(box.sessionId, await activate());
+    expect(platinum.requests).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
   });
 });

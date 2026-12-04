@@ -16,6 +16,11 @@
  *   and the box ends without the folder.
  * - The share of the session during the raise (`detachPersonalDrives`): the
  *   detach waits, and the record keeps the folder the raise attached.
+ * - A move of the default branch during the raise: the box is queued for the
+ *   drive worker although its record lacks the folder, the raise's own pass
+ *   does not clear that request (a request already pending is renewed), and
+ *   the worker remounts the box read-only.
+ * - One pass over two boxes: only the box that fails is recorded.
  * - The lease of a holder that died: a pass waits until it expires, then runs.
  *   A resume's pass (`reconcileSessionDrives`) waits for a held lease too. No
  *   pass leaves its lease behind.
@@ -23,12 +28,12 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq, sql } from 'drizzle-orm';
 
-const { roleAssignments, sessionSandboxes } = await import('@kortix/db');
+const { driveMountRevocations, roleAssignments, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { detachPersonalDrives, followAccessChange, reconcileSessionDrives, recordedDriveMounts } = await import('../drives/service');
+const { detachPersonalDrives, enforceDriveMounts, followAccessChange, reconcileSessionDrives, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
 const { bindSessionTurnIdentity } = await import('../projects/lib/on-behalf-of');
 const { cleanupFixtures, platinum } = await import('./helpers/config-import');
-const { MERGER_ACTIONS, READER_ACTIONS, bindRole, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, world } = await import(
+const { MERGER_ACTIONS, READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, world } = await import(
   './helpers/project-folder-follow'
 );
 
@@ -164,6 +169,65 @@ describe('a private session is shared during the raise (detachPersonalDrives)', 
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
     expect(await recordedMounts(box)).toEqual([expect.objectContaining({ mountPath: '/drives/project', subdir: '/Project', readOnly: false })]);
     expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+/** The boxes of the project with a pending revocation. */
+async function pendingBoxes(projectId: string): Promise<string[]> {
+  const rows = await db
+    .select({ sandboxId: driveMountRevocations.sandboxId })
+    .from(driveMountRevocations)
+    .innerJoin(sessionSandboxes, eq(sessionSandboxes.sandboxId, driveMountRevocations.sandboxId))
+    .where(eq(sessionSandboxes.projectId, projectId));
+  return rows.map((r) => r.sandboxId).sort();
+}
+
+describe('the default branch moves during the raise (PATCH /v1/projects/:id)', () => {
+  test.each([
+    ['no request pending', false],
+    ['a request pending from an earlier failed pass, due in an hour', true],
+  ])("%s: the box is queued although the raise took the folder out of its record; the raise's own pass does not clear the request; the drive worker remounts it read-only", async (_label, earlierRequest) => {
+    const { w, launcher, box, turn } = await readOnlyBox(earlierRequest ? 'default-branch-pending' : 'default-branch');
+    if (earlierRequest) {
+      await db.insert(driveMountRevocations).values({ sandboxId: box.sessionId, lastError: 'an earlier pass failed', notBefore: new Date(Date.now() + 3_600_000) });
+    }
+    const attach = holdAttach(box);
+    const raising = turn(launcher);
+    await attach.reached;
+    expect(await recordedProject(box)).toBeNull();
+    expect((await call(w.owner.key, 'PATCH', `/v1/projects/${w.projectId}`, { default_branch: 'release' })).status).toBe(200);
+    expect(await pendingBoxes(w.projectId)).toEqual([box.sessionId]);
+    attach.release();
+    expect(await raising).toBe(true);
+    // The raise planned from the old branch: the box is writable, and its request stays.
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await pendingBoxes(w.projectId)).toEqual([box.sessionId]);
+    platinum.reset();
+    expect(await retryMountRevocations()).toEqual({ retried: 1, failed: 0 });
+    await expectReadOnly(box);
+    expect(await pendingBoxes(w.projectId)).toEqual([]);
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+describe('one pass over several boxes', () => {
+  test('a box that fails is recorded; a box in line that finishes after it is not', async () => {
+    const w = await world('two-boxes');
+    const launcher = await person(w, 'launcher');
+    await bindRole(w, { type: 'user', id: launcher.userId }, await customRole(w, 'merger', MERGER_ACTIONS));
+    const inLine = await runningBox(w, launcher);
+    const failing = await runningBox(w, launcher);
+    // Platinum lost the failing box's folder and refuses it again; the box in line waits for its lease first.
+    platinum.sandboxes.get(failing.ext)!.delete('/drives/project');
+    platinum.refusedAttaches.set('/drives/project', { status: 500, code: 'internal' });
+    await holdLease(inLine, 300);
+    try {
+      expect(await enforceDriveMounts({ sandboxIds: [inLine.sessionId, failing.sessionId] })).toEqual({ sessions: 2, failed: 1 });
+    } finally {
+      platinum.reset();
+    }
+    expect(await pendingBoxes(w.projectId)).toEqual([failing.sessionId]);
+    expect(await leaseOf(inLine)).toBeUndefined();
   });
 });
 

@@ -991,6 +991,18 @@ async function recordAttemptBoot(
   };
 }
 
+/**
+ * The box's row now records what it mounted. A change that lowered the
+ * session's `/Project` level while the box was created found no record: the
+ * box follows the level of now (drives/service.ts `followBootedBox`). Never throws.
+ */
+async function followBootedDrives(sandboxId: string, boot: AttemptBoxMetadata): Promise<void> {
+  if (!boot.mountedDrives.length) return;
+  await import('../../drives/service')
+    .then(({ followBootedBox }) => followBootedBox(sandboxId, boot.mountedDrives))
+    .catch((err) => logger.error('[drives] the new box did not follow its project folder level', { sandboxId, error: err instanceof Error ? err.message : String(err) }));
+}
+
 /** The Files folder mounts a create left out (`metadata.droppedVolumes`). */
 function droppedFolderMounts(plan: SessionDriveMounts | undefined, result: ProvisionResult): DroppedVolume[] {
   const raw = result.metadata?.droppedVolumes;
@@ -1213,6 +1225,7 @@ async function settleSandboxStoppedDuringCreate(
         stoppedAt: new Date().toISOString(),
       }),
     });
+    await followBootedDrives(sandbox.sandboxId, boot);
     tl.mark('row-stopped-during-provision');
     tl.log({ provider: providerName, attempts, stoppedDuringProvisioning: true });
     const stoppedTl = tl.summary();
@@ -1318,6 +1331,8 @@ async function activateProvisionedSandbox(
     });
     return;
   }
+  // Before the session reads as running and a waiting prompt goes on.
+  await followBootedDrives(sandbox.sandboxId, boot);
 
   // Mirror sandbox readiness onto the project_sessions row so the
   // sidebar's status dot stops spinning. session_id == sandbox_id by

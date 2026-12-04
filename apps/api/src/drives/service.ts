@@ -1594,8 +1594,12 @@ const mountLeaseValue = (leaseId: string) =>
   sql`jsonb_build_object(${MOUNT_LEASE_KEY}::text, jsonb_build_object('id', ${leaseId}::text, 'untilMs', floor(extract(epoch from now()) * 1000) + ${MOUNT_LEASE_TTL_MS}::int))`;
 const holdsMountLease = (leaseId: string) => sql`${sessionSandboxes.metadata} -> ${MOUNT_LEASE_KEY}::text ->> 'id' = ${leaseId}::text`;
 
-/** The box as the pass that took its lease reads it. */
-type LeasedBox = { provider: string; externalId: string | null; status: string; metadata: unknown };
+/**
+ * The box as the pass that took its lease reads it. `pendingSince` is the box's
+ * pending revocation at that moment (its `not_before`, null for none): the
+ * pass clears only that request (`clearMountRevocation`).
+ */
+type LeasedBox = { provider: string; externalId: string | null; status: string; metadata: unknown; pendingSince: string | null };
 
 /** Takes the box's lease when no pass holds it: the box as it is now, `held`, or `gone` without a box row. */
 async function takeMountLease(sandboxId: string, leaseId: string): Promise<LeasedBox | 'held' | 'gone'> {
@@ -1603,7 +1607,13 @@ async function takeMountLease(sandboxId: string, leaseId: string): Promise<Lease
     .update(sessionSandboxes)
     .set({ metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${mountLeaseValue(leaseId)}` })
     .where(and(eq(sessionSandboxes.sandboxId, sandboxId), sql`not ${mountLeaseLive}`))
-    .returning({ provider: sessionSandboxes.provider, externalId: sessionSandboxes.externalId, status: sessionSandboxes.status, metadata: sessionSandboxes.metadata });
+    .returning({
+      provider: sessionSandboxes.provider,
+      externalId: sessionSandboxes.externalId,
+      status: sessionSandboxes.status,
+      metadata: sessionSandboxes.metadata,
+      pendingSince: sql<string | null>`(select ${driveMountRevocations.notBefore}::text from ${driveMountRevocations} where ${driveMountRevocations.sandboxId} = ${sessionSandboxes.sandboxId})`,
+    });
   if (box) return box;
   const [row] = await db.select({ sandboxId: sessionSandboxes.sandboxId }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, sandboxId)).limit(1);
   return row ? 'held' : 'gone';
@@ -1674,7 +1684,7 @@ export async function reconcileSessionDrives(sessionId: string): Promise<void> {
     const drive = await ensureProjectDrive(row.accountId, row.projectId);
     const box = await sessionSandboxRow(sessionId);
     if (box) {
-      await withMountLease(box.sandboxId, async () => {
+      await withMountLease(box.sandboxId, async (leased) => {
         await applyDriveToRunningSandbox({
           accountId: row.accountId,
           projectId: row.projectId,
@@ -1683,7 +1693,7 @@ export async function reconcileSessionDrives(sessionId: string): Promise<void> {
           agentName: row.agentName,
           driveId: drive.driveId,
         });
-        await clearMountRevocation(box.sandboxId);
+        await clearMountRevocation(box.sandboxId, leased.pendingSince);
       });
     }
     await refreshDriveNotes(sessionId);
@@ -1744,6 +1754,25 @@ export async function followAccessChange(scope: { accountId: string } | { projec
   await runAfterCommit(() => followAccessChangeNow(scope));
 }
 
+/**
+ * A new box was planned from its session's level when its create began, and
+ * its row recorded the mounts (`booted`) only when the create ended: at its
+ * activation, or at its stop when the session stopped during the create. A
+ * change that lowered the level in between found no record, so its follow
+ * left the box alone. The create path calls this after that row write and
+ * waits for it: a box that mounted `/Project` follows the level of now, lower
+ * only (`followAccessChange`). A lowering after the write finds the record
+ * itself. Without `/Project` in `booted`, nothing is read. Never throws.
+ */
+export async function followBootedBox(sessionId: string, booted: readonly RecordedDriveMount[]): Promise<void> {
+  if (!booted.some((m) => m.subdir === PROJECT_FOLDER_DIR)) return;
+  try {
+    await followAccessChange({ sessionId });
+  } catch (err) {
+    logger.error(`[drives] REVOCATION: the new box of session ${sessionId} did not follow its project folder level:`, { error: err instanceof Error ? err.message : String(err) });
+  }
+}
+
 async function followAccessChangeNow(scope: { accountId: string } | { projectId: string } | { sessionId: string }): Promise<void> {
   const where =
     'sessionId' in scope
@@ -1801,23 +1830,27 @@ async function projectFolderLowered(box: ProjectFolderBox): Promise<boolean> {
  * The project's default branch moved: a session whose change landed on the
  * old one without a person may no longer write `/Project`
  * (`sessionProjectFolderLevel`, rule 1). Every box of the project that holds
- * the folder writable is recorded as a pending revocation, in one statement:
- * the sync routes fence it at once (`authorizedSyncMounts`), and the drive
- * worker brings it in line (`retryMountRevocations`), a batch per tick. So the
- * settings write waits on one statement, never on a re-plan of the project's
- * boxes. A box that holds the folder read-only keeps it: rule 2 does not read
- * the default branch. Never throws.
+ * the folder writable, or that a pass changes now (its mount lease is held:
+ * the pass read the level before the move, and its record is not the box
+ * yet), is recorded as a pending revocation, in one statement: the sync
+ * routes fence it at once (`authorizedSyncMounts`), and the drive worker
+ * brings it in line (`retryMountRevocations`), a batch per tick. The request
+ * is new for any pass that runs now, so that pass does not clear it
+ * (`clearMountRevocation`). So the settings write waits on one statement,
+ * never on a re-plan of the project's boxes. A box that holds the folder
+ * read-only keeps it: rule 2 does not read the default branch. Never throws.
  */
 export async function queueProjectFolderRecheck(projectId: string): Promise<void> {
   try {
     await db.execute(sql`
       insert into ${driveMountRevocations} (sandbox_id, last_error, not_before)
-      select s.sandbox_id, 'project folder: the default branch moved', now()
-        from ${sessionSandboxes} s
-        join ${projectSessions} p on p.session_id = s.session_id
-       where p.project_id = ${projectId}
-         and s.metadata -> ${DRIVE_MOUNTS_METADATA_KEY}::text @> ${JSON.stringify([{ subdir: PROJECT_FOLDER_DIR, readOnly: false }])}::jsonb
-      on conflict (sandbox_id) do nothing`);
+      select ${sessionSandboxes.sandboxId}, 'project folder: the default branch moved', now()
+        from ${sessionSandboxes}
+        join ${projectSessions} on ${projectSessions.sessionId} = ${sessionSandboxes.sessionId}
+       where ${projectSessions.projectId} = ${projectId}
+         and (${sessionSandboxes.metadata} -> ${DRIVE_MOUNTS_METADATA_KEY}::text @> ${JSON.stringify([{ subdir: PROJECT_FOLDER_DIR, readOnly: false }])}::jsonb
+              or ${mountLeaseLive})
+      on conflict (sandbox_id) do update set not_before = now(), last_error = excluded.last_error`);
   } catch (err) {
     logger.error(`[drives] REVOCATION: queueing the boxes of project ${projectId} after its default branch moved failed:`, { error: err instanceof Error ? err.message : String(err) });
   }
@@ -2139,39 +2172,42 @@ export async function enforceDriveMounts(
   }
   if (opts.progress) opts.progress.total = rows.length;
   let failed = 0;
-  // A row is either brought in line (its pending revocation, if any, cleared)
-  // or recorded as pending: fenced at the API and retried by the drive worker.
-  // Both happen under the box's mount lease, from the box as the lease reads
-  // it, so the newest pass decides the box and its revocation.
+  // A row is either brought in line (the pending revocation its pass found, if
+  // any, cleared) or recorded as pending: fenced at the API and retried by the
+  // drive worker. Both happen under the box's mount lease, from the box as the
+  // lease reads it, so the newest pass decides the box and its revocation.
+  // Each row counts its own failures: the rows run side by side.
   const one = async (row: (typeof rows)[number]): Promise<void> => {
-    const before = failed;
-    const settle = () =>
-      (failed > before ? recordMountRevocation(row.sandboxId, 'mounts not brought in line') : clearMountRevocation(row.sandboxId)).catch((err) =>
+    let rowFailures = 0;
+    const settle = (seen?: string | null) =>
+      (rowFailures > 0 ? recordMountRevocation(row.sandboxId, 'mounts not brought in line') : clearMountRevocation(row.sandboxId, seen)).catch((err) =>
         logger.error(`[drives] REVOCATION: recording the state of ${row.sandboxId} failed:`, { error: err instanceof Error ? err.message : String(err) }),
       );
     try {
       await withMountLease(row.sandboxId, async (box) => {
         try {
-          await bringInLine({ ...row, ...box });
+          rowFailures += await bringInLine({ ...row, ...box });
         } catch (err) {
-          failed++;
+          rowFailures++;
           logger.error(`[drives] REVOCATION: session ${row.sessionId} failed:`, { error: err instanceof Error ? err.message : String(err) });
         }
-        await settle();
+        await settle(box.pendingSince);
       });
     } catch (err) {
       // The lease could not be read or taken: the box is not known to be in line.
-      failed++;
+      rowFailures++;
       logger.error(`[drives] REVOCATION: the mount lease of session ${row.sessionId} failed:`, { error: err instanceof Error ? err.message : String(err) });
       await settle();
     }
+    failed += rowFailures;
     if (opts.progress) {
       opts.progress.done++;
-      if (failed > before) opts.progress.failed++;
+      if (rowFailures > 0) opts.progress.failed++;
     }
   };
-  const bringInLine = async (row: (typeof rows)[number]): Promise<void> => {
-    if (!sessionDriveMountEnabled()) return;
+  /** Brings one box in line; answers how many of its changes failed. */
+  const bringInLine = async (row: (typeof rows)[number]): Promise<number> => {
+    if (!sessionDriveMountEnabled()) return 0;
     const base = {
       accountId: row.accountId,
       projectId: row.projectId,
@@ -2186,14 +2222,15 @@ export async function enforceDriveMounts(
       try {
         await applyDriveToRunningSandbox({ ...base, driveId: drive.driveId });
       } catch (err) {
-        failed++;
         logger.error(`[drives] REVOCATION: folders could not be brought in line in running session ${row.sessionId}; retried by the drive worker:`, { error: err instanceof Error ? err.message : String(err) });
+        return 1;
       }
-      return;
+      return 0;
     }
     const mounts = recordedDriveMounts(row.metadata);
-    if (!mounts.length) return;
+    if (!mounts.length) return 0;
     const plan = await planSessionDrives({ ...base, slots: await driveSlotsFor(row, false) });
+    let failures = 0;
     let kept = mounts;
     for (const m of mounts) {
       const still = plan.mounts.some((w) => (w.path === m.subdir) && (m.readOnly || !w.readOnly));
@@ -2202,7 +2239,7 @@ export async function enforceDriveMounts(
         try {
           await detachSandboxVolume(row.externalId, m.mountPath);
         } catch (err) {
-          failed++;
+          failures++;
           logger.error(`[drives] REVOCATION: ending mount ${m.mountPath} of stopped session ${row.sessionId} failed:`, { error: err instanceof Error ? err.message : String(err) });
           continue;
         }
@@ -2210,6 +2247,7 @@ export async function enforceDriveMounts(
       kept = kept.filter((k) => k !== m);
     }
     if (kept.length !== mounts.length) await writeRecordedMounts(row.sandboxId, kept);
+    return failures;
   };
   const queue = [...rows];
   await Promise.all(
@@ -2254,8 +2292,19 @@ export async function queueDriveAttach(sandboxId: string, why: string): Promise<
   await recordMountRevocation(sandboxId, `attach: ${why}`);
 }
 
-async function clearMountRevocation(sandboxId: string): Promise<void> {
-  await db.delete(driveMountRevocations).where(eq(driveMountRevocations.sandboxId, sandboxId));
+/**
+ * The box is in line: its pending revocation goes. A pass names the request
+ * its lease found (`seen`: the revocation's `not_before`, null for none) and
+ * clears that request only. A request recorded or renewed after the pass took
+ * the lease (a default-branch move, an attach refused at boot) came after the
+ * pass read the level, so it stays for the drive worker. Without `seen`
+ * (a box that is gone), the row goes.
+ */
+async function clearMountRevocation(sandboxId: string, seen?: string | null): Promise<void> {
+  if (seen === null) return;
+  await db
+    .delete(driveMountRevocations)
+    .where(and(eq(driveMountRevocations.sandboxId, sandboxId), seen === undefined ? undefined : sql`${driveMountRevocations.notBefore} = ${seen}::timestamptz`));
 }
 
 /** True while this sandbox has a revocation that has not reached its mounts. */

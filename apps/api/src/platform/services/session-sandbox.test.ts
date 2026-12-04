@@ -420,6 +420,23 @@ mock.module('./workspace-volume', () => ({
   resolveWorkspaceVolume: async () => workspaceVolumeForTest,
 }));
 
+// The drive service: a test sets the mounts the create plans (else the real
+// plan, which mounts nothing here), and the follow of a new box is recorded
+// with the number of row writes before it.
+const realDriveService = await import('../../drives/service');
+// Held before the mock: the mock rewrites the module's live exports.
+const realSessionVolumeMounts = realDriveService.sessionVolumeMounts;
+let drivePlanForTest: Awaited<ReturnType<typeof realSessionVolumeMounts>> | null = null;
+let bootFollows: Array<{ sessionId: string; subdirs: string[]; writesBefore: number }> = [];
+mock.module('../../drives/service', () => ({
+  ...realDriveService,
+  sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => drivePlanForTest ?? realSessionVolumeMounts(input),
+  followBootedBox: async (sessionId: string, booted: ReadonlyArray<{ subdir: string }>) => {
+    bootFollows.push({ sessionId, subdirs: booted.map((m) => m.subdir), writesBefore: updateCalls.length });
+  },
+  refreshDriveNotes: async () => {},
+}));
+
 const { provisionSessionSandbox } = await import('./session-sandbox');
 const { SecretGrantResolutionError } = await import('../../projects/lib/secret-grant');
 
@@ -469,6 +486,8 @@ beforeEach(() => {
   agentGrantError = null;
   accountBoundary = null;
   workspaceVolumeForTest = null;
+  drivePlanForTest = null;
+  bootFollows = [];
 });
 
 function baseOpts() {
@@ -1184,5 +1203,59 @@ describe('provisionSessionSandbox — mid-provision delete race', () => {
     );
     expect(preserved?.updates.externalId).toBe(EXTERNAL_ID);
     expect(mergedMetadata(preserved?.updates)).toMatchObject({ stoppedDuringProvisioning: true });
+  });
+});
+
+// A change that lowers the session's /Project level while the box is created
+// finds no record in the row. The box follows the level once the row records
+// what it mounted (drives/service.ts followBootedBox).
+describe('provisionSessionSandbox — a new box follows its /Project level after its row records the mounts', () => {
+  const projectFolderPlan = {
+    volumes: { '/drives/project': { volume: 'kd-synthetic', read_only: false, subdir: '/Project', share: 'node' as const } },
+    mounts: [{ driveId: 'drive-synthetic', kind: 'project' as const, mountPath: '/drives/project', readOnly: false, subdir: '/Project' }],
+    slots: 8,
+    skipped: [],
+    region: null,
+  };
+  const activationWrite = () => updateCalls.findIndex((c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates);
+  const runningFlip = () => updateCalls.findIndex((c) => c.table === projectSessions && c.updates.status === 'running');
+
+  test('activation: after the activation write records the mounts, before the session reads as running', async () => {
+    drivePlanForTest = projectFolderPlan;
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(mergedMetadata(updateCalls[activationWrite()]?.updates)).toMatchObject({ driveMounts: projectFolderPlan.mounts });
+    expect(bootFollows).toHaveLength(1);
+    expect(bootFollows[0]).toMatchObject({ sessionId: SANDBOX_ID, subdirs: ['/Project'] });
+    expect(bootFollows[0]!.writesBefore).toBeGreaterThan(activationWrite());
+    expect(runningFlip()).toBeGreaterThanOrEqual(bootFollows[0]!.writesBefore);
+  });
+
+  test('a session stopped during the create: after the stop write records the mounts', async () => {
+    drivePlanForTest = projectFolderPlan;
+    scenario.projectSessionStatusAtCheck = 'stopped';
+    const eventRecorded = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await eventRecorded;
+    const stopWrite = updateCalls.findIndex((c) => c.table === sessionSandboxes && c.updates.status === 'stopped');
+    expect(mergedMetadata(updateCalls[stopWrite]?.updates)).toMatchObject({ driveMounts: projectFolderPlan.mounts });
+    expect(bootFollows).toHaveLength(1);
+    expect(bootFollows[0]).toMatchObject({ sessionId: SANDBOX_ID, subdirs: ['/Project'] });
+    expect(bootFollows[0]!.writesBefore).toBeGreaterThan(stopWrite);
+  });
+
+  test('a box that mounted no drive: no follow', async () => {
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(activationWrite()).toBeGreaterThanOrEqual(0);
+    expect(bootFollows).toEqual([]);
   });
 });

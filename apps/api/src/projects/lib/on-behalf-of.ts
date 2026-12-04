@@ -268,25 +268,35 @@ export async function bindSessionTurnIdentity(input: {
       from kortix.project_sessions s
      where s.session_id = ${input.sessionId}
   )`;
-  // `old_rows` reads the tokens as they were before the update: every part of
-  // one statement reads the same snapshot.
+  // `locked` locks the tokens this turn rewrites and reads them as they are
+  // when the lock is held: a bind of another turn that committed after this
+  // statement began is in that read, so `user_changed` compares the user this
+  // update replaces, not an older one. A turn that rewrites nothing locks
+  // nothing.
   const changed = await db.execute<{ token_id: string; user_changed: boolean; project_id: string | null }>(sql`
     with target as (select ${onBehalfOf} as on_behalf_of),
-    old_rows as (
+    locked as (
       select t.token_id, t.user_id from kortix.account_tokens t
-       where t.session_id = ${input.sessionId} and t.account_id = ${input.accountId}
-    ),
-    changed as (
-      update kortix.account_tokens t
-         set user_id = case when ${member} then ${prompter} else t.user_id end,
-             on_behalf_of_user_id = (select on_behalf_of from target)
        where t.session_id = ${input.sessionId}
          and t.account_id = ${input.accountId}
          and t.status = 'active'
          and t.revoked_at is null
          and ((${member} and t.user_id is distinct from ${prompter})
               or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
-      returning t.token_id, t.user_id
+       order by t.token_id
+         for update of t
+    ),
+    changed as (
+      update kortix.account_tokens t
+         set user_id = case when ${member} then ${prompter} else t.user_id end,
+             on_behalf_of_user_id = (select on_behalf_of from target)
+        from locked l
+       where t.token_id = l.token_id
+         and t.status = 'active'
+         and t.revoked_at is null
+         and ((${member} and t.user_id is distinct from ${prompter})
+              or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
+      returning t.token_id, t.user_id, l.user_id as old_user_id
     ), stamped as (
       update kortix.project_sessions s
          set metadata = case when (select on_behalf_of from target) is not null
@@ -295,9 +305,9 @@ export async function bindSessionTurnIdentity(input: {
        where s.session_id = ${input.sessionId}
          and exists (select 1 from changed)
     )
-    select c.token_id, c.user_id is distinct from o.user_id as user_changed,
+    select c.token_id, c.user_id is distinct from c.old_user_id as user_changed,
            (select project_id from kortix.project_sessions where session_id = ${input.sessionId}) as project_id
-      from changed c join old_rows o on o.token_id = c.token_id
+      from changed c
   `);
   // Only the token's user is an input of the box's level: a change of
   // `on_behalf_of` alone re-plans nothing.
