@@ -22,7 +22,7 @@ import { accountMembers, driveConflicts, driveMountRevocations, drives, iamRoles
 import { PROJECT_FOLDER_APPS_DIR, PROJECT_FOLDER_MEMORY_DIR, SESSION_GROUPS_DIR, sessionGroupDriveFolder, spaceDriveFolders } from '@kortix/shared';
 import { groupFolderAccess, ownerSeesGroup, spaceFolderMountable } from '../shared/session-group-access';
 import { privateChannelAccess } from '../shared/space-access';
-import { and, asc, count, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
+import { type SQL, and, asc, count, desc, eq, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { projectFeatureFlagEnabled } from '../feature-flags/for-project';
 import { hasAccountSessionOversight } from '../iam/session-oversight';
 import { resolveProjectSandboxRegion } from '../platform/services/sandbox-region';
@@ -952,22 +952,66 @@ export interface SessionFacts {
   origin: string;
   agentName: string;
   metadata: unknown;
+  /** The session's Space reaches a person other than its creator (`SPACE_REACHES_OTHERS`). Absent: no. */
+  spaceReachesOthers?: boolean;
 }
 
-async function sessionFacts(sessionId: string): Promise<SessionFacts | null> {
-  const [row] = await db
-    .select({
-      projectId: projectSessions.projectId,
-      createdBy: projectSessions.createdBy,
-      visibility: projectSessions.visibility,
-      origin: projectSessions.origin,
-      agentName: projectSessions.agentName,
-      metadata: projectSessions.metadata,
-    })
-    .from(projectSessions)
-    .where(eq(projectSessions.sessionId, sessionId))
-    .limit(1);
-  return row ?? null;
+/**
+ * SQL over a session row aliased `s`: its Space (its own group, or for a
+ * session another session started, the starter's: `sessionGroupIdOf`) is seen
+ * by a person other than the session's creator. A Space shares the sessions in
+ * it with everyone who sees it (shared/session-group-access.ts): a `project`
+ * Space, a Space another person created, or one shared with another person.
+ * Counted whatever `session_groups` says: a Space that shares nothing while the
+ * flag is off shares again when it is turned on, and nothing follows that flip.
+ */
+const SPACE_REACHES_OTHERS = sql.raw(`exists (
+  select 1 from kortix.project_session_groups g
+   where g.project_id = s.project_id
+     and g.group_id = coalesce(s.group_id, (select p.group_id from kortix.project_sessions p
+                                             where p.project_id = s.project_id
+                                               and p.session_id = coalesce(s.parent_session_id, s.metadata->>'spawned_by_session')))
+     and (g.visibility = 'project'
+          or g.created_by is distinct from s.created_by
+          or exists (select 1 from kortix.project_session_group_members m
+                      where m.group_id = g.group_id and m.user_id is distinct from s.created_by)))`);
+
+/** A session row aliased `s`, as {@link SessionFacts}. */
+const SESSION_FACT_COLUMNS = sql.raw(
+  `s.project_id as "projectId", s.created_by as "createdBy", s.visibility, s.origin, s.agent_name as "agentName", s.metadata`,
+);
+
+/**
+ * Prefix of a project's reach lock, an advisory lock keyed by project. A write
+ * that lets more people reach the project's sessions holds it until it commits
+ * (`widenSessionReach`), so two such writes never overlap. A mount pass that
+ * can add a person's folder to a box waits on it before it reads the session
+ * (`sessionFacts`).
+ */
+export const SESSION_REACH_LOCK = 'session-reach:';
+const sessionReachLockKey = (projectId: SQL) => sql`hashtextextended(${SESSION_REACH_LOCK} || ${projectId}, 0)`;
+
+/**
+ * The session's facts. `lock`: first one statement waits until no write that
+ * lets more people reach the session's project is open (its reach lock,
+ * `SESSION_REACH_LOCK`); the facts are read after it, in a new statement. One
+ * statement that waits and reads would not do: after a wait, Postgres reads
+ * the other tables (the Space, the starter) as they were before the wait. A
+ * mount pass that can add a person's folder to a box reads its session so,
+ * under the box's lease.
+ */
+async function sessionFacts(sessionId: string, lock = false): Promise<SessionFacts | null> {
+  if (lock) {
+    await db.execute(
+      sql`select pg_advisory_xact_lock_shared(${sessionReachLockKey(sql.raw('s.project_id::text'))}) from kortix.project_sessions s where s.session_id = ${sessionId}`,
+    );
+  }
+  const rows = (await db.execute(sql`
+    select ${SESSION_FACT_COLUMNS}, ${SPACE_REACHES_OTHERS} as "spaceReachesOthers"
+      from kortix.project_sessions s
+     where s.session_id = ${sessionId}
+     limit 1`)) as unknown as SessionFacts[];
+  return rows[0] ?? null;
 }
 
 /**
@@ -981,15 +1025,17 @@ const CHAT_SOURCES = new Set(['slack', 'teams', 'bot']);
 
 /**
  * A session a person started for themselves: started by a user (not a
- * trigger, schedule, backend, chat channel or Bot chat), still private, and
- * booted by that same person. Only such a session mounts that person's folder
- * and what was shared with them. A child a Bot session starts is never
- * personal either (`botSessionFolder`, checked where the session's Bot is
- * known: `planSessionDrives`, `sessionFilesScopeFor`, `isCallersPersonalSession`).
+ * trigger, schedule, backend, chat channel or Bot chat), still private, in no
+ * Space another person sees, and booted by that same person. Only such a
+ * session mounts that person's folder and what was shared with them. A child a
+ * Bot session starts is never personal either (`botSessionFolder`, checked
+ * where the session's Bot is known: `planSessionDrives`, `sessionFilesScopeFor`,
+ * `isCallersPersonalSession`).
  */
 export function isPersonalSession(session: SessionFacts | null, bootingUserId: string | null): boolean {
   if (!session || !session.createdBy) return false;
   if (session.origin !== 'user' || session.visibility !== 'private') return false;
+  if (session.spaceReachesOthers) return false;
   const source = (session.metadata as Record<string, unknown> | null)?.source;
   if (typeof source === 'string' && CHAT_SOURCES.has(source)) return false;
   return session.createdBy === bootingUserId;
@@ -1067,10 +1113,12 @@ export async function planSessionDrives(input: {
   bootingUserId: string | null;
   agentName: string;
   slots?: number;
+  /** A mount pass that adds what the plan names to a running box: the session is read after its project's reach lock (`sessionFacts`). */
+  lock?: boolean;
 }): Promise<SessionFolderPlan> {
   const { accountId, projectId, sessionId, agentName } = input;
   const drive = await ensureProjectDrive(accountId, projectId);
-  const session = await sessionFacts(sessionId);
+  const session = await sessionFacts(sessionId, input.lock === true);
   // A Bot session (its chat or a child it started) mounts the Bot's folder and never a person's own.
   const botFolder = await botFolderOfSession(projectId, sessionId);
   const personal = !botFolder && isPersonalSession(session, input.bootingUserId);
@@ -1328,7 +1376,7 @@ const subdirOf = (subdir: string | undefined) => (subdir ?? '/').replace(/\/+$/,
  * recorded mounts: a planned folder goes through `toRecorded` first (it names
  * its folder `path`, a record `subdir`). The mount path is left out, because
  * `placeNew` may number it; `role` and `viaPerson` count, because
- * `detachPersonalDrives` reads them from the record.
+ * `widenSessionReach` reads them from the record.
  */
 const sameMount = (a: RecordedDriveMount, b: RecordedDriveMount) =>
   subdirOf(a.subdir) === subdirOf(b.subdir) &&
@@ -1370,7 +1418,7 @@ async function applyDriveToSyncedSandbox(
 ): Promise<{ live: boolean; flushed?: boolean }> {
   const current = recordedDriveMounts(box.metadata);
   const slots = await driveSlotsFor({ externalId: null, metadata: box.metadata }, false);
-  const plan = await planSessionDrives({ ...input, slots });
+  const plan = await planSessionDrives({ ...input, slots, lock: true });
   const others = current.filter((m) => m.driveId !== plan.drive.driveId);
   const have = current.filter((m) => m.driveId === plan.drive.driveId);
   const { kept, fresh } = compareMounts(plan.drive, have, plan.mounts);
@@ -1471,7 +1519,7 @@ async function applyDriveToRunningSandbox(input: {
   // plan and shows which recorded folders Platinum still holds.
   const held = await sandboxMountPaths(box.externalId);
   const slots = await driveSlotsFor(box, true, held);
-  const plan = await planSessionDrives({ ...input, slots });
+  const plan = await planSessionDrives({ ...input, slots, lock: true });
   const others = current.filter((m) => m.driveId !== plan.drive.driveId);
   const have = current.filter((m) => m.driveId === plan.drive.driveId);
   const { gone, fresh } = compareMounts(plan.drive, have, plan.mounts);
@@ -1574,8 +1622,8 @@ async function applyDriveToRunningSandbox(input: {
 // changes the box over several provider round trips. Two passes that overlap
 // on one box can leave it holding what the older one planned: a raise that
 // lands after a lowering pass found nothing to change. So every pass of a box
-// (`enforceDriveMounts`, `reconcileSessionDrives`, `detachPersonalDrives`, and
-// the row write that ends a create, `recordBootedBox`) runs under the box's
+// (`enforceDriveMounts`, `reconcileSessionDrives`, the detach of
+// `widenSessionReach`, and the row write that ends a create, `recordBootedBox`) runs under the box's
 // lease, across every API process. The lease lives in the box
 // row, next to the record it guards: `metadata.driveMountsLease` holds an id
 // and an expiry in database milliseconds. A pass that finds it held waits for
@@ -1590,8 +1638,11 @@ const MOUNT_LEASE_RENEW_MS = 5_000;
 const MOUNT_LEASE_POLL_MS = 20;
 const MOUNT_LEASE_POLL_MAX_MS = 250;
 
-/** True while a pass holds the box's lease: its expiry is ahead of the database clock. */
-const mountLeaseLive = sql<boolean>`(coalesce(case when jsonb_typeof(${sessionSandboxes.metadata} -> ${MOUNT_LEASE_KEY}::text -> 'untilMs') = 'number' then (${sessionSandboxes.metadata} -> ${MOUNT_LEASE_KEY}::text ->> 'untilMs')::numeric end, 0) > extract(epoch from now()) * 1000)`;
+/** True while a pass holds the lease in this box metadata: its expiry is ahead of the database clock. */
+const leaseLiveIn = (metadata: SQL) =>
+  sql<boolean>`(coalesce(case when jsonb_typeof(${metadata} -> ${MOUNT_LEASE_KEY}::text -> 'untilMs') = 'number' then (${metadata} -> ${MOUNT_LEASE_KEY}::text ->> 'untilMs')::numeric end, 0) > extract(epoch from now()) * 1000)`;
+/** True while a pass holds the box's lease. */
+const mountLeaseLive = leaseLiveIn(sql`${sessionSandboxes.metadata}`);
 const mountLeaseValue = (leaseId: string) =>
   sql`jsonb_build_object(${MOUNT_LEASE_KEY}::text, jsonb_build_object('id', ${leaseId}::text, 'untilMs', floor(extract(epoch from now()) * 1000) + ${MOUNT_LEASE_TTL_MS}::int))`;
 const holdsMountLease = (leaseId: string) => sql`${sessionSandboxes.metadata} -> ${MOUNT_LEASE_KEY}::text ->> 'id' = ${leaseId}::text`;
@@ -1765,10 +1816,11 @@ export async function followAccessChange(scope: { accountId: string } | { projec
  * (`kept`), and the result is what `write` answered.
  * - A box that mounted its person's folders (`/drives/me`, shares with that
  *   person) is written as a pass under its mount lease, after that pass reads
- *   whether the session is still that person's own. A share writes the
- *   session's sharing under the same lease (`detachPersonalDrives`), so the
- *   read comes after a share that found no record, and a later share finds
- *   the record. A session that is no longer its person's own loses those
+ *   whether the session is still that person's own, after the project's reach
+ *   lock. A write that lets more people reach the session (its sharing, its
+ *   Space: `widenSessionReach`) holds that lock until it commits and looks at
+ *   the box first: the read waits for such a write, and a write that comes
+ *   later finds this pass or its record. A session that is no longer its person's own loses those
  *   folders before the write: on Platinum through the provider, elsewhere by
  *   leaving them out of the record (a synced box receives only recorded
  *   folders). A folder that does not detach keeps the row from being
@@ -1794,7 +1846,7 @@ export async function recordBootedBox<T>(
   const leased =
     personal.length > 0 &&
     (await withMountLease(sessionId, async () => {
-      const session = await sessionFacts(sessionId);
+      const session = await sessionFacts(sessionId, true);
       if (!isPersonalSession(session, session?.createdBy ?? null)) kept = await withoutPersonalFolders(sessionId, box, booted, personal);
       written = await write(kept);
     }));
@@ -2464,56 +2516,104 @@ async function detachPersonalMounts(sessionId: string, sandboxId: string, box: L
   return true;
 }
 
-/** Under the box's mount lease, in a shared session: its person's folders leave the box, or the box is a pending revocation. */
-async function detachPersonalMountsOrQueue(sessionId: string, sandboxId: string, box: LeasedBox): Promise<void> {
-  if (!(await detachPersonalMounts(sessionId, sandboxId, box))) await recordMountRevocation(sandboxId, 'personal folders in a shared session');
+/**
+ * The sessions a write lets more people reach: one session (its sharing); a
+ * session and the sessions it started (its filing into a Space); every session
+ * of a Space and the sessions those started (the Space's sharing).
+ */
+export type ReachScope = { sessionId: string } | { sessionAndChildren: string; projectId: string } | { groupId: string; projectId: string };
+
+/** Rolls back a write that left a box with a person's folders in a session that is no longer that person's own. */
+const KEEPS_PERSONAL_FOLDERS = Symbol('keeps-personal-folders');
+
+/**
+ * A write that lets more people reach sessions: a session's sharing, its
+ * filing into a Space, a Space's sharing. A session that is no longer its
+ * person's own (`isPersonalSession`) keeps none of that person's folders in
+ * its box. One transaction takes the project's reach lock
+ * (`SESSION_REACH_LOCK`), runs `write`, then reads the boxes of the sessions
+ * in `scope` as the write left them. When a session that is no longer its
+ * person's own has a box that records one of those folders, or that a mount
+ * pass changes at this moment, the transaction rolls back: each such box loses
+ * the folders under its mount lease (`detachPersonalMounts`), and the write
+ * runs again. A pass that adds a folder to a box reads its session after that
+ * lock (`sessionFacts`): a pass that took its box after the look reads the
+ * write. Two such writes in one project run one after the other, so each one
+ * reads the other's result (a Space shared while a session is filed into it).
+ * Each try waits for the passes it found, and it tries again for up to
+ * `WIDEN_REACH_TRY_MS`. Null when a folder stays in a box, or when a box is
+ * still under a pass then: nothing is written. With no such box: the lock,
+ * the write and one read, no provider call. Call it outside a transaction: it
+ * waits for leases between its tries.
+ */
+export async function widenSessionReach<T>(scope: ReachScope, write: () => Promise<T>): Promise<{ value: T } | null> {
+  const projectId = 'projectId' in scope ? sql`${scope.projectId}::uuid::text` : sql`(select project_id::text from kortix.project_sessions where session_id = ${scope.sessionId})`;
+  const deadline = Date.now() + WIDEN_REACH_TRY_MS;
+  do {
+    let keeping: ReachBox[] = [];
+    try {
+      return await withDbTransaction(async () => {
+        await db.execute(sql`select pg_advisory_xact_lock(${sessionReachLockKey(projectId)})`);
+        const value = await write();
+        keeping = await boxesKeepingPersonalFolders(scope);
+        if (keeping.length) throw KEEPS_PERSONAL_FOLDERS;
+        return { value };
+      });
+    } catch (err) {
+      if (err !== KEEPS_PERSONAL_FOLDERS) throw err;
+    }
+    for (const box of keeping) {
+      let detached = true;
+      await withMountLease(box.sandboxId, async (leased) => {
+        detached = await detachPersonalMounts(box.sessionId, box.sandboxId, leased);
+      });
+      if (!detached) return null;
+    }
+  } while (Date.now() < deadline);
+  return null;
+}
+
+/** How long `widenSessionReach` tries again while a box it reaches is under a mount pass: longer than a lease that is not renewed (`MOUNT_LEASE_TTL_MS`). */
+const WIDEN_REACH_TRY_MS = 30_000;
+
+type ReachBox = { sandboxId: string; sessionId: string };
+
+/**
+ * In `widenSessionReach`'s transaction, after its write: the boxes of the
+ * sessions in `scope` that are no longer their person's own and that record
+ * one of that person's folders, or that a mount pass changes now (it may be
+ * recording one).
+ */
+async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[]> {
+  const starter = sql.raw(`coalesce(s.parent_session_id, s.metadata->>'spawned_by_session')`);
+  const where =
+    'sessionId' in scope
+      ? sql`s.session_id = ${scope.sessionId}`
+      : 'sessionAndChildren' in scope
+        ? sql`s.project_id = ${scope.projectId}::uuid and (s.session_id = ${scope.sessionAndChildren} or ${starter} = ${scope.sessionAndChildren})`
+        : sql`s.project_id = ${scope.projectId}::uuid and (s.group_id = ${scope.groupId}::uuid or ${starter} in (
+            select p.session_id from kortix.project_sessions p where p.project_id = ${scope.projectId}::uuid and p.group_id = ${scope.groupId}::uuid))`;
+  const rows = (await db.execute(sql`
+    select ${SESSION_FACT_COLUMNS}, ${SPACE_REACHES_OTHERS} as "spaceReachesOthers", s.session_id as "sessionId",
+           b.sandbox_id as "sandboxId", b.metadata as "boxMetadata", ${leaseLiveIn(sql.raw('b.metadata'))} as "passRunning"
+      from kortix.project_sessions s
+      left join kortix.session_sandboxes b on b.session_id = s.session_id
+     where ${where}`)) as unknown as Array<SessionFacts & { sessionId: string; sandboxId: string | null; boxMetadata: unknown; passRunning: boolean }>;
+  return rows
+    .filter((r) => r.sandboxId !== null && !isPersonalSession(r, r.createdBy) && (r.passRunning || recordedDriveMounts(r.boxMetadata).some(isPersonalMount)))
+    .map((r) => ({ sandboxId: r.sandboxId!, sessionId: r.sessionId }));
 }
 
 /**
- * Before a private session is shared: take every folder that reached it
- * through its person (their own folder, shares with them) out of the running
- * sandbox, then write the share (`share`). False when one is still attached:
- * the share is not written, and the session stays private. Once shared, the
- * session is no longer personal and its next sandbox mounts none of them.
- * Both run under the box's mount lease, from the record as the lease reads it:
- * a pass that changes the box at this moment finishes first, and this write
- * keeps what that pass recorded. A box that is being created has no record
- * yet; its create reads the session's sharing under the same lease before
- * its row records the mounts (`recordBootedBox`), so it reads this share.
- * Without a box row, the share is written at once (`followShareOnNewBox`).
+ * Before a private session is shared: every folder that reached its box
+ * through its person (their own folder, shares with them) leaves the box,
+ * then `share` writes the sharing (`widenSessionReach`). False when one is
+ * still attached: the share is not written, and the session stays private.
+ * Once shared, the session is no longer personal and its next box mounts none
+ * of them.
  */
 export async function detachPersonalDrives(sessionId: string, share: () => Promise<void>): Promise<boolean> {
-  const row = await sessionSandboxRow(sessionId);
-  let detached = true;
-  const leased =
-    !!row &&
-    (await withMountLease(row.sandboxId, async (box) => {
-      detached = await detachPersonalMounts(sessionId, row.sandboxId, box);
-      if (detached) await share();
-    }));
-  if (leased) return detached;
-  await share();
-  await followShareOnNewBox(sessionId);
-  return true;
-}
-
-/**
- * After a share that found no box row: a create that began before the share
- * was written may have planned the person's folders, and its row may have
- * recorded them before this write. Its box loses them under its lease now;
- * one that stays attached is a pending revocation, and the share stands. A
- * box whose row records no mounts yet reads this share before it does
- * (`recordBootedBox`). The cost when no box was created meanwhile: one read.
- * Never throws.
- */
-async function followShareOnNewBox(sessionId: string): Promise<void> {
-  try {
-    const created = await sessionSandboxRow(sessionId);
-    if (!created) return;
-    await withMountLease(created.sandboxId, (box) => detachPersonalMountsOrQueue(sessionId, created.sandboxId, box));
-  } catch (err) {
-    logger.error(`[drives] REVOCATION: the box of session ${sessionId} did not follow its share:`, { error: err instanceof Error ? err.message : String(err) });
-  }
+  return (await widenSessionReach({ sessionId }, share)) !== null;
 }
 
 /**

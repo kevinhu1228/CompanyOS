@@ -237,6 +237,9 @@ export async function call(key: string, method: string, path: string, body?: unk
   });
 }
 
+/** Ends the create of a box (`creatingBox`). */
+type EndCreate = (beforeWrite?: () => Promise<void>) => Promise<RecordedDriveMount[]>;
+
 /**
  * A session of `launcher` whose box Platinum creates now (`session`, or a new
  * one): the create planned the launcher's mounts, and the box row has no
@@ -244,23 +247,25 @@ export async function call(key: string, method: string, path: string, body?: unk
  * Platinum holds the planned volumes, and the box row is written through
  * `recordBootedBox`, recording the mounts the box keeps. `activate` writes it
  * live; `stop` writes it stopped, for a session stopped meanwhile. Each
- * answers what the box booted with.
+ * answers what the box booted with. `beforeWrite` runs in the row write,
+ * after the create read the session and before the row changes.
  */
 export async function creatingBox(
   w: World,
   launcher: Person,
   session?: { sessionId: string; tokenId: string },
-): Promise<{ box: Box; activate: () => Promise<RecordedDriveMount[]>; stop: () => Promise<RecordedDriveMount[]> }> {
+): Promise<{ box: Box; activate: EndCreate; stop: EndCreate }> {
   const { sessionId, tokenId } = session ?? (await startSession(w, launcher));
   const plan = await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' });
   expect(plan?.mounts.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: false });
   await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
   const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
   const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
-  const end = (status: 'active' | 'stopped') => async () => {
+  const end = (status: 'active' | 'stopped'): EndCreate => async (beforeWrite) => {
     // Platinum created the box with the planned volumes.
     platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
     await recordBootedBox(sessionId, { provider: 'platinum', externalId: ext }, plan!.mounts, async (kept) => {
+      await beforeWrite?.();
       const [row] = await db
         .update(sessionSandboxes)
         .set({ status, externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: kept })}::jsonb` })

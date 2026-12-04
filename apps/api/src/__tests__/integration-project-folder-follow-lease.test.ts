@@ -15,13 +15,17 @@
  *   the box although the raise took the folder out of the box's record, waits,
  *   and the box ends without the folder.
  * - The share of the session during the raise (`detachPersonalDrives`): the
- *   detach waits, and the record keeps the folder the raise attached. The
- *   share is written under the lease: a box created meanwhile waits for it
- *   before its row records the mounts (`recordBootedBox`), reads the share,
- *   and goes live, or stays stopped, without the person's folders. A share
- *   that found no box row follows a box that went live before its write; a
- *   detach the provider refuses there leaves a pending revocation, which the
- *   sync routes fence and the drive worker takes out.
+ *   share finds the raise's pass, waits for it, takes the person's folder out
+ *   of the box and the record, then writes the sharing; the record keeps the
+ *   folder the raise attached. A share that finds a pass that may record the
+ *   person's folder does the same. A share not committed yet holds its
+ *   project's reach lock (`SESSION_REACH_LOCK`): a box created meanwhile
+ *   waits on that lock before its row records the mounts (`recordBootedBox`),
+ *   reads the share, and goes live, or stays stopped, without the person's
+ *   folders. A resume's pass that would attach the folder waits the same way,
+ *   and attaches nothing. A share that comes after a new box read its session,
+ *   and before its row write, finds the box under that pass, waits for the
+ *   write, and takes the folder out after it.
  * - A move of the default branch during the raise: the box is queued for the
  *   drive worker although its record lacks the folder, the raise's own pass
  *   does not clear that request (a request already pending is renewed), and
@@ -36,13 +40,14 @@ import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq, sql } from 'drizzle-orm';
 import type { RecordedDriveMount } from '../drives/service';
 
-const { driveMountRevocations, roleAssignments, sessionSandboxes } = await import('@kortix/db');
+const { driveMountRevocations, projectSessions, roleAssignments, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { authorizedSyncMounts, detachPersonalDrives, enforceDriveMounts, followAccessChange, reconcileSessionDrives, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
+const { SESSION_REACH_LOCK, detachPersonalDrives, enforceDriveMounts, followAccessChange, reconcileSessionDrives, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
 const { bindSessionTurnIdentity } = await import('../projects/lib/on-behalf-of');
+const { setSessionSharing } = await import('../connectors/share');
 const { cleanupFixtures, platinum } = await import('./helpers/config-import');
 const { interleave } = await import('./helpers/interleave');
-const { MERGER_ACTIONS, READER_ACTIONS, bindRole, call, creatingBox, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, startSession, world } = await import(
+const { MERGER_ACTIONS, READER_ACTIONS, bindRole, call, creatingBox, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, world } = await import(
   './helpers/project-folder-follow'
 );
 
@@ -161,129 +166,165 @@ async function recordedMounts(box: Box) {
   return recordedDriveMounts(row?.metadata);
 }
 
+const isPersonal = (m: RecordedDriveMount) => m.role === 'me' || !!m.viaPerson;
+
 describe('a private session is shared during the raise (detachPersonalDrives)', () => {
-  test("the detach waits for the raise, takes the person's folder out of the box and the record, and keeps the folder the raise recorded", async () => {
+  test("the share finds the raise's pass, waits for it, takes the person's folder out of the box and the record, then writes the sharing", async () => {
     const { launcher, box, turn } = await readOnlyBox('share');
     expect(await recordedMounts(box)).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
     const attach = holdAttach(box);
     const raising = turn(launcher);
     await attach.reached;
     const waits = firstLeaseWait();
-    let shared = false;
-    const detaching = detachPersonalDrives(box.sessionId, async () => {
-      shared = true;
-    });
+    const detaching = detachPersonalDrives(box.sessionId, () => setSessionSharing(box.sessionId, { mode: 'project' }));
     expect(await Promise.race([waits, detaching.then(() => 'ran')])).toBe('waits');
+    expect(await visibilityOf(box.sessionId)).toBe('private');
     attach.release();
     expect(await raising).toBe(true);
     expect(await detaching).toBe(true);
-    expect(shared).toBe(true);
+    expect(await visibilityOf(box.sessionId)).toBe('project');
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
     expect(await recordedMounts(box)).toEqual([expect.objectContaining({ mountPath: '/drives/project', subdir: '/Project', readOnly: false })]);
     expect(await leaseOf(box)).toBeUndefined();
   });
+
+  test("a pass that may record the person's folder holds the box: the share waits for it, then takes the folder out before it writes the sharing", async () => {
+    const w = await world('share-pass');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const box = await runningBox(w, launcher);
+    const booted = await recordedMounts(box);
+    expect(booted).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    // Another API process changes the box: its record does not name the person's folder yet.
+    await db.execute(
+      sql`update kortix.session_sandboxes set metadata = metadata || jsonb_build_object('driveMounts', ${JSON.stringify(booted.filter((m) => !isPersonal(m)))}::jsonb) where sandbox_id = ${box.sessionId}`,
+    );
+    await holdLease(box, 60_000);
+    let visibilityAtDetach: string | undefined;
+    platinum.onSandboxRequest = async (method, path) => {
+      if (method === 'DELETE' && path.endsWith(encodeURIComponent('/drives/me'))) visibilityAtDetach = await visibilityOf(box.sessionId);
+    };
+    const waits = firstLeaseWait();
+    const sharing = call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' });
+    expect(await Promise.race([waits, sharing.then(() => 'ran')])).toBe('waits');
+    expect(await visibilityOf(box.sessionId)).toBe('private');
+    // That pass ends: it recorded the person's folder, and lets the lease go.
+    await db.execute(
+      sql`update kortix.session_sandboxes set metadata = (metadata - 'driveMountsLease') || jsonb_build_object('driveMounts', ${JSON.stringify(booted)}::jsonb) where sandbox_id = ${box.sessionId}`,
+    );
+    const shared = await sharing;
+    platinum.onSandboxRequest = null;
+    expect(shared.status).toBe(200);
+    expect(visibilityAtDetach).toBe('private');
+    expect(await visibilityOf(box.sessionId)).toBe('project');
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box)).filter(isPersonal)).toEqual([]);
+    expect(await leaseOf(box)).toBeUndefined();
+  });
 });
 
-describe('a private session is shared while its box is created (PUT …/sharing)', () => {
+/** A share of the session after its look at the box and before its commit (`widenSessionReach`): the project's reach lock held, the sharing written. */
+const uncommittedShare = (projectId: string, sessionId: string) => async (tx: { query: (text: string, values: unknown[]) => Promise<unknown> }) => {
+  await tx.query(`select pg_advisory_xact_lock(hashtextextended($1 || $2::uuid::text, 0))`, [SESSION_REACH_LOCK, projectId]);
+  await tx.query(`update kortix.project_sessions set visibility = 'project' where session_id = $1`, [sessionId]);
+};
+
+describe("a share not committed yet holds its project's reach lock (PUT …/sharing)", () => {
   test.each([
     ['the box goes live', 'activate', 'active'],
     ['the session stopped during the create', 'stop', 'stopped'],
-  ] as const)("the share is written under the box's lease; %s: the row write waits for it, reads the share, and records no folder of the person", async (_label, end, status) => {
+  ] as const)("%s: the row write of a new box waits for the share, reads it, and records no folder of the person", async (_label, end, status) => {
     const w = await world(`share-${end}`);
     const launcher = await person(w, 'launcher', { projectRole: 'manager' });
     const creating = await creatingBox(w, launcher);
     const { box } = creating;
-    let ending: Promise<RecordedDriveMount[]> | undefined;
-    let write: string | undefined;
     let statusAtDetach: string | undefined;
     platinum.onSandboxRequest = async (method, path) => {
       if (method !== 'DELETE' || !path.endsWith(encodeURIComponent('/drives/me'))) return;
       const [row] = await db.select({ status: sessionSandboxes.status }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
       statusAtDetach = row?.status;
     };
-    // The share's write of the session's sharing waits here on the session row, while the create would write the box row.
-    const shared = await interleave(
-      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for update', [box.sessionId]),
-      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' }),
-      'set "visibility"',
-      async () => {
-        const waits = firstLeaseWait();
-        ending = creating[end]();
-        write = await Promise.race([waits, ending.then(() => 'ran')]);
-      },
-    );
-    expect(shared.status).toBe(200);
-    expect(write).toBe('waits');
-    expect(await ending).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    // The share, not committed yet: the create's read of the session waits for it.
+    const booted = await interleave(uncommittedShare(w.projectId, box.sessionId), () => creating[end](), 'pg_advisory_xact_lock_shared');
     platinum.onSandboxRequest = null;
+    expect(booted).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
     // The folder left the box before the row write.
     expect(statusAtDetach).toBe('provisioning');
     const [row] = await db.select({ status: sessionSandboxes.status }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
     expect(row?.status).toBe(status);
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
-    expect((await recordedMounts(box)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    expect((await recordedMounts(box)).filter(isPersonal)).toEqual([]);
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
     expect(await leaseOf(box)).toBeUndefined();
   });
 
-  test("the share found no box row, and a whole create ran before its write: the share follows that box after the write and takes the person's folders out", async () => {
-    const w = await world('share-no-row');
+  test("a resume's pass that would attach the person's folder waits for the share, reads it, and attaches nothing", async () => {
+    const w = await world('share-resume');
     const launcher = await person(w, 'launcher', { projectRole: 'manager' });
-    const session = await startSession(w, launcher);
-    let box: Box | undefined;
-    // The share read no box row; its write of the session's sharing waits here while a create
-    // plans and goes live, reading the session as still private.
-    const shared = await interleave(
-      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for no key update', [session.sessionId]),
-      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${session.sessionId}/sharing`, { mode: 'project' }),
-      'set "visibility"',
-      async () => {
-        const creating = await creatingBox(w, launcher, session);
-        box = creating.box;
-        await creating.activate();
-        expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
-      },
+    const box = await runningBox(w, launcher);
+    // The box came back without the person's folder (a VM resumed from memory); a pass would attach it again.
+    const booted = await recordedMounts(box);
+    platinum.sandboxes.get(box.ext)?.delete('/drives/me');
+    await db.execute(
+      sql`update kortix.session_sandboxes set metadata = metadata || jsonb_build_object('driveMounts', ${JSON.stringify(booted.filter((m) => !isPersonal(m)))}::jsonb) where sandbox_id = ${box.sessionId}`,
     );
-    expect(shared.status).toBe(200);
-    expect(platinum.sandboxes.get(box!.ext)?.has('/drives/me')).toBe(false);
-    expect((await recordedMounts(box!)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
-    expect(mountOf(box!)).toMatchObject({ read_only: false, subdir: '/Project' });
-    expect(await leaseOf(box!)).toBeUndefined();
-  });
-
-  test("the same, and the provider refuses that detach: 200; the box is a pending revocation, the sync routes fence the folder, and the drive worker takes it out", async () => {
-    const w = await world('share-no-row-refused');
-    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
-    const session = await startSession(w, launcher);
-    let box: Box | undefined;
-    const shared = await interleave(
-      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for no key update', [session.sessionId]),
-      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${session.sessionId}/sharing`, { mode: 'project' }),
-      'set "visibility"',
-      async () => {
-        const creating = await creatingBox(w, launcher, session);
-        box = creating.box;
-        await creating.activate();
-        platinum.onSandboxRequest = async (method, path) => {
-          if (method === 'DELETE' && path.endsWith(encodeURIComponent('/drives/me'))) throw new Error('storage refused the detach');
-        };
-      },
-    );
-    platinum.onSandboxRequest = null;
-    expect(shared.status).toBe(200);
-    expect(platinum.sandboxes.get(box!.ext)?.has('/drives/me')).toBe(true);
-    expect(await pendingBoxes(w.projectId)).toEqual([box!.sessionId]);
-    const [row] = await db.select().from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box!.sessionId));
-    const fenced = await authorizedSyncMounts({ sandboxId: row!.sandboxId, sessionId: row!.sessionId, accountId: w.accountId, projectId: w.projectId, metadata: row!.metadata });
-    expect(fenced.filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
-    // The drive worker's retry is due once the backoff has passed.
-    await db.update(driveMountRevocations).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(driveMountRevocations.sandboxId, box!.sessionId));
-    expect(await retryMountRevocations()).toMatchObject({ failed: 0 });
-    expect(platinum.sandboxes.get(box!.ext)?.has('/drives/me')).toBe(false);
-    expect(await pendingBoxes(w.projectId)).toEqual([]);
+    await interleave(uncommittedShare(w.projectId, box.sessionId), () => reconcileSessionDrives(box.sessionId), 'pg_advisory_xact_lock_shared');
+    expect(platinum.requests.filter((r) => r.includes(encodeURIComponent('/drives/me')))).toEqual([]);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box)).filter(isPersonal)).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await leaseOf(box)).toBeUndefined();
   });
 });
+
+describe('a share after a new box read its session, before its row write (PUT …/sharing)', () => {
+  test("the share finds the create's pass, waits for its row write, then takes the person's folder out of the box and the record; 200", async () => {
+    const w = await world('share-at-write');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const creating = await creatingBox(w, launcher);
+    const { box } = creating;
+    let reached!: () => void;
+    let release!: () => void;
+    const atWrite = new Promise<void>((resolve) => (reached = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    // The create read the session as its person's own, and holds its row write.
+    const activating = creating.activate(async () => {
+      reached();
+      await released;
+    });
+    await atWrite;
+    let statusAtDetach: string | undefined;
+    platinum.onSandboxRequest = async (method, path) => {
+      if (method !== 'DELETE' || !path.endsWith(encodeURIComponent('/drives/me'))) return;
+      const [row] = await db.select({ status: sessionSandboxes.status }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+      statusAtDetach = row?.status;
+    };
+    const waits = firstLeaseWait();
+    const sharing = call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' });
+    try {
+      expect(await Promise.race([waits, sharing.then(() => 'ran')])).toBe('waits');
+      expect(await visibilityOf(box.sessionId)).toBe('private');
+    } finally {
+      release();
+    }
+    expect(await activating).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    const shared = await sharing;
+    platinum.onSandboxRequest = null;
+    expect(shared.status).toBe(200);
+    // The row write recorded the folder; the share took it out after.
+    expect(statusAtDetach).toBe('active');
+    expect(await visibilityOf(box.sessionId)).toBe('project');
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box)).filter(isPersonal)).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+async function visibilityOf(sessionId: string): Promise<string | undefined> {
+  const [row] = await db.select({ visibility: projectSessions.visibility }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
+  return row?.visibility;
+}
 
 /** The boxes of the project with a pending revocation. */
 async function pendingBoxes(projectId: string): Promise<string[]> {

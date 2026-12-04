@@ -148,6 +148,11 @@ const SESSION_BOUND_CALLER = {
   error: 'A person shares or deletes a space, on its page. A session cannot.',
   code: 'session_bound_caller',
 } as const;
+/** A space shares its sessions, and a personal drive is its owner's alone: it leaves each session's sandbox first (drives/service.ts `widenSessionReach`). */
+const SPACE_PERSONAL_DRIVE_DETACH_FAILED = {
+  error: 'A personal drive could not be removed from a session in this space, so nothing changed. Try again in a moment.',
+  code: 'PERSONAL_DRIVE_DETACH_FAILED',
+} as const;
 /** Instructions are followed in every member's session, so whoever manages the space sets them, like its sharing. */
 const FORBIDDEN_INSTRUCTIONS = {
   error: 'Only the space\'s creator or a workspace admin can change its instructions.',
@@ -415,13 +420,13 @@ export function registerSessionGroupsRoutes(): void {
       tags: ['sessions'],
       summary: 'Change who sees a session group (Space)',
       description:
-        '`private` with no `member_ids`: only its creator. `private` with ids: its creator and those people (each a member of the account: 400 `not_a_member` otherwise). `project`: everyone in the project. Whoever sees a group sees every session in it and its Files folder. Its creator (or an owner or admin under account session oversight) only: 403 `group_manage_forbidden`; a session-bound credential: 403 `session_bound_caller`.',
+        '`private` with no `member_ids`: only its creator. `private` with ids: its creator and those people (each a member of the account: 400 `not_a_member` otherwise). `project`: everyone in the project. Whoever sees a group sees every session in it and its Files folder. A personal drive leaves the sandbox of each session the change shares first: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and nothing changes. Its creator (or an owner or admin under account session oversight) only: 403 `group_manage_forbidden`; a session-bound credential: 403 `session_bound_caller`.',
       ...auth,
       request: {
         params: groupParams,
         body: { required: true, content: { 'application/json': { schema: SessionGroupSharingInputSchema } } },
       },
-      responses: { 200: json(SessionGroupSchema, 'The group with its new sharing'), ...errors(400, 403, 404) },
+      responses: { 200: json(SessionGroupSchema, 'The group with its new sharing'), ...errors(400, 403, 404, 409) },
     }),
     async (c) => {
       const loaded = await loadGroupsProject(c, 'session');
@@ -439,6 +444,7 @@ export function registerSessionGroupsRoutes(): void {
         addedBy: loaded.userId,
       });
       if (!result.ok) {
+        if (result.code === 'personal_drive_detach_failed') return c.json(SPACE_PERSONAL_DRIVE_DETACH_FAILED, 409);
         return result.code === 'not_a_member'
           ? c.json({ error: 'Share a space only with members of this workspace.', code: 'not_a_member' }, 400)
           : c.json(GROUP_NOT_FOUND, 404);
@@ -479,7 +485,7 @@ export function registerSessionGroupsRoutes(): void {
       path: '/{workspaceId}/sessions/{sessionId}/group',
       tags: ['sessions'],
       summary: 'File a session into a session group',
-      description: '`group_id` files the session into that group of its project (one the caller sees: 404 `group_not_found` otherwise); `null` takes it out of its group. A group shares the sessions in it, so only the session’s owner may file a session that is not visible to the whole project (403 `group_share_forbidden`). The session keeps its `updated_at`, so it keeps its place in the list. A session another session started stays with its parent: 400 `group_child_session`. A session shared beyond its owner (`project` or `restricted`) is not filed into a private group: 409 `space_session_private` (make it private first, or share the group with the workspace).',
+      description: '`group_id` files the session into that group of its project (one the caller sees: 404 `group_not_found` otherwise); `null` takes it out of its group. A group shares the sessions in it, so only the session’s owner may file a session that is not visible to the whole project (403 `group_share_forbidden`). The session keeps its `updated_at`, so it keeps its place in the list. A session another session started stays with its parent: 400 `group_child_session`. A session shared beyond its owner (`project` or `restricted`) is not filed into a private group: 409 `space_session_private` (make it private first, or share the group with the workspace). A personal drive leaves the sandbox of the session, and of each session it started, before a group that shares them is written: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and the session stays where it was.',
       ...auth,
       request: {
         params: sessionParams,
@@ -510,6 +516,7 @@ export function registerSessionGroupsRoutes(): void {
       }
       const result = await setSessionGroup(loaded.row.projectId, sessionId, target);
       if (!result.ok) {
+        if (result.code === 'personal_drive_detach_failed') return c.json(SPACE_PERSONAL_DRIVE_DETACH_FAILED, 409);
         if (result.code === 'child_session') {
           return c.json(
             { error: 'A session another session started stays with its parent. File the parent instead.', code: 'group_child_session' },
