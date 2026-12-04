@@ -47,6 +47,7 @@ import { isTerminalFireFailure } from './trigger-fire-failure';
 import { renderTriggerInput, triggerInputPreamble } from './trigger-payload';
 import { automaticFirePauseReason, triggerFireTimeoutMs, withTimeout } from './trigger-scheduler-state';
 import type { TriggerFireSource } from './trigger-webhook-auth';
+import { capabilityAudience } from '../events/capability-events';
 
 export type FireResult = Awaited<ReturnType<typeof fireGitTrigger>>;
 export type RunOutcome = 'fired' | 'queued' | 'failed' | 'skipped';
@@ -297,7 +298,7 @@ export async function runTriggerExecution(row: TriggerExecutionRow, opts: RunOpt
       actor: { type: 'system' },
       causedBy: row.eventId ?? null,
       // Read as the run history reads the run: its session's readers, else whoever reads triggers.
-      audience: row.sessionId ? [`session:${row.sessionId}`] : ['perm:project.trigger.read'],
+      audience: row.sessionId ? [`session:${row.sessionId}`] : capabilityAudience('handler.failed'),
       dedupKey: `handler.failed:${row.executionId}`,
     });
     // A connector redelivers on our 500: a failure a retry can fix alerts on its third attempt.

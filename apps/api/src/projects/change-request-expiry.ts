@@ -12,7 +12,7 @@
  * - its origin session opened it itself: `opened_by_session` (written by the
  *   session's own create) names `origin_session_id`. A person's request never
  *   expires, also one that names a session as its origin;
- * - its last activity (`lastActivityOf`, change-requests.ts) is more than 7
+ * - its last activity (`lastActivitySql`, change-requests.ts) is more than 7
  *   days before the tick, and so is the time the flag went on (turning the
  *   flag on closes no backlog at once): the create, an update in place by the session
  *   (rule 2), an edit, a request for changes, a reopen and an auto-merge hold.
@@ -37,11 +37,10 @@ import { logger } from '../lib/logger';
 import { recordAuditEvent } from '../shared/audit';
 import { db } from '../shared/db';
 import { errorMessage } from '../shared/error-message';
-import { metadataMerge, projectsView, updateProjectRows } from '../workspaces/rows';
+import { metadataMerge, projectsView, updateProjectRows, updateProjectRowsReturning } from '../workspaces/rows';
 import {
   autoMergeLeaseLiveSql,
   closeChangeRequest,
-  lastActivityOf,
   lastActivitySql,
   OPENED_BY_SESSION_KEY,
 } from './change-requests';
@@ -104,12 +103,12 @@ export async function recordChangeRequestLifecycleOn(projectId: string, at: Date
   await updateProjectRows(eq(projectsView.projectId, projectId), { metadata: metadataMerge({ [CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY]: at.toISOString() }) });
 }
 
-/** The recorded flag-on time, or null when none is recorded or it does not parse. */
-function lifecycleOnAt(metadata: unknown): Date | null {
-  const raw = (metadata as Record<string, unknown> | null)?.[CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY];
-  const at = typeof raw === 'string' ? new Date(raw) : null;
-  return at && Number.isFinite(at.getTime()) ? at : null;
-}
+/**
+ * The recorded flag-on time, or NULL when none is recorded or it is not a
+ * readable time. PostgreSQL decides, in one place (`kortix.try_timestamptz`):
+ * the tick reads it and the first-seen write guards on it.
+ */
+const lifecycleOnAtSql = () => sql`kortix.try_timestamptz(${projectsView.metadata} ->> ${CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY})`;
 
 /**
  * The projects with the flag on whose requests may be due at `now`. While the
@@ -128,20 +127,21 @@ async function flaggedProjectIds(now: Date): Promise<string[]> {
   const stored = sql`${projectsView.metadata} -> 'experimental' ->> ${FLAG}`;
   // When the flag is on by default, every project that did not store `false`.
   const onByDefault = resolveFeatureFlag({}, FLAG);
+  const idleBefore = new Date(now.getTime() - CHANGE_REQUEST_IDLE_DAYS * DAY_MS);
+  const onAt = lifecycleOnAtSql();
   const rows = await db
-    .select({ projectId: projectsView.projectId, metadata: projectsView.metadata })
+    .select({
+      projectId: projectsView.projectId,
+      metadata: projectsView.metadata,
+      unrecorded: sql<boolean>`${onAt} is null`,
+      idleClockRuns: sql<boolean>`coalesce(${onAt} < ${idleBefore.toISOString()}::timestamptz, false)`,
+    })
     .from(projectsView)
     .where(onByDefault ? sql`coalesce(${stored}, '') <> 'false'` : sql`${stored} = 'true'`);
-  const idleBefore = now.getTime() - CHANGE_REQUEST_IDLE_DAYS * DAY_MS;
   const on = rows.filter((row) => resolveFeatureFlag(row.metadata, FLAG));
-  const unrecorded = on.filter((row) => lifecycleOnAt(row.metadata) === null).map((row) => row.projectId);
+  const unrecorded = on.filter((row) => row.unrecorded).map((row) => row.projectId);
   if (unrecorded.length > 0) await recordFirstSeenOn(unrecorded, now);
-  return on
-    .filter((row) => {
-      const onAt = lifecycleOnAt(row.metadata);
-      return onAt !== null && onAt.getTime() < idleBefore;
-    })
-    .map((row) => row.projectId);
+  return on.filter((row) => row.idleClockRuns).map((row) => row.projectId);
 }
 
 /**
@@ -149,12 +149,14 @@ async function flaggedProjectIds(now: Date): Promise<string[]> {
  * time is stored: a time the toggle effect wrote meanwhile stays.
  */
 async function recordFirstSeenOn(projectIds: string[], now: Date): Promise<void> {
-  const stored = sql`kortix.try_timestamptz(${projectsView.metadata} ->> ${CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY})`;
-  await updateProjectRows(
-    and(inArray(projectsView.projectId, projectIds), sql`${stored} is null`)!,
+  const updated = await updateProjectRowsReturning(
+    and(inArray(projectsView.projectId, projectIds), sql`${lifecycleOnAtSql()} is null`)!,
     { metadata: metadataMerge({ [CHANGE_REQUEST_LIFECYCLE_ON_AT_KEY]: now.toISOString() }) },
   );
-  logger.info('[cr-expiry] recorded the flag-on time of projects first seen with the flag on', { count: projectIds.length });
+  // The rows the write changed, not the candidates: a time written meanwhile is no record of this tick.
+  if (updated.length > 0) {
+    logger.info('[cr-expiry] recorded the flag-on time of projects first seen with the flag on', { count: updated.length });
+  }
 }
 
 /**
@@ -173,8 +175,8 @@ export async function runChangeRequestExpiryTick(now: Date = new Date()): Promis
       number: changeRequests.number,
       originSessionId: changeRequests.originSessionId,
       createdBy: changeRequests.createdBy,
-      metadata: changeRequests.metadata,
-      createdAt: changeRequests.createdAt,
+      // As the due check reads it: PostgreSQL decides what is a readable time.
+      lastActivityAt: sql<Date>`${lastActivitySql()}`.mapWith(changeRequests.createdAt),
     })
     .from(changeRequests)
     .where(and(inArray(changeRequests.projectId, projectIds), eq(changeRequests.status, 'open'), changeRequestExpiryDue(now)))
@@ -182,8 +184,7 @@ export async function runChangeRequestExpiryTick(now: Date = new Date()): Promis
     .limit(CHANGE_REQUEST_EXPIRY_BATCH);
   let closed = 0;
   let skipped = 0;
-  for (const { metadata, createdAt, ...row } of rows) {
-    const cr: DueRequest = { ...row, lastActivityAt: lastActivityOf({ metadata, createdAt }) };
+  for (const cr of rows) {
     try {
       const outcome = await expire(cr, now);
       if (outcome !== 'not_due') closed += 1;

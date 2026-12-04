@@ -39,7 +39,7 @@ import { reconcileEventSubscriptionsFromCatalog } from '../trigger-events/subscr
 import { initialTriggerScheduleSlot } from '../trigger-schedule';
 import type { GitTriggerSpec } from '../triggers';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
-import { readableCr } from '../lib/change-request-read';
+import { triggerSourceProblem } from '../lib/trigger-source-access';
 import { resolveAndAuthorizeAgent } from '../lib/agent-access';
 import { projectsApp } from '../lib/app';
 import {
@@ -106,17 +106,9 @@ async function sourceProblem(c: Context<AppEnv>, loaded: NonNullable<Awaited<Ret
     const problem = await validateWebhookSecretConfiguration({ projectId, secretEnv: spec.secretEnv });
     if (problem) return c.json(problem, 409);
   }
-  if (spec.type === 'change_request' && spec.changeRequest?.crId) {
-    // Only a request the caller may read, as GET reads it. One it may not read
-    // (or no gitops.read at all) answers exactly as an unknown id.
-    const cr = await readableCr(c, loaded, spec.changeRequest.crId).catch((error: unknown) => {
-      if (error instanceof HTTPException && error.status === 403) return null;
-      throw error;
-    });
-    if (!cr) return c.json({ error: `Change request "${spec.changeRequest.crId}" was not found in this project.` }, 400);
-    // Store the canonical id: a `#12` or `12` the caller sent must match the merge's cr_id.
-    spec.changeRequest = { ...spec.changeRequest, crId: cr.crId };
-  }
+  // A runtime trigger has an owner, whose capabilities decide each delivery.
+  const problem = await triggerSourceProblem(c, loaded, spec, { declared: false });
+  if (problem) return c.json({ error: problem.error }, problem.status);
   return null;
 }
 

@@ -37,6 +37,7 @@ import { classifyMerge, type MergeClassification } from './change-request-govern
 import { grantNewlyHolds } from './agents/automerge-grant';
 import {
   markChangeRequestsLanded,
+  clearMergePending,
   mergePendingOf,
   recordChangeRequestMerge,
   recordMergePending,
@@ -58,7 +59,9 @@ import {
   MergeConflictError,
   mergeBranches,
   readManifestFromRepo,
+  resolveBranchTip,
 } from './git';
+import { pushOutcomeUnknown } from './git/merge';
 import type { MergeResult } from './git/types';
 import { existingProjectMirrorPath, isGitOperationError, isTransientGitMirrorError, refreshMirror, runGit } from './git/mirror';
 import { commitOnTip } from './git/revert';
@@ -455,6 +458,8 @@ async function landMerge(
     if (!('change' in checked)) return checked;
     const { change } = checked;
     let secrets: Record<string, unknown> | undefined;
+    /** The move this attempt stored before its push. */
+    let stored: string | null = null;
     try {
       const result = await mergeBranches(projectForGit, cr.baseRef, cr.headRef, {
         message: input.message ?? `Merge CR #${cr.number}: ${cr.title}`,
@@ -472,12 +477,25 @@ async function landMerge(
             base_sha_before: move.baseShaBefore,
             head_sha: move.headSha,
             fast_forward: move.fastForward,
+            merged_by: input.mergedBy,
             ...(secrets ? { secrets } : {}),
           });
+          stored = move.commitSha;
         },
       });
       return { headSha: change.headSha, secrets, result };
     } catch (error) {
+      // The stored move stays only while its push may still land. Git knows
+      // this one did not (lease or remote rejected, conflict, head moved): a
+      // later direct push of the same commit is no merge of this request.
+      if (stored && !pushOutcomeUnknown(error)) {
+        await clearMergePending(cr.crId, stored).catch((clearError: unknown) =>
+          logger.warn('[cr-merge] could not clear the stored move of a push that did not land', {
+            cr: cr.number,
+            error: clearError instanceof Error ? clearError.name : typeof clearError,
+          }),
+        );
+      }
       if (error instanceof HeadMovedError) {
         if (error.expected === change.baseSha && attempt < CR_MERGE_ATTEMPTS && Date.now() - startedAt < CR_MERGE_RETRY_WINDOW_MS) {
           logger.info('[cr-merge] the base branch moved during the check; checking again', { cr: cr.number, attempt });
@@ -678,6 +696,8 @@ interface LandedMerge {
   headSha: string;
   secrets: Record<string, unknown> | undefined;
   result: MergeResult;
+  /** A stored move: who started that merge, when it says. */
+  mergedBy?: string;
 }
 
 /**
@@ -705,6 +725,7 @@ async function landedPendingMerge(
   return {
     headSha: pending.head_sha,
     secrets: pending.secrets,
+    ...(pending.merged_by ? { mergedBy: pending.merged_by } : {}),
     result: {
       merge_commit_sha: pending.commit_sha,
       fast_forward: pending.fast_forward,
@@ -714,14 +735,40 @@ async function landedPendingMerge(
   };
 }
 
+/**
+ * The head this caller merges, read after a stored move was found on the
+ * base: auto-merge's `expectedHeadSha`, else the head branch's tip now. Null
+ * when git cannot say.
+ */
+async function callerHead(
+  input: MergeChangeRequestInput,
+  projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
+): Promise<string | null> {
+  if (input.expectedHeadSha) return input.expectedHeadSha;
+  return resolveBranchTip(projectForGit, input.cr.headRef, true).catch((error: unknown) => {
+    logger.warn('[cr-merge] could not read the head branch after a stored merge landed', {
+      cr: input.cr.number,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return null;
+  });
+}
+
 /** Merge `input.cr` into its base branch as `input.caller`. */
 export async function mergeChangeRequest(input: MergeChangeRequestInput): Promise<MergeChangeRequestResult> {
   const { cr } = input;
   const projectId = input.project.projectId;
   const projectForGit = await withProjectGitAuth(input.project);
-  const landed = (await landedPendingMerge(input, projectForGit)) ?? (await landMerge(input, projectForGit));
+  const stored = await landedPendingMerge(input, projectForGit);
+  const landed = stored ?? (await landMerge(input, projectForGit));
   if (!('result' in landed)) return landed;
   const { headSha, secrets, result } = landed;
+  // A stored move on the base is always recorded, at the head it pushed, so a
+  // revert takes back all of it. A caller whose head is another (a push after
+  // that merge started) did not merge: it gets 409, and its own record (an
+  // auto-merge run's `merged`) is not written.
+  const otherHead = stored ? (await callerHead(input, projectForGit)) !== headSha : false;
+  const mergedBy = landed.mergedBy ?? input.mergedBy;
   // The base branch moved. When it is a session's own branch, the move is
   // recorded before anyone reads that session's next check: the merging
   // session's own, or a mark on the session it belongs to.
@@ -733,7 +780,8 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     newSha: result.base_sha_after,
   });
 
-  const metadataPatch = secrets || input.metadataPatch ? { ...secrets, ...input.metadataPatch } : undefined;
+  const callerPatch = otherHead ? undefined : input.metadataPatch;
+  const metadataPatch = secrets || callerPatch ? { ...secrets, ...callerPatch } : undefined;
   // Bind the write to the RESOLVED row's canonical id, never a raw path
   // param. A close that raced this merge loses to it (the code is on the base
   // branch); a second merge of the same request that raced this one records
@@ -742,7 +790,7 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     cr.crId,
     {
       mergedAt: new Date(),
-      mergedBy: input.mergedBy,
+      mergedBy,
       mergeCommitSha: result.merge_commit_sha,
       // The head commit the merge landed (mergeBranches refuses any other),
       // not the merge commit and not the row's cached tip, which can lag a
@@ -764,7 +812,7 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     projectId,
     baseRef: cr.baseRef,
     exceptCrId: cr.crId,
-    mergedBy: input.mergedBy,
+    mergedBy,
     merge: result,
     // Carried = on the new tip and not on the base before this merge. A head
     // already on the base (a direct push, or an earlier merge whose marking
@@ -783,6 +831,14 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
   invalidateProjectMirror(projectId);
   // Every carried request's origin hears of the merge (each notice passes its own tests).
   afterMerge(input, projectForGit, result, alsoMerged);
+  if (otherHead) {
+    return refuse(409, 'CR_ALREADY_MERGED', {
+      error: `Change request #${cr.number} is merged at head ${headSha.slice(0, 12)}. A later push to "${cr.headRef}" is not on "${cr.baseRef}".`,
+      code: 'CR_ALREADY_MERGED',
+      merged_head_sha: headSha,
+      merge_commit_sha: result.merge_commit_sha,
+    });
+  }
   // The answer names only what the caller may read. A failed read names none: the merge is durable.
   const served = await refsVisibleTo(projectId, alsoMerged.map((landed) => landed.ref), input.visibleTo).catch((error: unknown) => {
     logger.warn('[cr-merge] could not filter the carried requests by the caller\'s read view', {

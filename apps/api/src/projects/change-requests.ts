@@ -92,7 +92,7 @@ const AUTO_MERGE_KEY = 'auto_merge';
  *   closes after 7 days without activity. A person's request that names a
  *   session as its origin has none: `origin_session_id` alone does not say
  *   who opened it.
- * - `last_activity_at`: the last activity (`lastActivityOf`).
+ * - `last_activity_at`: the last activity (`lastActivitySql`).
  */
 export const OPENED_BY_SESSION_KEY = 'opened_by_session';
 const LAST_ACTIVITY_KEY = 'last_activity_at';
@@ -131,13 +131,6 @@ export function autoMergeLeaseLiveSql(now: Date): SQL {
  * stored tips moves `updated_at` only: who reads a request, and when, is no
  * activity on it.
  */
-export function lastActivityOf(row: Pick<ChangeRequestRow, 'metadata' | 'createdAt'>): Date {
-  const raw = (row.metadata as Record<string, unknown> | null)?.[LAST_ACTIVITY_KEY];
-  const at = typeof raw === 'string' ? new Date(raw) : null;
-  return at && Number.isFinite(at.getTime()) ? at : row.createdAt;
-}
-
-/** `lastActivityOf` in SQL. */
 export function lastActivitySql(): SQL {
   return sql`coalesce(kortix.try_timestamptz(${changeRequests.metadata} ->> ${LAST_ACTIVITY_KEY}), ${changeRequests.createdAt})`;
 }
@@ -386,7 +379,8 @@ function mergedMetadata(patch?: Record<string, unknown>): SQL {
  * route cannot tell (git timed out, and the tip read after it gave no answer):
  * the route answers 503 and records nothing. The next merge of the request
  * finds `commit_sha` on the base and records that merge
- * (change-request-merge.ts). The merge record clears it (`mergedMetadata`).
+ * (change-request-merge.ts). The merge record clears it (`mergedMetadata`),
+ * and so does a push git knows did not land (`clearMergePending`).
  */
 export interface MergePending {
   /** The commit the base moves to: the merge commit, or the head for a fast-forward. */
@@ -394,6 +388,8 @@ export interface MergePending {
   base_sha_before: string;
   head_sha: string;
   fast_forward: boolean;
+  /** Who started that merge: the row's `merged_by` when it is recorded. Absent on a move an older build stored. */
+  merged_by?: string;
   /** The secret check record of that merge (`secret_override`, `secret_scan_skipped`), if any. Never a value. */
   secrets?: Record<string, unknown>;
 }
@@ -414,12 +410,36 @@ const SHA = /^[0-9a-f]{40}$/;
 export function mergePendingOf(row: Pick<ChangeRequestRow, 'metadata'>): MergePending | null {
   const raw = (row.metadata as Record<string, unknown> | null)?.[MERGE_PENDING_KEY] as Partial<MergePending> | undefined;
   if (!raw || typeof raw !== 'object') return null;
-  const { commit_sha, base_sha_before, head_sha, fast_forward, secrets } = raw;
+  const { commit_sha, base_sha_before, head_sha, fast_forward, merged_by, secrets } = raw;
   if (typeof commit_sha !== 'string' || !SHA.test(commit_sha)) return null;
   if (typeof base_sha_before !== 'string' || !SHA.test(base_sha_before)) return null;
   if (typeof head_sha !== 'string' || !SHA.test(head_sha)) return null;
   if (typeof fast_forward !== 'boolean') return null;
-  return { commit_sha, base_sha_before, head_sha, fast_forward, ...(secrets && typeof secrets === 'object' ? { secrets } : {}) };
+  return {
+    commit_sha,
+    base_sha_before,
+    head_sha,
+    fast_forward,
+    ...(typeof merged_by === 'string' && isUuid(merged_by) ? { merged_by } : {}),
+    ...(secrets && typeof secrets === 'object' ? { secrets } : {}),
+  };
+}
+
+/**
+ * Clear the stored move to `commitSha`: git knows its push did not land. Only
+ * that move: a later merge's own stays.
+ */
+export async function clearMergePending(crId: string, commitSha: string): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({ metadata: sql`${changeRequests.metadata} - ${MERGE_PENDING_KEY}::text` })
+    .where(
+      and(
+        eq(changeRequests.crId, crId),
+        eq(changeRequests.status, 'open'),
+        sql`${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text ->> 'commit_sha' = ${commitSha}`,
+      ),
+    );
 }
 
 /**

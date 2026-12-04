@@ -265,7 +265,7 @@ export async function openSessionChangeRequest(input: {
           baseCommitSha: values.baseCommitSha,
           updatedAt: now,
           // What a create writes on its row, merged so every other key stays.
-          // The update is activity (lastActivityOf).
+          // The update is activity (lastActivitySql).
           metadata: withLastActivity(
             now,
             typeof marker === 'string'

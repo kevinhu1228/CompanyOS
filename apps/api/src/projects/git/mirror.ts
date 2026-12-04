@@ -524,6 +524,16 @@ export function isTransientGitMirrorError(err: unknown): err is GitOperationErro
   return TRANSIENT_MIRROR_ERROR_PATTERN.test(text);
 }
 
+/**
+ * A failed push after which nobody knows whether the remote took it: a
+ * timeout, or a transport failure that got no answer. A push the remote
+ * answered (it rejected it, even with its own 5xx reason) did not land.
+ */
+export function isPushOutcomeUnknown(err: unknown): boolean {
+  if (!isTransientGitMirrorError(err)) return false;
+  return !REMOTE_PUSH_TRANSIENT_REJECTION_PATTERN.test(`${err.message}\n${err.stderr}\n${err.stdout}`);
+}
+
 /** Grant-resolution wrappers retain the original git failure via Error.cause. */
 export function transientGitMirrorCause(err: unknown): GitOperationError | null {
   const seen = new Set<unknown>();

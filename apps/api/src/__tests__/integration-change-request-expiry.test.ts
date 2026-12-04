@@ -404,4 +404,50 @@ describe('turning the flag on does not close the backlog at once', () => {
       await removeSeeded([unrecorded]);
     }
   });
+
+  test('a stored flag-on time that is no ISO time counts as none: recorded once, logged once, closed on schedule', async () => {
+    // PostgreSQL reads the words as times; JavaScript reads the RFC 2822 date. Neither is a time Kortix wrote.
+    const words = ['now', 'today', 'epoch', 'Mon, 01 Dec 2025 00:00:00 GMT'];
+    const seeded: SeededProject[] = [];
+    const info = spyOn(logger, 'info');
+    const recorded = () =>
+      info.mock.calls.filter((call) => call[0] === '[cr-expiry] recorded the flag-on time of projects first seen with the flag on').map((call) => call[1]);
+    try {
+      const backlog: string[] = [];
+      for (const word of words) {
+        const project = await seedProject(`cr-expiry-word-${seeded.length}`, {
+          metadata: { experimental: { change_request_lifecycle: true }, change_request_lifecycle_on_at: word },
+        });
+        seeded.push(project);
+        const session = await seedSession(project, OWNER);
+        backlog.push((await seedRequest(project, { originSessionId: session, headRef: `session/${session}`, createdAt: daysAgo(20) })).crId);
+      }
+      await runChangeRequestExpiryTick(NOW);
+      for (const crId of backlog) expect(await statusOf(crId)).toBe('open');
+      const stored = await db
+        .select({ metadata: projectsView.metadata })
+        .from(projectsView)
+        .where(inArray(projectsView.projectId, seeded.map((project) => project.project_id)));
+      for (const row of stored) expect((row.metadata as Record<string, unknown>).change_request_lifecycle_on_at).toBe(NOW.toISOString());
+      // The log counts the rows the write updated.
+      expect(recorded()).toEqual([{ count: words.length }]);
+      // The second tick finds a readable time: it records and logs nothing.
+      await runChangeRequestExpiryTick(new Date(NOW.getTime() + DAY));
+      expect(recorded()).toHaveLength(1);
+      for (const crId of backlog) expect(await statusOf(crId)).toBe('open');
+      await runChangeRequestExpiryTick(new Date(NOW.getTime() + 7 * DAY + 60_000));
+      for (const crId of backlog) expect(await statusOf(crId)).toBe('closed');
+    } finally {
+      info.mockRestore();
+      const ids = seeded.map((project) => project.project_id);
+      await db.transaction(async (tx) => {
+        await tx.execute(sql`set local kortix.audit_maintenance = 'on'`);
+        await tx.delete(auditEvents).where(inArray(auditEvents.projectId, ids));
+      });
+      await db.delete(sessionLifecycleCommands).where(inArray(sessionLifecycleCommands.projectId, ids));
+      await db.delete(changeRequests).where(inArray(changeRequests.projectId, ids));
+      await db.delete(projectSessions).where(inArray(projectSessions.projectId, ids));
+      await removeSeeded(seeded);
+    }
+  });
 });

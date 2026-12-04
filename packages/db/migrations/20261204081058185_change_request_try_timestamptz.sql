@@ -8,8 +8,11 @@ set lock_timeout = '2s';
 set statement_timeout = '30s';
 
 -- kortix.try_timestamptz(text): the text as a timestamptz, or NULL when it is
--- NULL, does not parse, or is not finite ('infinity', '-infinity': JavaScript
--- reads neither as a time, so the SQL rules and the code agree).
+-- NULL, does not start with a calendar date (YYYY-MM-DD), does not parse, or is
+-- not finite. The date shape refuses the words PostgreSQL reads as a time
+-- ('now', 'today', 'tomorrow', 'yesterday', 'epoch', 'infinity'): Kortix writes
+-- ISO 8601 times only, and a word is no time it recorded. This function is the
+-- one place that decides what is a readable time: the code reads its result.
 --
 -- The change request expiry tick and the auto-merge lease read two timestamps
 -- out of change_requests.metadata (last_activity_at and
@@ -35,6 +38,9 @@ as $$
 declare
   parsed timestamptz;
 begin
+  if value !~ '^\d{4}-\d{2}-\d{2}' then
+    return null;
+  end if;
   parsed := value::timestamptz;
   if not isfinite(parsed) then
     return null;

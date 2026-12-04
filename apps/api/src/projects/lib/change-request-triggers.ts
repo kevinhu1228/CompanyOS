@@ -37,6 +37,7 @@ import type { MergedChangeRequest } from './runtime-triggers';
 import type { ProjectRow } from './serializers';
 import { changeRequestFireKey, mergeNoticeKey } from './change-request-keys';
 import { runHandlersNow } from './trigger-execution-run';
+import { capabilityAudience } from '../events/capability-events';
 
 /**
  * How long the origin's notice waits for the merge's runs. A run into an
@@ -50,7 +51,7 @@ const NOTICE_WAITS_FOR_RUNS_MS = 5_000;
  * Each request's audience, as its routes read it: a private or channel origin
  * session's own grant; otherwise whoever holds `project.gitops.read`.
  */
-const GITOPS_READERS = ['perm:project.gitops.read'];
+const GITOPS_READERS = capabilityAudience('change_request.merged');
 
 /** The session that opened a request and the person who opened it. */
 interface Origin {

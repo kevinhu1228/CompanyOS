@@ -6,6 +6,7 @@ import {
   ensureStoreObjects,
   hostFromRepoUrl,
   invalidateProjectMirror,
+  isPushOutcomeUnknown,
   isRemotePushPolicyRejection,
   isTransientGitMirrorError,
   refreshMirror,
@@ -594,20 +595,55 @@ export async function moveBaseBranch(
     await pushWithinBudget(project, repoPath, pushArgs, options.pushBudgetMs ?? BASE_PUSH_BUDGET_MS);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
-    if (isRemotePushPolicyRejection(error)) {
-      await restoreRef(repoPath, baseRef, fromSha, toSha);
-      throw error;
+    // Whatever this push's failure becomes, a push that got no answer may
+    // still land: the caller keeps what it stored for it (`pushOutcomeUnknown`).
+    const unknown = isPushOutcomeUnknown(error);
+    try {
+      await settleFailedPush(project, repoPath, baseRef, fromSha, toSha, error);
+    } catch (thrown) {
+      if (unknown && typeof thrown === 'object' && thrown !== null) outcomeUnknown.add(thrown);
+      throw thrown;
     }
-    const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl), BASE_PUSH_TIP_READ_MS).catch(
-      () => undefined,
-    );
-    if (remoteTip === toSha) return;
+  }
+}
+
+/** The errors of a base move whose push got no answer (`isPushOutcomeUnknown`). */
+const outcomeUnknown = new WeakSet<object>();
+
+/**
+ * True when `error` came from a base move whose push got no answer: the push
+ * may still land. False for every other failure, also a push the remote
+ * answered: git knows that push did not land.
+ */
+export function pushOutcomeUnknown(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && outcomeUnknown.has(error);
+}
+
+/**
+ * After a failed push: returns when the remote holds `toSha` (it landed),
+ * else puts the mirror's ref back and throws what decides the answer.
+ */
+async function settleFailedPush(
+  project: GitBackedProject,
+  repoPath: string,
+  baseRef: string,
+  fromSha: string,
+  toSha: string,
+  error: unknown,
+): Promise<void> {
+  if (isRemotePushPolicyRejection(error)) {
     await restoreRef(repoPath, baseRef, fromSha, toSha);
-    if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
-      throw new HeadMovedError(fromSha, remoteTip ?? 'unknown');
-    }
     throw error;
   }
+  const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl), BASE_PUSH_TIP_READ_MS).catch(
+    () => undefined,
+  );
+  if (remoteTip === toSha) return;
+  await restoreRef(repoPath, baseRef, fromSha, toSha);
+  if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
+    throw new HeadMovedError(fromSha, remoteTip ?? 'unknown');
+  }
+  throw error;
 }
 
 /** Put the mirror's ref back on `fromSha` when the push did not land `toSha`. */

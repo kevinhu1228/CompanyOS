@@ -12,6 +12,11 @@
  * `authGitPush` and `readRemoteBranchTip` move a fake clock by the timeout they
  * were given and fail as git's timeout does. The pause between attempts moves
  * the same clock. Nothing waits on the real clock.
+ *
+ * The move a merge stores before its push (`metadata.merge_pending`) is
+ * recorded by the next merge only when it landed, always at the head it
+ * pushed, by the caller who pushed it. A caller whose head is another answers
+ * 409. A push the remote refused clears it.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -36,9 +41,10 @@ let fakeNow = 0;
 /**
  * `hang`: every push and tip read times out. `took`: the push lands on the
  * remote, then times out. `took-silent`: the push lands, then times out, and
- * the tip read after it gives no answer either.
+ * the tip read after it gives no answer either. `rejects`: the remote refuses
+ * the push with a branch rule.
  */
-let remote: 'answers' | 'hang' | 'took' | 'took-silent' = 'answers';
+let remote: 'answers' | 'hang' | 'took' | 'took-silent' | 'rejects' = 'answers';
 let pushes = 0;
 
 const timedOut = (args: readonly string[]) =>
@@ -54,6 +60,15 @@ mock.module('../projects/git/commit-writer', () => ({
   authGitPush: async (...args: Parameters<typeof realAuthGitPush>) => {
     if (remote === 'answers') return realAuthGitPush(...args);
     pushes += 1;
+    if (remote === 'rejects') {
+      throw new GitOperationError({
+        kind: 'failed',
+        message: 'git push failed',
+        gitArgs: args[2],
+        exitCode: 1,
+        stderr: ' ! [remote rejected] main -> main (protected branch hook declined)',
+      });
+    }
     if (remote === 'took' || remote === 'took-silent') await realAuthGitPush(...args);
     fakeNow += (args as unknown[])[3] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[3]);
     throw timedOut(args[2]);
@@ -73,18 +88,21 @@ merge.setBasePushClockForTests({
   },
 });
 const { app } = await import('../index');
-const { CR_LAND_WINDOW_MS } = await import('../projects/change-request-merge');
+const { CR_LAND_WINDOW_MS, mergeChangeRequest } = await import('../projects/change-request-merge');
 /** The push window and the tip read after it: the most a move may use (21 s). */
 const MOVE_BOUND_MS = CR_LAND_WINDOW_MS + merge.BASE_PUSH_TIP_READ_MS;
 
 const ACCOUNT = crypto.randomUUID();
 const PROJECT = crypto.randomUUID();
 const MANAGER = crypto.randomUUID();
+/** A second manager: retries a merge MANAGER started. */
+const OTHER_MANAGER = crypto.randomUUID();
 
 const minted: string[] = [];
 const workDirs: string[] = [];
 let upstream: LocalGitUpstream;
 let token = '';
+let otherToken = '';
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-c', 'user.name=Kortix Test', '-c', 'user.email=test@kortix.invalid', ...args], {
@@ -104,13 +122,43 @@ function pushCommit(branch: string, file: string): void {
   git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
 }
 
+/** Commits `file` on top of `branch` and pushes it there; returns the new tip. */
+function pushOnto(branch: string, file: string): string {
+  const work = mkdtempSync(join(tmpdir(), 'kortix-cr-push-hang-'));
+  workDirs.push(work);
+  git(work, 'clone', '-q', '--branch', branch, upstream.repoUrl, '.');
+  writeFileSync(join(work, file), `${file}\n`);
+  git(work, 'add', '.');
+  git(work, 'commit', '-q', '-m', `add ${file}`);
+  git(work, 'push', '-q', 'origin', `HEAD:refs/heads/${branch}`);
+  return git(work, 'rev-parse', 'HEAD').trim();
+}
+
+/** Pushes `commit` to `main` directly, outside Kortix. */
+function pushToMain(commit: string): void {
+  const work = mkdtempSync(join(tmpdir(), 'kortix-cr-push-hang-'));
+  workDirs.push(work);
+  git(work, 'clone', '-q', upstream.repoUrl, '.');
+  git(work, 'push', '-q', 'origin', `${commit}:refs/heads/main`);
+}
+
 const mainTip = () => git(upstream.repoUrl, 'rev-parse', 'main').trim();
+const headOf = (branch: string) => git(upstream.repoUrl, 'rev-parse', branch).trim();
+/** Is `commit` on main? */
+function onMain(commit: string): boolean {
+  try {
+    git(upstream.repoUrl, 'merge-base', '--is-ancestor', commit, 'main');
+    return true;
+  } catch {
+    return false;
+  }
+}
 const filesOnMain = () => git(upstream.repoUrl, 'ls-tree', '--name-only', 'main').trim().split('\n');
 
-const post = (path: string) =>
+const post = (path: string, as = token) =>
   app.request(`/v1/projects/${PROJECT}/change-requests/${path}`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+    headers: { Authorization: `Bearer ${as}`, 'content-type': 'application/json' },
     body: '{}',
   });
 
@@ -137,7 +185,7 @@ async function openRequest(number: number, file: string): Promise<void> {
 }
 
 /** Runs `request` against a hanging remote; returns the answer and the fake time the move used. */
-async function againstHangingRemote(kind: 'hang' | 'took' | 'took-silent', request: () => Response | Promise<Response>) {
+async function againstHangingRemote(kind: Exclude<typeof remote, 'answers'>, request: () => Response | Promise<Response>) {
   remote = kind;
   pushes = 0;
   fakeNow = 0;
@@ -156,11 +204,16 @@ beforeAll(async () => {
   await db.execute(sql`alter table kortix.account_tokens add column if not exists service_account_id uuid`);
   await db.insert(accounts).values({ accountId: ACCOUNT, name: 'cr-push-hang-test' });
   await db.insert(projects).values({ projectId: PROJECT, accountId: ACCOUNT, name: 'cr-push-hang-test-project', repoUrl: upstream.repoUrl });
-  await insertIntoView(db, accountMembers, [{ userId: MANAGER, accountId: ACCOUNT, accountRole: 'member', isSuperAdmin: false }]);
-  await insertIntoView(db, projectMembers, [{ accountId: ACCOUNT, projectId: PROJECT, userId: MANAGER, projectRole: 'manager' }]);
+  for (const userId of [MANAGER, OTHER_MANAGER]) {
+    await insertIntoView(db, accountMembers, [{ userId, accountId: ACCOUNT, accountRole: 'member', isSuperAdmin: false }]);
+    await insertIntoView(db, projectMembers, [{ accountId: ACCOUNT, projectId: PROJECT, userId, projectRole: 'manager' }]);
+  }
   const t = await createAccountToken({ accountId: ACCOUNT, userId: MANAGER, projectId: PROJECT, name: 'cr-push-hang-test' });
   minted.push(t.tokenId);
   token = t.secretKey;
+  const other = await createAccountToken({ accountId: ACCOUNT, userId: OTHER_MANAGER, projectId: PROJECT, name: 'cr-push-hang-test-other' });
+  minted.push(other.tokenId);
+  otherToken = other.secretKey;
 });
 
 afterAll(async () => {
@@ -219,7 +272,19 @@ describe('a merge that landed on the remote while the route answered 503', () =>
    * commit the merge stored before its push on the base, records that merge
    * and answers it: no second merge commit, no 409.
    */
-  async function landedWhileUnavailable(number: number) {
+  /** The merge of request `number` lands on the remote while the route answers 503. Returns the landed tip. */
+  async function landWhileUnavailable(number: number): Promise<string> {
+    const before = mainTip();
+    const { res } = await againstHangingRemote('took-silent', () => post(`${number}/merge`));
+    const body = (await res.json()) as { code?: string };
+    expect(res.status, JSON.stringify(body)).toBe(503);
+    expect(body.code).toBe('git_mirror_unavailable');
+    expect(mainTip()).not.toBe(before);
+    expect((await rowOf(number)).status).toBe('open');
+    return mainTip();
+  }
+
+  async function landedWhileUnavailable(number: number, retryAs = token) {
     const before = mainTip();
     const { res } = await againstHangingRemote('took-silent', () => post(`${number}/merge`));
     const body = (await res.json()) as { code?: string };
@@ -229,7 +294,7 @@ describe('a merge that landed on the remote while the route answered 503', () =>
     expect(landed).not.toBe(before);
     expect((await rowOf(number)).status).toBe('open');
 
-    const retry = await post(`${number}/merge`);
+    const retry = await post(`${number}/merge`, retryAs);
     const merged = (await retry.json()) as { merge: { merge_commit_sha: string; fast_forward: boolean; base_sha_before: string } };
     expect(retry.status, JSON.stringify(merged)).toBe(200);
     expect(merged.merge.merge_commit_sha).toBe(landed);
@@ -256,9 +321,97 @@ describe('a merge that landed on the remote while the route answered 503', () =>
     await openRequest(5, 'feature-5.txt');
     // main moves after the branch was cut: the merge needs a merge commit.
     pushCommit('main', 'direct-5.txt');
+    const head = headOf('cr-5');
     const merge = await landedWhileUnavailable(5);
     expect(merge.fast_forward).toBe(false);
+    expect(merge.merge_commit_sha).not.toBe(head);
     expect(git(upstream.repoUrl, 'log', '-1', '--format=%P', 'main').trim().split(' ')).toHaveLength(2);
+    // The row names the head commit as the request's head, and the merge commit as the merge.
+    const row = await rowOf(5);
+    expect(row.headCommitSha).toBe(head);
+    expect(row.mergeCommitSha).toBe(merge.merge_commit_sha);
+  });
+
+  test('another person retries: the row names the person whose push landed', async () => {
+    await openRequest(8, 'feature-8.txt');
+    await landedWhileUnavailable(8, otherToken);
+    expect((await rowOf(8)).mergedBy).toBe(MANAGER);
+  });
+
+  test("a person's retry after the head moved: merged at the head that landed, 409 naming it; the new head is not on the base; a revert takes back what landed", async () => {
+    await openRequest(6, 'feature-6.txt');
+    const landed = headOf('cr-6');
+    expect(await landWhileUnavailable(6)).toBe(landed);
+    const moved = pushOnto('cr-6', 'feature-6b.txt');
+
+    const retry = await post('6/merge');
+    const body = (await retry.json()) as { code?: string; merged_head_sha?: string };
+    expect(retry.status, JSON.stringify(body)).toBe(409);
+    expect(body.code).toBe('CR_ALREADY_MERGED');
+    expect(body.merged_head_sha).toBe(landed);
+    expect(mainTip()).toBe(landed);
+    expect(onMain(moved)).toBe(false);
+    const row = await rowOf(6);
+    expect(row.status).toBe('merged');
+    expect(row.headCommitSha).toBe(landed);
+    expect(row.mergeCommitSha).toBe(landed);
+
+    const reverted = await post('6/revert');
+    expect(reverted.status, await reverted.text()).toBe(200);
+    expect(filesOnMain()).not.toContain('feature-6.txt');
+    expect(filesOnMain()).not.toContain('feature-6b.txt');
+  });
+
+  test('an automatic merge run for a later head: merged at the head that landed, 409, never recorded as an automatic merge', async () => {
+    await openRequest(7, 'feature-7.txt');
+    const landed = headOf('cr-7');
+    expect(await landWhileUnavailable(7)).toBe(landed);
+    const moved = pushOnto('cr-7', 'feature-7b.txt');
+
+    const [project] = await db.select().from(projects).where(eq(projects.projectId, PROJECT));
+    const result = await mergeChangeRequest({
+      // The stored move is recorded before any check reads the caller.
+      caller: { actor: {} as never, isSessionPrincipal: true, agentGrant: null, sessionId: null },
+      project: project!,
+      cr: await rowOf(7),
+      mode: 'auto',
+      mergedBy: OTHER_MANAGER,
+      expectedHeadSha: moved,
+      visibleTo: undefined,
+      metadataPatch: { auto_merge: { state: 'merged', head_commit_sha: null } },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.status).toBe(409);
+    expect(result.code).toBe('CR_ALREADY_MERGED');
+    expect(result.body.merged_head_sha).toBe(landed);
+    expect(mainTip()).toBe(landed);
+    expect(onMain(moved)).toBe(false);
+    const row = await rowOf(7);
+    expect(row.status).toBe('merged');
+    expect(row.headCommitSha).toBe(landed);
+    expect(row.mergedBy).toBe(MANAGER);
+    expect(Object.keys(row.metadata ?? {})).not.toContain('auto_merge');
+  });
+});
+
+describe('a merge whose push the remote refused', () => {
+  test('clears the stored move: a later direct push of the head to the base is not recorded as this merge', async () => {
+    await openRequest(9, 'feature-9.txt');
+    const head = headOf('cr-9');
+    const before = mainTip();
+    const { res } = await againstHangingRemote('rejects', () => post('9/merge'));
+    expect(res.status, await res.text()).toBe(409);
+    expect(mainTip()).toBe(before);
+    expect(Object.keys((await rowOf(9)).metadata ?? {})).not.toContain('merge_pending');
+
+    pushToMain(head);
+    const next = await post('9/merge');
+    const text = await next.text();
+    expect(next.status, text).not.toBe(200);
+    const row = await rowOf(9);
+    expect(row.status).toBe('open');
+    expect(row.mergeCommitSha).toBeNull();
   });
 });
 

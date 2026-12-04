@@ -713,7 +713,7 @@ export function registerChangeRequestsRoutes(): void {
 
       const [row] = await db
         .update(changeRequests)
-        // An edit is activity: it keeps the request from the 7-day expiry (lastActivityOf).
+        // An edit is activity: it keeps the request from the 7-day expiry (lastActivitySql).
         .set({ ...updates, metadata: withLastActivity(now) })
         // Bind the write to the resolved row's canonical id (see the merge route
         // in routes/change-request-actions.ts): the raw path param may be the
