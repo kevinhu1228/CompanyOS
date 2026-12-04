@@ -16,10 +16,11 @@
  * a moved base branch runs (`afterBaseBranchMoved`), never what only a merge
  * runs: no `change_request.merged` trigger, no goal wake.
  *
- * The revert commit is stored on the merge's rows before its push
- * (`recordRevertPending`). When the push lands and the record write after it
+ * Each revert commit is added to the merge's rows before its push
+ * (`recordRevertPending`). When a push lands and the record write after it
  * fails, the next revert builds nothing, finds that stored commit on the base,
- * records it then, and answers 409 `CR_ALREADY_REVERTED`. A commit message
+ * records it then, and answers 409 `CR_ALREADY_REVERTED`. Two reverts at once
+ * each add their own commit, so the one that landed is never lost. A commit message
  * never decides that a revert landed: anyone who can push can write one.
  *
  * The route (`routes/change-request-actions.ts`) owns what it owns for a
@@ -54,6 +55,7 @@ import {
   recordChangeRequestRevert,
   recordRevertPending,
   refsVisibleTo,
+  revertPendingCommitsOf,
   serializeChangeRequest,
   type ChangeRequestRef,
   type MergeKey,
@@ -292,11 +294,13 @@ async function checkRevertAttempt(
     // A revert that raced this one recorded itself meanwhile.
     const now = await getCrById(cr.crId, input.project.projectId);
     if (now?.revertCommitSha) return alreadyRevertedRefusal(now);
-    // The commit a revert built and stored before its push is on the base:
-    // the push landed, and the record write after it failed.
-    const pending = now?.revertPendingCommitSha;
-    if (pending && (await commitOnTip(repoPath, pending, tipSha))) {
-      return recordLandedRevert(input, projectForGit, merge, { revertCommitSha: pending, tipSha });
+    // A commit a revert built and stored before its push is on the base: the
+    // push landed, and the record write after it failed. Every stored commit
+    // is read: two reverts at once each stored one, and only one landed.
+    for (const pending of now ? revertPendingCommitsOf(now) : []) {
+      if (await commitOnTip(repoPath, pending, tipSha)) {
+        return recordLandedRevert(input, projectForGit, merge, { revertCommitSha: pending, tipSha });
+      }
     }
     return refuse(409, 'CR_REVERT_EMPTY', {
       error: `Branch "${cr.baseRef}" no longer holds any change of change request #${cr.number}. Nothing was reverted.`,

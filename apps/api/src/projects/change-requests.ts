@@ -669,16 +669,35 @@ export function changeRequestsOfMerge(key: MergeKey): Promise<ChangeRequestRow[]
 }
 
 /**
+ * The most revert commits stored for one merge. Each attempt of a revert
+ * stores one (`CR_MERGE_ATTEMPTS` per revert), so a few reverts of one merge
+ * at once fit; the oldest drops first.
+ */
+export const REVERT_PENDING_MAX = 8;
+
+/**
  * Store the revert commit the service built for one merge, before it pushes
- * the commit (`change-request-revert.ts`). Each attempt replaces the commit of
- * the attempt before it: that push lost, so its commit is not on the base. The
- * rows of the merge that already have a revert record are left as they are.
+ * the commit (`change-request-revert.ts`). Appended, never replaced: two
+ * reverts of one merge at once each store their own, and the commit whose
+ * push landed must stay when the other stores after it. A later revert reads
+ * every stored commit (`revertPendingCommitsOf`). The rows of the merge that
+ * already have a revert record are left as they are.
  */
 export async function recordRevertPending(merge: MergeKey, commitSha: string): Promise<void> {
+  const list = sql`array_append(coalesce(${changeRequests.revertPendingCommitShas}, '{}'::text[]), ${commitSha}::text)`;
   await db
     .update(changeRequests)
-    .set({ revertPendingCommitSha: commitSha, updatedAt: new Date() })
+    .set({
+      // The last REVERT_PENDING_MAX entries.
+      revertPendingCommitShas: sql`(${list})[greatest(1, cardinality(${list}) - ${REVERT_PENDING_MAX} + 1):]`,
+      updatedAt: new Date(),
+    })
     .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)));
+}
+
+/** The revert commits stored for a row's merge (`recordRevertPending`), oldest first. */
+export function revertPendingCommitsOf(row: Pick<ChangeRequestRow, 'revertPendingCommitShas'>): string[] {
+  return row.revertPendingCommitShas ?? [];
 }
 
 /**
@@ -687,8 +706,8 @@ export async function recordRevertPending(merge: MergeKey, commitSha: string): P
  * carried (`markChangeRequestsLanded` gave them the same merge commit and
  * base). One UPDATE; `status` stays `merged`. A row a revert already recorded
  * keeps its record. Empty when another revert recorded the merge first. The
- * stored revert commit (`recordRevertPending`) is cleared: once the record
- * exists, no revert of the merge reads it again.
+ * stored revert commits (`recordRevertPending`) are cleared: once the
+ * record exists, no revert of the merge reads them again.
  */
 export async function recordChangeRequestRevert(
   merge: MergeKey,
@@ -701,7 +720,7 @@ export async function recordChangeRequestRevert(
       revertCommitSha: revert.revertCommitSha,
       revertedBy: revert.revertedBy,
       revertedAt: now,
-      revertPendingCommitSha: null,
+      revertPendingCommitShas: null,
       updatedAt: now,
     })
     .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)))

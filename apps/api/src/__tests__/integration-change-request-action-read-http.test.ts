@@ -163,7 +163,7 @@ describe("a caller with the permission who may not read the request gets GET's 4
     const row = await world.row(2);
     expect(row.status).toBe('merged');
     expect(row.revertCommitSha).toBeNull();
-    expect(row.revertPendingCommitSha).toBeNull();
+    expect(row.revertPendingCommitShas).toBeNull();
     expect(row.revertedAt).toBeNull();
     expect(world.tip('main')).toBe(tip);
     expect(world.fileOnMain('notes/cr-2.md')).toBe('change 2\n');

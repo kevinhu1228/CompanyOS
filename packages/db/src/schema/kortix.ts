@@ -7459,11 +7459,15 @@ export const changeRequests = kortixSchema.table(
     revertedAt: timestamp('reverted_at', { withTimezone: true }),
     revertedBy: uuid('reverted_by'),
     revertCommitSha: text('revert_commit_sha'),
-    /** The revert commit the service built, stored before it pushes. When a
-     *  later revert finds this commit on `base_ref`, the push landed and the
-     *  record write after it failed: that revert records it. Cleared when the
-     *  record is written. */
+    /** @deprecated No code reads or writes it: `revert_pending_commit_shas`
+     *  replaces it. Kept while an API build that writes it may still run. */
     revertPendingCommitSha: text('revert_pending_commit_sha'),
+    /** Every revert commit the service built for this request's merge, each
+     *  stored before its push (at most `REVERT_PENDING_MAX`, oldest dropped).
+     *  When a later revert finds one of them on `base_ref`, that push landed
+     *  and the record write after it failed: that revert records it. Null
+     *  once the record is written. */
+    revertPendingCommitShas: text('revert_pending_commit_shas').array(),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     closedBy: uuid('closed_by'),
     metadata: jsonb('metadata').default({}).$type<Record<string, unknown>>(),

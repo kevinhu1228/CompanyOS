@@ -36,6 +36,7 @@ const baseCr: ChangeRequestRow = {
   revertedBy: null,
   revertCommitSha: null,
   revertPendingCommitSha: null,
+  revertPendingCommitShas: null,
   closedAt: null,
   closedBy: null,
   metadata: {},
