@@ -30,7 +30,7 @@
  * tokens minted by the production mint.
  */
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { accountMembers, changeRequests, projectSessions, projectSpaces, sessionLifecycleCommands } from '@kortix/db';
+import { accountMembers, changeRequests, projects, projectSessions, projectSpaces, sessionLifecycleCommands } from '@kortix/db';
 import { and, eq, like, sql } from 'drizzle-orm';
 import { app } from '../index';
 import { clearAuthorizeCaches } from '../iam/authorize';
@@ -658,11 +658,15 @@ describe('a change_request trigger names only a request its creator may read', (
 
   test('an unknown id, a request the caller may not read, and any request when the caller lacks gitops.read get the same answer: status, code and message', async () => {
     // A person with WRITER's role minus project.gitops.read: may create triggers, may read no request.
+    // An account member reaches the account's one workspace at the member tier, which reads
+    // requests. An account whose workspaces are split_pending has no sole workspace: the member
+    // holds only its assigned role there, as before the one-workspace model.
     const NOREAD = crypto.randomUUID();
     const noReadRole = crypto.randomUUID();
     const accountId = world.project.account_id;
     const projectId = world.project.project_id;
     try {
+      await db.update(projects).set({ splitPending: true }).where(eq(projects.projectId, projectId));
       await db.execute(sql`
         insert into auth.users (id, email, instance_id, aud, role)
         values (${NOREAD}::uuid, ${`action-read-${NOREAD.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`);
@@ -689,6 +693,8 @@ describe('a change_request trigger names only a request its creator may read', (
         });
         return { status: res.status, body: (await res.text()).replaceAll(crId, '<id>') };
       };
+      // The caller holds no gitops.read: it reads no request at all.
+      expect((await send('GET', '', noRead)).status).toBe(403);
       const unknown = await answer(writer, crypto.randomUUID());
       expect(unknown.status, unknown.body).toBe(400);
       const unreadable = await answer(writer, (await world.row(71)).crId);
@@ -701,6 +707,8 @@ describe('a change_request trigger names only a request its creator may read', (
       await db.execute(sql`delete from kortix.role_permissions where role_id = ${noReadRole}::uuid`);
       await db.execute(sql`delete from kortix.roles where role_id = ${noReadRole}::uuid`);
       await db.execute(sql`delete from auth.users where id = ${NOREAD}::uuid`);
+      await db.update(projects).set({ splitPending: false }).where(eq(projects.projectId, projectId));
+      clearAuthorizeCaches();
     }
   });
 });
