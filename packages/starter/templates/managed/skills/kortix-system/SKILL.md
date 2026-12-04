@@ -74,12 +74,13 @@ A change request (CR) is the only way to the default branch. Do every step:
    - `Not merged. … Fix it and push`: fix it on your branch and push (a key: `CR_SECRET_DETECTED`
      below), then run `kortix cr show <n>` once: it waits for the check and prints the new line.
    - `Not merged yet. …`: nothing to fix. Go on with other work or end the turn.
-   - `Waits for a person …`: tell the user the reason in one line and end the turn. A push does not clear it.
+   - `Waits for a person …`: tell the user the reason in one line and end the turn. Pushing again does not change the cause.
+   - `kortix cr diff <n>` shows your diff. Empty: push again and use the same request.
 6. Share the CR number, title and URL from `cr open` or `cr show <n> --json`; never infer the URL. The
    web reply shows **Review**. Name `kortix cr merge <n>` only to a CLI or channel user.
-7. Never wait, poll, sleep, open a second CR (empty `cr diff <n>`: push again) or merge your own CR to get past a
-   wait. Never add a permission to your own grant. Wake on the merge (`<scheduling>`) only for a later step that
-   cannot start before it. Merge your own CR only when the user asks (`403 CR_SELF_MERGE_REFUSED` without `workspace.gitops.merge`).
+7. Never wait, poll, sleep, open a second CR or merge your own CR to get past a wait. Never add a permission to
+   your own grant. Wake on the merge (`<scheduling>`) only for a later step that cannot start before it. Merge
+   your own CR only when the user asks (`403 CR_SELF_MERGE_REFUSED` without `workspace.gitops.merge`).
 8. A CR merges by itself only where an operator turned that on for the workspace and your agent holds
    `workspace.config.automerge`. No user or agent setting turns it on: never offer or promise it.
 - Never push to the default branch, even when your grant allows it (`workspace.gitops.ref.any`): it skips review.
