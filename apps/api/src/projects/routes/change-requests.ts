@@ -47,6 +47,7 @@ import { readableCr } from '../lib/change-request-read';
 import { withProjectGitAuth } from '../lib/git';
 import { projectReadView } from '../lib/project-read-view';
 import { normalizeString } from '../lib/serializers';
+import { sessionTokenMayMessage } from '../lib/session-visibility';
 import { readJsonObject } from '../../shared/http-body';
 import { deliverThroughQueue } from '../session-lifecycle';
 import { rethrowDatabaseError } from '../../shared/database-errors';
@@ -63,13 +64,31 @@ import { workspaceIdParam } from '../../shared/route-params';
 // no mirrored revision history — git remains the source of truth.
 
 /**
- * May the caller send `sessionId` a prompt? The rule peer messages use: the
- * person the caller acts for may prompt it (`mayPromptSessions`), and an
- * agent's grant includes project.session.start.
+ * May the caller send `sessionId` a prompt? The person the caller acts for may
+ * prompt it (`mayPromptSessions`), and an agent's grant includes
+ * project.session.start. A caller with a session binding is judged as the
+ * token too (`sessionTokenMayMessage`, the rule a token's session reads use):
+ * the note arrives as its person's own prompt, so a token sends it only to a
+ * session it may read, never to another end user's backend session.
  */
-async function mayPromptSession(c: Context, userId: string, accountId: string, sessionId: string): Promise<boolean> {
-  if (!agentMayPerform(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_START)) return false;
-  return (await mayPromptSessions(userId, accountId, [sessionId])).has(sessionId);
+async function mayPromptSession(
+  c: Context,
+  loaded: { userId: string; row: { accountId: string; projectId: string } },
+  sessionId: string,
+): Promise<boolean> {
+  const agentMayPrompt = agentMayPerform(getAgentGrant(c), PROJECT_ACTIONS.PROJECT_SESSION_START);
+  const bound = callerKortixSessionId(c);
+  if (bound !== null) {
+    return sessionTokenMayMessage({
+      userId: loaded.userId,
+      accountId: loaded.row.accountId,
+      projectId: loaded.row.projectId,
+      sessionId,
+      agentMayPrompt,
+      boundCredentialSessionId: bound,
+    });
+  }
+  return agentMayPrompt && (await mayPromptSessions(loaded.userId, loaded.row.accountId, [sessionId])).has(sessionId);
 }
 
 /**
@@ -285,7 +304,7 @@ export function registerChangeRequestsRoutes(): void {
           // The origin session gets the request-changes notes and the merge
           // notice, so a person names only a session they may prompt. A
           // session token's origin is its own session (above).
-          if (!actorIsSession && !(await mayPromptSession(c, loaded.userId, loaded.row.accountId, sessionRow.sessionId))) {
+          if (!actorIsSession && !(await mayPromptSession(c, loaded, sessionRow.sessionId))) {
             return c.json({ error: 'session_id names a session you may not prompt.', code: 'CR_SESSION_CANNOT_PROMPT' }, 403);
           }
           sessionBaseRef = normalizeString(sessionRow.baseRef);
@@ -703,7 +722,7 @@ export function registerChangeRequestsRoutes(): void {
       tags: ['change-requests'],
       summary: 'Request changes on a change request',
       description:
-        'Records the note on the change request. It goes to the session that opened the request as a new prompt only when you may prompt that session. `delivering` is true when the note was queued for that session.',
+        'Records the note on the change request. It goes to the session that opened the request as a new prompt only when you may prompt that session; from a session token, only when the token may also read it. `delivering` is true when the note was queued for that session.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string(), crId: z.string() }),
@@ -754,11 +773,12 @@ export function registerChangeRequestsRoutes(): void {
 
       // Reading a request is not the right to prompt its session: a manager
       // reads every request, but another member's private session stays
-      // theirs. The note goes to the origin session only when the caller may
-      // prompt it; it is recorded either way.
+      // theirs, and a session token reads every request its person opened,
+      // but not every session of that person. The note goes to the origin
+      // session only when the caller may prompt it; it is recorded either way.
       let delivering = false;
       const sessionId = cr.originSessionId;
-      if (sessionId && (await mayPromptSession(c, loaded.userId, loaded.row.accountId, sessionId))) {
+      if (sessionId && (await mayPromptSession(c, loaded, sessionId))) {
         // `wait: false`: the message is durable before the answer, and the
         // drain (a sandbox boot can take seconds) runs on without it.
         const outcome = await deliverThroughQueue(

@@ -20,7 +20,10 @@
  * it for the origin session only when the caller may prompt that session
  * (`mayPromptSessions`): a Manager reads a member's request, but the member's
  * private session stays the member's. A person who opens a request may name
- * only a session they may prompt as its origin.
+ * only a session they may prompt as its origin. A session token is judged as
+ * the token too (`sessionTokenMayMessage`): its note reaches only a session
+ * the token may read, never another end user's backend session of the same
+ * person, and its own request names only its own session.
  *
  * Real HTTP routes, real PostgreSQL, a real local git upstream, and session
  * tokens minted by the production mint.
@@ -91,6 +94,16 @@ async function expectAnswerOfGet(res: Response, number: number): Promise<void> {
   expect(res.status, JSON.stringify(body)).toBe(get.status);
   expect(body).toEqual(get.body);
 }
+
+/** The request-changes messages queued for `sessionId` on request `crId`. */
+const queuedFor = (sessionId: string, crId: string) =>
+  db
+    .select({ commandId: sessionLifecycleCommands.commandId })
+    .from(sessionLifecycleCommands)
+    .where(and(
+      eq(sessionLifecycleCommands.sessionId, sessionId),
+      like(sessionLifecycleCommands.idempotencyKey, `change-request:${crId}:%`),
+    ));
 
 beforeAll(async () => {
   world = await createAutomergeWorld('cr-action-read');
@@ -288,16 +301,6 @@ describe('the origin session gets a message only from a caller who may prompt it
     return row!.crId;
   }
 
-  /** The request-changes messages queued for `sessionId` on request `crId`. */
-  const queuedFor = (sessionId: string, crId: string) =>
-    db
-      .select({ commandId: sessionLifecycleCommands.commandId })
-      .from(sessionLifecycleCommands)
-      .where(and(
-        eq(sessionLifecycleCommands.sessionId, sessionId),
-        like(sessionLifecycleCommands.idempotencyKey, `change-request:${crId}:%`),
-      ));
-
   test("request-changes by a Manager on a request from a member's private session: 200, the feedback is recorded, nothing is queued for the session", async () => {
     const crId = await requestOfWriterSession(21);
     const res = await send('POST', '21/request-changes', manager, { feedback: 'Please split the file.' });
@@ -343,5 +346,84 @@ describe('the origin session gets a message only from a caller who may prompt it
     expect(res.status, JSON.stringify(body)).toBe(201);
     expect(body.origin_session_id).toBe(managerSession.sessionId);
     expect(body.status).toBe('open');
+  });
+});
+
+describe("a session token's note reaches only a session the token may read", () => {
+  /** A My Kortix session of the Manager: a session token with every grant, bound to its own session. */
+  let token: MintedSession;
+  beforeAll(async () => {
+    token = await world.session('mykortix', world.MANAGER);
+  });
+
+  /**
+   * Another session of the same person that serves another end user
+   * (`origin = 'backend'`): its person may prompt it, but a token bound to
+   * another session may not read it.
+   */
+  async function backendSibling(): Promise<MintedSession> {
+    const sibling = await world.session('builder', world.MANAGER);
+    await db.update(projectSessions).set({ origin: 'backend' }).where(eq(projectSessions.sessionId, sibling.sessionId));
+    return sibling;
+  }
+
+  /** `session` opens a request from its own branch with its own token, as in production. */
+  async function openedBy(session: MintedSession, label: string): Promise<{ number: number; crId: string }> {
+    await world.pushBranch(session.branch, { [`notes/${label}.md`]: `${label}\n` });
+    const res = await world.post(base(), session.secret, { title: `Change ${label}`, head_ref: session.branch });
+    const body = (await res.json()) as { number: number; origin_session_id: string | null };
+    expect(res.status, JSON.stringify(body)).toBe(201);
+    expect(body.origin_session_id).toBe(session.sessionId);
+    return { number: body.number, crId: (await world.row(body.number)).crId };
+  }
+
+  test("request-changes from a session token on a request its backend sibling opened: 200, the note is recorded, nothing is queued for the sibling", async () => {
+    const sibling = await backendSibling();
+    const { number, crId } = await openedBy(sibling, 'sibling-31');
+    const read = await app.request(`/v1/projects/${world.project.project_id}/sessions/${sibling.sessionId}`, {
+      headers: { Authorization: `Bearer ${token.secret}` },
+    });
+    expect(read.status, await read.text()).toBe(404);
+    const res = await send('POST', `${number}/request-changes`, token.secret, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(false);
+    expect((await world.row(number)).metadata).toMatchObject({
+      requested_changes: [expect.objectContaining({ text: 'Please split the file.', by: world.MANAGER })],
+    });
+    expect(await queuedFor(sibling.sessionId, crId)).toEqual([]);
+  });
+
+  test("request-changes from a session token on its own session's request: queued for its session", async () => {
+    const { number, crId } = await openedBy(token, 'own-32');
+    const res = await send('POST', `${number}/request-changes`, token.secret, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(true);
+    expect(await queuedFor(token.sessionId, crId)).toHaveLength(1);
+  });
+
+  test("request-changes from the person on the backend sibling's request: queued, since the person may prompt it", async () => {
+    const sibling = await backendSibling();
+    const { number, crId } = await openedBy(sibling, 'sibling-33');
+    const res = await send('POST', `${number}/request-changes`, manager, { feedback: 'Please split the file.' });
+    const body = (await res.json()) as { delivering?: boolean };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.delivering).toBe(true);
+    expect(await queuedFor(sibling.sessionId, crId)).toHaveLength(1);
+  });
+
+  test('a session token that names the backend sibling at create: 400 CR_SESSION_ID_MISMATCH, and no request is written', async () => {
+    const sibling = await backendSibling();
+    world.providerPush('cr-34', { 'notes/cr-34.md': 'change 34\n' });
+    const res = await world.post(base(), token.secret, { title: 'Aimed at a sibling', head_ref: 'cr-34', session_id: sibling.sessionId });
+    const body = (await res.json()) as { code?: string };
+    expect(res.status, JSON.stringify(body)).toBe(400);
+    expect(body.code).toBe('CR_SESSION_ID_MISMATCH');
+    const written = await db
+      .select({ crId: changeRequests.crId })
+      .from(changeRequests)
+      .where(and(eq(changeRequests.projectId, world.project.project_id), eq(changeRequests.headRef, 'cr-34')));
+    expect(written).toEqual([]);
   });
 });
