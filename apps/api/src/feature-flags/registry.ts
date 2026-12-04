@@ -812,7 +812,8 @@ const FLAGS: readonly FeatureFlagDef[] = [
       'closes an open request a session opened itself (metadata `opened_by_session`) after 7 days without ' +
       'activity (an update in place, an edit, a request for changes, a reopen or an auto-merge hold; a read is ' +
       'not one) unless an auto-merge run holds its lease, with the audit reason `expired` and a notice to the ' +
-      'session (projects/change-request-expiry.ts). A person\'s create never changes, and a person\'s request ' +
+      'session when the request\'s creator may prompt it now, as for a merge notice ' +
+      '(projects/change-request-expiry.ts). A person\'s create never changes, and a person\'s request ' +
       'never expires, also one that names a session. Off: none of this runs.',
   },
   {

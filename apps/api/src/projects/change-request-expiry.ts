@@ -23,9 +23,11 @@
  * conditions: a request that had activity or whose lease a run took after the
  * read stays open. Each close writes an audit row (`change_request.close`,
  * actor `system`, `metadata.reason` `expired`) and tells the origin session
- * with a platform notice, as a merge does (lib/change-request-triggers.ts),
- * unless the session is deleted. At most 100 requests per tick, the longest
- * idle first; the next tick continues.
+ * with a platform notice, as a merge does, under the merge notice's creator
+ * test (`noticesCreatorMayPrompt`, lib/change-request-triggers.ts): the
+ * request's creator may prompt the session now. A deleted session gets none.
+ * A skipped notice is logged as a count. At most 100 requests per tick, the
+ * longest idle first; the next tick continues.
  */
 import { changeRequests, projectSessions } from '@kortix/db';
 import { type SQL, and, asc, eq, inArray, sql } from 'drizzle-orm';
@@ -42,6 +44,7 @@ import {
   lastActivitySql,
   OPENED_BY_SESSION_KEY,
 } from './change-requests';
+import { noticesCreatorMayPrompt } from './lib/change-request-triggers';
 import { enqueueSessionNotice } from './session-notice-batch';
 
 /** Days without activity after which a request a session opened closes. */
@@ -62,6 +65,7 @@ interface DueRequest {
   number: number;
   title: string;
   originSessionId: string | null;
+  createdBy: string;
   lastActivityAt: Date;
 }
 
@@ -116,6 +120,7 @@ export async function runChangeRequestExpiryTick(now: Date = new Date()): Promis
       number: changeRequests.number,
       title: changeRequests.title,
       originSessionId: changeRequests.originSessionId,
+      createdBy: changeRequests.createdBy,
       metadata: changeRequests.metadata,
       createdAt: changeRequests.createdAt,
     })
@@ -124,10 +129,13 @@ export async function runChangeRequestExpiryTick(now: Date = new Date()): Promis
     .orderBy(asc(lastActivitySql()))
     .limit(CHANGE_REQUEST_EXPIRY_BATCH);
   let closed = 0;
+  let skipped = 0;
   for (const { metadata, createdAt, ...row } of rows) {
     const cr: DueRequest = { ...row, lastActivityAt: lastActivityOf({ metadata, createdAt }) };
     try {
-      if (await expire(cr, now)) closed += 1;
+      const outcome = await expire(cr, now);
+      if (outcome !== 'not_due') closed += 1;
+      if (outcome === 'closed_notice_skipped') skipped += 1;
     } catch (error) {
       logger.warn('[cr-expiry] a change request could not be closed', {
         projectId: cr.projectId,
@@ -136,13 +144,19 @@ export async function runChangeRequestExpiryTick(now: Date = new Date()): Promis
       });
     }
   }
+  // A count only: never a session, a request or a title.
+  if (skipped > 0) logger.info('[cr-expiry] expiry notices skipped', { creator: skipped });
   return closed;
 }
 
-/** Closes one due request, then writes its audit row and its notice. False: it is no longer due. */
-async function expire(cr: DueRequest, now: Date): Promise<boolean> {
+/**
+ * Closes one due request, then writes its audit row and its notice.
+ * `not_due`: it is no longer due. `closed_notice_skipped`: closed, and its
+ * creator may not prompt the origin session now, so no notice went out.
+ */
+async function expire(cr: DueRequest, now: Date): Promise<'not_due' | 'closed' | 'closed_notice_skipped'> {
   const result = await closeChangeRequest(cr.crId, null, { guard: changeRequestExpiryDue(now) });
-  if (!result.applied) return false;
+  if (!result.applied) return 'not_due';
   await recordAuditEvent({
     accountId: cr.accountId,
     projectId: cr.projectId,
@@ -163,20 +177,22 @@ async function expire(cr: DueRequest, now: Date): Promise<boolean> {
   }).catch((error: unknown) =>
     logger.warn('[cr-expiry] audit failed', { projectId: cr.projectId, crId: cr.crId, error: errorMessage(error) }),
   );
-  if (cr.originSessionId) {
-    await notifyOriginSession(cr, cr.originSessionId).catch((error: unknown) =>
-      logger.warn('[cr-expiry] origin session notice failed', { projectId: cr.projectId, crId: cr.crId, error: errorMessage(error) }),
-    );
-  }
-  return true;
+  const notice = cr.originSessionId
+    ? await notifyOriginSession(cr, cr.originSessionId).catch((error: unknown) => {
+        logger.warn('[cr-expiry] origin session notice failed', { projectId: cr.projectId, crId: cr.crId, error: errorMessage(error) });
+        return 'failed' as const;
+      })
+    : 'no_session';
+  return notice === 'skipped' ? 'closed_notice_skipped' : 'closed';
 }
 
 /**
  * The close as a platform notice into the session that opened the request, as
  * the merge notice is: it wakes an idle session and steers a running turn. A
- * deleted session gets none.
+ * deleted session gets none (`no_session`), and neither does a session the
+ * request's creator may not prompt now (`skipped`).
  */
-async function notifyOriginSession(cr: DueRequest, sessionId: string): Promise<void> {
+async function notifyOriginSession(cr: DueRequest, sessionId: string): Promise<'sent' | 'skipped' | 'no_session'> {
   const [session] = await db
     .select({ createdBy: projectSessions.createdBy })
     .from(projectSessions)
@@ -188,7 +204,9 @@ async function notifyOriginSession(cr: DueRequest, sessionId: string): Promise<v
       ),
     )
     .limit(1);
-  if (!session) return;
+  if (!session) return 'no_session';
+  // The merge notice's creator test: a steer goes only where the request's creator may prompt now.
+  if ((await noticesCreatorMayPrompt(cr.accountId, [{ sessionId, createdBy: cr.createdBy }])).length === 0) return 'skipped';
   // Any project writer can edit an open request's title: one bounded line of data, never prose.
   const title = cr.title ? ` "${cr.title.replace(/\s+/g, ' ').trim().slice(0, 120)}"` : '';
   const line = `CR #${cr.number}${title} was closed: no activity for ${CHANGE_REQUEST_IDLE_DAYS} days.`.replace(/[<>]/g, '');
@@ -204,4 +222,5 @@ async function notifyOriginSession(cr: DueRequest, sessionId: string): Promise<v
       'Open the change request again only when the user asks for it.',
     key: expiryNoticeKey(cr.crId, cr.lastActivityAt),
   });
+  return 'sent';
 }

@@ -14,24 +14,29 @@
  *
  * Real PostgreSQL; the rows are seeded, no git host is read.
  */
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { auditEvents, changeRequests, projectSessions, sessionLifecycleCommands } from '@kortix/db';
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { accountMembers, auditEvents, changeRequests, projectMembers, projectSessions, sessionLifecycleCommands } from '@kortix/db';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import { changeRequestExpiryDue, runChangeRequestExpiryTick } from '../projects/change-request-expiry';
 import { openSessionChangeRequest } from '../projects/change-request-lifecycle';
 import { closeChangeRequest, recordAutoMergeHeld, recordRequestedChange, reopenChangeRequest } from '../projects/change-requests';
 import { selectExpiredSessionBranches } from '../projects/maintenance';
 import { setNoticeBatchHoldForTests } from '../projects/session-notice-batch';
+import { logger } from '../lib/logger';
 import { flushAuditEvents } from '../shared/audit';
 import { db } from '../shared/db';
+import { insertIntoView } from './helpers/compat-views';
 import { removeSeeded, seedProject, seedSession, type SeededProject } from './helpers/integration-fixtures';
 
 const NOW = new Date('2026-12-04T12:00:00.000Z');
 const DAY = 24 * 60 * 60 * 1000;
 const daysAgo = (days: number, minutes = 0) => new Date(NOW.getTime() - days * DAY - minutes * 60_000);
 
+/** A member of the flagged project who may prompt the sessions it starts. */
 const OWNER = crypto.randomUUID();
 const PERSON = crypto.randomUUID();
+/** No member of any project: it may prompt no session (a person who left the workspace). */
+const FORMER = crypto.randomUUID();
 let flagged: SeededProject;
 let unflagged: SeededProject;
 let bulk: SeededProject;
@@ -53,6 +58,7 @@ async function seedRequest(
     updatedAt?: Date;
     title?: string;
     byPerson?: boolean;
+    createdBy?: string;
     metadata?: Record<string, unknown>;
   },
 ): Promise<{ crId: string; number: number }> {
@@ -68,7 +74,7 @@ async function seedRequest(
       baseRef: 'main',
       headRef: input.headRef,
       originSessionId: input.originSessionId,
-      createdBy: own ? OWNER : PERSON,
+      createdBy: input.createdBy ?? (own ? OWNER : PERSON),
       createdAt: input.createdAt,
       updatedAt: input.updatedAt ?? input.createdAt,
       metadata: { ...(own ? { opened_by_session: input.originSessionId } : {}), ...input.metadata },
@@ -102,6 +108,8 @@ beforeAll(async () => {
   // The notices stay queued for the assertions: no delivery during the test.
   setNoticeBatchHoldForTests(60_000);
   flagged = await seedProject('cr-expiry-on', { metadata: { experimental: { change_request_lifecycle: true } } });
+  await insertIntoView(db, accountMembers, [{ userId: OWNER, accountId: flagged.account_id, accountRole: 'member', isSuperAdmin: false }]);
+  await insertIntoView(db, projectMembers, [{ accountId: flagged.account_id, projectId: flagged.project_id, userId: OWNER, projectRole: 'manager' }]);
   unflagged = await seedProject('cr-expiry-off');
   bulk = await seedProject('cr-expiry-bulk', { metadata: { experimental: { change_request_lifecycle: true } } });
 });
@@ -172,6 +180,24 @@ describe('change request expiry', () => {
     expect(await runChangeRequestExpiryTick(NOW)).toBe(1);
     expect(await statusOf(expired.crId)).toBe('closed');
     expect(await noticesOf(session)).toEqual([]);
+  });
+
+  test('the notice goes out only when the request\'s creator may prompt the session now; the close happens either way', async () => {
+    const info = spyOn(logger, 'info');
+    try {
+      const kept = await seedSession(flagged, OWNER);
+      const left = await seedSession(flagged, FORMER);
+      const allowed = await seedRequest(flagged, { originSessionId: kept, headRef: `session/${kept}`, createdAt: daysAgo(8), title: 'Kept' });
+      const refused = await seedRequest(flagged, { originSessionId: left, headRef: `session/${left}`, createdAt: daysAgo(8), title: 'Left', createdBy: FORMER });
+      expect(await runChangeRequestExpiryTick(NOW)).toBe(2);
+      expect([await statusOf(allowed.crId), await statusOf(refused.crId)]).toEqual(['closed', 'closed']);
+      expect((await noticesOf(kept)).map((notice) => notice.source)).toEqual(['system:cr-expired']);
+      expect(await noticesOf(left)).toEqual([]);
+      // A count only: nothing that names a session, a request or a title.
+      expect(info.mock.calls.filter((call) => call[0] === '[cr-expiry] expiry notices skipped').map((call) => call[1])).toEqual([{ creator: 1 }]);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   test("a person's request that names the session never expires; the session's own request does", async () => {
