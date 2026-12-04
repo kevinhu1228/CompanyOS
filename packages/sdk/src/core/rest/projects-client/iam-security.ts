@@ -47,7 +47,8 @@ export async function setMfaRequired(accountId: string, enabled: boolean) {
 
 /**
  * The account policy that lets account owners and admins open EVERY session in
- * the account, members' private sessions included. Off by default. Any member
+ * the account, members' private sessions included, and every person's own
+ * Drive folder. Off by default. Any member
  * may read it; only an account owner may change it (`can_change`).
  */
 export interface SessionOversightStatus {

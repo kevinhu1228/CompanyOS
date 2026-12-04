@@ -418,6 +418,11 @@ async function withParent(cv: ConfigVolume, id: string): Promise<{ version: Volu
   return { version, parent: older?.id ?? null };
 }
 
+/** The version before version `id`, as `GET commits/:sha` compares it: null for the first version. */
+export async function volumeVersionParent(cv: ConfigVolume, id: string): Promise<string | null> {
+  return (await withParent(cv, id)).parent;
+}
+
 /** What a diff route lets the caller see: a path `visible` answers false for is left out before any read. */
 interface DiffView {
   visible?: (path: string) => boolean;

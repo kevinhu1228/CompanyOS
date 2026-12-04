@@ -90,14 +90,17 @@ function manifestDeclaresAgent(manifest: ParsedManifest, agentName: string): boo
  * The not-declared verdict + message the agent-name gates share: the config
  * GET (404) and the agent model-pin PUT (409). Names the declared agents so a
  * caller can self-correct. `null` = the agent is declared; the caller
- * proceeds.
+ * proceeds. An agent `hidden` from the caller (outside their agent scope)
+ * answers as not declared and is not named.
  */
 export function agentNotDeclaredError(
   manifest: ParsedManifest,
   agentName: string,
+  /** The caller's agent scope: required, so no gate forgets it. `() => false` when nothing is hidden. */
+  hidden: (name: string) => boolean,
 ): { error: string; code: 'agent_not_found' } | null {
-  if (manifestDeclaresAgent(manifest, agentName)) return null;
-  const declared = extractAgents(manifest).specs.map((spec) => spec.name);
+  if (!hidden(agentName) && manifestDeclaresAgent(manifest, agentName)) return null;
+  const declared = extractAgents(manifest).specs.map((spec) => spec.name).filter((name) => !hidden(name));
   const listed = declared.length > 0 ? declared.join(', ') : 'none';
   return {
     error: `No agent "${agentName}" declared in ${manifest.path || MANIFEST_FILENAME}. Declared agents: ${listed}.`,

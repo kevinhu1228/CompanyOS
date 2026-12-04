@@ -36,6 +36,7 @@ import { config } from '../config';
 import { db } from '../shared/db';
 import { FakeVolume } from './helpers/memory-fake-volume';
 import { insertIntoView } from './helpers/compat-views';
+import { invalidateSessionOversight } from '../iam/session-oversight';
 
 const moves: string[] = [];
 /** Every path the fake storage was asked to write. */
@@ -601,7 +602,7 @@ describe('a removed member', () => {
 });
 
 describe('a Drive restore never crosses a private channel', () => {
-  test('N4 attack: a project admin outside P restores Files → 403; an admin in every private channel restoring to before a private channel’s last change → 409; after it → 204', async () => {
+  test('N4 attack: a project admin outside P restores Files → 403; an admin in every private channel restoring to before a private channel’s last change → 409; after it → 403 restore_crosses_people_folders until oversight is on, then 204', async () => {
     await db.update(drives).set({ platinumVolumeId: 'vol' }).where(eq(drives.driveId, driveId));
     commits.length = 0;
     commits.push(
@@ -625,8 +626,19 @@ describe('a Drive restore never crosses a private channel', () => {
     expect(old.body.code).toBe('restore_crosses_private_channel');
     const near = await restore(keys.owner, 'v-near');
     expect(near.status).toBe(409);
+    // The restore also rewrites every person's own folder: private from the owner until oversight is on.
+    const people = await restore(keys.owner, 'v-new');
+    expect(people.status).toBe(403);
+    expect(people.body.code).toBe('restore_crosses_people_folders');
     expect(restored).toEqual([]);
-    expect((await restore(keys.owner, 'v-new')).status).toBe(204);
+    await db.update(accounts).set({ adminsSeeAllSessions: true }).where(eq(accounts.accountId, ACCOUNT));
+    invalidateSessionOversight();
+    try {
+      expect((await restore(keys.owner, 'v-new')).status).toBe(204);
+    } finally {
+      await db.update(accounts).set({ adminsSeeAllSessions: false }).where(eq(accounts.accountId, ACCOUNT));
+      invalidateSessionOversight();
+    }
     expect(restored).toEqual(['v-new']);
   });
 });

@@ -12,14 +12,16 @@
  * routes, the picker the UI renders, and the list-filter all agree on the key.
  */
 import type { ProjectConfigSummary } from '../git/types';
-import { filterAccessibleObjects, hasAnyResourceGrants } from '../../iam';
+import { actorSeesEveryObject, filterAccessibleObjects, hasAnyResourceGrants } from '../../iam';
 import { actorForToken } from '../../iam/actor';
 import { loadProjectConfig, listRepoFiles } from '../git';
 import { canonicalTreePath, refreshMirror } from '../git/mirror';
 import { withProjectGitAuth } from './git';
+import { declaredResourcesAt, type DeclaredResources } from './resource-config-at';
 import { savedProjectConfig } from '../config-summary/service';
 import { ttlMemo } from '../../shared/ttl-memo';
 import { errorMessage } from '../../shared/error-message';
+import { logger } from '../../lib/logger';
 
 /**
  * Load a project's config WITH its repo file list: a registered skill's
@@ -147,7 +149,7 @@ interface ResourceAccessContext {
  * skills on their directory slug — the same ids the grant store keys on.
  */
 async function accessibleResourceSets(
-  config: ProjectConfigSummary,
+  config: DeclaredResources,
   ctx: ResourceAccessContext,
 ): Promise<{ okAgents: Set<string>; okSkills: Set<string> }> {
   const agentIds = (config.agents ?? []).map((a) => a.name);
@@ -209,7 +211,7 @@ export interface ResourceDenier {
  * accessible) so callers can skip filtering entirely.
  */
 export async function denierFromConfig(
-  config: ProjectConfigSummary,
+  config: DeclaredResources,
   ctx: ResourceAccessContext,
 ): Promise<ResourceDenier | null> {
   const { okAgents, okSkills } = await accessibleResourceSets(config, ctx);
@@ -224,7 +226,7 @@ export async function denierFromConfig(
  * sibling whose slug merely prefixes a denied one (`lead-research-v2`) is safe.
  */
 export function buildResourceDenier(
-  config: ProjectConfigSummary,
+  config: DeclaredResources,
   okAgent: Set<string>,
   okSkill: Set<string>,
 ): ResourceDenier | null {
@@ -275,7 +277,31 @@ export function buildResourceDenier(
 export async function resourceDenierForRequest(ctx: ResourceAccessContext & {
   row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string };
 }): Promise<ResourceDenier | null> {
-  if (!(await hasAnyResourceGrants(ctx.projectId))) return null;
+  const scope = await requestScope(ctx);
+  return scope && buildResourceDenier(scope.config, scope.okAgents, scope.okSkills);
+}
+
+type ScopedRequest = ResourceAccessContext & { row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string } };
+
+/**
+ * Does the agent and skill scope apply to this request? Not when the project
+ * grants no agent or skill, and not when the caller sees every object
+ * (`actorSeesEveryObject`, the gate `filterAccessibleObjects` takes): such a
+ * request loads no config and reads no version.
+ */
+async function scopeApplies(ctx: ResourceAccessContext): Promise<boolean> {
+  if (!(await hasAnyResourceGrants(ctx.projectId))) return false;
+  return !(await actorSeesEveryObject(await actorForToken(ctx.userId, ctx.accountId, ctx.actingTokenId)));
+}
+
+/** The head config and the caller's accessible sets, or null when the scope does not apply (or the config fails to load, as above). */
+async function requestScope(ctx: ScopedRequest): Promise<{ config: ProjectConfigSummary; okAgents: Set<string>; okSkills: Set<string> } | null> {
+  if (!(await scopeApplies(ctx))) return null;
+  return headScope(ctx);
+}
+
+/** {@link requestScope} after its gate: the head config load and the accessible sets. */
+async function headScope(ctx: ScopedRequest): Promise<{ config: ProjectConfigSummary; okAgents: Set<string>; okSkills: Set<string> } | null> {
   let config: ProjectConfigSummary;
   try {
     config = await loadConfigWithFiles(ctx.row);
@@ -286,7 +312,82 @@ export async function resourceDenierForRequest(ctx: ResourceAccessContext & {
     });
     return null;
   }
-  return denierFromConfig(config, ctx);
+  return { config, ...(await accessibleResourceSets(config, ctx)) };
+}
+
+/** The agents and skills a caller is scoped out of, by id: an agent by name, a skill by its slug. */
+export interface HiddenResources {
+  agent: (name: string) => boolean;
+  skill: (slug: string) => boolean;
+}
+
+/**
+ * The resources {@link resourceDenierForRequest} hides the files of, by id, for
+ * a route that names an agent or a skill instead of a path. The same rule: a
+ * resource the head config declares and the caller may not access. Null when
+ * nothing is hidden.
+ */
+export async function hiddenResourcesForRequest(ctx: ResourceAccessContext & {
+  row: Parameters<typeof withProjectGitAuth>[0] & { defaultBranch: string };
+}): Promise<HiddenResources | null> {
+  const scope = await requestScope(ctx);
+  if (!scope) return null;
+  const agents = new Set((scope.config.agents ?? []).map((a) => a.name).filter((name) => !scope.okAgents.has(name)));
+  const skills = new Set((scope.config.skills ?? []).map((s) => skillSlugFromPath(s.path) ?? s.name).filter((slug) => !scope.okSkills.has(slug)));
+  if (agents.size === 0 && skills.size === 0) return null;
+  return { agent: (name) => agents.has(name), skill: (slug) => skills.has(slug) };
+}
+
+/** The most configs {@link resourceDenierAtRef} loads besides the head config: a diff's two ends and their merge base. */
+const MAX_VERSION_CONFIGS = 3;
+
+/**
+ * {@link resourceDenierForRequest} for a read of the repository at `refs`: a
+ * path is denied when the head config or the config at any of `refs` makes it
+ * the file of an agent or a skill outside the caller's scope. A prompt file
+ * moved or a skill folder renamed since that version is then denied at its old
+ * path there too. `refs` is one ref, or a function that lists them (a commit
+ * and its first parent), called only when the scope applies to the caller,
+ * and at most {@link MAX_VERSION_CONFIGS} distinct ones are loaded. The
+ * default branch reads the head config alone. Each other version reads its
+ * manifest alone (`declaredResourcesAt`). A config at a ref that fails to load
+ * leaves the other deniers, as a head config that fails to load leaves none.
+ */
+export async function resourceDenierAtRef(
+  ctx: ScopedRequest,
+  refs: string | (() => Promise<Array<string | null | undefined>>),
+): Promise<ResourceDenier | null> {
+  if (!(await scopeApplies(ctx))) return null;
+  const scope = await headScope(ctx);
+  const head = scope && buildResourceDenier(scope.config, scope.okAgents, scope.okSkills);
+  const deniers: ResourceDenier[] = head ? [head] : [];
+  try {
+    const listed = typeof refs === 'string' ? [refs] : await refs();
+    const versions = [...new Set(listed.filter((ref): ref is string => !!ref && ref !== ctx.row.defaultBranch))];
+    // Each version is one more config read: the list is capped, so no request fans out.
+    versions.splice(MAX_VERSION_CONFIGS);
+    if (versions.length > 0) {
+      let gitProject: ReturnType<typeof withProjectGitAuth> | undefined;
+      const git = () => (gitProject ??= withProjectGitAuth(ctx.row));
+      const atRefs = await Promise.all(versions.map(async (ref) => {
+        try {
+          return await denierFromConfig(await declaredResourcesAt(ctx.row, ref, git), ctx);
+        } catch (err) {
+          logger.warn('[resource-denier] config load at ref failed; scoping without it', { projectId: ctx.projectId, error: errorMessage(err) });
+          return null;
+        }
+      }));
+      for (const denier of atRefs) if (denier) deniers.push(denier);
+    }
+  } catch (err) {
+    logger.warn('[resource-denier] version list failed; scoping by the head config', { projectId: ctx.projectId, error: errorMessage(err) });
+  }
+  if (deniers.length <= 1) return deniers[0] ?? null;
+  return {
+    isDenied: (path) => deniers.some((d) => d.isDenied(path)),
+    containsDenied: (subtree) => deniers.some((d) => d.containsDenied(subtree)),
+    denied: deniers.flatMap((d) => d.denied),
+  };
 }
 
 /** A committed resource mutation must not leave the IAM picker on its old catalog. */

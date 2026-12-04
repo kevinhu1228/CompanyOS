@@ -53,9 +53,10 @@ async function readManifestAtRemoteTip(project: GitBackedProject, candidates: st
   return found;
 }
 
-// replica-local: the last-good commit per broken default-branch commit
-// (`<projectId>:<commit>`). A commit never changes, so an entry never goes
-// stale; a fix is a new commit and a new key. Failed walks are not kept.
+// replica-local: the last-good commit per broken commit
+// (`<projectId>:<commit>`, and `<projectId>:<commit>:imports` for the walk
+// that also needs the imports to resolve). A commit never changes, so an entry
+// never goes stale; a fix is a new commit and a new key. Failed walks are not kept.
 const lastGoodCommits = new Map<string, Promise<string | null>>();
 const LAST_GOOD_CACHE_SIZE = 500;
 
@@ -69,6 +70,53 @@ export function parsesAsYaml(text: string): boolean {
   }
 }
 
+/** One walk per broken commit and key: a running or finished walk is shared, a failed one is dropped. */
+function cachedWalk(key: string, walk: () => Promise<string | null>): Promise<string | null> {
+  let pending = lastGoodCommits.get(key);
+  if (!pending) {
+    pending = walk();
+    lastGoodCommits.set(key, pending);
+    pending.catch(() => lastGoodCommits.delete(key));
+    if (lastGoodCommits.size > LAST_GOOD_CACHE_SIZE) lastGoodCommits.delete(lastGoodCommits.keys().next().value!);
+  }
+  return pending;
+}
+
+/**
+ * The newest commit on `brokenCommit`'s first-parent line whose manifest file
+ * at `path` parses (`findLastGoodManifestCommit`), or null when there is none.
+ * Cached per broken commit.
+ */
+export function lastGoodManifestCommit(project: GitBackedProject, path: string, brokenCommit: string): Promise<string | null> {
+  return cachedWalk(`${project.projectId}:${brokenCommit}`, () => findLastGoodManifestCommit(project, path, brokenCommit, parsesAsYaml));
+}
+
+/**
+ * The newest commit on `brokenCommit`'s first-parent line whose manifest at
+ * `path` parses with its imports resolved, or null when there is none. The
+ * walk reads every commit, not only each version of the manifest file: an
+ * imported file, or a file it imports, can change while the manifest file
+ * stays the same. Cached per broken commit.
+ */
+export function lastResolvedManifestCommit(project: GitBackedProject, path: string, brokenCommit: string): Promise<string | null> {
+  return cachedWalk(`${project.projectId}:${brokenCommit}:imports`, () =>
+    findLastGoodManifestCommit(project, path, brokenCommit, (content, commit) => parsesAsYaml(content) && resolvesAt(project, path, commit), {
+      everyCommit: true,
+    }),
+  );
+}
+
+/** True when the manifest at `path` in `commit` parses with its imports resolved. */
+async function resolvesAt(project: GitBackedProject, path: string, commit: string): Promise<boolean> {
+  try {
+    const read = await readManifestFromRepo(project, [path], commit, { strictRef: true });
+    return read !== null && parsesAsYaml(read.content);
+  } catch (err) {
+    if (err instanceof ManifestImportError) return false;
+    throw err;
+  }
+}
+
 /**
  * The manifest of the newest commit before `brokenCommit` whose file parses,
  * marked with `fallback`, or null when there is none.
@@ -79,15 +127,7 @@ async function readLastGoodManifest(
   brokenCommit: string,
   error: ManifestSyntaxError,
 ): Promise<ParsedManifest | null> {
-  const key = `${project.projectId}:${brokenCommit}`;
-  let pending = lastGoodCommits.get(key);
-  if (!pending) {
-    pending = findLastGoodManifestCommit(project, found.path, brokenCommit, parsesAsYaml);
-    lastGoodCommits.set(key, pending);
-    pending.catch(() => lastGoodCommits.delete(key));
-    if (lastGoodCommits.size > LAST_GOOD_CACHE_SIZE) lastGoodCommits.delete(lastGoodCommits.keys().next().value!);
-  }
-  const commit = await pending.catch(() => null);
+  const commit = await lastGoodManifestCommit(project, found.path, brokenCommit).catch(() => null);
   if (!commit) return null;
   const read = await readManifestFromRepo(project, [found.path], commit).catch(() => null);
   if (!read) return null;

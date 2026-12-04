@@ -34,6 +34,7 @@ import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { requestPersonalOwner } from '../lib/personal-resources';
 import { agentNotDeclaredError } from '../agents';
+import { hiddenResourcesForRequest } from '../lib/project-resources';
 import { builtinAgentWriteRefusal, enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
 import { readAgentBlockV2 } from '../lib/agent-config-v2';
 import { loadManifestForEdit } from '../lib/triggers';
@@ -87,6 +88,22 @@ async function loadModelDefaultsWriter(
     PROJECT_ACTIONS.PROJECT_MODEL_WRITE,
   );
   return { ownerAccountId: loaded.row.accountId, userId: loaded.userId, row: loaded.row, loaded };
+}
+
+/** The agents the caller's agent scope hides (the rule the file routes apply): a pin of one answers as an undeclared agent's. */
+async function hiddenAgentsFor(
+  c: Context<AppEnv>,
+  loaded: NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>,
+  projectId: string,
+): Promise<(name: string) => boolean> {
+  const hidden = await hiddenResourcesForRequest({
+    userId: loaded.userId,
+    accountId: loaded.row.accountId,
+    projectId,
+    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
+    row: loaded.row,
+  });
+  return hidden ? hidden.agent : () => false;
 }
 
 // The preference row a /model-defaults scope names, or the 400 body when scope=agent has no agent.
@@ -428,6 +445,8 @@ export function registerModelsRoutes(): void {
       const userId = c.get('userId') as string;
       const defaults = await getAccountModelDefaults(ownerAccountId, projectId);
       const freeTier = !(await accountMayUseManagedModels(ownerAccountId));
+      // A pin of an agent outside the caller's scope is left out.
+      const hiddenAgent = await hiddenAgentsFor(c, loaded, projectId);
       // Honest project-level resolution (project → account → platform) + where it
       // came from, so the UI can show "Sonnet 4.6 · project default". The
       // authoritative per-request resolution still happens in the gateway.
@@ -441,7 +460,7 @@ export function registerModelsRoutes(): void {
       return c.json({
         platformDefault: freeTier ? null : platformDefaultModelId(),
         accountDefault: defaults.account,
-        agentDefaults: defaults.agents,
+        agentDefaults: Object.fromEntries(Object.entries(defaults.agents).filter(([name]) => !hiddenAgent(name))),
         projectDefault: defaults.projects[projectId] ?? null,
         // An account without managed models has no platform default.
         resolvedForCaller: resolved.model ?? (freeTier ? null : platformDefaultModelId()),
@@ -501,13 +520,16 @@ export function registerModelsRoutes(): void {
             400,
           );
         }
+        // An agent outside the caller's agent scope answers as an undeclared one, before its block is read.
+        const hiddenAgent = await hiddenAgentsFor(c, writer.loaded, projectId);
+        if (hiddenAgent(agentName!)) return c.json(agentNotDeclaredError(manifest, agentName!, hiddenAgent)!, 409);
         const read = readAgentBlockV2(manifest, agentName!);
         if (!read.ok) {
           return c.json({ error: read.error, code: 'manifest_malformed' }, 400);
         }
         const builtinKey = enabledBuiltinAgentKey(agentName, projectBuiltinAgents(manifest.raw));
         if (builtinKey) return c.json(builtinAgentWriteRefusal(builtinKey), 409);
-        const notDeclared = agentNotDeclaredError(manifest, agentName!);
+        const notDeclared = agentNotDeclaredError(manifest, agentName!, hiddenAgent);
         if (notDeclared) return c.json(notDeclared, 409);
       }
 
@@ -592,13 +614,16 @@ export function registerModelsRoutes(): void {
       }
       const target = modelPreferenceTarget(scope, agentName, projectId);
       if ('error' in target) return c.json(target.error, 400);
+      const done = { ok: true, scope, agentName: scope === 'agent' ? agentName : undefined };
+      // A pin of an agent outside the caller's scope is kept: the answer is the one for an agent with no pin.
+      if (scope === 'agent' && (await hiddenAgentsFor(c, writer.loaded, projectId))(agentName!)) return c.json(done);
       await deleteAccountModelPreference({
         accountId: ownerAccountId,
         scope,
         ...target,
       });
       invalidateAccountModelDefaults(ownerAccountId);
-      return c.json({ ok: true, scope, agentName: scope === 'agent' ? agentName : undefined });
+      return c.json(done);
     },
   );
 }

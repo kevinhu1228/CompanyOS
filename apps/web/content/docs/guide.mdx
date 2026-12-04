@@ -470,7 +470,7 @@ Drive holds files that outlive a session. Every person has their own folder, **M
 
 ### Folders
 
-- **My files.** Your own folder. Only you see it. In a private session that you started, it opens as `/drives/me` and as `~/Desktop`, so the agent reads your context and saves its work where you look.
+- **My files.** Your own folder. Only you and the people you share it with see it. Workspace admins open it only when a workspace owner turns on **Admins can open private sessions, channels and folders** under **Workspace settings** → **Settings** → **Security**. The folder lists each admin who opened it. In a private session that you started, it opens as `/drives/me` and as `~/Desktop`, so the agent reads your context and saves its work where you look.
 - **Shared Drives.** With shared Drives on, a workspace admin creates a Drive and adds agents to it. Every session of those agents opens the Drive, and everyone who may use one of those agents can open it in Drive. Admins also see **All files**, the whole folder tree. Shared Drives are experimental and off by default. Turn them on in **Workspace admin** → **Feature flags** → **Shared drives**.
 - **What a session opens.** A private session that you started opens **My files**. A session in a private channel's thread also opens that channel's folder. With shared Drives on, a session also opens the Drives of its agent. The file `/drives/README.md` in the session lists what is open.
 - **Search.** `kortix search <words>` finds files by name and by text in every folder you may open, including folders a session did not open. In a session, it searches the folders that session may use.
@@ -1566,6 +1566,10 @@ Owners and admins set the workspace's sign-in rules under **Workspace settings**
 - **Active sessions** lists recent sign-ins, and you can sign anyone out.
 
 Each person can see and sign out their own devices under **Settings** → **Security**.
+
+### Admin access to private work
+
+Private sessions, private channels and each person's own folder in Drive are private to their owners, workspace admins included. A workspace owner can turn on **Admins can open private sessions, channels and folders** under **Workspace settings** → **Settings** → **Security**. Then workspace owners and admins can open all of them. It is off by default, and only an owner can change it. Each change and each open is in the audit log.
 
 ### EU data boundary
 

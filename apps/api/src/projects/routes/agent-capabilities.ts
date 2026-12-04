@@ -12,6 +12,7 @@ import { readProjectSkillDescriptions } from '../git';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { buildAgentCapabilities } from '../lib/agent-capabilities';
 import { projectsApp } from '../lib/app';
+import { type HiddenResources, hiddenResourcesForRequest, skillSlugFromPath } from '../lib/project-resources';
 import { featureFlagsEnvValue } from '../lib/feature-flag-env';
 import { withProjectGitAuth } from '../lib/git';
 import { enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
@@ -48,6 +49,14 @@ const CapabilitiesSchema = z.object({
 
 const ProjectCapabilitiesSchema = CapabilitiesSchema.omit({ agent: true });
 
+/** `manifest` without the skills the caller is scoped out of: a skill is keyed by its folder's slug, as the grant store keys it. */
+function withoutHiddenSkills(manifest: Record<string, unknown>, hidden: HiddenResources): Record<string, unknown> {
+  const skills = manifest.skills;
+  if (!skills || typeof skills !== 'object' || Array.isArray(skills)) return manifest;
+  const visible = Object.entries(skills).filter(([name, folder]) => !hidden.skill(skillSlugFromPath(`${String(folder)}/SKILL.md`) ?? name));
+  return { ...manifest, skills: Object.fromEntries(visible) };
+}
+
 /** The project's catalog: every tool, skill and extension any of its agents can be given. */
 async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], projectId: string, agentName: string | null) {
   const loaded = await loadProjectForUser(c, projectId, 'read');
@@ -65,10 +74,19 @@ async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], proje
   if (manifest === null && agentName !== null) {
     return { error: { body: { error: `No agent "${agentName}" declared: the project has no kortix.yaml.`, code: 'agent_not_found' }, status: 404 as const } };
   }
-  const raw: Record<string, unknown> = manifest?.raw ?? {};
+  // An agent or a skill outside the caller's scope answers as an undeclared one,
+  // and the catalog leaves it out (the file routes' rule).
+  const hidden = await hiddenResourcesForRequest({
+    userId: loaded.userId,
+    accountId: loaded.row.accountId,
+    projectId,
+    actingTokenId: (c.get('iamTokenId') as string | undefined) ?? undefined,
+    row: loaded.row,
+  });
+  const raw: Record<string, unknown> = hidden ? withoutHiddenSkills(manifest?.raw ?? {}, hidden) : (manifest?.raw ?? {});
   if (manifest && agentName !== null) {
     const builtin = enabledBuiltinAgentKey(agentName, projectBuiltinAgents(manifest.raw));
-    const notDeclared = builtin ? null : agentNotDeclaredError(manifest, agentName);
+    const notDeclared = builtin ? null : agentNotDeclaredError(manifest, agentName, hidden?.agent ?? (() => false));
     if (notDeclared) return { error: { body: notDeclared, status: 404 as const } };
   }
 

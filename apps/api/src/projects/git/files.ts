@@ -752,13 +752,17 @@ const LAST_GOOD_MANIFEST_VERSIONS = 20;
  *
  * Cheap on the partial store: one request for the root trees of every commit,
  * then only the distinct file versions, newest first. A run of commits that
- * keep the same broken file costs one check.
+ * keep the same broken file costs one check. With `everyCommit`, each commit
+ * is checked, the newest {@link LAST_GOOD_MANIFEST_VERSIONS} at most: a check
+ * that also reads other files (what the manifest imports) can pass at a
+ * commit that keeps the same file.
  */
 export async function findLastGoodManifestCommit(
   project: GitBackedProject,
   path: string,
   headCommit: string,
-  isGood: (content: string) => boolean,
+  isGood: (content: string, commit: string) => boolean | Promise<boolean>,
+  opts: { everyCommit?: boolean } = {},
 ): Promise<string | null> {
   const normalized = normalizeTreePath(path);
   if (!normalized) return null;
@@ -778,13 +782,14 @@ export async function findLastGoodManifestCommit(
     if (tree.exitCode !== 0) throw new Error(tree.stderr.trim() || `git ls-tree ${commit} failed`);
     const blob = /^\d+ blob ([0-9a-f]{40})\t/m.exec(tree.stdout)?.[1];
     if (!blob) return null;
-    if (checked.has(blob)) continue;
+    const version = opts.everyCommit ? commit : blob;
+    if (checked.has(version)) continue;
     if (checked.size >= LAST_GOOD_MANIFEST_VERSIONS) return null;
-    checked.add(blob);
+    checked.add(version);
     await ensureStoreObjects(repoPath, [blob], { maxBytes: FILE_READ_MAX_BYTES });
     const shown = await runGitCapture(['cat-file', 'blob', blob], repoPath);
     if (shown.exitCode !== 0) throw new Error(shown.stderr.trim() || `git cat-file ${blob} failed`);
-    if (isGood(shown.stdout)) return commit;
+    if (await isGood(shown.stdout, commit)) return commit;
   }
   return null;
 }

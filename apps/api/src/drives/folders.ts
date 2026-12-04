@@ -7,9 +7,10 @@
 //
 // Some folders are special:
 // - `/Users/<name>` is one person's folder. Grants above it never reach into
-//   it, and only its owner and the project's admins may open it until its
-//   owner shares it. An admin reaches it as a person, never through a session
-//   (`adminPeople`), and every such open is recorded for the owner to see.
+//   it, and only its owner may open it until its owner shares it. Admins
+//   reach it only when the account's owner turned on "admins can open every
+//   session" (`adminPeople`), as a person, never through a session, and every
+//   such open is recorded for the owner to see.
 // - `/Channels/<space_id>`, where `<space_id>` is a private channel of the
 //   project, is that channel's folder, protected the same way. Kortix gives
 //   each channel member one `write` grant; nobody holds `manage`, so nothing in
@@ -87,9 +88,11 @@ export interface FolderSubject {
   /** Project admin: manage everywhere except in private channels' folders, and in people's own folders only with `adminPeople`. */
   admin?: boolean;
   /**
-   * The admin is a person, not a session (2026-11-02, Marko: admins get full
-   * access): their admin reach covers people's own folders too. A session of
-   * an admin never has it, so no agent inherits another person's folder.
+   * The admin is a workspace owner or admin acting as a person, not a
+   * session, and the account's oversight policy is on
+   * (`hasAccountSessionOversight`, off by default): their admin reach covers
+   * people's own folders too. A session of an admin never has it, so no agent
+   * inherits another person's folder.
    */
   adminPeople?: boolean;
   /** The project's private channel folders; absent means none. */

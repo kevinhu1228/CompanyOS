@@ -113,6 +113,12 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
     const isSingle = questions.length === 1 && !questions[0].multiple;
 
     const [tab, setTab] = useState(0);
+    // The question and its options share one scroll region: each question
+    // starts at its top, never at the last one's offset.
+    const panelRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+      panelRef.current?.scrollTo?.({ top: 0 });
+    }, [tab]);
     const [answers, setAnswers] = useState<QuestionAnswer[]>(() => questions.map(() => []));
     const [replying, setReplying] = useState(false);
     const submitting = useRef(false);
@@ -383,12 +389,72 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
     // The inline discussion form is for a host without a composer.
     const showFooter = stepButtons || (Boolean(onDiscuss) && !composerHost);
 
+    // Two groups, apart: the pager, then the card's own controls. No
+    // enlarged hit areas here: on neighbours they overlap, and a click meant
+    // for minimize landed on dismiss.
+    const controls = (
+      <div className="flex h-7 shrink-0 items-center gap-3">
+        {!isSingle && (
+          <div
+            className={cn(
+              'text-muted-foreground flex items-center text-xs tabular-nums',
+              collapsed && 'opacity-50',
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => setTab(tab - 1)}
+              disabled={tab === 0 || collapsed}
+              aria-label={tCommon('back')}
+              className={ICON_BUTTON}
+            >
+              <CaretLeftIcon className="size-3.5" />
+            </button>
+            <span className="px-0.5">
+              {tQuestion('position', { current: Math.min(tab + 1, total), total })}
+            </span>
+            <button
+              type="button"
+              onClick={advanceToNext}
+              disabled={isConfirm || currentAnswers.length === 0 || collapsed}
+              aria-label={tCommon('next')}
+              className={ICON_BUTTON}
+            >
+              <CaretRightIcon className="size-3.5" />
+            </button>
+          </div>
+        )}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setCollapsed((c) => !c)}
+            aria-expanded={!collapsed}
+            aria-controls={`${request.id}-panel`}
+            aria-label={collapsed ? tQuestion('expand') : tQuestion('minimize')}
+            className={ICON_BUTTON}
+          >
+            {collapsed ? <CaretUpIcon className="size-3.5" /> : <MinusIcon className="size-3.5" />}
+          </button>
+          {/* A real <button>: Enter AND Space activate it natively, and Space no
+              longer scrolls the transcript out from under the question. */}
+          <button
+            type="button"
+            onClick={reject}
+            aria-label={tI18nComplete.raw('text31d11513a187')}
+            className={ICON_BUTTON}
+          >
+            <Close className="size-3.5" />
+          </button>
+        </div>
+      </div>
+    );
+
     return (
       // `wrap-anywhere`: the agent writes the question and its options; a long
       // unbroken string wraps instead of scrolling the card sideways.
       <div className="relative isolate z-10 w-full wrap-anywhere">
-        <div className="flex w-full items-start gap-2 pt-0.5 pr-1 pl-3">
-          {collapsed ? (
+        {collapsed ? (
+          <div className="flex w-full items-start gap-2 pt-0.5 pr-1 pl-3">
             <button
               type="button"
               onClick={() => setCollapsed(false)}
@@ -398,96 +464,45 @@ export const QuestionPrompt = React.forwardRef<QuestionPromptHandle, QuestionPro
             >
               {title}
             </button>
-          ) : (
-            <div className="text-foreground min-h-7 min-w-0 flex-1 py-1 text-sm leading-5">
+            {controls}
+          </div>
+        ) : null}
+
+        {/* One scroll region for the question and its answers: a long question
+            never gets a scroll box of its own inside the card. Minimized, it
+            stays mounted (hidden) so `aria-controls` resolves. */}
+        <div
+          ref={panelRef}
+          id={`${request.id}-panel`}
+          hidden={collapsed}
+          aria-label={isSingle ? undefined : tI18nComplete.raw('text9a72221a2747')}
+          className="scrollbar-minimal max-h-[min(420px,60dvh)] min-h-0 overflow-y-auto overscroll-contain pb-0.5"
+        >
+          {/* The controls float top-right: the question wraps beside them,
+              then takes the card's full width below them. */}
+          <div className="flow-root pt-0.5 pr-1 pl-3">
+            {collapsed ? null : <div className="float-right ml-2">{controls}</div>}
+            <div className="text-foreground min-h-7 py-1 text-sm leading-5">
               {isConfirm || !currentQuestion ? (
                 title
               ) : (
-                <div className="max-h-[160px] overflow-y-auto">
-                  <QuestionMarkdown
-                    className="[&_p]:my-0 [&_p+p]:mt-1"
-                    content={
-                      currentQuestion.question +
-                      (isMulti ? ` ${tI18nComplete.raw('text79139c621384')}` : '')
-                    }
-                  />
-                </div>
+                <QuestionMarkdown
+                  className="[&_p]:my-0 [&_p+p]:mt-1"
+                  content={
+                    currentQuestion.question +
+                    (isMulti ? ` ${tI18nComplete.raw('text79139c621384')}` : '')
+                  }
+                />
               )}
             </div>
-          )}
-          {/* Two groups, apart: the pager, then the card's own controls. No
-              enlarged hit areas here: on neighbours they overlap, and a click
-              meant for minimize landed on dismiss. */}
-          <div className="flex h-7 shrink-0 items-center gap-3">
-            {!isSingle && (
-              <div
-                className={cn(
-                  'text-muted-foreground flex items-center text-xs tabular-nums',
-                  collapsed && 'opacity-50',
-                )}
-              >
-                <button
-                  type="button"
-                  onClick={() => setTab(tab - 1)}
-                  disabled={tab === 0 || collapsed}
-                  aria-label={tCommon('back')}
-                  className={ICON_BUTTON}
-                >
-                  <CaretLeftIcon className="size-3.5" />
-                </button>
-                <span className="px-0.5">
-                  {tQuestion('position', { current: Math.min(tab + 1, total), total })}
-                </span>
-                <button
-                  type="button"
-                  onClick={advanceToNext}
-                  disabled={isConfirm || currentAnswers.length === 0 || collapsed}
-                  aria-label={tCommon('next')}
-                  className={ICON_BUTTON}
-                >
-                  <CaretRightIcon className="size-3.5" />
-                </button>
-              </div>
-            )}
-            <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => setCollapsed((c) => !c)}
-              aria-expanded={!collapsed}
-              aria-controls={`${request.id}-panel`}
-              aria-label={collapsed ? tQuestion('expand') : tQuestion('minimize')}
-              className={ICON_BUTTON}
-            >
-              {collapsed ? <CaretUpIcon className="size-3.5" /> : <MinusIcon className="size-3.5" />}
-            </button>
-            {/* A real <button>: Enter AND Space activate it natively, and Space no
-                longer scrolls the transcript out from under the question. */}
-            <button
-              type="button"
-              onClick={reject}
-              aria-label={tI18nComplete.raw('text31d11513a187')}
-              className={ICON_BUTTON}
-            >
-              <Close className="size-3.5" />
-            </button>
-            </div>
           </div>
-        </div>
 
-        {error && (
-          <p role="alert" className="text-destructive px-3 pb-1 text-sm">
-            {error}
-          </p>
-        )}
+          {error && (
+            <p role="alert" className="text-destructive px-3 pb-1 text-sm">
+              {error}
+            </p>
+          )}
 
-        {/* Body — scrollable so long option lists don't blow up the card.
-            Minimized, it stays mounted (hidden) so `aria-controls` resolves. */}
-        <div
-            id={`${request.id}-panel`}
-            hidden={collapsed}
-            aria-label={isSingle ? undefined : tI18nComplete.raw('text9a72221a2747')}
-            className="max-h-[420px] min-h-0 overflow-y-auto pb-0.5"
-          >
             {confirmRows ? (
               <div className="flex flex-col">
                 {questions.map((_, i) => {

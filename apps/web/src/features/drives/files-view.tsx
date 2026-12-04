@@ -32,9 +32,10 @@ import {
   useProjectDrive,
 } from '@kortix/ui/files';
 import Hint from '@kortix/ui/hint';
+import { sessionOversightQueryKey } from '@kortix/ui/access/iam/session-oversight-card';
 import { useAuth } from '@/features/providers/auth-provider';
 import { useTranslations } from '@/i18n/use-translations';
-import { type Drive, getProjectDetail } from '@kortix/sdk';
+import { type Drive, getProjectDetail, getSessionOversight } from '@kortix/sdk';
 import { contract, qk } from '@kortix/sdk/react';
 import {
   FolderSimpleIcon,
@@ -434,9 +435,16 @@ function FolderTitle({ drive, path, label, isDrive }: { drive: Drive; path: stri
   const audience = access.data ? folderAudience(access.data.grants) : null;
   const personal = drive.personalFolder;
   const inPeople = isUnder(path, PEOPLE_ROOT);
+  // Admins open a person's own folder only while an owner allows it (Security).
+  const oversight = useQuery({
+    queryKey: sessionOversightQueryKey(drive.accountId),
+    queryFn: () => getSessionOversight(drive.accountId),
+    enabled: !!personal && isUnder(path, personal),
+    staleTime: 30_000,
+  });
   let meta: ReactNode = null;
   if (path === PEOPLE_ROOT) return <PlaceTitle icon={UsersIcon} title={label} />;
-  if (personal && isUnder(path, personal)) meta = t('folderInfo.audienceYouAndAdmins');
+  if (personal && isUnder(path, personal)) meta = oversight.data?.enabled ? t('folderInfo.audienceYouAndAdmins') : t('audienceOnlyYou');
   else if (audience?.mode === 'specific' && audience.named.length > 0)
     meta = t('folderInfo.audienceAgentUsers', { agent: audience.named.map((n) => n.label).join(', ') });
   else if (inPeople) meta = (

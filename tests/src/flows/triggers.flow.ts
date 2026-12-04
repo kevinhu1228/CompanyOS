@@ -12,7 +12,7 @@ import { waitFor } from '../core/poll';
 import { CliSandbox, throwIfCliInfraFailure } from '../fixtures/cli';
 import { bindDatabaseSessionCredential, createDatabaseSession } from '../fixtures/database-project';
 import { enableEnterpriseDemo } from '../fixtures/enterprise-access';
-import { signedWebhookHeaders, webhookSignature, withDb } from '../fixtures/chat';
+import { signedWebhookHeaders, slackSigned, webhookSignature, withDb } from '../fixtures/chat';
 
 type TriggerRow = { slug: string; model: string | null };
 
@@ -2099,7 +2099,7 @@ flow(
       const unknown = await create({ name: 'Bad source', event_source: 'nope' });
       unknown.status(400);
       const text = JSON.stringify(unknown.json());
-      if (!text.includes('Unknown event source \\"nope\\". Sources: composio, mcp.')) throw new Error(`error text missing: ${text}`);
+      if (!text.includes('Unknown event source \\"nope\\". Sources: composio, mcp, channel.')) throw new Error(`error text missing: ${text}`);
       (await create({ name: 'Blank source', event_source: ' ' })).status(400);
       const r = await owner.post(
         '/v1/workspaces/:projectId/triggers',
@@ -2128,7 +2128,7 @@ flow(
     await ctx.step('unknown source → 400 naming the sources', async () => {
       const r = await owner.get(url, { params, query: { app: 'github', source: 'nope' } });
       r.status(400);
-      if (!JSON.stringify(r.json()).includes('Unknown event source \\"nope\\". Sources: composio, mcp.')) throw new Error(`error text missing: ${JSON.stringify(r.json())}`);
+      if (!JSON.stringify(r.json()).includes('Unknown event source \\"nope\\". Sources: composio, mcp, channel.')) throw new Error(`error text missing: ${JSON.stringify(r.json())}`);
     });
     await ctx.step('connector and app together → 400', async () => {
       (await owner.get(url, { params, query: { connector: 'inbox', app: 'github' } })).status(400);
@@ -3704,3 +3704,175 @@ flow('TRG-48', {
     } finally { cli.dispose(); }
   });
 });
+
+// TRG-49 — Slack channel messages are connector events (KRTX-5405). The project's
+// own Slack app (BYO) is seeded: connecting proves the workspace through Slack's
+// auth.test, which the local profile cannot reach. A signed `message` event on
+// the project's Slack webhook fires the `slack.message` trigger once per
+// `<channel>:<ts>`; a bot post and another channel fire nothing. A second
+// trigger on every channel shares the message's one workspace event. The flow
+// asserts the runs and their payload, and that a thread reply runs in its root's
+// keyed session (seeded: no session can start locally, TRG-30).
+flow(
+  'TRG-49',
+  {
+    domain: 'triggers',
+    requires: ['database'],
+    routes: [
+      'POST /v1/workspaces/:projectId/secrets',
+      'GET /v1/workspaces/:projectId/triggers/event-types',
+      'POST /v1/workspaces/:projectId/triggers',
+      'GET /v1/workspaces/:projectId/triggers',
+      'POST /v1/webhooks/slack/:projectId',
+      'GET /v1/workspaces/:projectId/triggers/:slug/runs',
+      'GET /v1/workspaces/:projectId/events',
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== 'local') return; // the Slack install is seeded in the database
+    const p = await ctx.fixtures.project({ managedGit: true, metadata: { experimental: { event_triggers: true } } });
+    const owner = ctx.client.as(ctx.P.OWNER);
+    const params = { projectId: p.id };
+    const suffix = crypto.randomUUID().slice(0, 8).toUpperCase();
+    const signing = `ke2e-signing-${crypto.randomUUID()}`;
+    const team = `TKE2E${suffix}`;
+    const channel = `CKE2E${suffix}`;
+    const bot = `UKE2EBOT${suffix}`;
+
+    await ctx.step("seed the project's own Slack app: its secrets, its install and the kortix_slack connector with its shared account", async () => {
+      for (const [name, value] of [['SLACK_SIGNING_SECRET', signing], ['SLACK_TEAM_ID', team], ['SLACK_BOT_USER_ID', bot], ['SLACK_BOT_TOKEN', 'xoxb-ke2e-synthetic']]) {
+        (await owner.post('/v1/workspaces/:projectId/secrets', { name, value, strategy: 'broker', consumer: 'connector' }, { params })).status([200, 201]);
+      }
+      await withDb(ctx, async (db) => {
+        await db.query("INSERT INTO kortix.chat_installs (platform, workspace_id, project_id, own_app) VALUES ('slack', $1, $2, true) ON CONFLICT DO NOTHING", [team, p.id]);
+        const accountId = (await db.query('SELECT account_id FROM kortix.projects WHERE project_id = $1', [p.id])).rows[0].account_id;
+        await db.query(
+          `INSERT INTO kortix.connectors (account_id, project_id, slug, name, provider_type, config, status)
+           VALUES ($1, $2, 'kortix_slack', 'Slack', 'channel', $3::jsonb, 'active') ON CONFLICT DO NOTHING`,
+          [accountId, p.id, JSON.stringify({ platform: 'slack' })],
+        );
+        await db.query(
+          `INSERT INTO kortix.connector_connections (account_id, project_id, connector_id, owner_type, label, status, is_default)
+           SELECT account_id, project_id, connector_id, 'project', 'Everyone in project', 'active', true
+             FROM kortix.connectors WHERE project_id = $1 AND slug = 'kortix_slack'
+           ON CONFLICT DO NOTHING`,
+          [p.id],
+        );
+      });
+    });
+
+    await ctx.step('GET event-types?connector=kortix_slack → 200 with slack.message and its optional channel', async () => {
+      const r = await owner.get('/v1/workspaces/:projectId/triggers/event-types', { params, query: { connector: 'kortix_slack' } });
+      r.status(200).body().has('$.source', 'channel').has('$.app', 'slack');
+      const type = r.json<{ event_types: Array<{ type: string; delivery: string; config_schema: { properties?: Record<string, { type?: string }> } }> }>()
+        .event_types.find((t) => t.type === 'slack.message');
+      if (!type || type.delivery !== 'push' || type.config_schema.properties?.channel?.type !== 'string') {
+        throw new Error(`slack.message is missing or wrong: ${r.text()}`);
+      }
+    });
+
+    await ctx.step('a keyed slack.message trigger on one channel and one on every channel → 201, and both subscriptions go active', async () => {
+      const create = async (name: string, eventConfig: Record<string, string>) =>
+        (await owner.post('/v1/workspaces/:projectId/triggers', {
+          name,
+          type: 'event',
+          connector: 'kortix_slack',
+          event: 'slack.message',
+          event_config: eventConfig,
+          session_key: '{{ event.data.thread_ts }}',
+          prompt_template: 'Triage {{ event.data.text }}',
+        }, { params })).status(201);
+      await create('Slack triage', { channel });
+      await create('Slack all', {});
+      const statuses = async () =>
+        (await owner.get('/v1/workspaces/:projectId/triggers', { params })).json<{ triggers: EventTriggerRow[] }>()
+          .triggers.filter((t) => t.slug === 'slack-triage' || t.slug === 'slack-all').map((t) => t.event?.status);
+      await waitFor(statuses, { until: (s) => s.length === 2 && s.every((x) => x === 'active'), timeoutMs: 30_000, intervalMs: 1_000, description: 'both slack.message subscriptions are active' });
+      await liftModelPause(ctx, p.id, 'slack-triage');
+      await liftModelPause(ctx, p.id, 'slack-all');
+    });
+
+    const ts = `${Math.floor(Date.now() / 1000)}.000100`;
+    const post = async (event: Record<string, unknown>) => {
+      const body = JSON.stringify({ type: 'event_callback', team_id: team, event_id: `Ev${crypto.randomUUID().slice(0, 10)}`, event: { type: 'message', channel_type: 'channel', ...event } });
+      (await ctx.client.as(ctx.P.ANON).post('/v1/webhooks/slack/:projectId', body, { params, ...slackSigned(signing, body, 'application/json') })).status(200);
+    };
+    const runs = async (slug = 'slack-triage') =>
+      (await owner.get('/v1/workspaces/:projectId/triggers/:slug/runs', { params: { ...params, slug } })).status(200).json<RunList>().runs;
+
+    await ctx.step("a person's message in the channel → exactly one run, with the documented payload", async () => {
+      await post({ channel, user: 'UKE2EPERSON', text: 'The export page is blank', ts });
+      const [run] = await waitFor(() => runs(), {
+        until: (list) => list.length > 0,
+        timeoutMs: 30_000,
+        intervalMs: 1_000,
+        description: 'the slack.message run',
+      });
+      const event = run?.payload.event;
+      if (run?.source !== 'event' || event?.id !== `${channel}:${ts}` || event.type !== 'slack.message' || event.app !== 'slack') {
+        throw new Error(`run is wrong: ${JSON.stringify(run)}`);
+      }
+      const expected = { channel, ts, thread_ts: ts, user: 'UKE2EPERSON', text: 'The export page is blank', subtype: null, mentions_bot: false };
+      for (const [key, value] of Object.entries(expected)) {
+        if (event.data?.[key] !== value) throw new Error(`payload ${key} is wrong: ${JSON.stringify(event.data)}`);
+      }
+      if (typeof event.data.permalink !== 'string' || !event.data.permalink.includes(channel)) throw new Error(`no permalink: ${JSON.stringify(event.data)}`);
+    });
+
+    await ctx.step('the same message again (a new Slack event id), a bot post and another channel → still one run on the channel trigger', async () => {
+      await post({ channel, user: 'UKE2EPERSON', text: 'The export page is blank', ts });
+      await post({ channel, bot_id: 'BKE2EOTHER', subtype: 'bot_message', text: 'deploy finished', ts: `${Math.floor(Date.now() / 1000)}.000200` });
+      await post({ channel: `COTHER${suffix}`, user: 'UKE2EPERSON', text: 'elsewhere', ts: `${Math.floor(Date.now() / 1000)}.000300` });
+      const all = await waitFor(() => runs('slack-all'), { until: (list) => list.length >= 2, timeoutMs: 30_000, intervalMs: 1_000, description: 'the every-channel runs' });
+      const list = await runs();
+      if (list.length !== 1) throw new Error(`expected one run, got ${list.length}: ${JSON.stringify(list.map((r) => r.payload.event?.id))}`);
+      const ids = all.map((r) => r.payload.event?.id).sort();
+      if (ids.length !== 2 || ids[0] !== `${channel}:${ts}` || !String(ids[1]).startsWith(`COTHER${suffix}:`)) {
+        throw new Error(`the every-channel trigger has one run per person's message: ${JSON.stringify(ids)}`);
+      }
+    });
+
+    await ctx.step("the message is one workspace event, shared by both triggers' runs", async () => {
+      const events = (await owner.get('/v1/workspaces/:projectId/events', { params, query: { type: 'connector.slack.*' } })).status(200)
+        .json<{ events: Array<{ data: { payload?: { channel?: string; ts?: string } } }> }>().events;
+      const mine = events.filter((e) => e.data.payload?.channel === channel && e.data.payload.ts === ts);
+      if (mine.length !== 1) throw new Error(`expected one event for ${channel}:${ts}, got ${mine.length}`);
+    });
+
+    // The local stack has no usable model, so the root's own fire fails before it
+    // creates a session. Seed the session that fire would have created: keyed to
+    // the root's thread_ts, like TRG-47's keyed draft worker.
+    await ctx.step("a thread reply runs in its root's keyed session; a new top-level message does not", async () => {
+      const rootSession = await createDatabaseSession(ctx.env, {
+        projectId: p.id, accountId: p.accountId!, userId: ctx.P.OWNER.userId!, visibility: 'private',
+        metadata: { trigger_kind: 'git', trigger_slug: 'slack-triage', trigger_session_key: ts },
+      });
+      await withDb(ctx, (db) => db.query("UPDATE kortix.project_sessions SET status = 'stopped' WHERE session_id = $1", [rootSession]));
+      await liftModelPause(ctx, p.id, 'slack-triage'); // the root's failed fire paused it
+      const runOf = async (id: string) =>
+        (await waitFor(() => runs(), { until: (list) => list.some((r) => r.payload.event?.id === id), timeoutMs: 30_000, intervalMs: 1_000, description: `the run of ${id}` }))
+          .find((r) => r.payload.event?.id === id);
+      const replyTs = `${Math.floor(Date.now() / 1000)}.000400`;
+      await post({ channel, user: 'UKE2EPERSON', text: 'Still blank after a reload', ts: replyTs, thread_ts: ts });
+      const reply = await runOf(`${channel}:${replyTs}`);
+      if (reply?.payload.event?.data?.thread_ts !== ts || reply.session_id !== rootSession) {
+        throw new Error(`the reply must run in its root's session ${rootSession}: ${JSON.stringify(reply)}`);
+      }
+      const topTs = `${Math.floor(Date.now() / 1000)}.000500`;
+      await post({ channel, user: 'UKE2EPERSON', text: 'A different problem', ts: topTs });
+      const top = await runOf(`${channel}:${topTs}`);
+      if (!top || top.session_id === rootSession) throw new Error(`a new top-level message must not reuse ${rootSession}: ${JSON.stringify(top)}`);
+    });
+
+    await ctx.step('a /me message (subtype me_message) from a person → one run with subtype me_message', async () => {
+      await liftModelPause(ctx, p.id, 'slack-triage'); // the top-level message's failed fire paused it
+      const meTs = `${Math.floor(Date.now() / 1000)}.000600`;
+      await post({ channel, user: 'UKE2EPERSON', subtype: 'me_message', text: 'waves hello', ts: meTs });
+      const me = (await waitFor(() => runs(), { until: (list) => list.some((r) => r.payload.event?.id === `${channel}:${meTs}`), timeoutMs: 30_000, intervalMs: 1_000, description: 'the /me run' }))
+        .find((r) => r.payload.event?.id === `${channel}:${meTs}`);
+      if (me?.payload.event?.data?.subtype !== 'me_message' || me.payload.event.data.text !== 'waves hello') {
+        throw new Error(`the /me run is wrong: ${JSON.stringify(me)}`);
+      }
+    });
+  },
+);

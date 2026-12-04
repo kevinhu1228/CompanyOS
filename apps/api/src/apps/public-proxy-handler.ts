@@ -212,34 +212,43 @@ export async function proxyRunningApp(
   const { upstream, recoveredProvider, starting } = await fetchWithRecovery(
     fetchUpstream, recoverProviderRuntime, startingResponse, () => runtime.provider as SandboxProviderName,
     replayableRequest, coldStart,
+    async () => (await hosting.providerStatus(runtime.provider as SandboxProviderName, runtime.externalId)) === 'stopped',
   );
   if (starting) return starting;
   return respondFromUpstream(request, loaded, runtime, upstream, coldStart || recoveredProvider);
 }
 
-/** The pause before the one retry of a warm machine's failed upstream fetch. */
-const WARM_RETRY_DELAY_MS = 250;
+/** Bounded backoff for dropped connections while a machine is already warm. */
+const WARM_RETRY_DELAYS_MS = [250, 500, 750];
 
-async function fetchWithRecovery(
+export async function fetchWithRecovery(
   fetchUpstream: () => Promise<Response>,
   recoverProviderRuntime: (force: boolean) => Promise<void>,
   startingResponse: () => Promise<Response>,
   provider: () => SandboxProviderName,
   replayableRequest: boolean,
   coldStart: boolean,
+  providerStopped: () => Promise<boolean> = async () => false,
 ): Promise<{ upstream: Response; recoveredProvider: boolean; starting?: never } | { starting: Response; upstream?: never; recoveredProvider?: never }> {
   let upstream: Response;
   let recoveredProvider = false;
   try {
     upstream = await fetchUpstream();
   } catch {
-    // A warm machine that drops one connection (a burst of module chunks)
-    // gets one plain retry before the wake path, which answers "starting".
-    const retried = !coldStart && replayableRequest
-      ? await new Promise((resolve) => setTimeout(resolve, WARM_RETRY_DELAY_MS)).then(fetchUpstream).catch(() => null)
-      : null;
+    let retried: Response | null = null;
+    if (!coldStart && replayableRequest) {
+      for (const delay of WARM_RETRY_DELAYS_MS) {
+        await Bun.sleep(delay);
+        retried = await fetchUpstream().catch(() => null);
+        if (retried) break;
+      }
+    }
     if (retried) {
       upstream = retried;
+    } else if (!coldStart && !await providerStopped().catch(() => false)) {
+      // A transport failure is not proof of a stopped VM. Do not start a
+      // wake (or clear the activity lease) for a running or unknown machine.
+      return { upstream: Response.json({ error: 'App upstream unavailable', code: 'app_upstream_unavailable' }, { status: 502 }), recoveredProvider: false };
     } else {
       try {
         await recoverProviderRuntime(false);

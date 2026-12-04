@@ -1,3 +1,4 @@
+import { channelEventSource } from './channel-source';
 import { composioEventSource } from './composio';
 import { mcpEventSource } from './mcp-source';
 import type { EventSourceProvider } from './types';
@@ -5,7 +6,7 @@ import type { EventSourceProvider } from './types';
 // replica-local: test-only provider overrides (setEventSourceForTest); production never writes it.
 const overrides = new Map<string, EventSourceProvider | null>();
 
-const BUILT_IN: readonly EventSourceProvider[] = [composioEventSource, mcpEventSource];
+const BUILT_IN: readonly EventSourceProvider[] = [composioEventSource, mcpEventSource, channelEventSource];
 
 export function eventSourceFor(providerId: string): EventSourceProvider | null {
   if (overrides.has(providerId)) return overrides.get(providerId) ?? null;
