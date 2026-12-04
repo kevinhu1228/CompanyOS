@@ -381,4 +381,4 @@ export function loadConfigImport(): Promise<typeof import('./config-volume/impor
 }
 
 // Other people's private work in the workspace-wide logs (consumed by ../accounts/audit).
-export { redactPrivateAuditRows } from './lib/private-work';
+export { auditSearchOpenToSql, redactPrivateAuditRows } from './lib/private-work';
