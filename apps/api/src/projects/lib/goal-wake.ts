@@ -51,7 +51,7 @@ async function wakeGoal(input: {
 /** A merged change request wakes the goal its origin session works on. */
 export async function wakeGoalForMergedChangeRequest(input: {
   project: ProjectRow;
-  changeRequest: { number: number; title: string; originSessionId: string | null };
+  changeRequest: { number: number; originSessionId: string | null };
 }): Promise<GoalWakeResult | 'no_goal'> {
   const sessionId = input.changeRequest.originSessionId;
   if (!sessionId) return 'no_goal';
@@ -62,7 +62,8 @@ export async function wakeGoalForMergedChangeRequest(input: {
     goal,
     source: 'change_request',
     sourceId: String(input.changeRequest.number),
-    reason: `Change request #${input.changeRequest.number} "${input.changeRequest.title}" merged.`,
+    // Fixed text: the title is data another author may have written, never prompt text.
+    reason: `Change request #${input.changeRequest.number} merged.`,
   });
   if (result !== 'woken') logger.info('[goal-wake] change request merge did not wake the goal', { goal_id: goal.goalId, result, refusal });
   return result;
