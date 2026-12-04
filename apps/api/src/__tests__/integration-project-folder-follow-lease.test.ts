@@ -170,13 +170,13 @@ const isPersonal = (m: RecordedDriveMount) => m.role === 'me' || !!m.viaPerson;
 
 describe('a private session is shared during the raise (detachPersonalDrives)', () => {
   test("the share finds the raise's pass, waits for it, takes the person's folder out of the box and the record, then writes the sharing", async () => {
-    const { launcher, box, turn } = await readOnlyBox('share');
+    const { w, launcher, box, turn } = await readOnlyBox('share');
     expect(await recordedMounts(box)).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
     const attach = holdAttach(box);
     const raising = turn(launcher);
     await attach.reached;
     const waits = firstLeaseWait();
-    const detaching = detachPersonalDrives(box.sessionId, () => setSessionSharing(box.sessionId, { mode: 'project' }));
+    const detaching = detachPersonalDrives(w.projectId, box.sessionId, () => setSessionSharing(box.sessionId, { mode: 'project' }));
     expect(await Promise.race([waits, detaching.then(() => 'ran')])).toBe('waits');
     expect(await visibilityOf(box.sessionId)).toBe('private');
     attach.release();

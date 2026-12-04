@@ -101,7 +101,7 @@ export async function customRole(name: string, actions: readonly string[]): Prom
   return roleId;
 }
 
-export async function person(userId: string, label: string, accountRole: 'owner' | 'member', projectRole?: string, opts: { superAdmin?: boolean } = {}) {
+export async function person(userId: string, label: string, accountRole: 'owner' | 'admin' | 'member', projectRole?: string, opts: { superAdmin?: boolean } = {}) {
   await db.execute(
     sql`INSERT INTO auth.users (id, email, instance_id, aud, role) VALUES (${userId}::uuid, ${`${label}-${userId.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`,
   );

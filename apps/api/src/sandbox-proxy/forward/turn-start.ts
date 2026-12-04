@@ -54,7 +54,7 @@ import type { ForwardRequest, ForwardState } from './context';
 
 // The REAL collaborators for the pre-prompt turn-start block. Built HERE, not in
 // ../pre-prompt-env-sync.ts: this module is re-evaluated by every proxy suite
-// under its own `mock.module` stubs, so binding the five modules here is what
+// under its own `mock.module` stubs, so binding the six modules here is what
 // keeps those stubs effective. Binding them in the extracted module instead
 // would cache the real ones for the whole process the first time any test
 // touched it. Each one is read when it is called, not when this module loads:
@@ -63,6 +63,16 @@ const REAL_PRE_PROMPT_DEPS: PrePromptEnvSyncDeps = {
   syncEnv: (...args) => syncSandboxEnvForPrompt(...args),
   remintGrant: (...args) => remintGrantForAgentSwitch(...args),
   bindTurnIdentity: (...args) => bindSessionTurnIdentity(...args),
+  // Loaded on use: the drive service must not load with the proxy modules.
+  followPendingMounts: (input) =>
+    import('../../drives/service')
+      .then(({ followPendingMountPass }) => followPendingMountPass(input.sessionId))
+      .catch((error: unknown) => logger.warn('[turn-start] the pending mount pass did not run before the turn; the drive worker retries it', { session_id: input.sessionId, error: error instanceof Error ? error.message : String(error) })),
+  // One deadline for every box follow of the turn's preparation; a suite whose drive service lacks it runs without one.
+  withinFollowBudget: async (run) => {
+    const { withinPromptFollowBudget } = await import('../../drives/service');
+    return withinPromptFollowBudget ? withinPromptFollowBudget(run) : run();
+  },
   generateTitle: (...args) => generateSessionTitleFromFirstPrompt(...args),
   claudeSubscriptionMissing: async (input) =>
     missingClaudeSubscription({

@@ -889,8 +889,10 @@ export function registerProjectSessionsRoutes(): void {
       }
     }
 
-    // Others prompt a shared session, and a personal drive is its owner's alone:
-    // it leaves the running sandbox first, or the session stays private. A box
+    // Others prompt a shared session, and through its agent the sessions it
+    // started, and a personal drive is its owner's alone: it leaves the running
+    // sandboxes of the session and of the sessions it started first, or the
+    // session stays private. A box
     // being created reads the share before its row records the mounts
     // (drives/service.ts `widenSessionReach`, `recordBootedBox`).
     const share = () => setSessionSharing(sessionId, intent);
@@ -898,7 +900,7 @@ export function registerProjectSessionsRoutes(): void {
       await share();
     } else {
       const { detachPersonalDrives } = await import('../../drives/service');
-      if (!(await detachPersonalDrives(sessionId, share))) {
+      if (!(await detachPersonalDrives(projectId, sessionId, share))) {
         return c.json(
           {
             error: 'Your personal drive could not be removed from this session. Try again in a moment.',

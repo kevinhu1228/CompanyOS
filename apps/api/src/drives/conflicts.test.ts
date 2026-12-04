@@ -104,6 +104,8 @@ mock.module('./service', () => ({
   ensureProjectDrive: async () => null,
   findProjectDrive: async () => null,
   followAccessChange: async () => {},
+  followPendingMountPass: async () => {},
+  withinPromptFollowBudget: <T,>(run: () => Promise<T>) => run(),
   followRepositoryAccess: async () => {},
   listFolderGrants: async () => [],
   projectFolderGrantFor: async () => null,

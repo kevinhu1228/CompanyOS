@@ -75,6 +75,8 @@ mock.module('../drives/service', () => ({
   enforceDriveMounts: async () => ({ sessions: 0, failed: 0 }),
   ensureProjectDrive: async () => null,
   findProjectDrive: async () => null,
+  followPendingMountPass: async () => {},
+  withinPromptFollowBudget: <T,>(run: () => Promise<T>) => run(),
   followRepositoryAccess: async () => {},
   listFolderGrants: async () => [],
   projectFolderGrantFor: async () => null,

@@ -22,7 +22,7 @@ mock.module('../drives/service', () => ({
   ensurePersonalFolder() {}, ensureProjectDrive() {}, listFolderGrants() {},
   onlyVisiblePrivateGrants() {}, projectFolderGrantFor() {}, projectPrivateChannelFolders() {}, readOnlyOutside() {}, writeDriveVolume() {},
   // Names other importers of the drive service link against; inert in this suite.
-  enforceDriveMounts() {}, findProjectDrive() {}, followAccessChange() {}, followRepositoryAccess() {}, queueProjectFolderRecheck() {},
+  enforceDriveMounts() {}, findProjectDrive() {}, followAccessChange() {}, followPendingMountPass() {}, withinPromptFollowBudget() {}, followRepositoryAccess() {}, queueProjectFolderRecheck() {},
   recordBootedBox() {}, widenSessionReach() {},
 }));
 mock.module('../drives/project-folder', () => ({

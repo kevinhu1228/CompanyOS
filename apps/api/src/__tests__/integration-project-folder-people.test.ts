@@ -18,7 +18,9 @@
  * Restore: a project admin who cannot write `/Project` gets 403
  * `restore_crosses_project_folder`. One who can restores once the account's
  * oversight is on: a restore rewrites people's own folders too (403
- * `restore_crosses_people_folders` before that).
+ * `restore_crosses_people_folders` before that). The oversight never lets
+ * an account owner or admin who cannot write `/Project` (the flag is off)
+ * restore: 403 `restore_crosses_project_folder`.
  */
 import { describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
@@ -35,6 +37,7 @@ import {
   MEMBER,
   move,
   OWNER,
+  person,
   read,
   READER,
   remove,
@@ -167,6 +170,25 @@ describe('a restore rewrites /Project', () => {
       expect((await restore(OWNER, head)).status).toBe(204);
     } finally {
       await setOversight(false);
+    }
+  });
+
+  test("an account owner or admin who cannot write /Project (the flag config_volume is off), with the account's oversight on: still 403 restore_crosses_project_folder", async () => {
+    const accountAdmin = crypto.randomUUID();
+    await person(accountAdmin, 'account-admin', 'admin');
+    // The import made the folder, and nobody writes it while the flag is off: not even an account owner or admin.
+    await setProject({ configVolume: false, made: true });
+    await setOversight(true);
+    try {
+      const head = headOf(platinum.volumes.get(volumeName)!).id;
+      for (const who of [OWNER, accountAdmin]) {
+        const refused = await restore(who, head);
+        expect(refused.status).toBe(403);
+        expect(await codeOf(refused)).toBe('restore_crosses_project_folder');
+      }
+    } finally {
+      await setOversight(false);
+      await setProject({ configVolume: true, made: true });
     }
   });
 });

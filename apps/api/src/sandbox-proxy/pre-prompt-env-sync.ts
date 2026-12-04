@@ -207,6 +207,18 @@ export interface PrePromptEnvSyncDeps {
     userId: string;
     promptModel: string | null;
   }) => Promise<ClaudeSubscriptionMissing | null>;
+  /**
+   * The session's box runs its pending mount pass before the turn
+   * (drives/service.ts `followPendingMountPass`): a revocation recorded for it
+   * (a default-branch move) lands before the agent works. Never throws.
+   */
+  followPendingMounts?: (input: { sessionId: string }) => Promise<void>;
+  /**
+   * Runs the turn bind, the env push, the re-mint and the pending mount pass
+   * under one follow budget (drives/service.ts `withinPromptFollowBudget`):
+   * the box follows they wait for share one deadline, not one each.
+   */
+  withinFollowBudget?: <T>(run: () => Promise<T>) => Promise<T>;
 }
 
 /**
@@ -307,46 +319,54 @@ export async function runPrePromptEnvSync(
     // ride its trusted fast path with the previous person's personal secrets
     // (sandbox-env-push.ts). A failed bind refuses the turn like a failed grant
     // re-mint: no turn runs as the previous prompter.
-    if (input.bindTurnIdentity && userId) {
-      const bindFailed = await deps
-        .bindTurnIdentity({ accountId: record.accountId, sessionId: record.sessionId, prompterUserId: userId })
-        .then(
-          () => false,
-          (err) => {
-            // The cause stays in the log; the client gets no SQL text.
-            console.warn(`[PREVIEW] Turn identity bind failed for ${sandboxId}: ${errorMessage(err, 'bind failed')}`);
-            return true;
-          },
-        );
-      if (bindFailed) {
-        return jsonProxyError({ error: 'could not bind the session to the person starting this turn' }, 502, origin);
+    const within = deps.withinFollowBudget ?? (<T,>(run: () => Promise<T>) => run());
+    const refused = await within(async (): Promise<Response | null> => {
+      if (input.bindTurnIdentity && userId) {
+        const bindFailed = await deps
+          .bindTurnIdentity({ accountId: record.accountId, sessionId: record.sessionId, prompterUserId: userId })
+          .then(
+            () => false,
+            (err) => {
+              // The cause stays in the log; the client gets no SQL text.
+              console.warn(`[PREVIEW] Turn identity bind failed for ${sandboxId}: ${errorMessage(err, 'bind failed')}`);
+              return true;
+            },
+          );
+        if (bindFailed) {
+          return jsonProxyError({ error: 'could not bind the session to the person starting this turn' }, 502, origin);
+        }
       }
-    }
-    await deps.syncEnv({
-      projectId: record.projectId,
-      sessionId: record.sessionId,
-      externalId: record.externalId,
-      serviceKey: input.serviceKey,
-      previewUrl: input.previewUrl,
-      providerHeaders: input.providerHeaders,
-      providerName: record.provider as ProviderName,
-      // The secret grant is resolved from the agent this prompt actually runs,
-      // not the session's create-time column — see projects/lib/secret-grant.ts.
-      requestedAgent,
+      await deps.syncEnv({
+        projectId: record.projectId,
+        sessionId: record.sessionId,
+        externalId: record.externalId,
+        serviceKey: input.serviceKey,
+        previewUrl: input.previewUrl,
+        providerHeaders: input.providerHeaders,
+        providerName: record.provider as ProviderName,
+        // The secret grant is resolved from the agent this prompt actually runs,
+        // not the session's create-time column — see projects/lib/secret-grant.ts.
+        requestedAgent,
+      });
+      // The env sync above applied the running agent's secret grant, or refused it
+      // when the optional strict lock is enabled. Re-point the token's
+      // connector/CLI grant at the agent that will actually run — it was frozen at
+      // mint from the BOOT agent, and the CLI/API gates read it straight from
+      // the token row at call time. Synchronous, same-agent case included: a
+      // manifest that narrowed the grant in the previous turn must be enforced
+      // from the first call of this one (see `remintGrantForAgentSwitch`).
+      await deps.remintGrant({
+        projectId: record.projectId,
+        sessionId: record.sessionId,
+        sessionAgent,
+        requestedAgent,
+      });
+      // After the re-mint, whose own follow may already have brought the box in
+      // line: a box with no pending revocation costs one read here.
+      await deps.followPendingMounts?.({ sessionId: record.sessionId });
+      return null;
     });
-    // The env sync above applied the running agent's secret grant, or refused it
-    // when the optional strict lock is enabled. Re-point the token's
-    // connector/CLI grant at the agent that will actually run — it was frozen at
-    // mint from the BOOT agent, and the CLI/API gates read it straight from
-    // the token row at call time. Synchronous, same-agent case included: a
-    // manifest that narrowed the grant in the previous turn must be enforced
-    // from the first call of this one (see `remintGrantForAgentSwitch`).
-    await deps.remintGrant({
-      projectId: record.projectId,
-      sessionId: record.sessionId,
-      sessionAgent,
-      requestedAgent,
-    });
+    if (refused) return refused;
   } catch (err) {
     // Fail closed on anything to do with the secret grant: refuse the prompt
     // rather than forwarding it against an env we can't vouch for.

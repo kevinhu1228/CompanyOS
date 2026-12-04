@@ -211,7 +211,7 @@ export async function deleteSessionGroup(projectId: string, groupId: string): Pr
  * File a top-level session of the project into one of the project's groups, or
  * into no group (`null`). `updated_at` is left as it is. The caller has already
  * checked that the person may see the session. A group shares the session and
- * the sessions it started with everyone who sees the group: a box among them
+ * the sessions it started, at any depth, with everyone who sees the group: a box among them
  * that holds its person's folders loses them before the filing is written
  * (drives/service.ts `widenSessionReach`); `personal_drive_detach_failed` when
  * one stays, and the session stays where it was.
@@ -241,7 +241,7 @@ export async function setSessionGroup(
   }
   const { widenSessionReach } = await import('../../drives/service');
   try {
-    const reached = await widenSessionReach({ sessionAndChildren: sessionId, projectId }, async () => {
+    const reached = await widenSessionReach({ sessionAndStarted: sessionId, projectId }, async () => {
       const [row] = await db
         .update(projectSessions)
         .set({ groupId })
@@ -274,8 +274,8 @@ export async function findSessionGroup(projectId: string, groupId: string): Prom
  * Who sees a group: `private` with `memberIds` (none: only its creator) or
  * `project` (members cleared). Every id must be a member of the project's
  * account (`not_a_member` otherwise, nothing changes); the creator is never
- * listed. One transaction. Whoever sees the group sees its sessions and the
- * sessions they started: a box among them that holds its person's folders
+ * listed. One transaction. Whoever sees the group sees its sessions and, through
+ * their agents, the sessions they started at any depth: a box among them that holds its person's folders
  * loses them before the sharing is written (drives/service.ts
  * `widenSessionReach`); `personal_drive_detach_failed` when one stays, and
  * nothing changes.

@@ -10,13 +10,18 @@
  * - The flag `config_volume` is off, or the project folder is not made: the
  *   grant is written, and the box gets no provider call.
  *
+ * - A written grant that leaves the level as it is (a re-mint `write` that
+ *   keeps `/Project` read-write): the follow reads the level and makes no
+ *   provider call at all. A box with a pending revocation at the same level
+ *   still runs its pass, which clears the revocation.
+ *
  * The box follows through `followRepositoryAccess` (drives/service.ts); a spy
  * counts its calls.
  */
 import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 
-const { accountTokens } = await import('@kortix/db');
+const { accountTokens, driveMountRevocations } = await import('@kortix/db');
 const { db } = await import('../shared/db');
 const driveService = await import('../drives/service');
 const { reconcileStoredSessionAgentGrant, remintGrantForAgentSwitch } = await import('../projects/lib/session-token-grant');
@@ -86,4 +91,25 @@ describe('the project folder is not live: a written grant reaches no box', () =>
       expect(platinum.requests).toEqual([]);
     });
   }
+});
+
+describe('a written grant that keeps the level: the follow makes no provider call', () => {
+  test('the first prompt stamps the grant (write) and /Project stays read-write: no provider request at all', async () => {
+    const w = await remintWorld('write-same-level');
+    const box = await runningBox(w, await person(w, 'launcher', { projectRole: 'manager' }));
+    expect((await prompt(w, box, null)).action).toBe('write');
+    expect(follow).toHaveBeenCalledTimes(1);
+    expect(platinum.requests).toEqual([]);
+    await expectKept(box);
+  });
+
+  test('a box with a pending revocation at the same level still runs its pass, which clears the revocation', async () => {
+    const w = await remintWorld('write-same-level-pending');
+    const box = await runningBox(w, await person(w, 'launcher', { projectRole: 'manager' }));
+    await db.insert(driveMountRevocations).values({ sandboxId: box.sessionId, lastError: 'a pass that did not land', notBefore: new Date() });
+    expect((await prompt(w, box, null)).action).toBe('write');
+    expect(platinum.requests).toContain(`GET /v1/sandboxes/${box.ext}`);
+    await expectKept(box);
+    expect(await db.select().from(driveMountRevocations).where(eq(driveMountRevocations.sandboxId, box.sessionId))).toEqual([]);
+  });
 });

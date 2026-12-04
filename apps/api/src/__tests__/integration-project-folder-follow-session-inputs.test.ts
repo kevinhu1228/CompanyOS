@@ -12,7 +12,8 @@
  *   same person, or a change of `on_behalf_of` alone, reaches no box. A bind
  *   that waits on the row lock of another turn's bind compares the person it
  *   replaces, not the one its statement first read.
- * - The project's default branch moves (`PATCH /v1/projects/:id`): the
+ * - The project's default branch moves (`PATCH /v1/projects/:id` or
+ *   `PATCH /v1/workspaces/:id`): the
  *   session's change no longer lands without a person. The answer waits on
  *   one statement that queues each box holding `/Project` writable as a
  *   pending revocation, never on a provider call: the sync routes fence the
@@ -146,6 +147,18 @@ describe("the project's default branch moves (PATCH /v1/projects/:id)", () => {
     expect(await retryMountRevocations()).toEqual({ retried: 1, failed: 0 });
     await expectReadOnly(writable);
     expect(await pendingBoxes(w)).toEqual([]);
+  });
+
+  test('PATCH /v1/workspaces/:id moves it the same way: the answer queues the box that holds the folder writable, with no provider call', async () => {
+    const w = await world('default-branch-workspace');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const writable = await runningBox(w, launcher);
+    const res = await call(w.owner.key, 'PATCH', `/v1/workspaces/${w.projectId}`, { default_branch: 'release' });
+    expect(res.status).toBe(200);
+    expect(platinum.requests).toEqual([]);
+    expect(await pendingBoxes(w)).toEqual([writable.sessionId]);
+    expect(await retryMountRevocations()).toEqual({ retried: 1, failed: 0 });
+    await expectReadOnly(writable);
   });
 });
 
