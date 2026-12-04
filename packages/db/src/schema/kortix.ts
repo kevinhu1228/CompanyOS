@@ -7459,8 +7459,11 @@ export const changeRequests = kortixSchema.table(
     revertedAt: timestamp('reverted_at', { withTimezone: true }),
     revertedBy: uuid('reverted_by'),
     revertCommitSha: text('revert_commit_sha'),
-    /** @deprecated No code reads or writes it: `revert_pending_commit_shas`
-     *  replaces it. Kept while an API build that writes it may still run. */
+    /** @deprecated `revert_pending_commit_shas` replaces it. During the
+     *  transition it is still read and written: new code writes the newest
+     *  stored commit here too and reads it with the list, so an API build that
+     *  knows only this column and the current build see each other's commit.
+     *  A later cleanup stops both and drops the column. */
     revertPendingCommitSha: text('revert_pending_commit_sha'),
     /** Every revert commit the service built for this request's merge, each
      *  stored before its push (at most `REVERT_PENDING_MAX`, oldest dropped).

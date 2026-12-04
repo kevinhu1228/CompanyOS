@@ -26,7 +26,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { accountMembers, accounts, auditEvents, changeRequests, projectMembers, projects } from '@kortix/db';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { flushAuditEvents } from '../shared/audit';
 import { db } from '../shared/db';
 import { createAccountToken } from '../repositories/account-tokens';
@@ -63,6 +63,8 @@ const realRecordPending = realChangeRequests.recordRevertPending;
 let failingRecordWrites = 0;
 /** How many of the next writes of the built revert commit fail. */
 let failingPendingWrites = 0;
+/** Store the built revert commit as an API build from before the list does: the single column only. */
+let oldReplicaPending = false;
 mock.module('../projects/change-requests', () => ({
   ...realChangeRequests,
   recordChangeRequestRevert: async (...args: Parameters<typeof realRecordRevert>) => {
@@ -76,6 +78,14 @@ mock.module('../projects/change-requests', () => ({
     if (failingPendingWrites > 0) {
       failingPendingWrites -= 1;
       throw new Error('synthetic pending write failure');
+    }
+    if (oldReplicaPending) {
+      const [merge, commitSha] = args;
+      await db
+        .update(changeRequests)
+        .set({ revertPendingCommitSha: commitSha, updatedAt: new Date() })
+        .where(and(eq(changeRequests.projectId, merge.projectId), eq(changeRequests.mergeCommitSha, merge.mergeCommitSha), isNull(changeRequests.revertCommitSha)));
+      return;
     }
     return realRecordPending(...args);
   },
@@ -245,6 +255,10 @@ describe('a revert that landed without its record', () => {
     // then on: its write cleared the stored commit.
     expect(before.revertPendingCommitShas).toEqual([landed]);
     expect(row.revertPendingCommitShas).toBeNull();
+    // During the deploy an API build from before the list still runs: it reads
+    // the single column, so the newest stored commit is written there too.
+    expect(before.revertPendingCommitSha).toBe(landed);
+    expect(row.revertPendingCommitSha).toBeNull();
 
     // The 409's audit row names the revert it recorded late.
     await flushAuditEvents({ waitMs: 2_000 });
@@ -316,6 +330,35 @@ describe('a revert that landed without its record', () => {
     const commits = Array.from({ length: realChangeRequests.REVERT_PENDING_MAX + 2 }, (_, i) => String(i).padStart(40, 'c'));
     for (const commit of commits) await realRecordPending(merge, commit);
     expect((await rowOf(8)).revertPendingCommitShas).toEqual(commits.slice(2));
+    expect((await rowOf(8)).revertPendingCommitSha).toBe(commits.at(-1)!);
+  });
+
+  test('an API build from before the list stored the commit in the single column only, and its record write failed: a revert on this build records it (CR_ALREADY_REVERTED)', async () => {
+    await mergedRequest(9, 'feature-9.txt');
+    oldReplicaPending = true;
+    failingRecordWrites = 1;
+    let failed: Response;
+    try {
+      failed = await post('9/revert');
+    } finally {
+      oldReplicaPending = false;
+    }
+    expect(failed.status, await failed.text()).toBe(500);
+    const landed = mainTip();
+    expect(filesOnMain()).not.toContain('feature-9.txt');
+    const before = await rowOf(9);
+    expect(before.revertPendingCommitShas).toBeNull();
+    expect(before.revertPendingCommitSha).toBe(landed);
+
+    const retry = await post('9/revert');
+    const body = (await retry.json()) as { code?: string; error?: string };
+    expect(retry.status, JSON.stringify(body)).toBe(409);
+    expect(body.code).toBe('CR_ALREADY_REVERTED');
+    expect(mainTip()).toBe(landed);
+    const row = await rowOf(9);
+    expect(row.revertCommitSha).toBe(landed);
+    expect(row.revertPendingCommitSha).toBeNull();
+    expect(row.revertPendingCommitShas).toBeNull();
   });
 
   test('the write of the built commit fails: nothing is pushed and nothing is recorded', async () => {

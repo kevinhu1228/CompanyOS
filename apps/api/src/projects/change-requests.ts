@@ -96,9 +96,11 @@ const AUTO_MERGE_KEY = 'auto_merge';
  */
 export const OPENED_BY_SESSION_KEY = 'opened_by_session';
 const LAST_ACTIVITY_KEY = 'last_activity_at';
+/** The move a merge stored before its push (`recordMergePending`). */
+const MERGE_PENDING_KEY = 'merge_pending';
 
 /** Internal keys: auto-merge's are served as the top-level `auto_merge` and `merge_mode`; none is in `metadata`. */
-const INTERNAL_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY, OPENED_BY_SESSION_KEY, LAST_ACTIVITY_KEY];
+const INTERNAL_KEYS = [AUTO_MERGE_KEY, AUTO_MERGE_LEASE_KEY, AUTO_MERGE_ORIGIN_KEY, OPENED_BY_SESSION_KEY, LAST_ACTIVITY_KEY, MERGE_PENDING_KEY];
 
 /** A run holds the request's lease right now: it serves `checking`. */
 function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.now()): boolean {
@@ -107,7 +109,6 @@ function autoMergeLeaseLive(row: Pick<ChangeRequestRow, 'metadata'>, now = Date.
   return Number.isFinite(expires) && expires > now;
 }
 
-/** `autoMergeLeaseLive` as a SQL condition at `now`. */
 /**
  * The end of the auto-merge lease, or NULL when there is none or it does not
  * parse. An unparsable value counts as absent (`kortix.try_timestamptz`): one
@@ -117,6 +118,7 @@ function leaseEndSql(): SQL {
   return sql`kortix.try_timestamptz(${changeRequests.metadata} -> ${AUTO_MERGE_LEASE_KEY} ->> 'expires_at')`;
 }
 
+/** `autoMergeLeaseLive` as a SQL condition at `now`. */
 export function autoMergeLeaseLiveSql(now: Date): SQL {
   return sql`coalesce(${leaseEndSql()} > ${now.toISOString()}::timestamptz, false)`;
 }
@@ -375,7 +377,49 @@ export function recordChangeRequestMerge(
  * keeps every other key exactly.
  */
 function mergedMetadata(patch?: Record<string, unknown>): SQL {
-  return sql`(coalesce(${changeRequests.metadata}, '{}'::jsonb) - ${AUTO_MERGE_LEASE_KEY}::text - 'auto_merge'::text) || ${JSON.stringify(patch ?? {})}::jsonb`;
+  return sql`(coalesce(${changeRequests.metadata}, '{}'::jsonb) - ${AUTO_MERGE_LEASE_KEY}::text - 'auto_merge'::text - ${MERGE_PENDING_KEY}::text) || ${JSON.stringify(patch ?? {})}::jsonb`;
+}
+
+/**
+ * The move of the base branch a merge built, stored on the request before its
+ * push (`metadata.merge_pending`). A push can land on the remote while the
+ * route cannot tell (git timed out, and the tip read after it gave no answer):
+ * the route answers 503 and records nothing. The next merge of the request
+ * finds `commit_sha` on the base and records that merge
+ * (change-request-merge.ts). The merge record clears it (`mergedMetadata`).
+ */
+export interface MergePending {
+  /** The commit the base moves to: the merge commit, or the head for a fast-forward. */
+  commit_sha: string;
+  base_sha_before: string;
+  head_sha: string;
+  fast_forward: boolean;
+  /** The secret check record of that merge (`secret_override`, `secret_scan_skipped`), if any. Never a value. */
+  secrets?: Record<string, unknown>;
+}
+
+/** Store the move a merge is about to push. One UPDATE that keeps every other metadata key. */
+export async function recordMergePending(crId: string, pending: MergePending): Promise<void> {
+  await db
+    .update(changeRequests)
+    .set({
+      metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [MERGE_PENDING_KEY]: pending })}::jsonb`,
+    })
+    .where(and(eq(changeRequests.crId, crId), eq(changeRequests.status, 'open')));
+}
+
+const SHA = /^[0-9a-f]{40}$/;
+
+/** The stored move of a request (`recordMergePending`), or null when none is stored or it is malformed. */
+export function mergePendingOf(row: Pick<ChangeRequestRow, 'metadata'>): MergePending | null {
+  const raw = (row.metadata as Record<string, unknown> | null)?.[MERGE_PENDING_KEY] as Partial<MergePending> | undefined;
+  if (!raw || typeof raw !== 'object') return null;
+  const { commit_sha, base_sha_before, head_sha, fast_forward, secrets } = raw;
+  if (typeof commit_sha !== 'string' || !SHA.test(commit_sha)) return null;
+  if (typeof base_sha_before !== 'string' || !SHA.test(base_sha_before)) return null;
+  if (typeof head_sha !== 'string' || !SHA.test(head_sha)) return null;
+  if (typeof fast_forward !== 'boolean') return null;
+  return { commit_sha, base_sha_before, head_sha, fast_forward, ...(secrets && typeof secrets === 'object' ? { secrets } : {}) };
 }
 
 /**
@@ -714,14 +758,23 @@ export async function recordRevertPending(merge: MergeKey, commitSha: string): P
     .set({
       // The last REVERT_PENDING_MAX entries.
       revertPendingCommitShas: sql`(${list})[greatest(1, cardinality(${list}) - ${REVERT_PENDING_MAX} + 1):]`,
+      // Transition: an API build from before the list may still run during a
+      // deploy. It reads the single column, so the newest commit goes there too.
+      revertPendingCommitSha: commitSha,
       updatedAt: new Date(),
     })
     .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)));
 }
 
-/** The revert commits stored for a row's merge (`recordRevertPending`), oldest first. */
-export function revertPendingCommitsOf(row: Pick<ChangeRequestRow, 'revertPendingCommitShas'>): string[] {
-  return row.revertPendingCommitShas ?? [];
+/**
+ * The revert commits stored for a row's merge (`recordRevertPending`), oldest
+ * first, then the single column. Transition: an API build from before the list
+ * writes only `revert_pending_commit_sha`, so a commit it stored is read too.
+ */
+export function revertPendingCommitsOf(row: Pick<ChangeRequestRow, 'revertPendingCommitShas' | 'revertPendingCommitSha'>): string[] {
+  const list = row.revertPendingCommitShas ?? [];
+  const single = row.revertPendingCommitSha;
+  return single && !list.includes(single) ? [...list, single] : list;
 }
 
 /**
@@ -745,6 +798,7 @@ export async function recordChangeRequestRevert(
       revertedBy: revert.revertedBy,
       revertedAt: now,
       revertPendingCommitShas: null,
+      revertPendingCommitSha: null,
       updatedAt: now,
     })
     .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)))
