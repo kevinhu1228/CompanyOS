@@ -4,6 +4,7 @@ import { projectsView } from '../workspaces/rows';
 import { syncProjectConnectors, type SyncResult } from './sync';
 import { commitManifest, loadManifestForEdit } from '../projects/lib/triggers';
 import { manifestReadRefusal, rethrowConfigVolumeUnavailable, type ConfigWriterRef } from '../projects/surface';
+import { rethrowDatabaseError } from '../shared/database-errors';
 
 export type ManifestMutationResult =
   | { ok: true; commitMessage: string | null }
@@ -66,6 +67,8 @@ export async function mutateManifestWithRetry(
     try {
       manifest = await loadManifestForEdit(project);
     } catch (error) {
+      // A database error answers the generic 500 (the global handler): its message holds the statement and its parameters (KRTX-3422).
+      rethrowDatabaseError(error);
       // A config volume outage answers its 503 (the global handler), never a 400 "cannot read".
       rethrowConfigVolumeUnavailable(error);
       // Any other failed volume read keeps its status and code: never a retry, never a save.

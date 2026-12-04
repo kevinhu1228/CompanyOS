@@ -540,10 +540,16 @@ export function registerAgentConfigRoutes(): void {
       if (typeof governanceBlock.environment === 'string') {
         const declared = manifest.raw.environments as Record<string, unknown> | undefined;
         // Declared in kortix.yaml, `default`, or a sandbox template made in the dashboard.
+        // The store the manifest was read from decides first: the template list of a
+        // workspace served from its config volume reads the volume, with no git credential;
+        // git resolves its credential as before, and a failure of it answers as before.
         const known =
           governanceBlock.environment === 'default' ||
           Boolean(declared && governanceBlock.environment in declared) ||
-          (await resolveTemplateBySlug(await withProjectGitAuth(loaded.row), governanceBlock.environment).then(() => true, () => false));
+          (await resolveTemplateBySlug(
+            isVolumeVersion(manifest.commit) ? loaded.row : await withProjectGitAuth(loaded.row),
+            governanceBlock.environment,
+          ).then(() => true, () => false));
         if (!known) {
           return c.json(
             {

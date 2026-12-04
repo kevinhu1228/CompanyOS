@@ -515,7 +515,7 @@ export function registerAppsRoutes(): void {
           external_url: ExternalUrlSchema.optional(),
         }) } } },
       },
-      responses: { 201: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 422, 503) },
+      responses: { 201: json(AppObject, 'App'), ...errors(400, 402, 403, 404, 409, 422, 502, 503) },
     }),
     async (c: any) => {
       const projectId = workspaceIdParam(c);

@@ -187,7 +187,7 @@ export function registerProjectDetailRoutes(): void {
       },
       responses: {
         200: json(ProjectSchema, 'The updated project'),
-        ...errors(400, 403, 404, 409, 422, 503),
+        ...errors(400, 403, 404, 409, 422, 502, 503),
       },
     }),
     // biome-ignore lint/suspicious/noExplicitAny: the shared handler answers a plain Response.
@@ -292,7 +292,7 @@ export async function patchProjectRecord(c: Context<AppEnv>): Promise<Response> 
   // kortix.yaml owns project.name: commit the rename first; a refused commit renames nothing.
   if (name && name !== loaded.row.name) {
     const declared = await commitProjectName(loaded.row, name, requestConfigWriter(c, loaded.row.accountId));
-    if (!declared.ok) return c.json({ ...declared.body, error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status as 400 | 404 | 409 | 422 | 503);
+    if (!declared.ok) return c.json({ ...declared.body, error: declared.error, code: declared.code ?? 'manifest_write_failed' }, declared.status as 400 | 404 | 409 | 422 | 502 | 503);
     metadataExpr = metadataExpr
       ? sql`${metadataExpr} || ${JSON.stringify({ [MANIFEST_PROJECT_NAME_KEY]: name })}::jsonb`
       : metadataMerge({ [MANIFEST_PROJECT_NAME_KEY]: name });

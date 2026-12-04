@@ -42,7 +42,7 @@ import { refreshMirror } from '../git/mirror';
 import { invalidateProjectResourceConfig } from '../lib/project-resources';
 import { refusedServedConfigPaths, volumeServedWriteRule } from '../lib/config-volume-head';
 import { isVolumeVersion, saveConfigChange } from '../lib/config-save';
-import { loadManifestForEdit } from '../lib/triggers';
+import { loadManifestForEdit, manifestReadRefusal } from '../lib/triggers';
 import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 import { requestConfigWriter } from '../../middleware/config-writer';
 import { planSkillRemoval } from '../lib/skill-removal';
@@ -337,18 +337,39 @@ function registerSkill(manifest: { raw: Record<string, unknown> }, slug: string)
 }
 
 /**
+ * The manifest a skill write on the config volume edits, or the answer to a
+ * read that failed, as the agent routes answer it: a database error and an
+ * outage go to the global handler (the generic 500, 503
+ * `config_volume_unavailable`); a version with no kortix.yaml is 409
+ * `config_volume_no_manifest`; a storage refusal keeps its status and code.
+ */
+async function manifestForVolumeSkillWrite(c: Context<AppEnv>, loaded: LoadedProject) {
+  try {
+    return await loadManifestForEdit(loaded.row, undefined, { rethrowReadErrors: true });
+  } catch (error) {
+    rethrowDatabaseError(error);
+    rethrowConfigVolumeUnavailable(error);
+    const refused = manifestReadRefusal(error);
+    if (refused) return c.json(refused.body, refused.status);
+    return c.json({ error: (error as Error).message || 'failed to read manifest', code: 'manifest_read' }, 400);
+  }
+}
+
+/**
  * A skill create on a workspace served from its config volume: the slug
  * check, the registration and the SKILL.md read and saved at the version the
  * manifest was read at (`saveConfigChange`). The answers are the git path's.
  */
 async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, skill: CreateSkillInput, slug: string, path: string) {
-  const manifest = await loadManifestForEdit(loaded.row, undefined, { rethrowReadErrors: true });
+  const manifest = await manifestForVolumeSkillWrite(c, loaded);
+  if (manifest instanceof Response) return manifest;
   if (!isVolumeVersion(manifest.commit)) return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
   const reader = await configReaderAt(loaded.row, manifest.commit);
   try {
     await reader.readFile(path);
     return c.json({ error: `A skill named "${slug}" already exists`, code: 'skill_exists' }, 409);
   } catch (err) {
+    rethrowDatabaseError(err);
     rethrowConfigVolumeUnavailable(err);
     if (!isRepoFileNotFoundError(err)) {
       return c.json({ error: `Failed to read the workspace config: ${(err as Error).message || String(err)}`, code: 'repo_read' }, 502);
@@ -375,7 +396,8 @@ async function createSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, sk
  * it (`saveConfigChange`). `commitSha` is the new version id.
  */
 async function removeSkillOnVolume(c: Context<AppEnv>, loaded: LoadedProject, folder: string) {
-  const manifest = await loadManifestForEdit(loaded.row, undefined, { rethrowReadErrors: true });
+  const manifest = await manifestForVolumeSkillWrite(c, loaded);
+  if (manifest instanceof Response) return manifest;
   if (!isVolumeVersion(manifest.commit)) return c.json({ error: 'A readable committed manifest is required; refresh and retry' }, 409);
   const files = await (await configReaderAt(loaded.row, manifest.commit)).listFiles();
   let plan;

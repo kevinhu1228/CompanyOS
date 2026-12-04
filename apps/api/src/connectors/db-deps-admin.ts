@@ -69,7 +69,7 @@ export async function setConnectorSecretBinding(
 
   if (secretIdentifier === null) {
     const declared = await commitConnectorAuthSecret(projectId, slug, null, writer);
-    if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 404 | 409, ...(declared.body ? { body: declared.body } : {}) };
+    if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 400 | 404 | 409 | 422 | 502 | 503, ...(declared.body ? { body: declared.body } : {}) };
     await db
       .update(connectors)
       .set({ authSecret: null, updatedAt: new Date() })
@@ -103,7 +103,7 @@ export async function setConnectorSecretBinding(
   // kortix.yaml owns connectors[].auth.secret: commit it first, so a later
   // sync applies the same value and the file never disagrees with the row.
   const declared = await commitConnectorAuthSecret(projectId, slug, secretIdentifier, writer);
-  if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 404 | 409, ...(declared.body ? { body: declared.body } : {}) };
+  if (!declared.ok) return { ok: false as const, error: declared.error, status: declared.status as 400 | 404 | 409 | 422 | 502 | 503, ...(declared.body ? { body: declared.body } : {}) };
   await db
     .update(connectors)
     .set({ authSecret: secretIdentifier, updatedAt: new Date() })

@@ -74,6 +74,8 @@ const fileAtHead = (w: Workspace, path: string) => {
   return typeof content === 'string' ? content : content === undefined ? null : new TextDecoder().decode(content);
 };
 const as = (w: Workspace, token: string): Workspace => ({ ...w, token });
+const plansSince = (mark: number) => fake.writes.slice(mark).filter((x) => x.op === 'plan');
+const commitsSince = (mark: number) => fake.writes.slice(mark).filter((x) => x.op === 'commit');
 const blobSha = (content: string) => {
   const bytes = Buffer.from(content, 'utf8');
   return createHash('sha1').update(`blob ${bytes.byteLength}\0`).update(bytes).digest('hex');
@@ -231,8 +233,13 @@ describe('the in-request connector move: a refused save keeps its status, code a
   test('every commit call answers 503: 503 config_save_unknown, the save not sent again', async () => {
     const w = await signedInMove();
     for (let i = 0; i < 3; i++) fake.failCommit(503, 'storage_unavailable');
+    const mark = fake.writes.length;
     const r = await call(w, 'POST', `/v1/projects/${w.projectId}/connectors/mail/move`, {});
     expect(r).toMatchObject({ status: 503, body: { code: 'config_save_unknown', error: expect.any(String) } });
+    // One save: one plan, and its three commit calls (P4.1's own repeats) all for that one upload.
+    const plans = plansSince(mark);
+    expect(plans.length).toBe(1);
+    expect(commitsSince(mark).map((x) => x.upload)).toEqual([plans[0]!.upload, plans[0]!.upload, plans[0]!.upload]);
   });
 });
 

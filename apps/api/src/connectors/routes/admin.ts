@@ -506,7 +506,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       },
       responses: {
         200: json(CrudOkSchema, 'Binding updated, with the MCP re-sync it ran'),
-        ...errors(400, 403, 404, 409, 422, 501, 503),
+        ...errors(400, 403, 404, 409, 422, 501, 502, 503),
       },
     }),
     async (c: any) => {
@@ -537,7 +537,7 @@ export function registerConnectorAdminRoutes(app: OpenAPIHono, deps: ConnectorRo
       );
       return result.ok
         ? c.json({ ok: true, ...(result.sync ? { sync: result.sync } : {}) })
-        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 503);
+        : c.json(result.body ?? { error: result.error }, result.status as 400 | 404 | 409 | 422 | 502 | 503);
     },
   );
 
