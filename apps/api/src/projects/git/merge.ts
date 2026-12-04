@@ -51,6 +51,13 @@ export async function getMergeBase(
   return mergeBaseAt(await refreshMirror(project), baseRef, headRef);
 }
 
+/** The merge base of two commits, or null when they share none. */
+async function mergeBaseOfCommits(repoPath: string, baseSha: string, headSha: string): Promise<string | null> {
+  return runGit(['merge-base', baseSha, headSha], repoPath, false)
+    .then((result) => result.stdout.trim() || null)
+    .catch(() => null);
+}
+
 async function mergeBaseAt(repoPath: string, baseRef: string, headRef: string): Promise<string | null> {
   try {
     const result = await runGit(
@@ -316,9 +323,7 @@ export async function wouldBeMergeCommit(
 ): Promise<string | null> {
   validateSha(baseSha);
   validateSha(headSha);
-  const mergeBase = await runGit(['merge-base', baseSha, headSha], repoPath, false)
-    .then((r) => r.stdout.trim() || null)
-    .catch(() => null);
+  const mergeBase = await mergeBaseOfCommits(repoPath, baseSha, headSha);
   if (mergeBase === baseSha) return headSha;
   await ensureMergeObjects(repoPath, mergeBase, baseSha, headSha);
   const result = await runMergeTree(project, repoPath, baseSha, headSha);
@@ -472,9 +477,10 @@ export async function previewMerge(
  * Move `baseRef` from `fromSha` to `toSha`, a descendant of it (a merge or a
  * revert): compare-and-set the mirror's ref, then push with a lease on
  * `fromSha`. The remote sees a fast-forward, so a protected branch still takes
- * it. A base that moved meanwhile, in the mirror or on the remote, throws
- * `HeadMovedError` and nothing lands. A push that failed after the remote took
- * the commit counts as landed. A remote branch rule rejection rethrows as is.
+ * it. A `toSha` that does not descend from `fromSha`, or a base that moved
+ * meanwhile, in the mirror or on the remote, throws `HeadMovedError` and
+ * nothing lands. A push that failed after the remote took the commit counts as
+ * landed. A remote branch rule rejection rethrows as is.
  */
 export async function moveBaseBranch(
   project: GitBackedProject,
@@ -486,6 +492,25 @@ export async function moveBaseBranch(
   validateRef(baseRef);
   validateSha(fromSha);
   validateSha(toSha);
+  // The lease checks only the remote's old tip: on its own, the push below
+  // would replace the base with a commit that does not contain it and drop
+  // the commits it replaced. Move only forward, checked here and not left to
+  // the callers or to the remote's branch rules.
+  const ancestry = await runGitCapture(
+    ['merge-base', '--is-ancestor', fromSha, toSha],
+    repoPath,
+    project.gitAuthToken,
+    undefined,
+    hostFromRepoUrl(project.repoUrl),
+    project.gitAuthHeaders,
+  );
+  if (ancestry.exitCode === 1) {
+    invalidateProjectMirror(project.projectId);
+    throw new HeadMovedError(fromSha, toSha);
+  }
+  if (ancestry.exitCode !== 0) {
+    throw new Error(`git merge-base --is-ancestor failed (exit ${ancestry.exitCode}): ${ancestry.stderr.trim().slice(0, 500)}`);
+  }
   try {
     await runGit(['update-ref', `refs/heads/${baseRef}`, toSha, fromSha], repoPath, false);
   } catch (error) {
@@ -523,8 +548,9 @@ async function restoreRef(repoPath: string, baseRef: string, fromSha: string, to
  * Merge `headRef` into `baseRef` and push the result. Fast-forwards when the
  * topology allows it; otherwise creates a 3-way merge commit using
  * `git merge-tree --write-tree` + `git commit-tree` (no working tree required,
- * works against a bare mirror). Both land through `moveBaseBranch`: a base
- * that moved after it was read throws `HeadMovedError` and nothing lands.
+ * works against a bare mirror). Both decide on the two commits resolved once,
+ * and both land through `moveBaseBranch`: a base that moved after it was read
+ * throws `HeadMovedError` and nothing lands.
  *
  * Throws if there are conflicts; callers should call `previewMerge` first to
  * surface the conflict list in the UI.
@@ -541,10 +567,9 @@ export async function mergeBranches(
 
   const repoPath = await refreshMirror(project, true);
 
-  const [baseShaBefore, headSha, mergeBase] = await Promise.all([
+  const [baseShaBefore, headSha] = await Promise.all([
     resolveBranchTip(project, baseRef),
     resolveBranchTip(project, headRef),
-    getMergeBase(project, baseRef, headRef),
   ]);
 
   if (options.expectedHeadSha && options.expectedHeadSha !== headSha) {
@@ -556,6 +581,10 @@ export async function mergeBranches(
   if (baseShaBefore === headSha) {
     throw new Error('Branches already point at the same commit');
   }
+  // The merge base of the commits resolved above, never of the refs again: a
+  // head ref that moved between two reads would decide a fast-forward for a
+  // commit that does not contain the base.
+  const mergeBase = await mergeBaseOfCommits(repoPath, baseShaBefore, headSha);
   // A workspace served from its config volume refuses a merge into its default
   // branch that changes a config path (409 `served_from_config_volume`). The
   // change set is read only then: flag off costs no git call.
