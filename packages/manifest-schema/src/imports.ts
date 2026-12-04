@@ -110,13 +110,10 @@ export function hasManifestImports(raw: Record<string, unknown>): boolean {
 /**
  * The JSON Schema `pattern` for one import path. Kept beside
  * `normalizeImportPath` because the two must accept exactly the same strings
- * (the conformance test enforces it). No segment starts with `:` and the path
- * does not start with `-`: git reads such a string as a pathspec (`:(top)`
- * magic) or an option, so it would name one folder to a literal reader and
- * another to git.
+ * (the conformance test enforces it).
  */
 export const IMPORT_PATH_PATTERN =
-  '^(?![/\\s:-])(?!.*/:)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\*?\\[\\]{}]*[^\\\\*?\\[\\]{}\\s/]/?$';
+  '^(?![/\\s])(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\*?\\[\\]{}]*[^\\\\*?\\[\\]{}\\s/]/?$';
 
 const IMPORT_PATH_RE = new RegExp(IMPORT_PATH_PATTERN);
 

@@ -944,3 +944,39 @@ describe('file mode, the file type bits of a listing', () => {
     expect(fake.modesAt.get(r.version.id)?.get('skills/tool/run.sh')).toBe(0o755);
   });
 });
+
+describe('My Kortix under the grant ceiling', () => {
+  const ON = `builtin_agents:\n  my_kortix: true\n${MANIFEST}`;
+
+  // My Kortix's platform grant holds every action, so the first refusal is the automerge rule; the ceiling refuses it too (agent-grant-ceiling.test.ts).
+  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403, nothing saved; a person: applied; the agent turns it off: applied', async () => {
+    const w = await workspace();
+    const mark = fake.writes.length;
+    expect(await apply(w, w.agent, change({ 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
+    expect(writesSince(mark)).toEqual([]);
+    expect(headOf(w)).toBe(V1);
+    const on = await ownerSaves(w, { 'kortix.yaml': ON });
+    expect(await apply(w, w.agent, change({ 'kortix.yaml': MANIFEST }, { base: on }))).toMatchObject({ status: 'applied' });
+  });
+});
+
+describe('the default session answer names why', () => {
+  test('a governed agent disables the agent default_agent names: 403 saying the default session would run with no restriction because default_agent names no enabled agent', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.agent, change({ 'kortix.yaml': MANIFEST.replace('    tools: "*"', '    enabled: false\n    tools: "*"') }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    const error = r.status === 'refused' ? r.error : '';
+    expect(error).toContain('a default session would run with no restriction');
+    expect(error).toContain('default_agent "worker" names no enabled agent');
+    expect(error).not.toContain('cannot change default_agent');
+  });
+});
+
+describe('a path whose normalized form git reads as a pathspec', () => {
+  test('"./-x.yaml" (only its normalized form starts with "-"): 400 config_path_invalid, before any storage call', async () => {
+    const w = await workspace();
+    const calls = fake.calls.length;
+    expect(await apply(w, w.owner, change({ './-x.yaml': 'x\n' }))).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_invalid', paths: ['./-x.yaml'] });
+    expect(fake.calls.length).toBe(calls);
+  });
+});

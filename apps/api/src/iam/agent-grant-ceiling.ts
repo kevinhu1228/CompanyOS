@@ -220,6 +220,26 @@ export async function holdsEveryGrant(
   return escalation === null;
 }
 
+/**
+ * The 403 text for the `default` target, worded from the outcome: what a
+ * default session would run with after the change, and why (`default_agent`
+ * is missing, names no enabled agent, or names an agent with a wider grant).
+ */
+function defaultSessionDenial(writer: string, escalation: GrantEscalation, after: AgentGrantMap['governance'] | null): string {
+  const item = escalation.dimension === 'permissions' ? `"${escalation.item}"` : `${escalation.dimension} "${escalation.item}"`;
+  const unrestricted = after !== null && after.defaultGrant === null;
+  const name = after?.defaultAgent ?? null;
+  const why = !after
+    ? 'default_agent changed'
+    : name === null
+      ? 'kortix.yaml sets no default_agent'
+      : unrestricted
+        ? `default_agent "${name}" names no enabled agent`
+        : `default_agent "${name}" names an agent with a wider grant`;
+  const runs = unrestricted ? `no restriction (it would gain ${item})` : item;
+  return `After this change a default session would run with ${runs}, which agent "${writer}" does not hold: ${why}. Only a writer that holds it may make this change.`;
+}
+
 /** A governed agent principal that writes a grant: the request's actor and its own agent grant. */
 export interface GovernedAgentWriter {
   actor: Actor;
@@ -256,11 +276,10 @@ export async function assertNoGrantEscalationBy(
     );
   }
   if (escalation.target === DEFAULT_TARGET && escalation.dimension !== 'policy_sets') {
-    const what = escalation.dimension === 'permissions' ? `"${escalation.item}"` : `${escalation.dimension} "${escalation.item}"`;
     throw buildDenialError(
       escalation.dimension === 'permissions' ? escalation.item : 'project.agent.write',
       'agent_grant_escalation',
-      `Agent "${writer.agent}" cannot change default_agent so that a default session gains ${what}: it does not hold it. A default session runs with the grant of default_agent, and with no restriction when there is none.`,
+      defaultSessionDenial(writer.agent, escalation, after instanceof AgentGrantMap ? after.governance : null),
     );
   }
   if (escalation.dimension === 'policy_sets') {

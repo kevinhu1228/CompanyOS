@@ -191,4 +191,14 @@ describe('findGrantEscalation: governance and the default agent (grant maps from
   test('maps that do not come from the builder carry no governance: removing every agent there is a removal', async () => {
     expect(await escalation([writer, wide], [])).toBeNull();
   });
+
+  test('My Kortix turned on (builtin_agents.my_kortix): a governed writer without every grant is refused; a writer that holds every grant may', async () => {
+    const { grantsOfManifestText } = await import('../projects/agents/grants');
+    const manifest = 'default_agent: merger\nagents:\n  merger:\n    kortix_permissions: [project.read]\n';
+    const before = grantsOfManifestText(manifest);
+    const after = grantsOfManifestText(`builtin_agents:\n  my_kortix: true\n${manifest}`);
+    expect(await verdict(before, after)).toMatchObject({ target: 'mykortix', dimension: 'permissions' });
+    expect(await verdict(before, after, full, () => true)).toBeNull();
+    expect(await verdict(after, before)).toBeNull();
+  });
 });

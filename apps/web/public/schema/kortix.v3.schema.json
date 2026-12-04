@@ -125,7 +125,7 @@
       "description": "YAML files or folders whose collections merge into this file.",
       "items": {
         "type": "string",
-        "pattern": "^(?![/\\s:-])(?!.*/:)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\*?\\[\\]{}]*[^\\\\*?\\[\\]{}\\s/]/?$"
+        "pattern": "^(?![/\\s])(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\*?\\[\\]{}]*[^\\\\*?\\[\\]{}\\s/]/?$"
       }
     },
     "config_validator": {

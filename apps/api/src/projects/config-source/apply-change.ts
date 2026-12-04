@@ -402,7 +402,7 @@ async function applyToGit(
  * checks read. Git names no mode here (the git writer keeps each file's mode
  * itself) and no size (the read is bounded by the git read's own limit).
  */
-async function gitVersionView(project: GitBackedProject, at: string): Promise<VersionView | null> {
+export async function gitVersionView(project: GitBackedProject, at: string): Promise<VersionView | null> {
   const paths = await gitCommitFiles(project, at);
   if (!paths) return null;
   paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));

@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { AGENT_DEFAULT_CEILING } from '../iam/agent-principal';
+import { findGrantEscalation } from '../iam/agent-grant-ceiling';
 import { classifyMerge, setSecretScanBudgetMsForTests } from './change-request-governance';
 import { refreshMirror } from './git/mirror';
 import type { GitBackedProject } from './git/types';
@@ -96,6 +98,27 @@ afterEach(async () => {
   if (previousRefreshInterval === undefined) delete process.env.KORTIX_GIT_REFRESH_INTERVAL_MS;
   else process.env.KORTIX_GIT_REFRESH_INTERVAL_MS = previousRefreshInterval;
   await rm(testRoot, { recursive: true, force: true });
+});
+
+describe('classifyMerge(...) grants of a base that does not parse', () => {
+  test('a branch that turns an unparseable kortix.yaml into one with no agents: the base reads governed (default session denied), so an agent writer is refused the merge', async () => {
+    await writeFile(join(workPath, 'kortix.yaml'), 'agents: [\n');
+    await git(['commit', '-q', '-am', 'break the manifest'], workPath);
+    await git(['push', '-q', 'origin', 'main'], workPath);
+    await pushBranch('session-ungovern', { 'kortix.yaml': 'project:\n  name: synthetic\n' });
+    const merge = await classifyMerge(project, { baseRef: 'main', headRef: 'session-ungovern' });
+    expect(merge.grantsBefore.governance).toMatchObject({ governed: true, defaultGrant: { permissions: [], connectors: [], env: [] } });
+    expect(merge.grantsAfter.governance.governed).toBe(false);
+    const builder = { agent: 'builder', permissions: ['project.gitops.push', 'project.gitops.merge'], connectors: [], env: [] };
+    const escalation = await findGrantEscalation({
+      writer: builder,
+      writerMayPerform: async (action) => (builder.permissions as string[]).includes(action),
+      allPermissions: AGENT_DEFAULT_CEILING,
+      before: merge.grantsBefore,
+      after: merge.grantsAfter,
+    });
+    expect(escalation).toMatchObject({ dimension: 'governance', item: 'agents' });
+  });
 });
 
 describe('classifyMerge(...).required on a warm mirror', () => {

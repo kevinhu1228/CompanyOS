@@ -13,6 +13,11 @@
  *   commit is the one the git writer makes; a moved head answers the git
  *   writer's `head_moved`.
  *
+ * - What the checks compile is what the runtime serves: an imported file
+ *   whose name git quotes (a non-ASCII byte, a `"`, a control byte), and an
+ *   import that starts with `-` or holds a segment that starts with `:`, read
+ *   the same files on both sides, literally.
+ * - My Kortix (`builtin_agents.my_kortix`) is under the grant ceiling.
  * - A path the repo holds is no config path for that: a write or remove of
  *   app source or CI answers 400 `config_path_invalid`. A remove of a path
  *   `base` lacks: 400 `config_path_not_found`. A path or an import git would
@@ -26,7 +31,10 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 const { seedProject } = await import('./helpers/integration-fixtures');
 const { seedConfigWriters } = await import('./helpers/config-change-writers');
 const { useGitStoreFixtures, upstreamTip, upstreamFile, commitObject } = await import('../projects/config-source/__tests__/git-store-fixture');
-const { applyConfigChange } = await import('../projects/config-source/apply-change');
+const { applyConfigChange, gitVersionView } = await import('../projects/config-source/apply-change');
+const { readManifestFromRepo } = await import('../projects/git');
+const { compileFromReader } = await import('../projects/config-volume/record');
+const { parseManifestText } = await import('@kortix/manifest-schema');
 const { configWriterFor } = await import('../projects/config-source');
 type Actor = import('../iam/actor').Actor;
 
@@ -189,16 +197,6 @@ describe('paths on a git-served workspace', () => {
     expect(r).toMatchObject({ status: 'refused', http_status: 400, code: 'config_path_invalid', paths: [':(top)memory/x.yaml'] });
     await pushedNothing(w);
   });
-
-  test('a manifest that imports ":(top)memory" (a literal folder of that name in the repo): 422 MANIFEST_INVALID with an imports issue, nothing pushed', async () => {
-    const w = await workspace();
-    await w.f.push({ ':(top)memory/decoy.yaml': 'agents:\n  decoy:\n    tools: "*"\n', 'memory/today.md': 'Workspace content.\n' }, 'literal folder');
-    const base = await upstreamTip(w.f);
-    const r = await apply(w, w.owner, change(w, { 'kortix.yaml': `imports: [':(top)memory']\n${MANIFEST}` }, { base }));
-    expect(r).toMatchObject({ status: 'refused', http_status: 422, code: 'MANIFEST_INVALID' });
-    expect(r.status === 'refused' ? r.issues?.map((i) => i.path) : null).toEqual(['imports']);
-    expect(await upstreamTip(w.f)).toBe(base);
-  });
 });
 
 describe('the base of a git-served change', () => {
@@ -211,5 +209,89 @@ describe('the base of a git-served change', () => {
     const r = await apply(w, w.owner, change(w, { 'agents/worker.md': 'Edited on the new tip.\n' }, { base }));
     expect(r).toMatchObject({ status: 'applied' });
     expect(await upstreamFile(w.f, 'agents/worker.md')).toBe('Edited on the new tip.\n');
+  });
+});
+
+/** The imported files and the agents of the manifest at `ref`, as the runtime reads it (`readManifestFromRepo`, the read every served path uses). */
+async function served(w: W, ref: string) {
+  const m = await readManifestFromRepo(w.f.project, ['kortix.yaml'], ref, { forceRefresh: true, strictRef: true });
+  if (!m) throw new Error('no manifest');
+  return { files: (m.imports?.files ?? []).map((f) => f.path).sort(), agents: Object.keys(((parseManifestText(m.content) as { agents?: object }).agents ?? {})).sort() };
+}
+/** The same, as the write path's checks compile it (`gitVersionView` + `compileFromReader`). */
+async function checked(w: W, ref: string) {
+  const view = await gitVersionView(w.f.project, ref);
+  if (!view) throw new Error('no version');
+  const c = await compileFromReader(view.reader, ref, 'kortix.yaml');
+  if (!c.valid || !c.manifest) throw new Error(JSON.stringify(c.issues));
+  return { files: (c.manifest.imports?.files ?? []).map((f) => f.path).sort(), agents: Object.keys(((parseManifestText(c.manifest.content) as { agents?: object }).agents ?? {})).sort() };
+}
+const agentFile = (name: string) => `agents:\n  ${name}:\n    tools: "*"\n`;
+
+describe('what the checks compile is what the runtime serves', () => {
+  test('an imported folder holds names git quotes (a non-ASCII byte, a quote, a control byte): served and checked list the same files and agents', async () => {
+    const w = await workspace();
+    await w.f.push(
+      {
+        'kortix.yaml': `imports: [team]\n${MANIFEST}`,
+        'team/plain.yaml': agentFile('plain'),
+        'team/\u00fc.yaml': agentFile('uml'),
+        'team/q"uote.yaml': agentFile('quote'),
+        'team/c\x01.yaml': agentFile('ctl'),
+      },
+      'quoted names',
+    );
+    const tip = await upstreamTip(w.f);
+    const s = await served(w, tip);
+    expect(s.agents).toEqual(['ctl', 'plain', 'quote', 'uml', 'worker']);
+    expect(s.files).toHaveLength(5);
+    expect(await checked(w, tip)).toEqual(s);
+  });
+
+  test('a change that moves every agent into a file whose name git quotes is checked against the agents the runtime then serves', async () => {
+    const w = await workspace();
+    const worker = MANIFEST.slice(MANIFEST.indexOf('agents:'));
+    await w.f.push({ 'kortix.yaml': 'default_agent: worker\nimports: [team]\n', 'team/plain.yaml': worker }, 'agents in an import');
+    const base = await upstreamTip(w.f);
+    const r = await apply(w, w.owner, change(w, { 'team/\u00fc.yaml': worker }, { base, removes: ['team/plain.yaml'] }));
+    if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+    const s = await served(w, r.version.id);
+    expect(s.agents).toEqual(['worker']);
+    expect(await checked(w, r.version.id)).toEqual(s);
+  });
+
+  test('imports "-shared/agents.yaml" and "x/:y/agents.yaml" are read literally and served; the check side agrees', async () => {
+    const w = await workspace();
+    await w.f.push(
+      { 'kortix.yaml': `imports: ['-shared/agents.yaml', 'x/:y/agents.yaml']\n${MANIFEST}`, '-shared/agents.yaml': agentFile('dash'), 'x/:y/agents.yaml': agentFile('colon') },
+      'unusual import names',
+    );
+    const tip = await upstreamTip(w.f);
+    const s = await served(w, tip);
+    expect(s.agents).toEqual(['colon', 'dash', 'worker']);
+    expect(await checked(w, tip)).toEqual(s);
+  });
+
+  test('an import named ":(top)agents.yaml" reads the file of that exact name only, never agents.yaml at the root', async () => {
+    const w = await workspace();
+    await w.f.push({ 'kortix.yaml': `imports: [':(top)agents.yaml']\n${MANIFEST}`, 'agents.yaml': agentFile('rootonly'), ':(top)agents.yaml': agentFile('literal') }, 'a pathspec-shaped import');
+    const tip = await upstreamTip(w.f);
+    const s = await served(w, tip);
+    expect(s).toEqual({ files: [':(top)agents.yaml', 'kortix.yaml'], agents: ['literal', 'worker'] });
+    expect(await checked(w, tip)).toEqual(s);
+  });
+});
+
+describe('My Kortix under the grant ceiling, on git', () => {
+  const ON = `builtin_agents:\n  my_kortix: true\n${MANIFEST}`;
+
+  // My Kortix's platform grant holds every action, so the first refusal is the automerge rule; the ceiling refuses it too (agent-grant-ceiling.test.ts).
+  test('a governed agent with project.agent.write turns builtin_agents.my_kortix on: 403, nothing pushed; a person: applied; the agent turns it off: applied', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.agent, change(w, { 'kortix.yaml': ON }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
+    await pushedNothing(w);
+    const on = await apply(w, w.owner, change(w, { 'kortix.yaml': ON }));
+    if (on.status !== 'applied') throw new Error(JSON.stringify(on));
+    expect(await apply(w, w.agent, change(w, { 'kortix.yaml': MANIFEST }, { base: on.version.id }))).toMatchObject({ status: 'applied' });
   });
 });
