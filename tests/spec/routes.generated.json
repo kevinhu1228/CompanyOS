@@ -1,7 +1,7 @@
 {
   "generatedAt": "static",
-  "count": 1947,
-  "aliases": 768,
+  "count": 1957,
+  "aliases": 773,
   "routes": [
     {
       "method": "GET",
@@ -3574,6 +3574,31 @@
     },
     {
       "method": "POST",
+      "path": "/v1/projects/:workspaceId/config/changes",
+      "aliasOf": "/v1/workspaces/:workspaceId/config/changes"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/config/restore",
+      "aliasOf": "/v1/workspaces/:workspaceId/config/restore"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/config/versions",
+      "aliasOf": "/v1/workspaces/:workspaceId/config/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/projects/:workspaceId/config/versions/:versionId",
+      "aliasOf": "/v1/workspaces/:workspaceId/config/versions/:versionId"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/projects/:workspaceId/config/versions/:versionId/revert",
+      "aliasOf": "/v1/workspaces/:workspaceId/config/versions/:versionId/revert"
+    },
+    {
+      "method": "POST",
       "path": "/v1/projects/:workspaceId/connect-requests",
       "aliasOf": "/v1/workspaces/:workspaceId/connect-requests"
     },
@@ -6730,6 +6755,26 @@
     {
       "method": "GET",
       "path": "/v1/workspaces/:workspaceId/config-archives/:configTreeId"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/config/changes"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/config/restore"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/config/versions"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/workspaces/:workspaceId/config/versions/:versionId"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workspaces/:workspaceId/config/versions/:versionId/revert"
     },
     {
       "method": "POST",

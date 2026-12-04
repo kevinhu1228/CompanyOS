@@ -217,3 +217,22 @@ export async function versionPaths(projectId: string, versionIds: readonly strin
   if (new Set(rows.map((row) => row.versionId)).size < ids.length) return null;
   return [...new Set(rows.map((row) => row.path))].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
 }
+
+/**
+ * The paths the index recorded for each of `versionIds`, each list in byte
+ * order; a version with no row is not in the map. One query. The version list
+ * (`GET /config/versions`) names each version's paths with it.
+ */
+export async function versionPathLists(projectId: string, versionIds: readonly string[]): Promise<Map<string, string[]>> {
+  const ids = [...new Set(versionIds)];
+  if (ids.length === 0) return new Map();
+  const t = configVersionPaths;
+  const rows = await db
+    .select({ versionId: t.versionId, path: t.path })
+    .from(t)
+    .where(and(eq(t.projectId, projectId), inArray(t.versionId, ids)));
+  const lists = new Map<string, string[]>();
+  for (const row of rows) lists.set(row.versionId, [...(lists.get(row.versionId) ?? []), row.path]);
+  for (const list of lists.values()) list.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  return lists;
+}
