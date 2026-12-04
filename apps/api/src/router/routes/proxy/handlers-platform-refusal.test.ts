@@ -12,14 +12,11 @@ import { runWithContext } from '../../../lib/request-context';
 const errorLines: Array<{ message: string; context: Record<string, unknown> | undefined }> = [];
 const refunds: string[] = [];
 let authMode: 'kortix-key' | 'own-key' = 'kortix-key';
-let boundaryRefusal: Record<string, unknown> | null = null;
-
 mock.module('../../../config', () => ({
   config: { KORTIX_BILLING_INTERNAL_ENABLED: true },
 }));
 
 mock.module('./helpers', () => ({
-  webSearchDataBoundaryRefusal: async () => boundaryRefusal,
   tryAuthenticate: async () =>
     authMode === 'kortix-key'
       ? { isKortixUser: true, accountId: 'acct-synthetic' }
@@ -77,7 +74,6 @@ beforeEach(() => {
   errorLines.length = 0;
   refunds.length = 0;
   authMode = 'kortix-key';
-  boundaryRefusal = null;
 });
 
 afterEach(() => {
@@ -152,23 +148,5 @@ describe("a provider refusing Kortix's own key (KRTX-3022)", () => {
     upstream(403, '{"error":"This website is no longer supported"}');
     expect((await call()).status).toBe(403);
     expect(errorLines).toHaveLength(0);
-  });
-});
-
-describe('an account with an EU data boundary', () => {
-  test('gets 403 data_boundary and the provider is never called', async () => {
-    boundaryRefusal = { error: 'Web search and page fetch would send data outside the EU', code: 'data_boundary', boundary: 'eu', feature: 'web_search' };
-    let called = false;
-    globalThis.fetch = (async () => {
-      called = true;
-      return new Response('{}');
-    }) as unknown as typeof fetch;
-
-    const response = await call();
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toEqual(boundaryRefusal);
-    expect(called).toBe(false);
-    expect(refunds).toEqual([]);
   });
 });

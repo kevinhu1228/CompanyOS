@@ -56,7 +56,12 @@ mock.module('./auth-audit', () => ({
 mock.module('../lib/sentry', () => ({ ...sentry, setSentryUser: () => {} }));
 mock.module('../lib/request-context', () => ({ ...context, setContextField: () => {} }));
 mock.module('../iam/sso-sync', () => ({ ...sso, syncSsoMembership: async () => {} }));
-mock.module('../iam/actor', () => ({ buildActor: async () => null }));
+mock.module('../iam/actor', () => ({
+  buildActor: async () => null,
+  // drives/project-folder.ts and projects/lib/session-token-grant.ts import these; inert in this suite.
+  actorForToken: async () => null,
+  loadTokenBinding: Object.assign(async () => null, { invalidate: () => {}, clear: () => {} }),
+}));
 
 const { supabaseAuth, combinedAuth, apiKeyAuth } = await import('./auth');
 

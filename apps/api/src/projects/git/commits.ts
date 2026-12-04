@@ -513,13 +513,52 @@ export async function getCommitDiff(
     throw new CommitDiffTooLargeError(sha);
   }
 
-  const result = await runGit(
-    ['--literal-pathspecs', 'diff-tree', '-p', '--root', '-M', '--no-color', sha, ...pathspec],
-    repoPath,
-    false,
-  );
+  // A changed file `hide` denies, under its new or its old name, is left out:
+  // each of its names becomes an exclude pathspec. Never an include list of
+  // the kept files: a pathspec also selects every path below the one it
+  // names, so a kept `skills` would select a denied `skills/notes/SKILL.md`.
+  // An exclude also drops what is below it, so it can only hide more. A name
+  // git printed with a byte that is not UTF-8 is excluded by a glob
+  // ({@link excludePathspec}).
+  let args = ['--literal-pathspecs', 'diff-tree', '-p', '--root', '-M', '--no-color', sha, ...pathspec];
+  if (options.hide) {
+    const { isDenied } = options.hide;
+    const nameStatus = await runGit(
+      ['--literal-pathspecs', 'diff-tree', '-r', '--no-commit-id', '--name-status', '-z', '--root', '-M', sha, ...pathspec],
+      repoPath,
+      false,
+    );
+    const { files } = parseGitFileChanges(nameStatus.stdout, '');
+    const hidden = files.filter((f) => isDenied(f.path) || (f.old_path !== null && isDenied(f.old_path)));
+    if (hidden.length > 0) {
+      if (hidden.length === files.length) return { hash: sha, parent: ids[1] ?? null, patch: '' };
+      // Without `--literal-pathspecs` the magic is read: each name is marked literal, a glob only where a byte was not UTF-8.
+      const excludes = [...new Set(hidden.flatMap((f) => (f.old_path ? [f.old_path, f.path] : [f.path])))].map(excludePathspec);
+      args = ['diff-tree', '-p', '--root', '-M', '--no-color', sha, '--', ...(treePath ? [`:(literal)${treePath}`] : []), ...excludes];
+    }
+  }
+
+  const result = await runGit(args, repoPath, false);
 
   return { hash: sha, parent: ids[1] ?? null, patch: result.stdout };
+}
+
+/**
+ * An exclude pathspec for `path` as git's output decodes to: literal, or a
+ * glob when the name held a byte that is not UTF-8 (read as U+FFFD), with `*`
+ * in its place. `*` never matches a `/`, so the glob only excludes more.
+ */
+function excludePathspec(path: string): string {
+  if (!path.includes('\uFFFD')) return `:(exclude,literal)${path}`;
+  return `:(exclude,glob)${path.split('\uFFFD').map((part) => part.replace(/[*?[\\]/g, '\\$&')).join('*')}`;
+}
+
+/** The parents of commit `sha`, the first parent first: none for a root commit. */
+export async function commitParents(project: GitBackedProject, sha: string): Promise<string[]> {
+  const repoPath = await refreshMirror(project);
+  validateSha(sha);
+  const result = await runGit(['rev-list', '--parents', '-n', '1', sha], repoPath, false);
+  return result.stdout.trim().split(/\s+/).filter(Boolean).slice(1);
 }
 
 /** Git's blob id of `bytes`: sha1 over `blob <length>\0` and the bytes. */
@@ -535,9 +574,9 @@ export function looksBinary(bytes: Uint8Array): boolean {
 /** A hunk range as git prints it: `start` when it holds one line, the line before when it holds none. */
 const hunkRange = (start: number, lines: number) => (lines === 0 ? `${start - 1},0` : lines === 1 ? `${start}` : `${start},${lines}`);
 
-/** A file's mode as git records it: `100755` when any execute bit is set, else `100644` (also when the store names no bits). */
+/** A file's mode as git records it: `100755` when the owner execute bit is set, else `100644` (also when the store names no bits). Git reads the owner bit only. */
 export function gitFileMode(bits: number | undefined): '100644' | '100755' {
-  return bits !== undefined && (bits & 0o111) !== 0 ? '100755' : '100644';
+  return bits !== undefined && (bits & 0o100) !== 0 ? '100755' : '100644';
 }
 
 /** The C escapes git writes in a quoted name. Any other byte under 0x20, DEL and each byte of a non-ASCII character is three octal digits. */

@@ -90,6 +90,8 @@ const SECRET_SEGMENTS = new Set([
   'securenote',
   'backupcodes',
   'qrimage',
+  // A payment card's number (`card_number`, `cardNumber`).
+  'cardnumber',
   'refresh',
   'accesskey',
 ]);

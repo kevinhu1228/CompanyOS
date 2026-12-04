@@ -83,6 +83,17 @@ describe('buildCreatePayload: a managed create is a whole new workspace', () => 
     expect('account_id' in payload).toBe(false);
   });
 
+  test("unchecked by default: no data_boundary; checked: data_boundary 'eu' and a different idempotency fingerprint", () => {
+    expect('data_boundary' in buildCreatePayload({ ...INITIAL_FORM_STATE, name: 'x' }, 'k')).toBe(false);
+    expect(buildCreatePayload({ ...INITIAL_FORM_STATE, name: 'x', euDataBoundary: true }, 'k').data_boundary).toBe('eu');
+    expect(fingerprintOf({ ...INITIAL_FORM_STATE, name: 'x', euDataBoundary: true })).not.toBe(fingerprintOf({ ...INITIAL_FORM_STATE, name: 'x' }));
+  });
+
+  test('a GitHub source never sends data_boundary: its workspace config lives on GitHub', () => {
+    const state = { ...INITIAL_FORM_STATE, name: 'x', euDataBoundary: true, source: 'github-create' as const };
+    expect('data_boundary' in buildCreatePayload(state, 'k')).toBe(false);
+  });
+
   test('always carries the passed idempotency_key', () => {
     expect(buildCreatePayload({ ...INITIAL_FORM_STATE, name: 'x' }, 'the-key').idempotency_key).toBe('the-key');
   });

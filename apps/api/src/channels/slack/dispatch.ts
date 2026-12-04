@@ -44,6 +44,8 @@ import {
   inboundMessageKey,
 } from './dedup';
 import { holdsSlackWorkspace, linkedSlackProject, recordSlackChannel } from './link';
+import { deliverSlackMessage } from '../../projects/surface';
+import { logger } from '../../lib/logger';
 import { closeWaitingTurn } from './waiting-turn';
 import { escapeMrkdwn, mentionsUser, respondViaUrl, sessionWebUrl, stripMentions } from './util';
 import { config } from '../../config';
@@ -329,6 +331,34 @@ export async function dispatchSlackEvent(
   projectId: string,
   envelope: SlackEnvelope,
   opts: { ownThreadsOnly?: boolean } = {},
+): Promise<void> {
+  await Promise.all([deliverSlackMessageTriggers(projectId, envelope), dispatchChatEvent(projectId, envelope, opts)]);
+}
+
+/**
+ * A person's channel message fires the project's `slack.message` event
+ * triggers (trigger-events/channel-source.ts). Both webhook routes reach here
+ * only for the Kortix workspace that holds this Slack workspace (routes.ts).
+ * It runs beside the chat path, so a slow fire never holds an @-mention's
+ * reply. A failed fire is recorded on its trigger run; it never fails the chat path.
+ */
+async function deliverSlackMessageTriggers(projectId: string, envelope: SlackEnvelope): Promise<void> {
+  const event = envelope.event;
+  if (event?.type !== 'message') return;
+  try {
+    await deliverSlackMessage(projectId, event, await loadSlackBotUserIdForProject(projectId));
+  } catch (err) {
+    logger.warn('[slack-webhook] slack.message trigger delivery failed', {
+      projectId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function dispatchChatEvent(
+  projectId: string,
+  envelope: SlackEnvelope,
+  opts: { ownThreadsOnly?: boolean },
 ): Promise<void> {
   const event = envelope.event;
   if (!event) return;

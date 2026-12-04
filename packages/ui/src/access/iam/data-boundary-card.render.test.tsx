@@ -42,6 +42,12 @@ describe('DataBoundaryCard — the turn-on is a hard block while anything is lis
     expect(html).toContain('Remove the 2 items below first. Then you can turn it on.');
     expect(html).toContain('Remove these first');
     expect(html.match(/Delete sessions/g)).toHaveLength(1);
+    // One box: the switch, then the blockers, then the data locations, in that order inside it.
+    expect(html.match(/data-testid="data-boundary-box"/g)).toHaveLength(1);
+    const box = html.indexOf('data-testid="data-boundary-box"');
+    const order = [html.indexOf('role="switch"'), html.indexOf('data-testid="data-boundary-blockers"'), html.indexOf('data-testid="data-boundary-parts"')];
+    expect(order.every((at) => at > box)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
   test('Files outside the EU: people cannot move them, so the row offers Contact us, an email to support naming the account', () => {

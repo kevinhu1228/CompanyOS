@@ -100,6 +100,11 @@ mock.module('../git/mirror', () => ({
     ancestorCalls.push(args);
     return { stdout: '', stderr: '', exitCode: ancestorAnswer ? 0 : 1 };
   },
+  // projects/config-volume/project-folder-import.ts imports these; never called here.
+  ensureCommitTrees: async () => {},
+  ensureStoreObjects: async () => 0,
+  refreshMirror: async () => '',
+  runGitBuffer: async () => ({ stdout: Buffer.alloc(0), stderr: '' }),
 }));
 
 const { reconcileStoredSessionAgentGrant, remintDecisionFor } = await import('./session-token-grant');

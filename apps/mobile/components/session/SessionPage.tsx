@@ -27,11 +27,11 @@ import {
 } from 'react-native';
 import {
   KeyboardController,
-  KeyboardEvents,
   KeyboardGestureArea,
   useKeyboardHandler,
   useReanimatedKeyboardAnimation,
 } from 'react-native-keyboard-controller';
+import { sessionWebUrl } from '@/lib/kortix-web';
 import { nextKeyboardInset } from '@/lib/session/keyboard-inset';
 import Reanimated, {
   Easing as ReanimatedEasing,
@@ -147,16 +147,12 @@ import {
   GLIDE_QUIET_MS,
   OWN_SCROLL_MS,
   SEND_GLIDE_ARM_MS,
-  TURN_TOP_OFFSET,
-  anchorSpan,
   chevronVisible,
   distanceFromEnd,
   extentShortfall,
   isAtEnd,
   momentumFollows,
   nextFollow,
-  pickAnchorIndex,
-  roomUnderNewestTurn,
   scrollEnd,
   settleMotion,
   turnTopGap,
@@ -245,6 +241,11 @@ interface SessionPageProps {
    */
   onRenamePress?: () => void;
   /**
+   * Opens the same sheet, straight to its Share view: the People sheet's Add
+   * people. Omit when the viewer may not change the session's access.
+   */
+  onAddPeople?: () => void;
+  /**
    * The title to show in the header (COR-140): `sessionDisplayTitle` of the
    * project session, when the caller has resolved one. Falls back to the
    * runtime session's own `title` — the only signal available for a
@@ -317,9 +318,6 @@ const SESSION_CHANGES_LIMIT = 200;
 /** The transcript re-renders at most once per this interval while a reply streams. */
 const TRANSCRIPT_RENDER_INTERVAL_MS = 64;
 
-/** A keyboard motion with no end event ends after this (a keyboard animation takes ~250 ms). */
-const KEYBOARD_MOTION_MAX_MS = 1000;
-
 /** How long a pull-to-refresh shows its spinner: the re-read is one bounded tail page. */
 const PULL_REFRESH_SPINNER_MS = 800;
 
@@ -351,7 +349,7 @@ function readSavedScrollOffset(sessionId: string): number {
   return typeof saved?.scrollOffset === 'number' ? saved.scrollOffset : 0;
 }
 
-function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpenDrawer, onOpenRightDrawer, onRenamePress, sessionTitle, subAgentRelation: subAgentRelationValue, subAgents, onOpenProjectSession, onCreateAgent, boundAgentName, projectSession }: SessionPageProps) {
+function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpenDrawer, onOpenRightDrawer, onRenamePress, onAddPeople, sessionTitle, subAgentRelation: subAgentRelationValue, subAgents, onOpenProjectSession, onCreateAgent, boundAgentName, projectSession }: SessionPageProps) {
   const router = useRouter();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme === 'dark';
@@ -424,17 +422,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // under it, the same expression as `bottomAreaStyle`. It runs on the UI
   // thread: a line wrap or a keyboard frame renders nothing.
   const composerAreaHeight = useSharedValue(0);
-  const composerAreaHeightRef = useRef(0);
-  const bottomInsetRef = useRef(bottomInset);
-  bottomInsetRef.current = bottomInset;
   const endPaddingStyle = useAnimatedStyle(() => ({
     height: composerAreaHeight.value + bottomInset * (1 - keyboardProgress.value) + LIST_END_GAP,
   }));
-  /** The end padding as the room reads it (the UI thread's last value). */
-  const endPaddingNow = useCallback(
-    () => composerAreaHeightRef.current + bottomInsetRef.current * (1 - keyboardProgress.value) + LIST_END_GAP,
-    [keyboardProgress],
-  );
   const { sandboxUrl } = useSandboxContext();
   // Declared early: `handleStop` (below) needs it for a failed-abort toast.
   const toast = useToast();
@@ -1357,19 +1347,14 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // in `lib/session/auto-scroll.ts`; this block only feeds them geometry and
   // applies the result to the FlatList.
   //
-  // FACT 1 — the room: the footer spacer under the newest reached turn is
-  //   max(24, viewport − end padding − span(anchor turn → content end) −
-  //   topOffset), so that turn can sit `topOffset` below the top of the list.
-  //   The end padding is the height the floating composer covers.
-  // FACT 2 — the end: because of the room, `content − viewport` IS that turn
-  //   at the top while the answer fits, and the answer's tail once it does not.
+  // End = the laid-out transcript plus measured composer clearance.
   // THE RULE — follow: while on, every layout change puts the list at the end.
   //   Off: a drag; a foreign scroll away from the end (iOS status-bar tap); a
   //   touch on an idle thread (so a card the reader expands opens in place).
   //   On: coming to rest at the end; momentum arriving at the end; a send; the
   //   scroll-to-bottom button; a new turn while the thread was effectively at
   //   its end.
-  // THE MOTION — a send or a newly reached turn moves the list in ONE animated
+  // THE MOTION — a send moves the list in ONE animated
   //   scroll (≤ GLIDE_MAX_MS), re-aimed if the end moves in flight.
   const followRef = useRef(true);
   const draggingRef = useRef(false);
@@ -1390,13 +1375,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const viewportHeightRef = useRef(0);
   const contentHeightRef = useRef(0);
   const scrollGeometryRef = useRef({ contentHeight: 0, viewportHeight: 0 });
-  const turnHeightsRef = useRef(new Map<string, number>());
-  const footerContentHeightRef = useRef(0);
-  // The spacer: `room` is the committed value, `roomRef` the latest computed
-  // one, `renderedRoomRef` the height the spacer was last laid out at.
-  const [room, setRoom] = useState(0);
-  const roomRef = useRef(0);
-  const renderedRoomRef = useRef(0);
   // iOS (KRTX-4899): the native scroll extent (scroll events' `contentSize`)
   // can end short of the laid-out content (`onContentSizeChange`). The list
   // then rests with the newest answer's tail under the composer, and a swipe
@@ -1405,15 +1383,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const [extentInset, setExtentInset] = useState(0);
   const extentInsetRef = useRef(0);
   const extentContentInset = useMemo(() => ({ bottom: extentInset }), [extentInset]);
-  // The last room handed to `setRoom`. While the keyboard moves, the list's
-  // height changes every frame (the page's `keyboardInset` padding), and a
-  // room per frame is a page render per frame. A room that shrinks is blank
-  // space the smaller list clips anyway, so it waits for the keyboard to stop.
-  // A room that grows is set at once: the list cannot scroll past its content.
-  const committedRoomRef = useRef(0);
-  const keyboardMovingRef = useRef(false);
-  const lastAnchorRef = useRef<{ id: string; reached: boolean } | null>(null);
-
   const glideRef = useRef<{
     target: number;
     quiet: ReturnType<typeof setTimeout> | null;
@@ -1486,86 +1455,18 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   );
 
   // Read by the layout callbacks, which must not re-create on every delta.
-  const layoutInputsRef = useRef({ turns, turnGapAt, pendingTurnIds, interruptedIds, isBusy, topOffset: 0 });
-  layoutInputsRef.current = {
-    turns,
-    turnGapAt,
-    pendingTurnIds,
-    interruptedIds,
-    isBusy,
-    // Floating chrome has no header: the list runs under the status bar and
-    // the menu button, so the newest turn pins below them, where the first
-    // turn sits.
-    topOffset: Math.max(TURN_TOP_OFFSET, listTopInset),
-  };
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
 
-  /** FACT 1: size the room. `measured` is false while the anchor span is unknown. */
-  const sizeRoom = useCallback((): { measured: boolean; anchorChanged: boolean } => {
-    const { turns: list, turnGapAt: gapAt, pendingTurnIds: pending, interruptedIds: interrupted, isBusy: busy, topOffset } =
-      layoutInputsRef.current;
-    const viewportHeight = viewportHeightRef.current;
-    if (viewportHeight <= 0) return { measured: false, anchorChanged: false };
-
-    let next = 0;
-    let anchorChanged = false;
-    if (list.length > 0) {
-      // Web marks a queued or never-run prompt `data-turn-pending`; the anchor skips those.
-      const isPending = (i: number) => {
-        const id = list[i].id;
-        return (busy && pending.has(id)) || interrupted.has(id);
-      };
-      const previous = lastAnchorRef.current;
-      const index = pickAnchorIndex(
-        list.length,
-        isPending,
-        previous
-          ? { index: list.findIndex((t) => t.id === previous.id), reached: previous.reached }
-          : null,
-      );
-      const span = anchorSpan({
-        anchorIndex: index,
-        count: list.length,
-        heightAt: (i) => turnHeightsRef.current.get(list[i].id),
-        gapAt: (i) => gapAt(list, i),
-        footerHeight: footerContentHeightRef.current,
-      });
-      // A turn in the span has not laid out yet: keep the room until it has.
-      if (span === null) return { measured: false, anchorChanged: false };
-      // The composer covers the end of the list: the room is sized in the
-      // part above it.
-      next = Math.round(roomUnderNewestTurn(viewportHeight - endPaddingNow(), span, topOffset));
-      const anchorId = list[index].id;
-      anchorChanged = previous !== null && previous.id !== anchorId;
-      lastAnchorRef.current = {
-        id: anchorId,
-        // Reached once, reached for good.
-        reached: (previous?.id === anchorId && previous.reached) || !isPending(index),
-      };
-    } else {
-      lastAnchorRef.current = null;
-    }
-    roomRef.current = next;
-    if (next !== committedRoomRef.current && (!keyboardMovingRef.current || next > committedRoomRef.current)) {
-      committedRoomRef.current = next;
-      setRoom(next);
-    }
-    return { measured: true, anchorChanged };
-  }, [endPaddingNow]);
-
-  /** The end the list settles at once the latest room is laid out. */
   const settledEnd = useCallback(
-    () =>
-      scrollEnd(
-        contentHeightRef.current - renderedRoomRef.current + roomRef.current,
-        viewportHeightRef.current,
-      ),
+    () => scrollEnd(contentHeightRef.current, viewportHeightRef.current),
     [],
   );
 
   const updateScrollButton = useCallback(
     (distance: number) => {
       setScrollButton(
-        chevronVisible({ following: followRef.current, distanceFromEnd: distance, room: renderedRoomRef.current }),
+        chevronVisible({ following: followRef.current, distanceFromEnd: distance }),
       );
     },
     [setScrollButton],
@@ -1618,46 +1519,11 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   const handleComposerAreaLayout = useCallback(
     (e: LayoutChangeEvent) => {
       const height = Math.round(e.nativeEvent.layout.height);
-      composerAreaHeightRef.current = height;
       composerAreaHeight.value = height;
       scheduleSettle();
     },
     [composerAreaHeight, scheduleSettle],
   );
-
-  // The keyboard's start and end events bound its motion. The end sets the
-  // room the motion held back, then settles once. The fallback ends a motion
-  // whose end event does not come.
-  useEffect(() => {
-    let fallback: ReturnType<typeof setTimeout> | null = null;
-    const stop = () => {
-      if (fallback) clearTimeout(fallback);
-      fallback = null;
-      if (!keyboardMovingRef.current) return;
-      keyboardMovingRef.current = false;
-      if (committedRoomRef.current !== roomRef.current) {
-        committedRoomRef.current = roomRef.current;
-        setRoom(roomRef.current);
-      }
-      scheduleSettle();
-    };
-    const start = () => {
-      keyboardMovingRef.current = true;
-      if (fallback) clearTimeout(fallback);
-      fallback = setTimeout(stop, KEYBOARD_MOTION_MAX_MS);
-    };
-    const subscriptions = [
-      KeyboardEvents.addListener('keyboardWillShow', start),
-      KeyboardEvents.addListener('keyboardWillHide', start),
-      KeyboardEvents.addListener('keyboardDidShow', stop),
-      KeyboardEvents.addListener('keyboardDidHide', stop),
-    ];
-    return () => {
-      for (const subscription of subscriptions) subscription.remove();
-      if (fallback) clearTimeout(fallback);
-      keyboardMovingRef.current = false;
-    };
-  }, [scheduleSettle]);
 
   const cancelGlide = useCallback(() => {
     const glide = glideRef.current;
@@ -1696,19 +1562,14 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     [endGlide, markOwnScroll],
   );
 
-  /** FACT 2 + THE RULE: after any layout change, a following list is at the end. */
+  /** Follow: after any layout change, a following list is at the end. */
   const settle = useCallback(() => {
-    const { measured, anchorChanged } = sizeRoom();
     if (!followRef.current || viewportHeightRef.current <= 0) return;
     const glideArmed = Date.now() < sendGlideUntilRef.current;
-    // A send's glide waits for its turn's own layout, so it starts once, at
-    // the right target, instead of starting short and re-aiming.
-    if (glideArmed && !measured) return;
     const end = settledEnd();
     const motion = settleMotion({
       distance: Math.abs(currentOffsetRef.current - end),
       end,
-      anchorChanged,
       glideArmed,
       glideTarget: glideRef.current?.target ?? null,
       reduceMotion: reduceMotionRef.current,
@@ -1722,7 +1583,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     }
     markOwnScroll(OWN_SCROLL_MS);
     flatListRef.current?.scrollToOffset({ offset: end, animated: false });
-  }, [sizeRoom, settledEnd, glideTo, markOwnScroll]);
+  }, [settledEnd, glideTo, markOwnScroll]);
   settleRef.current = settle;
 
   useEffect(
@@ -1743,7 +1604,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   /** The scroll-to-bottom button: glide to the end and follow from here. */
   const jumpToEnd = useCallback(() => {
     setFollow(nextFollow(followRef.current, { type: 'jump-to-end' }));
-    sizeRoom();
     const end = settledEnd();
     if (reduceMotionRef.current) {
       cancelGlide();
@@ -1752,10 +1612,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       return;
     }
     glideTo(end);
-  }, [setFollow, sizeRoom, settledEnd, cancelGlide, markOwnScroll, glideTo]);
+  }, [setFollow, settledEnd, cancelGlide, markOwnScroll, glideTo]);
 
   // When turns appear:
-  // - a turn the reader just sent glides to the top of the list in one motion;
+  // - a turn the reader just sent glides into view in one motion;
   // - an opened session follows its end, unless a saved offset is restored;
   // - any other new turn (another client, a trigger) is followed when the
   //   thread was effectively at its end.
@@ -1780,8 +1640,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     if (firstOpen) {
       releasedByTouchRef.current = false;
       settledAtEndRef.current = false;
-      lastAnchorRef.current = null;
-      turnHeightsRef.current.clear();
       cancelGlide();
       if (savedScrollOffset > 0) {
         followRef.current = false;
@@ -1998,32 +1856,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
     [scheduleSettle],
   );
 
-  const handleTurnLayout = useCallback(
-    (id: string, height: number) => {
-      const prev = turnHeightsRef.current.get(id);
-      if (prev !== undefined && Math.abs(prev - height) < 0.5) return;
-      turnHeightsRef.current.set(id, height);
-      scheduleSettle();
-    },
-    [scheduleSettle],
-  );
-
-  // Footer content above the spacer (compaction marker, busy row) is part of
-  // the span. The wrapper always mounts, so an emptied footer reports 0.
-  const handleFooterContentLayout = useCallback(
-    (e: LayoutChangeEvent) => {
-      const height = e.nativeEvent.layout.height;
-      if (Math.abs(footerContentHeightRef.current - height) < 0.5) return;
-      footerContentHeightRef.current = height;
-      scheduleSettle();
-    },
-    [scheduleSettle],
-  );
-
-  const handleSpacerLayout = useCallback((e: LayoutChangeEvent) => {
-    renderedRoomRef.current = e.nativeEvent.layout.height;
-  }, []);
-
   // Question reply/reject handlers
   /** The asks API id of a parked question, refetching the asks once when it is not listed yet. */
   const parkedAskIdFor = useCallback(
@@ -2158,7 +1990,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
 
   // Only the working turn (`SessionLogTurn.live`) receives the status;
   // other turns get stable values, so their memoized rows skip stream renders.
-  // The room follows the displayed order. Every turn gets `pendingQuestions`
+  // Every turn gets `pendingQuestions`
   // (one stable store array) so a pending question tool part is hidden in
   // whichever turn holds it.
   // Whether the working turn's row is inside the viewport: off screen, its
@@ -2206,11 +2038,9 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
       // re-render every row on each stream delta.
       // An agent run's other turns draw nothing: the run's anchor folds them (KRTX-4732).
       const absorbed = agentRunLayout.absorbed.has(id);
-      const gap = suppressed || absorbed ? 0 : turnGapAt(layoutInputsRef.current.turns, index);
+      const gap = suppressed || absorbed ? 0 : turnGapAt(turnsRef.current, index);
       return (
-        <View
-          style={gap > 0 ? { marginTop: gap } : undefined}
-          onLayout={(e) => handleTurnLayout(id, e.nativeEvent.layout.height)}>
+        <View style={gap > 0 ? { marginTop: gap } : undefined}>
           {suppressed || absorbed ? null : (
           <SessionTurn
             turn={item}
@@ -2245,7 +2075,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         </View>
       );
     },
-    [agentRunLayout, lastCompactionTurnIndex, suppressWorkingBusy, turnGapAt, handleTurnLayout, sessionStatus, sessionId, pendingPermissions, pendingQuestions, handlePermissionReply, agentNames, handleFileMention, handleSessionMention, commands, rewindTarget, editPending, handleEditStart, handleEditCancel, handleEditSend, rewindDisabled, interruptedIds, failedSends, handleRetrySend, senderOf, workingTurnOnScreen, changesByTurn, changeRequestsOf, openChangeRequest, sessionAuthorOf, stoppedByOf],
+    [agentRunLayout, lastCompactionTurnIndex, suppressWorkingBusy, turnGapAt, sessionStatus, sessionId, pendingPermissions, pendingQuestions, handlePermissionReply, agentNames, handleFileMention, handleSessionMention, commands, rewindTarget, editPending, handleEditStart, handleEditCancel, handleEditSend, rewindDisabled, interruptedIds, failedSends, handleRetrySend, senderOf, workingTurnOnScreen, changesByTurn, changeRequestsOf, openChangeRequest, sessionAuthorOf, stoppedByOf],
   );
 
   const keyExtractor = useCallback((item: SessionLogTurn) => item.id, []);
@@ -2378,6 +2208,10 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
   // The header's avatar stack opens who can open this session.
   const participantsSheetRef = useRef<SheetRef>(null);
   const openParticipantsSheet = useCallback(() => participantsSheetRef.current?.open(), []);
+  const participantsLink = useMemo(
+    () => (projectId && projectSessionId ? { url: sessionWebUrl(projectId, projectSessionId), title } : null),
+    [projectId, projectSessionId, title],
+  );
   // No open path, nothing to open: the chip hides rather than dead-ends.
   const headerRelation = onOpenProjectSession ? (subAgentRelationValue ?? null) : null;
   const handleSubAgentRelationPress = useCallback(() => {
@@ -2430,7 +2264,12 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
         )}
       </FloatingMenuButton>
       <SubAgentListSheet ref={subAgentListSheetRef} subAgents={subAgents ?? EMPTY_PROJECT_SESSIONS} onSelect={handleSubAgentSelect} />
-      <SessionParticipantsSheet ref={participantsSheetRef} participants={participants} />
+      <SessionParticipantsSheet
+        ref={participantsSheetRef}
+        participants={participants}
+        link={participantsLink}
+        onAddPeople={onAddPeople}
+      />
       {projectId ? <ReviewDetailSheet ref={changeSheetRef} projectId={projectId} item={selectedChange} /> : null}
 
       {/* Messages + Fresh Session Hero — flat continuation of the page
@@ -2486,8 +2325,7 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
           }
           ListFooterComponent={
             <View>
-              {/* Footer content above the spacer — part of the anchor span. */}
-              <View onLayout={handleFooterContentLayout} className="px-4">
+              <View className="px-4">
                 {/* Web: the optimistic compaction marker, where the real
                     compaction turn will mount, until that turn exists. */}
                 {isCompacting && !hasCompactionTurn ? (
@@ -2505,8 +2343,6 @@ function SessionPageImpl({ sessionId, projectId, projectSessionId, onBack, onOpe
                 {/* Web `HeldMessageList` above the composer: messages another agent sent that wait on the person. */}
                 {projectId && projectSessionId ? <HeldMessages projectId={projectId} sessionId={projectSessionId} live={isBusy} /> : null}
               </View>
-              {/* The room (FACT 1): lets the newest turn pin near the top. */}
-              <View onLayout={handleSpacerLayout} style={{ height: room }} />
               {/* The height the floating composer covers. */}
               <Reanimated.View testID="session-list-end-padding" style={endPaddingStyle} />
             </View>

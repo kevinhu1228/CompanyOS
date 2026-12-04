@@ -491,6 +491,42 @@ describe('slack CLI', () => {
     // Same reason as above: this one spawns the CLI seven times.
   }, 30_000);
 
+  test('send with several --file flags posts every file and its --file-title in ONE upload request', async () => {
+    const a = join(tempDir, 'a.png');
+    const b = join(tempDir, 'b.png');
+    writeFileSync(a, 'image a');
+    writeFileSync(b, 'image b');
+    const sent = asObject(
+      await runSlack([
+        'send', '--channel', 'C', '--thread', 'T', '--text', 'x',
+        '--file', a, '--file-title', 'After: a',
+        '--file', b, '--file-title', 'After: b',
+      ]),
+    );
+    expect(sent).toMatchObject({ ok: true, channel: 'C' });
+    expect(world.uploads).toEqual([
+      {
+        channel: 'C',
+        thread_ts: 'T',
+        comment: 'x',
+        files: [
+          { filename: 'a.png', content_base64: Buffer.from('image a').toString('base64'), title: 'After: a' },
+          { filename: 'b.png', content_base64: Buffer.from('image b').toString('base64'), title: 'After: b' },
+        ],
+      },
+    ]);
+
+    // A --file-title with no --file before it, or two for one file, is refused before any upload.
+    for (const argv of [
+      ['--file-title', 'After: a', '--file', a],
+      ['--file', a, '--file-title', 'one', '--file-title', 'two'],
+    ]) {
+      const refused = asObject(await runSlack(['send', '--channel', 'C', ...argv], { ok: false }));
+      expect(String(refused.error)).toContain('--file-title titles the --file before it');
+    }
+    expect(world.uploads).toHaveLength(1);
+  }, 30_000);
+
   test('reports where thread replies go on every send path, and --force moves a foreign thread', async () => {
     world.sendBinding = { bound: true, thread_ts: '111.222', session_id: SESSION };
     const bound = asObject(await runSlack(['send', '--channel', 'U1', '--text', 'Approve?']));

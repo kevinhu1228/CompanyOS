@@ -13,7 +13,6 @@ let gitCommit:
       options: Parameters<typeof git.commitFileToBranch>[1];
     }
   | undefined;
-let contentsWrites = 0;
 
 let shaReads = 0;
 let shaError: Error | null = null;
@@ -37,9 +36,6 @@ mock.module('../github', () => ({
     if (shaError) throw shaError;
     return 'b'.repeat(40);
   },
-  commitFile: async () => {
-    contentsWrites += 1;
-  },
 }));
 
 const { commitManifest } = await import('./triggers');
@@ -59,7 +55,6 @@ const project = {
 beforeEach(() => {
   commitError = null;
   gitCommit = undefined;
-  contentsWrites = 0;
   shaReads = 0;
   shaError = null;
 });
@@ -95,7 +90,6 @@ describe('manifest compare-and-swap routing', () => {
       sha: 'a'.repeat(40),
       candidatePaths: ['kortix.yaml', 'kortix.yml'],
     });
-    expect(contentsWrites).toBe(0);
     expect(shaReads).toBe(0);
   });
 
@@ -204,7 +198,6 @@ describe('manifest compare-and-swap routing', () => {
   test('unguarded writes also pass through the validated git commit boundary', async () => {
     const result = await commitManifest(project, { path: 'kortix.yaml', raw: { connectors: [] } }, 'unguarded manifest write');
     expect(result).toEqual({ ok: true });
-    expect(contentsWrites).toBe(0);
     expect(shaReads).toBe(0);
     expect(gitCommit?.options.expectedFileRevision).toBeUndefined();
   });
@@ -213,6 +206,5 @@ describe('manifest compare-and-swap routing', () => {
     const { ManifestWriteRefusedError } = await import('../manifest-io');
     commitError = new ManifestWriteRefusedError('required connector', [{ path: 'config_validator', message: 'required connector', severity: 'error' }]);
     await expect(commitManifest(project, { path: 'kortix.yaml', raw: { connectors: [] } }, 'refused')).rejects.toBe(commitError);
-    expect(contentsWrites).toBe(0);
   });
 });

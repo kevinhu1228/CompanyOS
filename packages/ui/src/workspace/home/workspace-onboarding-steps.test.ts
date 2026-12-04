@@ -46,12 +46,14 @@ test('the note is sent with "other" only, trimmed', () => {
 });
 
 test('the wizard shows a step only when it has something to do', () => {
-  const base = { current: 'profile' as const, modelReady: false, chat: null };
+  const base = { current: 'profile' as const, modelReady: false, chat: null, invite: false };
   expect(visibleOnboardingSteps(base)).toEqual(['profile', 'model', 'apps']);
   // A runnable model hides the model step; a chat picked on /signup adds its step.
   expect(visibleOnboardingSteps({ ...base, modelReady: true, chat: 'slack' })).toEqual(['profile', 'chat', 'apps']);
   // The step on screen always stays in the list, so the progress never loses it.
   expect(visibleOnboardingSteps({ ...base, current: 'model', modelReady: true })).toEqual(['profile', 'model', 'apps']);
+  // A person who may invite members gets the invite step last.
+  expect(visibleOnboardingSteps({ ...base, invite: true })).toEqual(['profile', 'model', 'apps', 'invite']);
 });
 
 test('each use case names its own first apps, and "Something else" names none', () => {

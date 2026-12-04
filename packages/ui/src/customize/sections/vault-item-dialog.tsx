@@ -27,8 +27,6 @@ export interface VaultItemView {
   secret_fields: string[];
   key: { type: 'totp' | 'hotp'; digits: number; period?: number } | null;
   recovery_codes_left: number;
-  /** A person handed it over and no agent changed it since: people may edit it. */
-  added_by_person?: boolean;
 }
 
 interface FieldRow {
@@ -80,7 +78,7 @@ const groupCode = (code: string) => (code.length >= 6 ? `${code.slice(0, Math.ce
 const QR_MAX_BYTES = 5 * 1024 * 1024;
 
 /**
- * Add or change one item in an agent's vault: its login, its two-factor key
+ * Add or change one item in a vault account: its login, its two-factor key
  * and recovery codes, its note and secret fields. Every secret is write-only:
  * the dialog never reads one back. Adding a two-factor key shows the current
  * code once, because a site asks for one to finish turning two-factor on.
@@ -88,7 +86,8 @@ const QR_MAX_BYTES = 5 * 1024 * 1024;
 export function VaultItemDialog({
   projectId,
   slug,
-  agent,
+  account,
+  vaultLabel,
   item,
   open,
   onOpenChange,
@@ -96,7 +95,9 @@ export function VaultItemDialog({
 }: {
   projectId: string;
   slug: string;
-  agent: string;
+  /** The vault account every call runs in (a connection id). */
+  account: string;
+  vaultLabel: string;
   /** The item to change; null adds a new one. */
   item: VaultItemView | null;
   open: boolean;
@@ -141,7 +142,6 @@ export function VaultItemDialog({
         else if (f.value) fields[key] = f.value;
       }
       const saved = await runConnector<{ id: string; result: 'added' | 'updated' }>(projectId, slug, 'save_item', {
-        agent,
         ...(item ? { id: item.id } : {}),
         ...(site && site !== item?.issuer ? siteArgs(site) : {}),
         ...(!site && name && name !== item?.label ? { label: name } : {}),
@@ -149,27 +149,26 @@ export function VaultItemDialog({
         ...(draft.password ? { password: draft.password } : {}),
         ...(draft.note.trim() ? { secure_note: draft.note } : {}),
         ...(Object.keys(fields).length ? { secret_fields: fields } : {}),
-      });
+      }, { account });
       const id = saved.id;
       let code: { code: string; expiresAt: number | null } | null = null;
       if (draft.removeKey && item?.key) {
-        await runConnector(projectId, slug, 'remove_key', { agent, id });
+        await runConnector(projectId, slug, 'remove_key', { id }, { account });
       } else if (keyGiven) {
         const text = draft.keyText.trim();
         const added = await runConnector<{ caller_only?: { code?: string }; expires_in_seconds?: number }>(projectId, slug, 'add_key', {
-          agent,
           id,
           ...(draft.qr ? { qr_image: draft.qr.dataUrl } : /^otpauth:/i.test(text) ? { uri: text } : { secret: text }),
-        });
+        }, { account });
         if (added.caller_only?.code) {
           code = { code: added.caller_only.code, expiresAt: added.expires_in_seconds ? Date.now() + added.expires_in_seconds * 1000 : null };
         }
       }
       if (codes.length > 0 && !(draft.removeKey && item?.key)) {
-        await runConnector(projectId, slug, 'save_recovery_codes', { agent, id, recovery_codes: codes });
+        await runConnector(projectId, slug, 'save_recovery_codes', { id, recovery_codes: codes }, { account });
       }
       onSaved();
-      successToast(t(saved.result === 'updated' ? 'vaultUpdated' : 'vaultSaved', { agent }));
+      successToast(t(saved.result === 'updated' ? 'vaultUpdated' : 'vaultSaved', { vault: vaultLabel }));
       if (code) setSetupCode(code);
       else onOpenChange(false);
     } catch (error) {
@@ -193,7 +192,7 @@ export function VaultItemDialog({
         ) : (
           <>
             <ModalHeader>
-              <ModalTitle>{editing ? t('vaultEditTitle', { label: item.label }) : t('vaultAddTitle', { agent })}</ModalTitle>
+              <ModalTitle>{editing ? t('vaultEditTitle', { label: item.label }) : t('vaultAddTitle', { vault: vaultLabel })}</ModalTitle>
               <ModalDescription>{editing ? t('vaultEditDescription') : t('vaultAddDescription')}</ModalDescription>
             </ModalHeader>
             <form
@@ -203,13 +202,16 @@ export function VaultItemDialog({
               }}
               autoComplete="off"
             >
-              <ModalBody className="max-h-[60vh] overflow-y-auto pt-1">
-                <Tabs value={tab} onValueChange={setTab}>
-                  <TabsList className="mb-4">
+              <Tabs value={tab} onValueChange={setTab}>
+                {/* Outside the scrolling body, so the scroll area never clips the tab bar. */}
+                <div className="px-5 pb-4">
+                  <TabsList variant="segmented" className="w-full" aria-label={t('vaultTabsLabel')}>
                     <TabsTrigger value="login">{t('vaultTabLogin')}</TabsTrigger>
                     <TabsTrigger value="twofa">{t('vaultTabTwoFactor')}</TabsTrigger>
                     <TabsTrigger value="more">{t('vaultTabNoteFields')}</TabsTrigger>
                   </TabsList>
+                </div>
+                <ModalBody className="max-h-[60vh] overflow-y-auto">
 
                   <TabsContent value="login">
                     <FieldGroup>
@@ -218,12 +220,6 @@ export function VaultItemDialog({
                         <Input id="vault-site" value={draft.site} placeholder={t('vaultSitePlaceholder')} onChange={(e) => set({ site: e.target.value })} autoFocus />
                         <FieldDescription>{t('vaultSiteHint')}</FieldDescription>
                       </Field>
-                      {site ? null : (
-                        <Field>
-                          <FieldLabel htmlFor="vault-name">{t('vaultName')}</FieldLabel>
-                          <Input id="vault-name" value={draft.name} placeholder={t('vaultNamePlaceholder')} onChange={(e) => set({ name: e.target.value })} />
-                        </Field>
-                      )}
                       <Field>
                         <FieldLabel htmlFor="vault-login">{t('vaultLogin')}</FieldLabel>
                         <Input id="vault-login" value={draft.login} placeholder={t('vaultLoginPlaceholder')} onChange={(e) => set({ login: e.target.value })} />
@@ -316,6 +312,14 @@ export function VaultItemDialog({
 
                   <TabsContent value="more">
                     <FieldGroup>
+                      {site ? null : (
+                        // A note with no site is found by its name.
+                        <Field>
+                          <FieldLabel htmlFor="vault-name">{t('vaultName')}</FieldLabel>
+                          <Input id="vault-name" value={draft.name} placeholder={t('vaultNamePlaceholder')} onChange={(e) => set({ name: e.target.value })} />
+                          <FieldDescription>{t('vaultNameHint')}</FieldDescription>
+                        </Field>
+                      )}
                       <Field>
                         <FieldLabel htmlFor="vault-note">{t('vaultNote')}</FieldLabel>
                         <Textarea
@@ -380,8 +384,8 @@ export function VaultItemDialog({
                       </Field>
                     </FieldGroup>
                   </TabsContent>
-                </Tabs>
-              </ModalBody>
+                </ModalBody>
+              </Tabs>
               <ModalFooter className="sm:justify-between">
                 <Button type="button" variant="outline-ghost" onClick={() => onOpenChange(false)} disabled={pending}>
                   {t('vaultCancel')}

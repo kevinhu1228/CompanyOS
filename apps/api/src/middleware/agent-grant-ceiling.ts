@@ -1,7 +1,8 @@
 /**
  * The grant-escalation gate as route handlers call it: the governed agent
  * writer read off the request. The escalation rule is `assertNoGrantEscalationBy`
- * in `iam/agent-grant-ceiling.ts`, which re-exports these names.
+ * in `iam/agent-grant-ceiling.ts`. Route handlers import these names from here:
+ * that module does not re-export them, so the worker never loads this one.
  *
  * A module of its own, apart from `agent-scope.ts`: `iam/agent-scope.ts`
  * re-exports that one, and an import of the IAM engine from there would load

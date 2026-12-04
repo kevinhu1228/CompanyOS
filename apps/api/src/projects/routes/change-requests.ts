@@ -10,6 +10,7 @@ import {
   decodeChangeRequestCursor,
   getCrById,
   insertChangeRequest,
+  AUTO_MERGE_ORIGIN_KEY,
   listChangeRequestsForProject,
   recordRequestedChange,
   serializeChangeRequest,
@@ -31,6 +32,8 @@ import {
   loadProjectForUser,
 } from '../lib/access';
 import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
+import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
+import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
 import { PROJECT_ACTIONS } from '../../iam';
 import { callerKortixSessionId } from '../../middleware/caller-session';
@@ -259,9 +262,10 @@ export function registerChangeRequestsRoutes(): void {
       }
       let originSessionId = originDecision.originSessionId;
       let sessionBaseRef: string | null = null;
+      let sessionBranch: string | null = null;
       if (originSessionId) {
         const [sessionRow] = await db
-          .select({ sessionId: projectSessions.sessionId, baseRef: projectSessions.baseRef })
+          .select({ sessionId: projectSessions.sessionId, baseRef: projectSessions.baseRef, branchName: projectSessions.branchName })
           .from(projectSessions)
           .where(
             and(
@@ -277,6 +281,7 @@ export function registerChangeRequestsRoutes(): void {
           originSessionId = null;
         } else {
           sessionBaseRef = normalizeString(sessionRow.baseRef);
+          sessionBranch = sessionRow.branchName;
         }
       }
 
@@ -332,6 +337,22 @@ export function registerChangeRequestsRoutes(): void {
         );
       }
 
+      // Auto-merge applies only to a request the session's own credential
+      // opened from the session's own branch while the flag is on: the marker
+      // is that proof. A person who names a session as the origin never gets
+      // it, nor does a request from any other branch (what is on it is not
+      // the session's own work). The run reads the token this request
+      // authenticated with, by id: never one named in the body.
+      const tokenId = (c.get('iamTokenId') as string | undefined) ?? null;
+      const automergeOrigin =
+        actorIsSession &&
+        originSessionId &&
+        tokenId &&
+        sessionBranch !== null &&
+        headRef === sessionBranch &&
+        resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge')
+          ? originSessionId
+          : null;
       // Atomically allocate the next per-project number and insert, retrying
       // on a unique-constraint collision (only happens under racing opens).
       const inserted = await insertChangeRequest({
@@ -345,10 +366,48 @@ export function registerChangeRequestsRoutes(): void {
         baseCommitSha: baseSha,
         originSessionId,
         createdBy: loaded.userId,
+        ...(automergeOrigin ? { metadata: { [AUTO_MERGE_ORIGIN_KEY]: automergeOrigin } } : {}),
       });
       if (!inserted) return c.json({ error: 'Failed to allocate CR number' }, 500);
 
-      return c.json(serializeChangeRequest(inserted), 201);
+      // Auto-merge (change-request-automerge.ts): with the project flag
+      // `change_request_automerge` on, a request this agent session opened
+      // merges now when the agent holds `project.config.automerge`, or stays
+      // open with `auto_merge.reason`. Flag off, or a person outside a
+      // session: null, and the response is the row as inserted. The run gets
+      // `CREATE_AUTOMERGE_BUDGET_MS` of the request deadline; past it the
+      // answer is the row as it stands and the run finishes in the background
+      // (its lease keeps a push from starting a second one). The session gets
+      // no merge notice when this answer already says `merged`.
+      let afterAutoMerge: typeof inserted | null = null;
+      if (automergeOrigin && tokenId && headSha) {
+        let answered = false;
+        const leaseTaken = Promise.withResolvers<void>();
+        const run = autoMergeChangeRequest({
+          project: loaded.row,
+          cr: inserted,
+          session: { sessionId: automergeOrigin, tokenId },
+          // The head resolved above: the run merges only that commit.
+          expectedHeadSha: headSha,
+          retries: 'none',
+          notifyOriginSession: () => answered,
+          onLeaseTaken: () => leaseTaken.resolve(),
+        });
+        // The budget counts from the moment the run holds the lease, so an
+        // answer past it reads the row as `checking`.
+        const outcome = await Promise.race([
+          run.then((row) => ({ row })),
+          leaseTaken.promise.then(() => Bun.sleep(createAutomergeBudgetMs())).then(() => null),
+        ]);
+        if (outcome) {
+          afterAutoMerge = outcome.row;
+        } else {
+          answered = true;
+          afterAutoMerge = await getCrById(inserted.crId, projectId);
+        }
+      }
+
+      return c.json(serializeChangeRequest(afterAutoMerge ?? inserted), 201);
     },
   );
 

@@ -42,7 +42,17 @@ mock.module('../shared/db', () => ({
 let projectConfig: { agents: Array<{ name: string; description?: string | null; mode?: string | null; enabled?: boolean }>; agent_discovery?: string } = { agents: [] };
 mock.module('../projects/lib/git', () => ({ withProjectGitAuth: async (p: unknown) => p }));
 // No saved config summary: the governance below reads the live config.
-mock.module('../projects/surface', () => ({ savedProjectConfig: async () => null }));
+mock.module('../projects/surface', () => ({
+  savedProjectConfig: async () => null,
+  // The live config's store (`configReaderAt`): git, with no files.
+  configReaderAt: async () => ({ store: 'git', version: undefined, listFiles: async () => [] }),
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+}));
 mock.module('../projects/git', () => ({
   listRepoFiles: async () => [],
   loadProjectConfig: async () => projectConfig,

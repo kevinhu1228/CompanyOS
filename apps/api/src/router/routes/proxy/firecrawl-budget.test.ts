@@ -12,7 +12,6 @@ let upstream: Array<{ url: string; body: any }> = [];
 let currentBody = '';
 
 mock.module('./helpers', () => ({
-  webSearchDataBoundaryRefusal: async () => null,
   tryAuthenticate: async () => ({ isKortixUser: true, accountId: 'acct-synthetic' }),
   buildForwardHeaders: () => new Headers(),
   getRequestBody: async () => currentBody,

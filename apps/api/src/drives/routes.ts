@@ -1631,6 +1631,22 @@ function refuseRestoreAcrossProjectFolder(caller: Caller): void {
   );
 }
 
+/**
+ * A restore rewrites every person's own folder too (`/Users/<name>`). Those
+ * are private from admins unless the account's owner turned on oversight
+ * (`subject.adminPeople`), so without it an admin may restore only a Drive
+ * that holds no other person's folder (403 `restore_crosses_people_folders`).
+ */
+function refuseRestoreAcrossPeopleFolders(caller: Caller): void {
+  if (caller.subject.adminPeople) return;
+  const othersFolder = caller.grants.some(
+    (g) => g.source === 'system' && g.principalType === 'user' && personalFolderOf(g.path) === g.path && g.path !== caller.personalFolder,
+  );
+  if (othersFolder) {
+    fail(403, "Restoring Files would rewrite other people's own folders. A workspace owner can let admins open them in Security.", 'restore_crosses_people_folders');
+  }
+}
+
 // GET /v1/drives/:driveId/versions
 drivesApp.openapi(
   createRoute({
@@ -1672,6 +1688,7 @@ drivesApp.openapi(
     description:
       'Project admins only. Adds a new version whose files equal the chosen one. Later versions stay in the history. ' +
       'With a private channel in the project: an admin outside one gets 403 and a version older than a private channel’s last change gets 409, both `restore_crosses_private_channel`. ' +
+      'While the Drive holds another person’s own folder, an admin without the account’s oversight policy gets 403 `restore_crosses_people_folders`. ' +
       'Once the project folder import made `/Project`: an admin who cannot write it gets 403 `restore_crosses_project_folder`.',
     ...auth,
     request: {
@@ -1688,6 +1705,7 @@ drivesApp.openapi(
     const versionNotFound = (): never => fail(404, 'Version not found');
     refuseRestoreAcrossProjectFolder(caller);
     await refuseRestoreAcrossPrivateChannels(caller, versionId, versionNotFound);
+    refuseRestoreAcrossPeopleFolders(caller);
     try {
       await readDriveVolume(caller.drive, (volume) => restoreVolume(volume, versionId), versionNotFound);
     } catch (err) {

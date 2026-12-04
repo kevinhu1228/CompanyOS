@@ -19,6 +19,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import { supabaseAuth } from '../middleware/auth';
 import { auth, ErrorSchema, errors, json, lenientBody, makeOpenApiApp } from '../openapi';
 import {
+  DATA_BOUNDARY_FIELD,
   ProjectSchema,
   createWorkspace,
   listCallerWorkspaces,
@@ -116,6 +117,7 @@ const CREATE_FIELDS = {
   default_branch: z.string().optional().openapi({ description: 'Default branch. Default main.' }),
   seed_starter: z.boolean().optional().openapi({ description: 'Set false when the client makes the first commit itself.' }),
   idempotency_key: z.string().optional().openapi({ description: 'Makes a retry safe: the same key answers the workspace it created.' }),
+  data_boundary: DATA_BOUNDARY_FIELD,
 };
 
 export const workspacesRootApp = makeOpenApiApp<AppEnv>();

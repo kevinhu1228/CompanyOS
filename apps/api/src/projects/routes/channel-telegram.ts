@@ -27,7 +27,6 @@ import { auth, errors, json } from '../../openapi';
 import { AnyObject, projectsApp } from '../lib/app';
 import type { AppEnv } from '../../types';
 import { channelContext, channelNotConnected, registerChannelAccessRoutes } from './channel-access';
-import { dataBoundaryRefusal, projectDataBoundary } from '../../accounts/data-boundary';
 
 const UserIds = z.array(z.string().regex(TELEGRAM_USER_ID)).max(CHANNEL_MAX_ALLOWED_USERS);
 
@@ -76,7 +75,6 @@ export function registerChannelTelegramRoutes(): void {
     async (c: Context<AppEnv>) => {
       const ctx = await channelContext(c, PROJECT_ACTIONS.PROJECT_CONNECTOR_WRITE);
       if (ctx.response) return ctx.response;
-      if (await projectDataBoundary(ctx.projectId)) return c.json(dataBoundaryRefusal('channels'), 403);
       const body = (await c.req.json().catch(() => null)) as { bot_token?: unknown; allowed_user_ids?: unknown } | null;
       const token = typeof body?.bot_token === 'string' ? body.bot_token.trim() : '';
       if (!TELEGRAM_TOKEN_PATTERN.test(token)) {

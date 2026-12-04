@@ -36,6 +36,8 @@ mock.module('../projects/lib/git', () => ({
     resolverCalls.push(projectId);
     return { repoUrl: upstream, token: 'resolved-sentinel-token', headers: {} };
   },
+  // projects/config-volume/project-folder-import.ts imports it; never called here.
+  withProjectGitAuth: async (row: unknown) => row,
 }));
 
 const { refreshMirror, repoCachePath } = await import('../projects/git/mirror');

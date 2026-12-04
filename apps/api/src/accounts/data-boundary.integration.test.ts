@@ -3,9 +3,10 @@
  * a write.
  *
  * - The write guard (migration 20261202205151102) refuses a Composio or
- *   Pipedream connection, a connector that turns into one, a chat channel
- *   install, Files outside the home region, and a session sandbox outside the
- *   EU while the switch is on, whatever route writes the row.
+ *   Pipedream connection, a connector that turns into one, Files outside the
+ *   home region, and a session sandbox outside the EU while the switch is on,
+ *   whatever route writes the row. A chat channel install passes (migration
+ *   20261203230619826): channels work through the United States.
  * - The turn-on (`enableAccountDataBoundary`) and a guarded write racing it
  *   are ordered by the account row lock: the write lands before the blocker
  *   read and the switch stays off, or it waits and is refused.
@@ -145,9 +146,9 @@ describe('the write guard', () => {
     ).toBeNull();
   });
 
-  test('with the switch on, a channel install, a Composio connection and US Files are refused', async () => {
+  test('with the switch on, a channel install passes; a Composio connection and US Files are refused', async () => {
     await setAccountDataBoundary(team.account_id, 'eu');
-    expect(await refusalOf(install('T-on'))).toBe('channels');
+    expect(await refusalOf(install('T-on'))).toBeNull();
     expect(await refusalOf(db.insert(connectorConnections).values(connection(composioConnector, 'on', 'active')))).toBe('connectors');
     expect(
       await refusalOf(
@@ -155,7 +156,7 @@ describe('the write guard', () => {
       ),
     ).toBe('sandbox_region');
     const left = await db.select().from(chatInstalls).where(eq(chatInstalls.projectId, team.project_id));
-    expect(left).toHaveLength(0);
+    expect(left).toHaveLength(1);
   });
 
   test('with the switch on, a revoked Composio account stays revoked: reactivating it is refused, revoking and renaming pass', async () => {
@@ -253,14 +254,14 @@ describe('the turn-on', () => {
     expect(await accountDataBoundary(team.account_id)).toBe('eu');
   });
 
-  test('an existing channel install blocks it, and the switch stays off', async () => {
+  test('a connected channel does not block it: channels work through the United States', async () => {
     await install('T-existing');
     const result = await enableAccountDataBoundary(team.account_id);
-    expect(result.blockers.map((blocker) => blocker.id)).toEqual(['channel']);
-    expect(await accountDataBoundary(team.account_id)).toBeNull();
+    expect(result.blockers).toEqual([]);
+    expect(await accountDataBoundary(team.account_id)).toBe('eu');
   });
 
-  test('an install that starts while the turn-on holds the lock waits, then is refused', async () => {
+  test('a Composio connection that starts while the turn-on holds the lock waits, then is refused', async () => {
     const release = deferred();
     const locked = deferred();
     // The turn-on's shape: lock the row, read, write, commit.
@@ -271,11 +272,11 @@ describe('the turn-on', () => {
       await tx.execute(sql`update kortix.accounts set data_boundary = 'eu' where account_id = ${team.account_id}`);
     });
     await locked.promise;
-    const racing = refusalOf(install('T-racing'));
+    const racing = refusalOf(db.insert(connectorConnections).values(connection(composioConnector, 'racing', 'active')));
     await lockWaiterAppears();
     release.resolve();
     await turnOn;
-    expect(await racing).toBe('channels');
+    expect(await racing).toBe('connectors');
     expect(await accountDataBoundary(team.account_id)).toBe('eu');
   });
 
@@ -298,11 +299,11 @@ describe('the turn-on', () => {
     expect(await accountDataBoundary(team.account_id)).toBe('eu');
   });
 
-  test('a turn-on that starts while an install is uncommitted waits, then sees it and stays off', async () => {
+  test('a turn-on that starts while a Composio connection is uncommitted waits, then sees it and stays off', async () => {
     const release = deferred();
     const inserted = deferred();
     const installing = db.transaction(async (tx) => {
-      await tx.insert(chatInstalls).values({ platform: 'slack', platformTeamId: 'T-first', projectId: team.project_id });
+      await tx.insert(connectorConnections).values(connection(composioConnector, 'first', 'active'));
       inserted.resolve();
       await release.promise;
     });
@@ -312,7 +313,7 @@ describe('the turn-on', () => {
     release.resolve();
     await installing;
     const result = await turnOn;
-    expect(result.blockers.map((blocker) => blocker.id)).toEqual(['channel']);
+    expect(result.blockers.map((blocker) => blocker.id)).toEqual(['connector']);
     expect(await accountDataBoundary(team.account_id)).toBeNull();
   });
 

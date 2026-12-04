@@ -77,6 +77,8 @@ import { kickProjectTemplatePrebuilds } from '../snapshots/builder';
 import type { AccountRole, ProjectRole } from './access';
 import type { AnalyticsSource } from '../middleware/analytics-source';
 import { captureProductEvent } from '../shared/product-analytics';
+import { recordAuditEvent } from '../shared/audit';
+import { enableAccountDataBoundary } from '../accounts/data-boundary';
 import {
   type NewWorkspaceCaller,
   newWorkspaceCallerDenial,
@@ -167,10 +169,82 @@ export interface ProvisionContext {
   source?: AnalyticsSource;
 }
 
+/** The 400 code for a `data_boundary` other than `'eu'` or null. */
+export const INVALID_DATA_BOUNDARY_CODE = 'invalid_data_boundary';
+
+/**
+ * `data_boundary` on a new workspace: `'eu'` starts the workspace inside the
+ * EU data boundary (accounts/data-boundary.ts). Absent or null: off.
+ */
+function requestedDataBoundary(body: Record<string, unknown>): { boundary: 'eu' | null } | { result: ProvisionResult } {
+  const value = body.data_boundary ?? body.dataBoundary ?? null;
+  if (value === null || value === 'eu') return { boundary: value };
+  return {
+    result: {
+      status: 400,
+      body: { error: "data_boundary must be 'eu' or null", code: INVALID_DATA_BOUNDARY_CODE },
+    },
+  };
+}
+
+/**
+ * `data_boundary` on a provision into an EXISTING account (an API key, or a
+ * named account that has no project yet): refused, never ignored. The switch
+ * of an existing account changes only through `PATCH
+ * /v1/accounts/:id/data-boundary`, which checks who may change it and what
+ * blocks it.
+ */
+export function dataBoundaryOnExistingAccount(body: Record<string, unknown>): ProvisionResult | null {
+  const value = body.data_boundary ?? body.dataBoundary ?? null;
+  if (value === null) return null;
+  return {
+    status: 400,
+    body: {
+      error: 'data_boundary applies only to a new workspace. Turn the EU data boundary on in Security instead.',
+      code: INVALID_DATA_BOUNDARY_CODE,
+    },
+  };
+}
+
+/**
+ * Turns the EU data boundary on for a new workspace's account before it holds
+ * a project: before its Files, config volume or first sandbox exist, so each
+ * is created in the EU and nothing can block the switch. Only while the
+ * account has no project yet: a replay of a create that already provisioned
+ * keeps the first create's choice (the idempotency key names the attempt, not
+ * the payload). Audited like the switch (`account.data_boundary.enable`).
+ */
+async function startInsideDataBoundary(accountId: string, userId: string): Promise<ProvisionResult | null> {
+  const [project] = await db.select({ projectId: projectsView.projectId }).from(projectsView).where(eq(projectsView.accountId, accountId)).limit(1);
+  if (project) return null;
+  const { before, blockers } = await enableAccountDataBoundary(accountId);
+  if (blockers.length) {
+    // A new account holds nothing outside the EU; this answers what the switch would.
+    return {
+      status: 409,
+      body: { error: 'The EU data boundary cannot turn on for this workspace.', code: 'data_boundary_blocked', blockers },
+    };
+  }
+  if (before !== 'eu') {
+    await recordAuditEvent({
+      accountId,
+      actorUserId: userId,
+      action: 'account.data_boundary.enable',
+      resourceType: 'account',
+      resourceId: accountId,
+      before: { data_boundary: null },
+      after: { data_boundary: 'eu' },
+    });
+  }
+  return null;
+}
+
 /**
  * The context for `new_workspace: true`. The request checks run FIRST, so an
- * invalid name never creates an account; then the account is picked or
- * created (`./new-workspace.ts`). The caller is that account's owner.
+ * invalid name or `data_boundary` never creates an account; then the account
+ * is picked or created (`./new-workspace.ts`). The caller is that account's
+ * owner. `data_boundary: 'eu'` turns the switch on before anything is
+ * provisioned into the account.
  */
 export async function buildNewWorkspaceProvisionContext(
   body: Record<string, unknown>,
@@ -180,11 +254,17 @@ export async function buildNewWorkspaceProvisionContext(
   if (denial) return { result: denial };
   const conflict = newWorkspaceConflict(body);
   if (conflict) return { result: conflict };
+  const boundary = requestedDataBoundary(body);
+  if ('result' in boundary) return boundary;
   const validated = await validateProvisionRequest(body);
   if ('result' in validated) return validated;
   const account = await resolveNewWorkspaceAccount(caller, validated.request.name, validated.request.idempotencyKey);
   if (!account.ok) return { result: account.result };
   setContextField('accountId', account.accountId);
+  if (boundary.boundary) {
+    const refused = await startInsideDataBoundary(account.accountId, caller.userId);
+    if (refused) return { result: refused };
+  }
   return {
     ctx: {
       body,

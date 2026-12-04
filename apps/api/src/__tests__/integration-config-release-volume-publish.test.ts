@@ -29,6 +29,7 @@ const { MemoryConfigReleaseLedger } = await import('../config-releases/__tests__
 const { agentConfigEtag } = await import('../projects/lib/compile-agent-config');
 const envBuild = await import('../projects/lib/session-sandbox-env-build');
 const { seedSession } = await import('./helpers/integration-fixtures');
+const archiveStore = await import('../config-releases/store');
 
 useVolumeReleaseFixture('integration-config-release-volume-publish');
 
@@ -102,6 +103,7 @@ describe('publish', () => {
     /** One env build of a new session, its config release env, and the head row after the publishes it started. */
     const provision = async (projectId: string, configPin: string | null, agentName = 'from-volume') => {
       const publishes: Array<Promise<unknown>> = [];
+      const archive = spyOn(archiveStore, 'getConfigArchiveStore').mockReturnValue(store);
       const publish = spyOn(publishModule, 'schedulePublish').mockImplementation((id, ref, commit) => {
         publishes.push(rowOf(id).then((row) => publishConfigRelease(gitProject(row), ref, commit ?? null, deps)));
       });
@@ -117,6 +119,7 @@ describe('publish', () => {
         return { release: 'KORTIX_CONFIG_RELEASE' in env, publishes: publishes.length, row: (await readReleaseHead(projectId, 'main'))!.sourceCommit };
       } finally {
         publish.mockRestore();
+        archive.mockRestore();
       }
     };
 

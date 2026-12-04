@@ -21,8 +21,8 @@ reviewable and self-hostable.
   many run in parallel without touching each other.
 - Work runs three ways: on demand (ask in chat), human-assisted (the agent
   asks for the decisions that matter) and automated (a schedule or an event).
-- A change to the workspace itself lands through a change request a person
-  reviews, so the company improves one reviewed change at a time.
+- Session work reaches `main` through a change request. Merge is
+  default-deny for agents.
 
 ## Capability map
 
@@ -53,8 +53,8 @@ reviewable and self-hostable.
   to the other agents. They run in parallel and share one company memory.
 - **Real output.** Agents run on real computers, return finished files and
   deployed sites, and act in connected tools.
-- **Reviewed improvement.** Every lasting change to the workspace is a change
-  request a person approves.
+- **Change requests.** Session work reaches `main` through a change request.
+  Merge is default-deny for agents.
 - **Open.** Open source and self-hostable: your data, your models, your
   infrastructure.
 

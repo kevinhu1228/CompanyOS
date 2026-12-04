@@ -29,13 +29,19 @@ mock.module('../../shared/db', () => ({
     }),
   },
 }));
+// Spread the real module: modules this test loads read its other exports (isAgentLaunchableForProject).
+const realSecretGrant = await import('./secret-grant');
 mock.module('./secret-grant', () => ({
+  ...realSecretGrant,
   resolveSessionSecretGrant: async () => {
     reads.grant += 1;
     return 'all' as const;
   },
 }));
+// Spread the real module: modules this test loads read its other exports (requestAgentPrincipalReach).
+const realPersonalResources = await import('./personal-resources');
 mock.module('./personal-resources', () => ({
+  ...realPersonalResources,
   resolveSessionPersonalOwner: async () => {
     reads.owner += 1;
     return 'user-1';

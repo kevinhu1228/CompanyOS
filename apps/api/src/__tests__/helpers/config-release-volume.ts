@@ -11,26 +11,26 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn } from 'bun:t
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 
-const tar = await import('tar');
-const { eq } = await import('drizzle-orm');
-const { projects } = await import('@kortix/db');
-const { db } = await import('../../shared/db');
-const { projectsView } = await import('../../workspaces/rows');
-const { fakePlatinum, workspaceWithVolume } = await import('./fake-config-volume');
-const { createLocalGitUpstream } = await import('./local-git-upstream');
-const gitApi = await import('../../projects/git');
-const gitFiles = await import('../../projects/git/files');
-const mirror = await import('../../projects/git/mirror');
-const commits = await import('../../projects/git/commits');
-const { gitConfigSource } = await import('../../projects/config-source/git');
-const { buildConfigRelease, __clearConfigReleaseCachesForTests, CONFIG_RELEASE_FORMAT_V3, treeJobs } = await import('../../config-releases/builder');
-const { __clearVolumeTreesForTests } = await import('../../config-releases/volume-release');
-const { servedConfigVolumeHead } = await import('../../projects/lib/config-volume-head');
-const { resolveDesiredRelease } = await import('../../config-releases/desired');
-const { loadAgentRosterAtCommit } = await import('../../config-releases/agent-roster');
-const { MemoryConfigArchiveStore, MemoryConfigReleaseLedger } = await import('../../config-releases/__tests__/fakes');
-const { __resetCompiledAtCommitForTests } = await import('../../projects/lib/compile-agent-config');
-const publishModule = await import('../../config-releases/publish');
+import * as tar from 'tar';
+import { eq } from 'drizzle-orm';
+import { projects } from '@kortix/db';
+import { db } from '../../shared/db';
+import { projectsView } from '../../workspaces/rows';
+import { fakePlatinum, workspaceWithVolume } from './fake-config-volume';
+import { createLocalGitUpstream } from './local-git-upstream';
+import * as gitApi from '../../projects/git';
+import * as gitFiles from '../../projects/git/files';
+import * as mirror from '../../projects/git/mirror';
+import * as commits from '../../projects/git/commits';
+import { gitConfigSource } from '../../projects/config-source/git';
+import { buildConfigRelease, __clearConfigReleaseCachesForTests, CONFIG_RELEASE_FORMAT_V3, treeJobs } from '../../config-releases/builder';
+import { __clearVolumeTreesForTests } from '../../config-releases/volume-release';
+import { servedConfigVolumeHead } from '../../projects/lib/config-volume-head';
+import { resolveDesiredRelease } from '../../config-releases/desired';
+import { loadAgentRosterAtCommit } from '../../config-releases/agent-roster';
+import { MemoryConfigArchiveStore, MemoryConfigReleaseLedger } from '../../config-releases/__tests__/fakes';
+import { __resetCompiledAtCommitForTests } from '../../projects/lib/compile-agent-config';
+import * as publishModule from '../../config-releases/publish';
 
 export const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 export const manifest = (agent: string) =>

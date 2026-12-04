@@ -10,6 +10,7 @@
 import { describe, expect, test } from 'bun:test';
 import {
   MAX_COMMAND_SECTION_BYTES,
+  acceptedRefsOf,
   encodeReportStatus,
   isCreate,
   isDelete,
@@ -228,6 +229,75 @@ describe('encodeReportStatus', () => {
       encodeReportStatus([{ ref: 'refs/heads/main', reason: '\n\n' }], { sideband: false }),
     ).toString('latin1');
     expect(out).toContain('ng refs/heads/main rejected');
+  });
+});
+
+describe('acceptedRefsOf', () => {
+  /**
+   * The answer `git http-backend` (git/2.50.1) sent on 2026-12-03 to a real
+   * `git push` of `refs/heads/accepted` and `refs/heads/refused`, an `update`
+   * hook refusing the second: progress on band 2, the report on band 1, the
+   * report's flush inside band 1, then the outer flush.
+   */
+  const REAL_ANSWER =
+    '001e\x02refused by the test hook\n' +
+    '0037\x02error: hook declined to update refs/heads/refused\n' +
+    '005a\x01000eunpack ok\n001bok refs/heads/accepted\n0028ng refs/heads/refused hook declined\n0000' +
+    '0000';
+  const bytes = (s: string) => Buffer.from(s, 'latin1');
+  /** A sideband answer carrying `report` on band 1. */
+  const onBand1 = (report: string) => pktLineStr(`\x01${report}`) + '0000';
+
+  test('the real answer: only the ref the upstream took is accepted', () => {
+    expect(acceptedRefsOf(bytes(REAL_ANSWER), { sideband: true })).toEqual(new Set(['refs/heads/accepted']));
+  });
+
+  test('a report split across band-1 packets reads whole', () => {
+    const report = '000eunpack ok\n001bok refs/heads/accepted\n0000';
+    const split = pktLineStr(`\x01${report.slice(0, 9)}`) + pktLineStr(`\x02progress\n`) + pktLineStr(`\x01${report.slice(9)}`) + '0000';
+    expect(acceptedRefsOf(bytes(split), { sideband: true })).toEqual(new Set(['refs/heads/accepted']));
+  });
+
+  test('the proxy\'s own report reads the same, with and without sideband', () => {
+    const reports = [{ ref: 'refs/heads/a' }, { ref: 'refs/heads/b', reason: 'denied' }];
+    for (const sideband of [true, false]) {
+      expect(acceptedRefsOf(encodeReportStatus(reports, { sideband }), { sideband })).toEqual(new Set(['refs/heads/a']));
+    }
+  });
+
+  test('anything that is not one whole report accepts no ref', () => {
+    const report = '000eunpack ok\n001bok refs/heads/accepted\n0000';
+    for (const [answer, sideband] of [
+      // A sideband answer read as a bare report, and the reverse.
+      [REAL_ANSWER, false],
+      [report, true],
+      // The pack did not unpack: no ref moved.
+      [onBand1('0024unpack index-pack abnormal exit\n001bok refs/heads/accepted\n0000'), true],
+      // A fatal error on band 3.
+      [pktLineStr('\x03fatal: out of space\n') + '0000', true],
+      // Cut short: no flush after the report, or no outer flush.
+      ['000eunpack ok\n001bok refs/heads/accepted\n', false],
+      [REAL_ANSWER.slice(0, -4), true],
+      // Bytes after the final flush, a line the grammar has no place for, no report at all.
+      [`${report}${pktLineStr('junk')}`, false],
+      [`000eunpack ok\n001bok refs/heads/accepted\n${pktLineStr('unknown line\n')}0000`, false],
+      ['', false],
+      ['0000', true],
+    ] as const) {
+      expect(acceptedRefsOf(bytes(answer), { sideband })).toBeNull();
+    }
+  });
+
+  test('report-status-v2: a ref whose update a hook changed (option lines) is not accepted', () => {
+    const answer = onBand1(
+      '000eunpack ok\n' +
+        '001bok refs/heads/accepted\n' +
+        pktLineStr('ok refs/for/main\n') +
+        pktLineStr('option refname refs/changes/1/1\n') +
+        pktLineStr(`option new-oid ${NEW}\n`) +
+        '0000',
+    );
+    expect(acceptedRefsOf(bytes(answer), { sideband: true })).toEqual(new Set(['refs/heads/accepted']));
   });
 });
 

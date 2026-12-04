@@ -883,12 +883,15 @@ flow('GW-MANAGED-1', {
   });
 
   let managed: string[] = [];
+  let vision = new Set<string>();
   await ctx.step('the picker offers DeepSeek V4.1 Flash and GLM 5.3 Flash as image-capable managed models, not the retired Kimi K3, and no OpenAI or Anthropic model', async () => {
     const picker = await owner.get('/v1/workspaces/:projectId/model-picker', { params });
     picker.status(200);
     const models = picker.json<{ models: Record<string, { name?: string; attachment?: boolean; enabled?: boolean }> }>()
       .models;
     managed = Object.keys(models).filter((id) => !id.includes('/'));
+    // A text-only managed model (Ergo 1.0: Platinum lists input ["text"]) has attachment false.
+    vision = new Set(managed.filter((id) => models[id]?.attachment === true));
     for (const [id, name] of [
       ['deepseek-v4.1-flash', 'DeepSeek V4.1 Flash'],
       ['glm-5.3-flash', 'GLM 5.3 Flash'],
@@ -910,9 +913,10 @@ flow('GW-MANAGED-1', {
   // glm-5.3-flash answered 429 "temporarily rate-limited upstream" from its
   // shared pool while the other managed models answered. A throttled
   // model is retried, then logged; every other outcome fails.
-  await ctx.step('every managed model the picker offers answers a text-and-image request, or is throttled or unavailable upstream', async () => {
+  await ctx.step('every managed model the picker offers answers: an image-capable one a text-and-image request, a text-only one a text request; or it is throttled or unavailable upstream', async () => {
     const gateway = new Client(ctx.env.gatewayUrl).withBearer(key, 'PROJECT_GATEWAY_KEY');
     const ask = async (model: string) => {
+      const image = vision.has(model);
       let status = 0;
       let detail = '';
       for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -921,10 +925,12 @@ flow('GW-MANAGED-1', {
           max_tokens: 400,
           messages: [{
             role: 'user',
-            content: [
-              { type: 'text', text: 'What color is this square? Reply with one lowercase word.' },
-              { type: 'image_url', image_url: { url: RED_SQUARE_PNG } },
-            ],
+            content: image
+              ? [
+                  { type: 'text', text: 'What color is this square? Reply with one lowercase word.' },
+                  { type: 'image_url', image_url: { url: RED_SQUARE_PNG } },
+                ]
+              : 'What color is a ripe strawberry? Reply with one lowercase word.',
           }],
         });
         status = res.statusCode;

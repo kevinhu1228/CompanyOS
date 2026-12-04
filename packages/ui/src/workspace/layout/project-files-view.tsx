@@ -17,6 +17,7 @@ import {
   ProjectFilesProvider,
   useSelectedVersion,
 } from '../../files/project';
+import { useConfigVolumeServedAt } from '../../files/project/config-version';
 import { getProject } from '@kortix/sdk';
 import { contract, qk } from '@kortix/sdk/react';
 import { useQuery } from '@tanstack/react-query';
@@ -43,10 +44,17 @@ export function ProjectFilesView({ projectId }: { projectId: string }) {
   });
 
   const selectedVersion = useSelectedVersion(projectId);
-  const { ref, defaultBranch, ready } = resolveFilesRef({
+  // The store the default branch's root listing names: with the flag on and no
+  // volume version yet, git answers and a selected branch still applies.
+  // Pending (flagged workspaces only) holds the skeleton.
+  const servedFromConfigVolume = useConfigVolumeServedAt(projectId, projectQuery.data?.default_branch ?? '');
+  const resolved = resolveFilesRef({
     selectedVersion,
     project: projectQuery.data,
+    servedFromConfigVolume: servedFromConfigVolume === true,
   });
+  const { ref, defaultBranch } = resolved;
+  const ready = resolved.ready && servedFromConfigVolume !== undefined;
 
   // Only the ref is a hard prerequisite (useFileList gates on `enabled: !!ref`).
   // Everything else the explorer needs it fetches itself, and it renders its own

@@ -115,12 +115,25 @@ mock.module('./menu', () => ({
 
 // commands.ts pulls the provisioning surface for its /stop flow; none of it
 // runs in a plan. Mock it so its import graph (the discord install store)
-// never loads.
+// never loads. The config-volume names are read by modules this test loads.
 mock.module('../../projects/surface', () => ({
   PROVISIONING_SESSION_STATUSES: ['starting'],
   abortRuntimeTurn: async () => false,
   readRunningTurn: async () => null,
   savedProjectConfig: async () => null,
+  configReaderAt: async () => ({ store: 'git', version: undefined, listFiles: async () => [] }),
+  isVersionNotInVolume: () => false,
+  VOLUME_VERSION_ID: /^vc_[0-9A-HJKMNP-TV-Z]{26}$/,
+  ConfigVersionInvalidError: class extends Error {},
+  readConfigFileBytes: async () => new Uint8Array(),
+  findConfigVolume: async () => null,
+  readConfigTree: async () => [],
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 
 let dbResults: unknown[][] = [];

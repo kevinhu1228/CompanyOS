@@ -10,7 +10,6 @@
 import { savedProjectConfig } from '../config-summary/service';
 import { loadProjectConfig } from '../git';
 import type { ProjectConfigSummary } from '../git/types';
-import { withProjectGitAuth } from '../lib/git';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   GOAL_LIMITS,
@@ -154,12 +153,15 @@ async function driveOf(goal: GoalRow): Promise<DriveRow> {
 
 // ── Create ───────────────────────────────────────────────────────────────────
 
-/** The project's agents, to pick one that can work a goal: the saved summary, else the repository (a new project has no summary yet). Null when neither reads. */
+/**
+ * The project's agents, to pick one that can work a goal: the saved summary,
+ * else the config store (a new project has no summary yet): the config volume
+ * head of a workspace served from it, else git. Null when neither reads.
+ */
 export async function goalAgentConfig(row: ProjectRow): Promise<ProjectConfigSummary | null> {
   const saved = await savedProjectConfig(row).catch(() => null);
   if (saved) return saved.config;
-  const git = await withProjectGitAuth(row).catch(() => null);
-  return git ? loadProjectConfig(git).catch(() => null) : null;
+  return loadProjectConfig(row).catch(() => null);
 }
 
 function goalFileText(goal: GoalRow): string {

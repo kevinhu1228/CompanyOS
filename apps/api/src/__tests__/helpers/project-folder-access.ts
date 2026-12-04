@@ -12,16 +12,15 @@ import { afterAll, beforeAll } from 'bun:test';
 import { eq, sql } from 'drizzle-orm';
 import type { AgentGrant } from '@kortix/db';
 
-const { accountMembers, accountTokens, accounts, artifacts, iamRoleActions, iamRoles, projectMembers, projectSessions, projects, roleAssignments, serviceAccounts, sessionSandboxes } = await import('@kortix/db');
-const { db } = await import('../../shared/db');
-const { app } = await import('../../index');
-const { createAccountToken, revokeAccountToken } = await import('../../repositories/account-tokens');
-const { clearAuthorizeCaches } = await import('../../iam/authorize');
-const { tokenCredential } = await import('../../iam/actor');
-const { MANIFEST_WRITE_ACTIONS } = await import('../../projects/change-request-policy');
-const { ensureProjectDrive, openVolumeFor, planSessionDrives, setFolderGrant } = await import('../../drives/service');
-const { deleteFromView, insertIntoView } = await import('./compat-views');
-const { headOf, installFakePlatinum, platinum, putFakeFile, removeFakePlatinum } = await import('./config-import');
+import { accountMembers, accounts, artifacts, iamRoleActions, iamRoles, projectMembers, projectSessions, projects, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
+import { db } from '../../shared/db';
+import { app } from '../../index';
+import { createAccountToken } from '../../repositories/account-tokens';
+import { clearAuthorizeCaches } from '../../iam/authorize';
+import { MANIFEST_WRITE_ACTIONS } from '../../projects/change-request-policy';
+import { ensureProjectDrive, openVolumeFor, planSessionDrives, setFolderGrant } from '../../drives/service';
+import { insertIntoView } from './compat-views';
+import { installFakePlatinum, putFakeFile, removeFakePlatinum } from './config-import';
 
 export const ACCOUNT = crypto.randomUUID();
 export const PROJECT = crypto.randomUUID();

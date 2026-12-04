@@ -1,8 +1,8 @@
 ---
 title: EU data boundary
-status: in progress (started 2026-12-02): the switch is on dev (#13515, #13521); models are allowed with a warning since 2026-12-03; blockers are a hard block with one-action session delete since 2026-12-03; hosting, workspace config and EU dictation wait for other work
+status: in progress (started 2026-12-02): the switch is on dev (#13515, #13521); models are allowed with a warning since 2026-12-03; blockers are a hard block with one-action session delete since 2026-12-03; since 2026-12-04 only sandboxes, Files and Composio/Pipedream are enforced, and a new workspace can start with it on; hosting and workspace config wait for other work
 owner: Dimitrije (decisions), agent sessions (build)
-updated: 2026-12-03
+updated: 2026-12-04
 ---
 
 # EU data boundary
@@ -20,16 +20,25 @@ One switch per account: `kortix.accounts.data_boundary = 'eu'`.
 - Routes: `GET|PATCH /v1/accounts/:id/data-boundary` (`apps/api/src/accounts/core/data-boundary.ts`).
 - SDK: `getAccountDataBoundary`, `setAccountDataBoundary`, `isDataBoundaryRefusal`, `kortix.accounts.dataBoundary`.
 - CLI: `kortix accounts data-boundary [status|on|off]`.
-- Web: Workspace settings → Settings → Security → EU data boundary.
-- Contract: `tests/spec/end-to-end.md` EUDB-1..3, `tests/src/flows/data-boundary.flow.ts`.
+- Web: Workspace settings → Settings → Security → EU data boundary (one
+  box: the switch, what blocks it, where each part's data goes).
+- Create: **Keep this workspace's data in the EU** on the new-workspace form
+  (unchecked by default, managed config only), `data_boundary: 'eu'` on
+  `POST /v1/workspaces` and `/v1/projects/provision`,
+  `kortix workspaces create <name> --eu-data-boundary`.
+- Contract: `tests/spec/end-to-end.md` EUDB-1..5, `tests/src/flows/data-boundary.flow.ts`.
 
 While on, each refused feature answers `403 {code: "data_boundary", feature}`:
 sandboxes outside the Platinum home region or on another provider
-(`sandbox_region`, `sandbox_provider`), Composio/Pipedream (`connectors`),
-chat channels (`channels`), web search and page fetch (`web_search`), and
-dictation (`dictation`: a Kortix speech service in the US). Push
-notifications are not sent. A session whose /workspace volume was recorded in
-another region before the switch fails before the box create.
+(`sandbox_region`, `sandbox_provider`) and Composio/Pipedream (`connectors`).
+A session whose /workspace volume was recorded in another region before the
+switch fails before the box create.
+
+Still allowed, status `state: "depends"` (decision 2026-12-04): AI models,
+chat channels, web search and page fetch, dictation and push notifications.
+Their data passes through services in the United States. The `channels`,
+`web_search` and `dictation` feature ids stay in `DataBoundaryFeature` for
+older clients; no route answers them any more.
 
 AI models are never refused (decision 2026-12-03). The status `models` part
 reads `state: "depends"` with `DATA_BOUNDARY_MODELS_NOTICE`; the web provider
@@ -37,8 +46,15 @@ setup (`DataBoundaryModelsNotice`) and `kortix providers set|login|claude|custom
 show it as a warning.
 
 Turning it on answers `409 data_boundary_blocked` while the account has Files
-in a non-EU region, a connected chat channel, or a Composio/Pipedream
+in a non-EU region, a session sandbox outside the EU, or a Composio/Pipedream
 connection.
+
+A new workspace can start with it on: `startInsideDataBoundary`
+(`apps/api/src/projects/provision-core.ts`) sets it on the new account before
+the drive, the volumes or a sandbox exist, so they are created in the EU even
+where the deployment defaults to the US region (dev). It audits
+`account.data_boundary.enable`. The GitHub repository source does not offer
+it: that config lives on GitHub in the US.
 
 ## The write guard (migration 20261202205151102)
 
@@ -47,7 +63,8 @@ Route checks give the clean 403. The database is the guarantee:
 - A trigger on `connector_connections` (Composio/Pipedream, not revoked),
   `connectors` (`provider_type` changes to Composio/Pipedream while a live
   connection uses it: a kortix.yaml sync rewrites it in place),
-  `chat_installs` (every channel writes this row first), `drives`
+  `chat_installs` (dropped by 20261203230619826_data_boundary_allow_channels:
+  channels are allowed since 2026-12-04), `drives`
   (`platinum_volume_region` not NULL) and `session_sandboxes` (a non-archived
   row on another provider, or a `metadata.platinumRegion` that does not start
   with `eu`) raises SQLSTATE `KB001` while the switch is on. `http-errors.ts`
@@ -143,7 +160,8 @@ the EU without refusing anything:
 4. Workspace config stays on GitHub until Config Volume ships; the status shows
    it as `open`.
 5. Built in parallel with the Frankfurt region move.
-6. Dictation (2026-12-03): refused while on, until an EU speech route exists.
+6. Dictation (2026-12-03): refused while on, until an EU speech route exists
+   (replaced by decision 10: allowed through the US).
    The chosen route is Mistral Voxtral on Mistral's EU endpoint, through
    Platinum Inference, for boundary workspaces only.
 7. Subprocessors (2026-12-03): Inworld and Google (dictation and voice since
@@ -155,6 +173,13 @@ the EU without refusing anything:
    restorable for 30 days.
 9. Dictation (2026-12-03): not paused for Inworld and Google before
    2027-01-09; their rows stay effective 2027-01-09.
+10. Scope narrowed (2026-12-04): "slack and teams and other stuff should be
+    enabled if users are using them". Channels, web search, dictation and push
+    work while on, through the US, shown as `depends`. A connected channel no
+    longer blocks the turn-on. Composio stays refused; Pipedream stays refused
+    until it is removed from the product.
+11. Setup (2026-12-04): a checkbox on the new-workspace form, unchecked by
+    default, shown to everyone.
 
 ## Open parts and follow-ups
 
@@ -169,9 +194,9 @@ the EU without refusing anything:
   no non-EU fallback, live no earlier than 2027-01-09 (the Mistral row's
   effective date). Needs a Mistral account with billing, its DPA, zero data
   retention, and proof that the transcription model runs on the EU endpoint.
-  Then dictation stops refusing boundary workspaces.
-- Push notifications: hard-blocked. A content-free push would still send a
-  device token to Expo/Apple/Google (outside the EU).
+  Then the `dictation` part can read `in_eu` for boundary workspaces.
+- Mobile and the CLI-authorize inline create do not offer the setup option
+  yet; their workspaces turn it on in Security.
 - Files outside the EU: no user surface moves or deletes the Files drive.
   Decision (2026-12-03): the blocker tells the customer to contact
   support@kortix.com, and the web card's **Contact us** opens that email with

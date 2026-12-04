@@ -18,7 +18,9 @@ import {
 } from '@phosphor-icons/react';
 import { createTwoFilesPatch } from 'diff';
 import { useCallback, useState } from 'react';
+import { isConfigVersionId } from '../config-version';
 import { useFileExplorerSource } from '../explorer-source';
+import { VersionAuthorName } from './version-author';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -132,6 +134,8 @@ function CompactCommitRow({ commit, filePath }: { commit: GitCommit; filePath: s
   );
 
   const toggle = () => setExpanded((v) => !v);
+  // An open config volume version shows the rest of its message. A git row stays as it was.
+  const body = expanded && isConfigVersionId(commit.hash) ? commit.body.trim() : '';
   return (
     <li className={cn('relative rounded-md', expanded && 'bg-muted')}>
       <div
@@ -148,11 +152,14 @@ function CompactCommitRow({ commit, filePath }: { commit: GitCommit; filePath: s
           className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-2 pl-2 text-left outline-none"
         >
           {/* Timeline dot; the rail behind it is drawn by the list. */}
-          <span className="border-muted-foreground bg-background relative z-10 mt-[5px] size-2.5 shrink-0 rounded-full border" />
+          <span className="border-muted-foreground bg-background relative z-10 mt-1.5 size-2.5 shrink-0 rounded-full border" />
           <div className="min-w-0 flex-1">
             <p className="text-foreground truncate text-sm font-medium">{commit.subject}</p>
+            {body ? (
+              <p className="text-muted-foreground mt-0.5 text-xs break-words whitespace-pre-wrap">{body}</p>
+            ) : null}
             <InlineMeta className="mt-0.5">
-              {commit.author}
+              <VersionAuthorName kind={commit.authorKind} name={commit.author} />
               <time title={formatFullDate(commit.timestamp)}>
                 {formatRelativeDate(commit.timestamp)}
               </time>

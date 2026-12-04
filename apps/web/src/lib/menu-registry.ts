@@ -56,6 +56,7 @@ import {
   PaintBrushIcon as PaintBrush,
   PlugIcon as Plug,
   PlusIcon as Plus,
+  QuestionIcon as QuestionMark,
   ArrowClockwiseIcon as RefreshCw,
   BellIcon as Bell,
   ScalesIcon as Scales,
@@ -1166,6 +1167,19 @@ export const menuRegistry: MenuItemDef[] = [
     kind: 'account',
     accountTab: 'audit',
     keywords: 'audit log logs events history trail compliance',
+  },
+  {
+    id: 'account-help',
+    label: 'Workspace · Permissions help',
+    icon: QuestionMark,
+    group: 'account',
+    showIn: ['commandPalette'],
+    kind: 'account',
+    // The old `PermissionsHelpPopover`, promoted to a linkable pane. It is
+    // reference copy — no data, no mutations — and is the only pane in the
+    // Access rail nothing linked to from outside the page.
+    accountTab: 'help',
+    keywords: 'permissions help what does mean reference explain owner admin member viewer',
   },
   {
     id: 'account-tokens',

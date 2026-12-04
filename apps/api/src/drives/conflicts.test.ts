@@ -74,12 +74,12 @@ function chain(result: unknown[]): unknown {
 
 // Every export the graph needs is a table stub carrying its name; the db stub
 // below reads it.
-const dbTables = ['accounts', 'driveConflicts', 'driveIndexEntries', 'drives', 'projects', 'sessionSandboxes'];
-mock.module(
-  '@kortix/db',
-  () =>
-    Object.fromEntries(dbTables.map((name) => [name, { __t: name }])),
-);
+const dbTables = ['accountTokens', 'accounts', 'driveConflicts', 'driveIndexEntries', 'drives', 'projectSessions', 'projects', 'sessionSandboxes'];
+mock.module('@kortix/db', () => ({
+  ...Object.fromEntries(dbTables.map((name) => [name, { __t: name }])),
+  // drives/project-folder.ts imports it; never called here.
+  readStoredAgentGrant: () => null,
+}));
 mock.module('../shared/db', () => ({
   db: {
     select: () => ({ from: (t: { __t?: string }) => chain(tableRows.get(t.__t ?? '') ?? []) }),
@@ -99,6 +99,19 @@ mock.module('./service', () => ({
   }),
   recordedDriveMounts: () => mountList,
   refreshDriveNotes: () => {},
+  // Names other importers of the drive service link against; inert in this suite.
+  enforceDriveMounts: async () => ({ sessions: 0, failed: 0 }),
+  ensureProjectDrive: async () => null,
+  findProjectDrive: async () => null,
+  followAccessChange: async () => {},
+  followRepositoryAccess: async () => {},
+  listFolderGrants: async () => [],
+  projectFolderGrantFor: async () => null,
+  queueProjectFolderRecheck: async () => {},
+  readDriveVolume: async (_drive: unknown, _op: unknown, empty: () => unknown) => empty(),
+  recordBootedBox: async () => null,
+  widenSessionReach: async (_scope: unknown, write: () => Promise<unknown>) => ({ value: await write() }),
+  writeDriveVolume: async () => undefined,
 }));
 
 const warns: string[] = [];

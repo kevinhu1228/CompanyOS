@@ -652,7 +652,9 @@ flow('SGRP-8', flowMeta('session-groups', [ROUTES.create, ROUTES.update, ROUTES.
       const created = await asAna.post(LAYER_PAGES, { type: 'decisions', title: 'Board deck format', body: 'Ten slides at most.' }, layer);
       created.status(201).body().schema(MemoryPageSchema).has('$.title', 'Board deck format').has('$.path', `/Spaces/${space}/Memory/decisions/board-deck-format.md`);
       const pageId = created.json<{ page_id: string }>().page_id;
-      const pages = (await world.owner.get(LAYER_PAGES, layer)).status(200).body().schema(MemoryPageListSchema).json<{ pages: Array<{ page_id: string }> }>().pages;
+      const listed = (await world.owner.get(LAYER_PAGES, layer)).status(200);
+      listed.body().schema(MemoryPageListSchema);
+      const pages = listed.json<{ pages: Array<{ page_id: string }> }>().pages;
       if (!pages.some((page) => page.page_id === pageId)) fail('the new page is not listed', pages);
       (await world.owner.get(MEMORY_PAGE, { params: { ...params, pageId } })).status(200).body().has('$.body', 'Ten slides at most.').has('$.can_edit', true);
       (await asBob.get(MEMORY_PAGE, { params: { ...params, pageId } })).status(404);

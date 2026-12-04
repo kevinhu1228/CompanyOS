@@ -260,29 +260,6 @@ export function readManagedRepoSeedState(metadata: unknown): ManagedRepoSeedStat
 }
 
 /**
- * Is this git failure "the default branch does not exist on the remote"?
- *
- * The two wordings a structurally empty managed repo produces, in order: a
- * shallow fetch of the default branch prints
- * `couldn't find remote ref refs/heads/<branch>`, and a `rev-parse --verify`
- * of the same ref prints `Needed a single revision`.
- *
- * Deliberately narrow. An auth failure, a timeout, or an unknown-pathspec error
- * must NOT be mistaken for a missing branch — that would turn a transient
- * outage into a repair push against a repo that already has history.
- */
-export function isMissingRemoteBranchError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const err = error as { message?: unknown; stderr?: unknown };
-  const text = [
-    typeof err.message === 'string' ? err.message : '',
-    typeof err.stderr === 'string' ? err.stderr : '',
-  ].join('\n');
-  if (!text) return false;
-  return text.includes("couldn't find remote ref") || text.includes('Needed a single revision');
-}
-
-/**
  * The one place that turns a set of seed files into commits on the remote,
  * used by provisioning. Prefers the backend's native
  * seam (code.storage's commit-pack) and falls back to a real `git push` from a

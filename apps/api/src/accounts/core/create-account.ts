@@ -6,6 +6,7 @@ import { config } from '../../config';
 import { assignRole, SYSTEM_ACTOR } from '../../iam/assignments';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
+import { captureProductEvent } from '../../shared/product-analytics';
 import { syncSignupContactToMailtrap } from '../mailtrap-contacts';
 import { insertAccountRow, type AccountRow } from '../../workspaces/rows';
 
@@ -76,6 +77,13 @@ export async function createOwnedAccount(input: {
       }),
     );
   }
+
+  captureProductEvent({
+    userId,
+    event: 'account_created',
+    accountId: account.accountId,
+    dedupeKey: account.accountId,
+  });
 
   return account;
 }

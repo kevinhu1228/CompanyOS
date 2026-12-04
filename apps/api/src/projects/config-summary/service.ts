@@ -20,6 +20,9 @@
  * - A row of another `format` reads as absent and is rebuilt: bump
  *   `CONFIG_SUMMARY_FORMAT` whenever `loadRepoConfigSummary` output changes shape
  *   or meaning.
+ * - A workspace served from its config volume (`configReaderAt`): the row is
+ *   built at the volume head, whatever git commit triggered the build, and is
+ *   served while it names the head. No git call decides it.
  */
 
 import { projectConfigSummaries } from '@kortix/db';
@@ -29,8 +32,8 @@ import { runOutsideRequestContext } from '../../lib/request-context';
 import { db } from '../../shared/db';
 import { bumpBounded } from '../../shared/ttl-memo';
 import { readGitHealth } from '../../shared/repository-health';
+import { configReaderAt, type ConfigRefReader } from '../config-source';
 import { loadRepoConfigSummary, withKortixSkills } from '../git/config';
-import { listRepoFiles } from '../git/files';
 import { refreshMirror, viewTipProofSince } from '../git/mirror';
 import { resolveRefSha } from '../git/read-cache';
 import type { GitBackedProject, ProjectConfigSummary, ProjectFileEntry } from '../git/types';
@@ -118,15 +121,49 @@ export async function readServableConfigSummary(project: GitBackedProject, ref: 
  */
 export async function savedProjectConfig(project: GitBackedProject): Promise<SavedConfigSummary | null> {
   const ref = project.defaultBranch;
+  const served = await volumeServed(project);
+  if (served === undefined) return null;
+  if (served) return savedVolumeConfig(project, ref, served);
   const saved = await readServableConfigSummary(project, ref).catch(() => null);
   refreshConfigSummaryIfMoved(project, ref, saved?.sourceCommit ?? null);
   return saved ? { ...saved, config: withKortixSkills(saved.config) } : null;
 }
 
 /**
+ * The config volume reader of a workspace served from its volume, false when
+ * git serves it, undefined when the flag could not be read. No git call.
+ */
+async function volumeServed(project: GitBackedProject): Promise<ConfigRefReader | false | undefined> {
+  const reader = await configReaderAt(project, project.defaultBranch, { gitAuth: 'none' }).catch(() => undefined);
+  if (reader === undefined) return undefined;
+  return reader.store === 'volume' ? reader : false;
+}
+
+/**
+ * The saved summary of a workspace served from its config volume, while it
+ * names the volume head; else null, and a build of the head (at most once per
+ * `TIP_CHECK_THROTTLE_MS` per process). Database reads only; never throws.
+ */
+async function savedVolumeConfig(project: GitBackedProject, ref: string, served: ConfigRefReader): Promise<SavedConfigSummary | null> {
+  const head = served.version!;
+  const saved = await readConfigSummary(project.projectId, ref).catch(() => null);
+  if (saved && saved.sourceCommit === head && saved.manifestPath === manifestPathOf(project)) {
+    return { ...saved, config: withKortixSkills(saved.config) };
+  }
+  const key = `${project.projectId}\0${ref}`;
+  const now = Date.now();
+  if (now - (lastTipCheck.get(key) ?? 0) >= TIP_CHECK_THROTTLE_MS) {
+    bumpBounded(lastTipCheck, key, now, 10_000);
+    scheduleConfigSummary(project.projectId, ref, head, project);
+  }
+  return null;
+}
+
+/**
  * Build and save the summary of `ref` at `commit` (or at `ref`'s tip in this
  * process's store). `current` when the saved row already names that commit.
- * Throws on a git or database error; the saved row stays.
+ * A workspace served from its config volume builds its volume head instead
+ * of `commit`. Throws on a git, volume or database error; the saved row stays.
  */
 export async function buildConfigSummary(
   project: GitBackedProject,
@@ -134,14 +171,19 @@ export async function buildConfigSummary(
   commit: string | null = null,
 ): Promise<'built' | 'current' | 'unresolvable'> {
   const resolvedAt = new Date();
-  const tip = commit ?? (await resolveRefSha(await refreshMirror(project, false, { freshRef: ref }), ref));
+  // Git reads with the project as given (`gitAuth: 'none'`), as the git
+  // readers did before the config seam: the store resolves the credential.
+  const served = await configReaderAt(project, ref, { gitAuth: 'none' });
+  const volume = served.store === 'volume' ? served : null;
+  const tip = volume?.version ?? commit ?? (await resolveRefSha(await refreshMirror(project, false, { freshRef: ref }), ref));
   if (!tip) return 'unresolvable';
   const saved = await readConfigSummary(project.projectId, ref);
   if (saved?.sourceCommit === tip && saved.manifestPath === manifestPathOf(project)) return 'current';
 
-  const files = await listRepoFiles(project, tip);
+  const reader = volume ?? (await configReaderAt(project, tip, { gitAuth: 'none' }));
+  const files = await reader.listFiles();
   // Strict: a failed read fails the build, and the last row stays.
-  const config = await loadRepoConfigSummary(project, files, tip, { strict: true });
+  const config = await loadRepoConfigSummary(project, files, tip, { strict: true, reader });
   const paths = files.map((file) => file.path);
   const row = {
     projectId: project.projectId,
@@ -247,7 +289,7 @@ export function refreshConfigSummaryIfMoved(
   });
 }
 
-async function loadSummaryProject(projectId: string): Promise<GitBackedProject | null> {
+async function loadSummaryProject(projectId: string): Promise<(GitBackedProject & { metadata: unknown }) | null> {
   const [row] = await db
     .select({
       projectId: projectsView.projectId,
@@ -255,6 +297,7 @@ async function loadSummaryProject(projectId: string): Promise<GitBackedProject |
       defaultBranch: projectsView.defaultBranch,
       manifestPath: projectsView.manifestPath,
       status: projectsView.status,
+      metadata: projectsView.metadata,
     })
     .from(projectsView)
     .where(eq(projectsView.projectId, projectId))
@@ -267,5 +310,7 @@ async function loadSummaryProject(projectId: string): Promise<GitBackedProject |
     defaultBranch: row.defaultBranch,
     manifestPath: row.manifestPath ?? 'kortix.yaml',
     gitAuthToken: null,
+    // The `config_volume` flag decision without a query (`configVolumeFlag`).
+    metadata: row.metadata,
   };
 }

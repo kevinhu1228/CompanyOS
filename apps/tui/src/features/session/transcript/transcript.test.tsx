@@ -117,7 +117,7 @@ describe('<Transcript/> turns', () => {
     });
     const { captureCharFrame, flush, renderer } = await render(session);
     try {
-      await settle(flush);
+      await settleUntil(flush, captureCharFrame, 'visible user request');
       const frame = captureCharFrame();
       expect(frame).toContain('visible user request');
       expect(frame).not.toContain('hidden synthetic instruction');

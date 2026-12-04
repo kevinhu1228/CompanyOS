@@ -7,6 +7,7 @@
  * which DRIVE-1 asserts instead of the file lifecycle.
  */
 import { flow } from '../core/flow';
+import { waitForStatus } from '../core/poll';
 import type { FlowContext, Principal } from '../core/types';
 
 
@@ -51,6 +52,7 @@ flow(
       'DELETE /v1/drives/:driveId/files',
       'GET /v1/drives/:driveId/access',
       'GET /v1/drives/:driveId/admin-reads',
+      'PATCH /v1/accounts/:workspaceId/iam/session-oversight',
       'PUT /v1/drives/:driveId/access',
       'GET /v1/drives/:driveId/principals',
       'GET /v1/drives/:driveId/agents/:agentName/mounts',
@@ -138,6 +140,28 @@ flow(
       (await asMember.get('/v1/drives/:driveId/files/content', files(`${ownerFolder}/a.txt`))).status(404);
       (await asMember.put('/v1/drives/:driveId/files/content', 'x', { ...files(`${ownerFolder}/a.txt`), raw: true })).status(404);
       (await asMember.get('/v1/drives/:driveId/access', files(ownerFolder))).status(404);
+    });
+
+    await ctx.step("the member's own folder is private from OWNER (admin) too: 404 until an owner turns on admin oversight, then OWNER lists and opens it; off again → 404", async () => {
+      const oversight = (enabled: boolean) =>
+        owner.patch('/v1/accounts/:workspaceId/iam/session-oversight', { enabled }, { params: { workspaceId: team.id } });
+      const usersSeenByOwner = async () => entries((await owner.get('/v1/drives/:driveId/files', files('/Users'))).status(200));
+      (await owner.get('/v1/drives/:driveId/files', files(memberFolder))).status(404);
+      (await owner.get('/v1/drives/:driveId/files/content', files(`${memberFolder}/a.txt`))).status(404);
+      (await owner.put('/v1/drives/:driveId/files/content', 'x', { ...files(`${memberFolder}/a.txt`), raw: true })).status(404);
+      (await owner.get('/v1/drives/:driveId/access', files(memberFolder))).status(404);
+      if ((await usersSeenByOwner()).join(',') !== ownerFolder) throw new Error(`OWNER sees ${(await usersSeenByOwner()).join(',')} in Users with oversight off`);
+      (await oversight(true)).status(200).body().has('$.enabled', true);
+      try {
+        await waitForStatus(() => owner.get('/v1/drives/:driveId/files', files(memberFolder)), 200);
+        const users = await usersSeenByOwner();
+        if (users.join(',') !== [ownerFolder, memberFolder].sort().join(',')) throw new Error(`OWNER sees ${users.join(',')} in Users with oversight on`);
+        (await owner.get('/v1/drives/:driveId/access', files(memberFolder))).status(200);
+      } finally {
+        (await oversight(false)).status(200).body().has('$.enabled', false);
+      }
+      (await owner.get('/v1/drives/:driveId/files', files(memberFolder))).status(404);
+      if ((await usersSeenByOwner()).join(',') !== ownerFolder) throw new Error('OWNER still sees other people in Users with oversight off again');
     });
 
     await ctx.step('shared_drives is on by default; a project turns it off: Drive is My files only; every share → 403 feature_disabled; no Company folder', async () => {
@@ -246,8 +270,20 @@ flow(
       }
     });
 
-    await ctx.step('restoring an unknown version → 404 (503 without drive storage)', async () => {
-      (await owner.post('/v1/drives/:driveId/restore', { versionId: 'no-such-version' }, { params: { driveId } })).status([404, 503]);
+    await ctx.step("a restore would rewrite the member's own folder: OWNER (admin) gets 403 restore_crosses_people_folders; with oversight on an unknown version → 404 (503 without drive storage)", async () => {
+      const restore = () => owner.post('/v1/drives/:driveId/restore', { versionId: 'no-such-version' }, { params: { driveId } });
+      (await restore()).status(403).body().has('$.code', 'restore_crosses_people_folders');
+      const oversight = (enabled: boolean) =>
+        owner.patch('/v1/accounts/:workspaceId/iam/session-oversight', { enabled }, { params: { workspaceId: team.id } });
+      (await oversight(true)).status(200);
+      try {
+        await waitForStatus(async () => {
+          const r = await restore();
+          return { statusCode: r.statusCode === 503 ? 404 : r.statusCode };
+        }, 404);
+      } finally {
+        (await oversight(false)).status(200);
+      }
     });
 
     await ctx.step('a `..` path → 400; conflicts start empty; dismissing an unknown one → 404', async () => {
@@ -257,7 +293,7 @@ flow(
       (await owner.post('/v1/drives/:driveId/conflicts/:conflictId/dismiss', {}, { params: { driveId, conflictId: crypto.randomUUID() } })).status(404);
     });
 
-    await ctx.step('files: the member writes their folder; it reads back, OWNER (admin) opens it and the member sees that, then it moves and deletes', async () => {
+    await ctx.step('files: the member writes their folder; it reads back; OWNER (admin) gets 404, opens it with oversight on and the member sees that, then it moves and deletes', async () => {
       const dir = `${memberFolder}/notes`;
       const mkdir = await asMember.post('/v1/drives/:driveId/files/mkdir', { path: dir }, { params: { driveId } });
       if (mkdir.statusCode === 503) {
@@ -272,9 +308,19 @@ flow(
         .has('$.size', 11);
       const read = (await asMember.get('/v1/drives/:driveId/files/content', { params: { driveId }, query: { path: `${dir}/a.txt`, download: 1 } })).status(200);
       if (read.text() !== 'hello files') throw new Error(`read back ${read.text()}`);
-      // A project admin opens every person's own folder; its owner sees each open.
-      const seen = (await owner.get('/v1/drives/:driveId/files/content', files(`${dir}/a.txt`))).status(200);
-      if (seen.text() !== 'hello files') throw new Error(`OWNER read ${seen.text()}`);
+      // A person's own folder is theirs alone; a workspace admin opens it only
+      // with the owner-set oversight policy on, and its owner sees each open.
+      (await owner.get('/v1/drives/:driveId/files/content', files(`${dir}/a.txt`))).status(404);
+      const oversight = (enabled: boolean) =>
+        owner.patch('/v1/accounts/:workspaceId/iam/session-oversight', { enabled }, { params: { workspaceId: team.id } });
+      (await oversight(true)).status(200);
+      try {
+        await waitForStatus(() => owner.get('/v1/drives/:driveId/files/content', files(`${dir}/a.txt`)), 200);
+        const seen = (await owner.get('/v1/drives/:driveId/files/content', files(`${dir}/a.txt`))).status(200);
+        if (seen.text() !== 'hello files') throw new Error(`OWNER read ${seen.text()}`);
+      } finally {
+        (await oversight(false)).status(200);
+      }
       const reads = (await asMember.get('/v1/drives/:driveId/admin-reads', files(memberFolder)))
         .status(200)
         .json<{ folder: string; reads: Array<{ adminUserId: string; opens: number }> }>();

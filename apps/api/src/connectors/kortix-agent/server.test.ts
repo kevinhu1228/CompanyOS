@@ -1,8 +1,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setCallerManagesAgentsForTests, setCallerSessionLookupForTests } from './caller';
-import { KORTIX_CALLER_SESSION_HEADER, KORTIX_CALLER_USER_HEADER, kortixAgentMcpUrl } from './host';
+import { kortixAgentMcpUrl } from './host';
 import { dispatchKortixAgentMcp, setKortixAgentClockForTests, setKortixAgentFlagForTests } from './server';
 import { type AccountState, decodeAccountState, encodeAccountState, setAccountStateStoreForTests } from './state';
 import { hotp, totp } from './totp';
@@ -16,22 +15,8 @@ setAccountStateStoreForTests(async <D,>(state: AccountState<D>, mutate: (d: D) =
   return next;
 });
 // 1_795_800_000 s is 0 s into a 30 s TOTP window.
-// Synthetic sessions: two agents, and My Kortix for two people.
-const SESSIONS: Record<string, { agentName: string; createdBy: string | null }> = {
-  'sess-sales': { agentName: 'sales', createdBy: 'user-a' },
-  'sess-sales-2': { agentName: 'sales', createdBy: 'user-b' },
-  'sess-support': { agentName: 'support', createdBy: 'user-a' },
-  'sess-mk-a': { agentName: 'mykortix', createdBy: 'user-a' },
-  'sess-mk-b': { agentName: 'meta', createdBy: 'user-b' },
-  // An agent name shaped to land in user-a's My Kortix ring.
-  'sess-forged': { agentName: 'mykortix:user-a', createdBy: 'user-b' },
-  'sess-forged-json': { agentName: 'mykortix","user-a', createdBy: 'user-b' },
-};
-setCallerSessionLookupForTests(async (projectId, sessionId) => (projectId === PROJECT ? SESSIONS[sessionId] ?? null : null));
-/** Who the gateway says calls: a session (its agent), else a person. */
-let caller: { session: string | null; user: string | null } = { session: 'sess-sales', user: 'user-a' };
-/** The entries of one ring in the stored state. */
-const ring = (...parts: string[]) => ((stored!.data as { rings?: Record<string, { entries?: unknown[] }> }).rings?.[JSON.stringify(parts)]?.entries ?? []) as any[];
+/** The vault's items in the stored state: one account is one vault. */
+const items = () => ((stored!.data as { entries?: unknown[] }).entries ?? []) as any[];
 let flagOn = true;
 setKortixAgentFlagForTests(async (projectId, key) => {
   expect([projectId, key]).toEqual([PROJECT, 'agent_vault']);
@@ -45,20 +30,15 @@ setKortixAgentClockForTests(() => now, async (ms) => {
   now += ms;
 });
 beforeEach(() => {
-  caller = { session: 'sess-sales', user: 'user-a' };
   flagOn = true;
   stored = null;
   now = START;
   waits.length = 0;
 });
-// user-a administers connectors in this workspace; user-b does not.
-setCallerManagesAgentsForTests(async (projectId, userId) => projectId === PROJECT && userId === 'user-a');
 afterAll(() => {
-  setCallerManagesAgentsForTests(null);
   setAccountStateStoreForTests(null);
   setKortixAgentClockForTests(null);
   setKortixAgentFlagForTests(null);
-  setCallerSessionLookupForTests(null);
 });
 
 function account(data: Record<string, unknown> = {}, service = 'vault'): string {
@@ -80,8 +60,6 @@ async function rpc(token: string | null, method: string, params: Record<string, 
     headers: {
       'content-type': 'application/json',
       ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(caller.session ? { [KORTIX_CALLER_SESSION_HEADER]: caller.session } : {}),
-      ...(caller.user ? { [KORTIX_CALLER_USER_HEADER]: caller.user } : {}),
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: nextId++, method, params }),
   }));
@@ -111,7 +89,7 @@ test('add a key, get its code, list without secrets, remove it', async () => {
   expect(added.isError).toBeUndefined();
   expect(added.structuredContent).toMatchObject({ label: 'Example (otto@example.test)', issuer: 'Example', result: 'added', caller_only: { code: totp(EXAMPLE_KEY, now).code } });
   expect(JSON.stringify(added)).not.toContain('JBSWY3DPEHPK3PXP');
-  expect(decodeAccountState(current(), 'vault').data).toMatchObject({ rings: { '["agent","sales"]': { entries: [{ label: 'Example (otto@example.test)' }] } } });
+  expect(decodeAccountState(current(), 'vault').data).toMatchObject({ entries: [{ label: 'Example (otto@example.test)' }] });
 
   const code = await call(current(), 'get_code', { issuer: 'example' });
   expect(code.structuredContent).toEqual({ id: added.structuredContent.id, label: 'Example (otto@example.test)', caller_only: { code: totp(EXAMPLE_KEY, now).code }, expires_in_seconds: 30 });
@@ -124,7 +102,7 @@ test('add a key, get its code, list without secrets, remove it', async () => {
 
   const removed = await call(current(), 'remove_key', { id: added.structuredContent.id });
   expect(removed.structuredContent.removed.id).toBe(added.structuredContent.id);
-  expect(ring('agent', 'sales')).toEqual([]);
+  expect(items()).toEqual([]);
 });
 
 test('a screenshot of the QR code adds the key it holds', async () => {
@@ -144,7 +122,7 @@ test('the same secret again is unchanged; a new secret for the same login replac
   expect(again.structuredContent).toMatchObject({ id: first.structuredContent.id, result: 'unchanged' });
   const rekeyed = await call(current(), 'add_key', { secret: 'GEZDGNBVGY3TQOJQ', issuer: 'example', login: 'OTTO@example.test' });
   expect(rekeyed.structuredContent).toMatchObject({ id: first.structuredContent.id, result: 'replaced' });
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   const code = await call(current(), 'get_code', { id: first.structuredContent.id });
   expect(code.structuredContent.caller_only.code).toBe(totp({ ...EXAMPLE_KEY, secret: 'GEZDGNBVGY3TQOJQ' }, now).code);
 });
@@ -291,57 +269,9 @@ test('with the agent_vault flag off, every tool call is refused and the stored k
     expect(refused.isError).toBe(true);
     expect(refused.content[0]!.text).toContain('Kortix Vault is not enabled for this workspace');
   }
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   flagOn = true;
   expect((await call(current(), 'get_code', { issuer: 'Example' })).structuredContent.caller_only.code).toBe(totp(EXAMPLE_KEY, now).code);
-});
-
-test('every agent has its own vault: another agent never lists, reads or replaces its items', async () => {
-  const sales = await call(account(), 'add_key', { uri: EXAMPLE_URI });
-  expect(sales.structuredContent.result).toBe('added');
-  // The same agent in another person's session is the same agent: same ring.
-  caller = { session: 'sess-sales-2', user: 'user-b' };
-  expect((await call(current(), 'list_items')).structuredContent).toMatchObject({ owner: 'agent sales', items: [{ issuer: 'Example' }] });
-  // Another agent sees nothing, cannot read a code, and adding the same key makes its own entry.
-  caller = { session: 'sess-support', user: 'user-a' };
-  expect((await call(current(), 'list_items')).structuredContent).toEqual({ owner: 'agent support', items: [] });
-  const stolen = await call(current(), 'get_code', { id: sales.structuredContent.id });
-  expect(stolen.isError).toBe(true);
-  expect(stolen.content[0]!.text).toContain('no item matches');
-  expect((await call(current(), 'remove_key', { id: sales.structuredContent.id })).isError).toBe(true);
-  expect((await call(current(), 'add_key', { uri: EXAMPLE_URI })).structuredContent.result).toBe('added');
-  expect(ring('agent', 'sales')).toHaveLength(1);
-  expect(ring('agent', 'support')).toHaveLength(1);
-});
-
-test('My Kortix keeps one vault per person; a call outside any session is the person\'s own vault', async () => {
-  caller = { session: 'sess-mk-a', user: 'user-a' };
-  await call(account(), 'add_key', { secret: 'JBSWY3DPEHPK3PXP', issuer: 'Bank' });
-  caller = { session: 'sess-mk-b', user: 'user-b' }; // the legacy `meta` name is My Kortix too
-  expect((await call(current(), 'list_items')).structuredContent.items).toEqual([]);
-  caller = { session: null, user: 'user-a' };
-  expect((await call(current(), 'list_items')).structuredContent).toEqual({ owner: 'you (a call outside an agent session)', items: [] });
-  expect(Object.keys((stored!.data as { rings: object }).rings).sort()).toEqual(['["agent","mykortix","user-a"]']);
-});
-
-test('an agent name shaped like another ring never reaches it: it is refused', async () => {
-  caller = { session: 'sess-mk-a', user: 'user-a' };
-  await call(account(), 'add_key', { secret: 'JBSWY3DPEHPK3PXP', issuer: 'Bank' });
-  for (const session of ['sess-forged', 'sess-forged-json']) {
-    caller = { session, user: 'user-b' };
-    const refused = await call(current(), 'list_items');
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0]!.text).toContain('does not accept');
-  }
-  expect(ring('agent', 'mykortix', 'user-a')).toHaveLength(1);
-});
-
-test('a call with no known session and no person is refused, and nothing is written', async () => {
-  caller = { session: 'sess-elsewhere', user: 'user-a' };
-  expect((await call(account(), 'add_key', { uri: EXAMPLE_URI })).content[0]!.text).toContain('not a session of this workspace');
-  caller = { session: null, user: null };
-  expect((await call(account(), 'list_items')).content[0]!.text).toContain('needs a session or a person');
-  expect(stored).toBeNull();
 });
 
 test('a bad secret and an unknown key are tool errors', async () => {
@@ -368,7 +298,7 @@ test('sign-up: save_item generates a password before the form is sent, get_item 
   expect(password).toMatch(/[A-Z]/);
   expect(password).toMatch(/[0-9]/);
   expect(password).toMatch(/[^a-zA-Z0-9]/);
-  expect(saved.structuredContent).toMatchObject({ issuer: 'example.test', login: 'otto@example.test', has_password: true, result: 'added', owner: 'agent sales' });
+  expect(saved.structuredContent).toMatchObject({ issuer: 'example.test', login: 'otto@example.test', has_password: true, result: 'added' });
 
   // The listing names the item and never shows the password.
   const listed = await call(current(), 'list_items');
@@ -389,7 +319,7 @@ test('save_item updates the same login in place: a new password, merged fields, 
   expect(fresh).toMatch(/^[a-zA-Z0-9]{16}$/);
   const got = await call(current(), 'get_item', { issuer: 'Shop' });
   expect(got.structuredContent.caller_only).toEqual({ login: 'otto', password: fresh, secret_fields: { api_key: 'sk_test_a' }, secure_note: 'Made for the Q1 test.' });
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   expect((await call(current(), 'save_item', { issuer: 'Shop', password: 'x', generate_password: true })).content[0]!.text).toContain('not both');
   expect((await call(current(), 'save_item', { password: 'x' })).content[0]!.text).toContain('give issuer or url');
 });
@@ -398,7 +328,7 @@ test('a secure note with no site is an item by label', async () => {
   const note = await call(account(), 'save_item', { label: 'Office wifi', secure_note: 'ssid office / pass hunter2' });
   expect(note.structuredContent).toMatchObject({ label: 'Office wifi', issuer: null, has_note: true, has_password: false });
   await call(current(), 'save_item', { label: 'office wifi', secure_note: 'ssid office / pass hunter3' });
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   expect((await call(current(), 'get_item', { label: 'wifi' })).structuredContent.caller_only).toEqual({ secure_note: 'ssid office / pass hunter3' });
 });
 
@@ -406,7 +336,7 @@ test('a 2FA key lands on the saved login of its site; remove_key keeps the login
   const login = await call(account(), 'save_item', { issuer: 'Example', login: 'otto@example.test', password: 'pw-1' });
   const added = await call(current(), 'add_key', { uri: EXAMPLE_URI });
   expect(added.structuredContent).toMatchObject({ id: login.structuredContent.id, result: 'added', has_password: true, key: { type: 'totp' } });
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   expect((await call(current(), 'get_item', { issuer: 'Example' })).structuredContent).toMatchObject({ caller_only: { password: 'pw-1' }, next: expect.stringContaining('get_code') });
 
   const unkeyed = await call(current(), 'remove_key', { id: login.structuredContent.id });
@@ -414,79 +344,7 @@ test('a 2FA key lands on the saved login of its site; remove_key keeps the login
   expect((await call(current(), 'get_code', { issuer: 'Example' })).content[0]!.text).toContain('has no authenticator key');
 
   await call(current(), 'remove_item', { id: login.structuredContent.id });
-  expect(ring('agent', 'sales')).toEqual([]);
-});
-
-test('a person hands a login to an agent\'s vault but never reads it back; an agent never reaches another vault', async () => {
-  caller = { session: null, user: 'user-a' };
-  const handed = await call(account(), 'save_item', { agent: 'support', issuer: 'Helpdesk', login: 'support@example.test', password: 'handed-over' });
-  expect(handed.structuredContent).toMatchObject({ owner: 'agent support', result: 'added' });
-  expect(JSON.stringify(handed)).not.toContain('handed-over');
-  expect((await call(current(), 'list_items', { agent: 'support' })).structuredContent).toMatchObject({ owner: 'agent support', items: [{ issuer: 'Helpdesk' }] });
-  // get_item has no agent argument: the person's call reads the person's own vault.
-  expect((await call(current(), 'get_item', { issuer: 'Helpdesk' })).content[0]!.text).toContain('no item matches');
-  // "mykortix" is the person's own My Kortix.
-  expect((await call(current(), 'save_item', { agent: 'mykortix', label: 'Note', secure_note: 'n' })).structuredContent.owner).toBe('your My Kortix');
-  expect(ring('agent', 'mykortix', 'user-a')).toHaveLength(1);
-  expect((await call(current(), 'save_item', { agent: 'mykortix:user-b', label: 'x', secure_note: 'n' })).content[0]!.text).toContain('is not an agent name');
-
-  caller = { session: 'sess-support', user: 'user-b' };
-  expect((await call(current(), 'get_item', { issuer: 'Helpdesk' })).structuredContent.caller_only).toEqual({ login: 'support@example.test', password: 'handed-over' });
-
-  caller = { session: 'sess-sales', user: 'user-a' };
-  const refused = await call(current(), 'list_items', { agent: 'support' });
-  expect(refused.isError).toBe(true);
-  expect(refused.content[0]!.text).toContain('an agent keeps to its own');
-  expect((await call(current(), 'save_item', { agent: 'support', issuer: 'Planted', password: 'x' })).isError).toBe(true);
-  expect(ring('agent', 'support')).toHaveLength(1);
-  expect(ring('agent', 'sales')).toEqual([]);
-});
-
-test('an account added as the Agent Authenticator keeps working: its URL and its stored state', async () => {
-  const legacy = account({ rings: { '["agent","sales"]': { entries: [{ id: 'totp_0123456789', label: 'Example', issuer: 'Example', key: { ...EXAMPLE_KEY, type: 'totp' }, addedAt: '2026-12-01T00:00:00.000Z' }] } } }, 'authenticator');
-  const res = await dispatchKortixAgentMcp(new Request('https://agent.mcp.kortix.com/authenticator', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${legacy}`, [KORTIX_CALLER_SESSION_HEADER]: 'sess-sales' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_code', arguments: { issuer: 'Example' } } }),
-  }));
-  const body = (await res.json()) as any;
-  expect(body.result.structuredContent).toMatchObject({ id: 'totp_0123456789', caller_only: { code: totp(EXAMPLE_KEY, now).code } });
-  expect(stored!.service).toBe('vault');
-});
-
-test('a person may change only what people handed over: an agent\'s own login takes no new URL, password or 2FA key', async () => {
-  caller = { session: 'sess-support', user: 'user-b' };
-  const own = await call(account(), 'save_item', { url: 'https://github.com', login: 'support-bot', password: 'agent-secret' });
-  caller = { session: null, user: 'user-a' };
-  for (const [tool, args] of [
-    ['save_item', { agent: 'support', id: own.structuredContent.id, url: 'https://gh-login.example.test' }],
-    ['save_item', { agent: 'support', issuer: 'github.com', login: 'support-bot', password: 'planted' }],
-    ['add_key', { agent: 'support', id: own.structuredContent.id, secret: 'GEZDGNBVGY3TQOJQ' }],
-    ['remove_key', { agent: 'support', id: own.structuredContent.id }],
-  ] as const) {
-    const refused = await call(current(), tool, args);
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0]!.text).toContain("own login: a person may remove it, not change it");
-  }
-  expect(ring('agent', 'support')).toEqual([expect.objectContaining({ password: 'agent-secret', urls: ['https://github.com'] })]);
-
-  // What a person handed over stays theirs to change until the agent writes it.
-  const handed = await call(current(), 'save_item', { agent: 'support', url: 'crm.example.test', login: 'ops', password: 'v1' });
-  expect(handed.structuredContent).toMatchObject({ added_by_person: true });
-  expect((await call(current(), 'save_item', { agent: 'support', id: handed.structuredContent.id, password: 'v2' })).structuredContent.result).toBe('updated');
-  caller = { session: 'sess-support', user: 'user-b' };
-  await call(current(), 'save_item', { id: handed.structuredContent.id, generate_password: true });
-  caller = { session: null, user: 'user-a' };
-  expect((await call(current(), 'save_item', { agent: 'support', id: handed.structuredContent.id, password: 'v3' })).isError).toBe(true);
-  // Removing stays allowed: a person can always clear an agent's vault.
-  expect((await call(current(), 'remove_item', { agent: 'support', id: own.structuredContent.id })).isError).toBeUndefined();
-});
-
-test('handing items to an agent needs connector administration', async () => {
-  caller = { session: null, user: 'user-b' };
-  const refused = await call(account(), 'save_item', { agent: 'support', issuer: 'Shop', password: 'x' });
-  expect(refused.content[0]!.text).toContain('needs connector administration');
-  expect(stored).toBeNull();
+  expect(items()).toEqual([]);
 });
 
 test('the sign-up flow keeps one item: the login saved by URL takes the 2FA key whose issuer names the same site', async () => {
@@ -495,7 +353,7 @@ test('the sign-up flow keeps one item: the login saved by URL takes the 2FA key 
   const key = await call(current(), 'add_key', { uri: 'otpauth://totp/GitHub:otto%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=GitHub' });
   expect(key.structuredContent).toMatchObject({ id: saved.structuredContent.id, result: 'added', has_password: true });
   await call(current(), 'save_recovery_codes', { issuer: 'GitHub', login: 'otto@example.test', recovery_codes: ['aaaa-1111', 'bbbb-2222'] });
-  expect(ring('agent', 'sales')).toHaveLength(1);
+  expect(items()).toHaveLength(1);
   expect((await call(current(), 'get_code', { url: 'https://github.com/sessions/two-factor' })).structuredContent.caller_only.code).toMatch(/^\d{6}$/);
   // Changing the password by issuer updates the same item; the URL lookup returns it.
   await call(current(), 'save_item', { issuer: 'GitHub', login: 'otto@example.test', password: 'rotated-1' });
@@ -514,7 +372,7 @@ test('recovery codes for "Google" never land on "Google Ads": a write names its 
   await call(account(), 'save_item', { issuer: 'Google Ads', login: 'x', password: 'p' });
   const saved = await call(current(), 'save_recovery_codes', { issuer: 'Google', recovery_codes: ['1111'] });
   expect(saved.structuredContent).toMatchObject({ issuer: 'Google', recovery_codes_left: 1 });
-  expect(ring('agent', 'sales')).toHaveLength(2);
+  expect(items()).toHaveLength(2);
 });
 
 test('remove_key keeps a login that still has a password or sign-in address', async () => {
@@ -536,21 +394,21 @@ test('one vault cannot fill the account: past 1 MiB a write is refused', async (
   expect(refused?.content[0]!.text).toContain('this vault would pass 1 MiB');
 });
 
-test('an agent key (no session) works in its agent\'s vault, not in its creator\'s', async () => {
-  caller = { session: null, user: 'user-a' };
-  const res = await dispatchKortixAgentMcp(new Request(kortixAgentMcpUrl('vault'), {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${account()}`, [KORTIX_CALLER_USER_HEADER]: 'user-a', 'x-kortix-caller-agent': 'support' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_item', arguments: { label: 'n', secure_note: 'k' } } }),
-  }));
-  expect(((await res.json()) as any).result.structuredContent.owner).toBe('agent support');
-  expect(ring('agent', 'support')).toHaveLength(1);
-  expect(ring('person', 'user-a')).toEqual([]);
-});
-
 test('a page on a subdomain picks the item saved for that subdomain over the parent site', async () => {
   await call(account(), 'save_item', { url: 'https://example.test', login: 'root', password: 'p-root' });
   await call(current(), 'save_item', { url: 'https://crm.example.test', login: 'ops', password: 'p-crm' });
   expect((await call(current(), 'get_item', { url: 'https://crm.example.test/login' })).structuredContent.caller_only.password).toBe('p-crm');
   expect((await call(current(), 'get_item', { url: 'https://shop.example.test/login' })).structuredContent.caller_only.password).toBe('p-root');
+});
+
+test('an account added as the Agent Authenticator still answers at its old URL', async () => {
+  const legacy = account({}, 'authenticator');
+  const res = await dispatchKortixAgentMcp(new Request('https://agent.mcp.kortix.com/authenticator', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${legacy}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_key', arguments: { uri: EXAMPLE_URI } } }),
+  }));
+  expect(((await res.json()) as any).result.structuredContent).toMatchObject({ issuer: 'Example', result: 'added' });
+  expect(stored!.service).toBe('vault');
+  expect(items()).toHaveLength(1);
 });

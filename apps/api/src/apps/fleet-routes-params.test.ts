@@ -10,7 +10,15 @@ import type { AppEnv } from '../types';
 const app = makeOpenApiApp<AppEnv>();
 const authorized: Array<string | undefined> = [];
 
-mock.module('../projects/surface', () => ({ projectsApp: app }));
+mock.module('../projects/surface', () => ({
+  projectsApp: app,
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+}));
 mock.module('./route-access', () => ({
   authorizedProject: async (c: { json: (body: unknown, status: number) => Response }, projectId: string | undefined) => {
     authorized.push(projectId);

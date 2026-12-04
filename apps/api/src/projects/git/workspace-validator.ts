@@ -78,12 +78,14 @@ export function setValidatorBoxForTests(resolve: typeof projectBox | null): void
 /** Read the policy from the parent, not from a candidate that can remove its own gate. */
 export async function validateWorkspaceCommit(project: GitBackedProject, repoPath: string, parent: string | null, candidate: string): Promise<boolean> {
   if (!parent) return false;
+  // git-only: validates a git commit against its git parent; a served workspace's config write is refused before (`assertConfigWriteAllowed`).
   const manifest = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), parent, { strictRef: true });
   if (!manifest) return false;
   const raw = parseManifestText(manifest.content);
   if (raw.config_validator === undefined) return false;
   try {
     if (typeof raw.config_validator !== 'string' || !raw.config_validator.trim()) throw new Error('config_validator must be a non-empty command.');
+    // git-only: the candidate git commit this validation gates.
     const nextManifest = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), candidate, { strictRef: true });
     if (!nextManifest || parseManifestText(nextManifest.content).config_validator !== raw.config_validator) {
       throw new Error('Platform writes cannot change or remove config_validator.');

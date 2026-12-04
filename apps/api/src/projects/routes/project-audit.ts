@@ -3,7 +3,7 @@
  * endpoint, and the per-session reconstruction timeline.
  */
 
-import { redactHiddenChannelAuditRows } from '../../shared/space-access';
+import { auditSearchOpenToSql, redactPrivateAuditRows } from '../lib/private-work';
 import { RuntimeAuditBatchSchema } from '@kortix/api-contract/runtime-relay';
 import { auditCredentialNames } from '../../shared/audit-credential-names';
 import { createRoute, z } from '@hono/zod-openapi';
@@ -50,6 +50,7 @@ import { isUuid } from '../../shared/validate';
 import { assertProjectCapability, loadProjectForUser, loadVisibleSession } from '../lib/access';
 import { AnyObject, projectsApp } from '../lib/app';
 import { callerKortixSessionId } from '../../middleware/caller-session';
+import { isAgentPrincipalActor } from '../../iam/actor';
 import { sandboxTokenMayActOnSession } from '../lib/sandbox-token-session';
 import { flagSessionAuditRateLimited } from '../lib/session-audit-rate-flag';
 import { readSessionAuditActions } from '../lib/session-audit-read';
@@ -458,8 +459,9 @@ export function registerProjectAuditRoutes(): void {
   // GET /v1/projects/:projectId/audit
   // Canonical project slice. It returns the same event contract and cursor as
   // the account log, with project_id bound server-side to the authorized project.
-  // This aggregate oversight surface can include private-session metadata, so it
-  // requires the project-members management capability instead of session read.
+  // It names other people's sessions, so it requires the project-members
+  // management capability instead of session read. The content of a session
+  // closed to the reader is blanked (`redactPrivateAuditRows`).
   projectsApp.openapi(
     createRoute({
       method: 'get',
@@ -520,6 +522,7 @@ export function registerProjectAuditRoutes(): void {
         return c.json({ error: (error as Error).message }, 400);
       }
 
+      const q = c.req.query('q')?.trim() || null;
       const conditions = buildFilters(loaded.row.accountId, {
         actor: c.req.query('actor')?.trim() || null,
         actorType: c.req.query('actor_type')?.trim() || null,
@@ -535,11 +538,21 @@ export function registerProjectAuditRoutes(): void {
         resourceType: c.req.query('resource_type')?.trim() || null,
         sinceRaw,
         untilRaw,
-        q: c.req.query('q')?.trim() || null,
+        q,
       });
       if (cursor) {
         conditions.push(buildAuditCursorCondition(cursor, loaded.row.accountId, 'descending'));
       }
+      const reader = { userId: loaded.userId, bound: callerKortixSessionId(c), agentPrincipal: loaded.actor ? isAgentPrincipalActor(loaded.actor) : false };
+      // `project.members.manage` was asserted above, for this project only. A row of
+      // this project can name a session of another one: no standing is assumed there.
+      const managesProject = async (id: string) => id === projectId;
+      // With `q`, rows of sessions closed to the reader are left out in the query, so the page and
+      // `next_cursor` count only rows the reader is shown.
+      const searchOpen = q
+        ? await auditSearchOpenToSql({ accountId: loaded.row.accountId, reader, projectIds: [projectId], managesProject })
+        : undefined;
+      if (searchOpen) conditions.push(searchOpen);
       // Audit writes are buffered off the request path (shared/audit-queue.ts).
       // A reader must observe every event already emitted, so drain the queue
       // before querying.
@@ -553,12 +566,8 @@ export function registerProjectAuditRoutes(): void {
       const hasMore = fetched.length > limit;
       const page = hasMore ? fetched.slice(0, limit) : fetched;
       const last = page.at(-1);
-      // A private channel's threads the manager is not in: metadata only.
-      const rows = await redactHiddenChannelAuditRows(
-        page,
-        { userId: loaded.userId, bound: callerKortixSessionId(c) },
-        { searching: Boolean(c.req.query('q')?.trim()) },
-      );
+      // Sessions closed to the reader (private, or in a private channel they are not in): metadata only.
+      const rows = searchOpen ? page : await redactPrivateAuditRows(page, reader, { searching: Boolean(q), managesProject });
       const names = await auditCredentialNames(rows);
       return c.json({
         events: rows.map((row) => serializeAuditEvent(row, names)),

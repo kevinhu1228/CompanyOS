@@ -41,3 +41,32 @@ describe('persisted picks under the legacy key', () => {
     expect(useLocalConfigStore.getState().selectedAgent).toBe('new');
   });
 });
+
+test('session agent picks survive storage rehydration without changing the home default', async () => {
+  useLocalConfigStore.setState({ sessionAgents: {}, selectedAgent: 'writer' });
+  useLocalConfigStore.getState().setSessionAgent('session-a', 'reviewer');
+  const saved = storage.get(LOCAL_CONFIG_KEY);
+  expect(saved).toBeDefined();
+  useLocalConfigStore.setState({ sessionAgents: {} });
+  if (!saved) throw new Error('Session choice was not persisted');
+  storage.set(LOCAL_CONFIG_KEY, saved);
+  await useLocalConfigStore.persist.rehydrate();
+  expect(useLocalConfigStore.getState().sessionAgents).toEqual({ 'session-a': 'reviewer' });
+  expect(useLocalConfigStore.getState().selectedAgent).toBe('writer');
+});
+
+test('session preferences keep the most recently touched 200 sessions', () => {
+  useLocalConfigStore.setState({ sessionAgents: {}, sessionModels: {} });
+  for (let index = 0; index < 201; index++) {
+    useLocalConfigStore.getState().setSessionAgent(`session-${index}`, 'writer');
+    useLocalConfigStore.getState().setSessionModel(`session-${index}`, gpt);
+  }
+  expect(Object.keys(useLocalConfigStore.getState().sessionAgents)).toHaveLength(200);
+  expect(useLocalConfigStore.getState().sessionAgents['session-0']).toBeUndefined();
+  useLocalConfigStore.getState().setSessionAgent('session-1', 'reviewer');
+  useLocalConfigStore.getState().setSessionAgent('session-201', 'writer');
+  expect(useLocalConfigStore.getState().sessionAgents['session-1']).toBe('reviewer');
+  expect(useLocalConfigStore.getState().sessionAgents['session-2']).toBeUndefined();
+  expect(Object.keys(useLocalConfigStore.getState().sessionModels)).toHaveLength(200);
+  expect(useLocalConfigStore.getState().sessionModels['session-0']).toBeUndefined();
+});

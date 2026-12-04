@@ -22,6 +22,12 @@ mock.module('../projects/surface', () => ({
     return { row: 'project' };
   },
   withoutAppTriggers: (manifest: unknown) => ({ manifest, removed: [] }),
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 mock.module('../connectors/manifest-mutation', () => ({
   mutateManifestWithRetry: async () => {

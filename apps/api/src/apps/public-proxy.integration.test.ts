@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import {
   accounts,
   appArtifacts,
@@ -11,7 +11,8 @@ import {
 } from '@kortix/db';
 import { and, eq } from 'drizzle-orm';
 import { config } from '../config';
-import type { AppHostingProvider, AppdStatus } from './hosting';
+import { AppHostingProvider, type AppdStatus } from './hosting';
+import { proxyRunningApp } from './public-proxy-handler';
 import { ensureAppRuntimeRunning, handleAppPublicRequest, loadPublicApp, loadPublicAppState } from './public-proxy';
 import { APP_RUNTIME_VERSION, enqueueCurrentAppRuntime } from './deployment-worker';
 
@@ -157,6 +158,44 @@ describeWithDb('App wake lifecycle races — real PostgreSQL', () => {
     // override — even `apps: false` — no longer gates the public proxy.
     await testDb().update(projects).set({ metadata: { experimental: { apps: false } } }).where(eq(projects.projectId, PROJECT_ID));
     expect((await loadPublicAppState(ROUTE_KEY))?.deployment?.deploymentId).toBe(DEPLOYMENT_ID);
+  });
+
+  test('the proxy adapter retries GET/HEAD with the same path, query and service port, never POST', async () => {
+    await seedStoppedRuntime();
+    await testDb().update(appRuntimes).set({ status: 'running', idleDeadlineAt: new Date(Date.now() + 300_000) })
+      .where(eq(appRuntimes.runtimeId, RUNTIME_ID));
+    const loaded = await loadPublicApp(ROUTE_KEY);
+    if (!loaded) throw new Error('warm App did not resolve');
+    const hosting = new AppHostingProvider();
+    const ingress = spyOn(hosting, 'ingress').mockResolvedValue({ url: 'https://upstream.example.test', headers: {}, effectivePort: 4321 });
+    const provider = spyOn(hosting, 'providerStatus').mockResolvedValue('running');
+    const wake = spyOn(hosting, 'ensureRunning').mockRejectedValue(new Error('must not wake'));
+    const sleep = spyOn(Bun, 'sleep').mockResolvedValue(undefined);
+    const upstream = spyOn(globalThis, 'fetch');
+    try {
+      for (const method of ['GET', 'HEAD', 'POST']) {
+        upstream.mockClear();
+        upstream.mockRejectedValueOnce(new Error('connection reset'));
+        if (method !== 'POST') {
+          upstream.mockRejectedValueOnce(new Error('connection reset'))
+            .mockResolvedValueOnce(new Response(method === 'HEAD' ? null : 'asset'));
+        }
+        const url = new URL('https://app.example.test/assets/chunk.js?v=distinct');
+        const response = await proxyRunningApp(new Request(url, { method, ...(method === 'POST' ? { body: 'write once' } : {}) }),
+          url, 'app.example.test', null, loaded, hosting, false, 4321);
+        expect(response.status).toBe(method === 'POST' ? 502 : 200);
+        expect(await response.text()).toBe(method === 'GET' ? 'asset' : method === 'HEAD' ? '' : JSON.stringify({ error: 'App upstream unavailable', code: 'app_upstream_unavailable' }));
+        expect(upstream).toHaveBeenCalledTimes(method === 'POST' ? 1 : 3);
+      }
+      expect(ingress).toHaveBeenCalledWith('platinum', loaded.runtime.externalId, 'http', 4321);
+      expect(upstream.mock.calls[0]?.[0]).toBe('https://upstream.example.test/assets/chunk.js?v=distinct');
+      expect(wake).not.toHaveBeenCalled();
+      const [stored] = await testDb().select().from(appRuntimes).where(eq(appRuntimes.runtimeId, RUNTIME_ID));
+      expect(stored?.status).toBe('running');
+      expect(stored?.activityLeaseUntil).not.toBeNull();
+    } finally {
+      upstream.mockRestore(); sleep.mockRestore(); wake.mockRestore(); provider.mockRestore(); ingress.mockRestore();
+    }
   });
 
   test('public handler rejects an unsigned edge request before loading the App', async () => {

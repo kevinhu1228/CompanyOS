@@ -10,8 +10,10 @@
  * (Strix, staging promotion #9016, 2026-10-03). People are bounded the same way
  * by `assertWriterMayAssign` in IAM.
  *
- * Every path that writes an agent grant calls `assertNoGrantEscalation` with
- * the grants before and after the write. Only ADDED items are checked:
+ * Every path that writes an agent grant checks the grants before and after
+ * the write: a route through `assertNoGrantEscalation`
+ * (`middleware/agent-grant-ceiling.ts`), the change request merge service
+ * through `assertNoGrantEscalationBy` here. Only ADDED items are checked:
  * narrowing or removing an agent is always allowed. Humans and sessions that
  * borrow a human's authority are not affected.
  */
@@ -23,9 +25,11 @@ import type { Actor } from './actor';
 import { findGrantEscalation, POLICY_SET_WRITE_PERMISSION } from './grant-escalation';
 
 // The request readers `isGovernedAgentWriter` and `assertNoGrantEscalation`
-// read the Hono context, so they live in `middleware/agent-grant-ceiling.ts`.
-// Re-exported here so every importer keeps working.
-export { assertNoGrantEscalation } from '../middleware/agent-grant-ceiling';
+// read the Hono context, so they live in `middleware/agent-grant-ceiling.ts`;
+// route handlers import them from there. Not re-exported here: the change
+// request merge service (projects/change-request-merge.ts) imports this module,
+// and the worker must not load the request middleware.
+
 // The grant comparison lives in `grant-escalation.ts`, which loads no HTTP layer.
 export {
   changedPolicySet,

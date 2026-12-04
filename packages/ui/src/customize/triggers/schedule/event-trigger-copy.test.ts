@@ -370,6 +370,10 @@ describe('describeEventSource', () => {
     expect(describeEventSource(eventOf({ provider: 'mcp' }), testUiTranslator, githubIndex)).toBe('GitHub');
     expect(eventSourceName({ source: 'mcp' })).toBeNull();
   });
+  test('names no adapter for channel: Kortix receives the Slack message itself', () => {
+    expect(describeEventSource(eventOf({ source: 'channel', provider: 'channel' }), testUiTranslator, githubIndex)).toBe('GitHub');
+    expect(eventSourceName({ source: 'channel' })).toBeNull();
+  });
   test('adds the connector when it is a different profile, and the account it runs as', () => {
     expect(
       describeEventSource(eventOf({ connector: 'github-work', account: 'acme-bot', source: 'composio' }), testUiTranslator, githubIndex),

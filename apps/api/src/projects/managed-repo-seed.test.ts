@@ -2,7 +2,6 @@ import { describe, expect, test } from 'bun:test';
 import {
   ManagedRepoSeedError,
   buildManagedRepoSeedState,
-  isMissingRemoteBranchError,
   isRepoNotYetReachableError,
   pushVerifiedSeed,
   readManagedRepoSeedState,
@@ -221,50 +220,6 @@ describe('managed repo seed state', () => {
     expect(readManagedRepoSeedState({ git: { managed: true } })).toBeNull();
     expect(readManagedRepoSeedState(null)).toBeNull();
     expect(readManagedRepoSeedState({ git: { seed: 'yes' } })).toBeNull();
-  });
-});
-
-describe('isMissingRemoteBranchError', () => {
-  test('recognises the fetch failure a structurally empty repo produces', () => {
-    expect(
-      isMissingRemoteBranchError(new Error("fatal: couldn't find remote ref refs/heads/main")),
-    ).toBe(true);
-  });
-
-  test('recognises the rev-parse failure that follows it', () => {
-    expect(isMissingRemoteBranchError(new Error('fatal: Needed a single revision'))).toBe(true);
-  });
-
-  test('does not treat a local pathspec miss as a missing remote branch', () => {
-    expect(
-      isMissingRemoteBranchError(
-        new Error("error: pathspec 'main' did not match any file(s) known to git"),
-      ),
-    ).toBe(false);
-  });
-
-  test('does not swallow an auth failure as a missing branch', () => {
-    expect(
-      isMissingRemoteBranchError(
-        new Error('fatal: could not read Username for https://github.com'),
-      ),
-    ).toBe(false);
-  });
-
-  test('does not swallow a timeout as a missing branch', () => {
-    expect(isMissingRemoteBranchError(new Error('git fetch timed out after 30000ms'))).toBe(false);
-  });
-
-  test('is false for a non-error value', () => {
-    expect(isMissingRemoteBranchError(null)).toBe(false);
-    expect(isMissingRemoteBranchError('main missing')).toBe(false);
-  });
-
-  test('reads the stderr of a GitOperationError-shaped rejection', () => {
-    const err = Object.assign(new Error('git fetch failed'), {
-      stderr: "fatal: couldn't find remote ref refs/heads/main\n",
-    });
-    expect(isMissingRemoteBranchError(err)).toBe(true);
   });
 });
 

@@ -56,6 +56,19 @@ describe('resolveFilesRef', () => {
     expect(result.ready).toBe(true);
   });
 
+  test('a workspace served from its config volume reads its default branch, whatever version was picked before', () => {
+    // Every branch name reads the config volume head there, and the header
+    // offers no picker: a pick persisted before the flag would stay forever.
+    const result = resolveFilesRef({
+      selectedVersion: 'feature/x',
+      project: { default_branch: 'main' },
+      servedFromConfigVolume: true,
+    });
+
+    expect(result.ref).toBe('main');
+    expect(result.ready).toBe(true);
+  });
+
   test('is not ready when the project reports an empty default branch', () => {
     const result = resolveFilesRef({
       selectedVersion: undefined,

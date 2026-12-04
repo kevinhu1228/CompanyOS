@@ -26,6 +26,13 @@ export interface NewWorkspaceFormState {
   installationId: string | null;
   /** `owner/repo`, for `github-import` only. Null for the other two sources. */
   repoFullName: string | null;
+  /**
+   * "Keep this workspace's data in the EU": the create sends
+   * `data_boundary: 'eu'` and the workspace starts with the EU data boundary
+   * on. Managed source only: a GitHub source keeps the workspace config on
+   * GitHub, in the United States. Absent = unchecked, the default.
+   */
+  euDataBoundary?: boolean;
 }
 
 /**
@@ -80,6 +87,7 @@ export function buildProvisionPayload(state: NewWorkspaceFormState): Record<stri
 
   if (state.icon && 'emoji' in state.icon) payload.icon = state.icon.emoji;
   else if (state.icon && 'glyph' in state.icon) payload.icon_glyph = state.icon.glyph;
+  if (state.euDataBoundary && state.source === 'managed') payload.data_boundary = 'eu';
 
   return payload;
 }

@@ -7,8 +7,10 @@
  * - An invalid head serves the last valid version, marked `fallback`, for
  *   every kind of issue; with no last valid version it throws what git
  *   throws for the cause (`file_too_large` fails closed into repair mode).
- * - A read that failed (Platinum, the 30 s deadline on a fake timer) answers
- *   null, or the error with `rethrowReadErrors`.
+ * - A read that failed because the volume is down (a Platinum 5xx, the 30 s
+ *   deadline on a fake timer) throws `ConfigVolumeUnavailableError`, with or
+ *   without `rethrowReadErrors`: an outage is never "no manifest". Any other
+ *   failure answers null, or the error with `rethrowReadErrors`.
  * - The review items of P3.3 this task owns: a broken stored record, a
  *   pointer to a version Platinum lost, read repair under a held row lock,
  *   one load of the stored row on a record miss, `..` inside a name.
@@ -163,12 +165,20 @@ describe('an invalid head', () => {
 });
 
 describe('a read that failed', () => {
-  test('Platinum fails during the compile: null without rethrowReadErrors, the error with it; nothing is stored', async () => {
+  test('Platinum fails during the compile: an outage throws with or without rethrowReadErrors; a refusal answers null, or the error with it; nothing is stored', async () => {
     const w = await volumeWorkspace('cvm-platinum-fail', { [V(1)]: { 'kortix.yaml': VALID } });
+    // A 5xx: the volume is down.
     fake.inject(/^list \/$/, 500, 'internal', 2);
+    const outage = [await w.source().readManifest().catch((e: unknown) => e), await w.source().readManifest({ rethrowReadErrors: true }).catch((e: unknown) => e)];
+    expect(outage.map((e) => [(e as Error).name, ((e as Error).cause as Error | undefined)?.name])).toEqual([
+      ['ConfigVolumeUnavailableError', 'DriveStorageError'],
+      ['ConfigVolumeUnavailableError', 'DriveStorageError'],
+    ]);
+    // A 400: a refusal that a retry gets again.
+    fake.inject(/^list \/$/, 400, 'bad_request', 2);
     expect(await w.source().readManifest()).toBeNull();
     const err = await w.source().readManifest({ rethrowReadErrors: true }).catch((e: unknown) => e);
-    expect((err as Error).name).toBe('DriveStorageError');
+    expect([(err as Error).name, (err as { status?: number }).status]).toEqual(['DriveStorageError', 400]);
     expect(await rowIds(w.projectId)).toEqual([]);
     expect((await w.source().readManifest())?.commit).toBe(V(1));
   });
@@ -189,11 +199,11 @@ describe('a read that failed', () => {
     expect((err as Error).name).toBe('ConfigReadDeadlineError');
     expect(asked).toEqual([30_000]);
     expect(await rowIds(w.projectId)).toEqual([]);
-    // Without rethrowReadErrors the same wait answers null.
-    const lax = w.source().readManifest();
+    // Without rethrowReadErrors the same wait throws the same error: a deadline is an outage, never "no manifest".
+    const lax = w.source().readManifest().catch((e: unknown) => e);
     while (asked.length < 2) await db.execute(sql`select 1`);
     fire();
-    expect(await lax).toBeNull();
+    expect(((await lax) as Error).name).toBe('ConfigReadDeadlineError');
     gate.release();
     // The one compile in flight finishes and stores its row; joining it reads Platinum no more.
     await w.compile(V(1));
@@ -300,7 +310,7 @@ describe('the last-valid pointer', () => {
     resetCompiledMemo();
     fake.inject(/^list \/$/, 500, 'internal', 5);
     const err = await w.source().readManifest({ rethrowReadErrors: true }).catch((e: unknown) => e);
-    expect((err as Error).name).toBe('DriveStorageError');
+    expect([(err as Error).name, ((err as Error).cause as Error | undefined)?.name]).toEqual(['ConfigVolumeUnavailableError', 'DriveStorageError']);
     expect((await findConfigVolumeRow(w.projectId))?.lastValidVersionId).toBe(V(1));
     fake.clearFaults();
     const served = await w.source().readManifest({ rethrowReadErrors: true });

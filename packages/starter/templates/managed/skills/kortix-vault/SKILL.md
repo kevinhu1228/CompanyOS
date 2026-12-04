@@ -34,14 +34,18 @@ If it is missing, install it once:
 </overview>
 
 <vaults>
-Each agent has its own vault inside the one Kortix Vault account of the
-workspace. Your calls always read and write your own vault: another agent's
-items are out of reach, and yours are out of reach for it. My Kortix keeps
-one vault per person. A person who administers connectors can hand you a
-login, with its two-factor key, recovery codes, note and secret fields: it
-appears in your `list_items` with `added_by_person: true`, and that
-person may still change it until you write it yourself. Nobody else can
-change your own logins; a person can only remove them.
+Each vault is one account of the Kortix Vault connector. Your own vault is
+created for you on your first call and is shared with you alone: no other
+agent reaches it unless a person shares it. My Kortix uses the private vault
+of the person it acts for. People share vaults on the connector page like any
+account: a vault shared with several agents is a team vault, and a person who
+shares a vault with themselves can add and change its logins, two-factor keys
+and notes for you.
+
+With one vault reachable, every call runs in it. With two or more (your own
+and a team vault), pass `--account "<label>"` on every call, and keep one
+site's login in one vault: `kortix connectors accounts kortix-vault` names
+them.
 </vaults>
 
 <sign-up>
@@ -128,7 +132,7 @@ Turn on two-factor on a site:
   two-factor is off on the site. `remove_item` deletes the whole item: only
   when the account is closed.
 - Pass only the arguments `kortix connectors show $V.<tool>` lists; any other
-  name is refused. `agent` is for people only; leave it out.
+  name is refused.
 - This does not receive SMS or email codes, push approvals (Duo, Okta
   Verify push) or passkeys. When a site offers a choice, choose the
   authenticator app.

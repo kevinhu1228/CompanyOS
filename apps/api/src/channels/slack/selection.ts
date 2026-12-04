@@ -1,9 +1,8 @@
 import { and, eq } from 'drizzle-orm';
 import { chatChannelBindings } from '@kortix/db';
 import { db } from '../../shared/db';
-import { withProjectGitAuth } from '../../projects/lib/git';
-import { listRepoFiles, loadProjectConfig } from '../../projects/git';
-import { savedProjectConfig } from '../../projects/surface';
+import { loadProjectConfig } from '../../projects/git';
+import { configReaderAt, savedProjectConfig } from '../../projects/surface';
 import { projectsView } from '../../workspaces/rows';
 
 // Per-channel agent + model selection. A Slack channel's settings row
@@ -337,13 +336,14 @@ export async function getChannelBindingById(
   return row as ChannelBindingRow;
 }
 
+/** The live config: the config volume head of a workspace served from it (`configReaderAt`), else git. */
 async function loadLiveConfig(row: typeof projectsView.$inferSelect) {
-  const gitProject = await withProjectGitAuth(row);
-  let files: Awaited<ReturnType<typeof listRepoFiles>> = [];
+  const reader = await configReaderAt(row, row.defaultBranch, { gitAuth: 'eager' });
+  let files: Awaited<ReturnType<typeof reader.listFiles>> = [];
   try {
-    files = await listRepoFiles(gitProject, row.defaultBranch);
+    files = await reader.listFiles();
   } catch {
     // Repo unreachable — fall back to whatever loadProjectConfig can infer.
   }
-  return loadProjectConfig(gitProject, files);
+  return loadProjectConfig(row, files, row.defaultBranch, reader);
 }

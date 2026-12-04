@@ -21,7 +21,8 @@ for (const signal of [null, 'SIGTERM', 'SIGINT', 'build failure']) {
     const stub = (name, body) => { const p = join(bin, name); writeFileSync(p, `#!/bin/bash\n${body}\n`); chmodSync(p, 0o755); };
     const record = 'echo "$BASHPID" >> "$STATE/pids"';
     stub('docker', 'exit 0'); stub('lsof', 'exit 1'); stub('bun', 'exit 0');
-    stub('pkill', 'exit 0'); stub('pgrep', 'exit 0');
+    // An exited tunnel bypasses the production DNS grace period without sleeps.
+    stub('pkill', 'exit 0'); stub('pgrep', 'exit 1');
     stub('sleep', 'exec /bin/sleep 0.02');
     stub('curl', 'case "$*" in *trycloudflare.com*) [[ -f "$STATE/rotated" ]] ;; *) exit 0 ;; esac');
     stub('cloudflared', `${record}

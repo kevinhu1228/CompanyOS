@@ -68,18 +68,19 @@ const promptBody = (text: string) => ({
 
 /**
  * The `kortix.bot.version` a chat session on the Bot's current prompt carries
- * (api projects/lib/bots/prompt.ts `botPromptVersion`, revision 5). A seeded
+ * (api projects/lib/bots/prompt.ts `botPromptVersion`, revision 10). A seeded
  * session without it would run "an old prompt" and be replaced.
  */
 function botPromptVersion(bot: { name: string; description: string; instructions: string }): string {
   return createHash('sha256')
-    .update(JSON.stringify([5, bot.name.trim(), bot.description.trim(), bot.instructions.trim()]))
+    .update(JSON.stringify([10, bot.name.trim(), bot.description.trim(), bot.instructions.trim()]))
     .digest('hex')
     .slice(0, 16);
 }
 
 flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) => {
   const { team, project, world } = await openWorld(ctx, { manifest: 'bots' });
+  await world.writeManifest('default_agent: kortix\nagents:\n  kortix:\n    kortix_permissions: all\n    connectors: all\n', 'ke2e: bot connector scope');
   const params = { projectId: project.id };
   const botIds: string[] = [];
   /** Seed `bot` with its one chat at generation 1: the current session, a chat run, and the prompt version. */
@@ -91,9 +92,9 @@ flow('BOT-1', flowMeta('spaces', ROUTES, { timeoutMs: 180_000 }), async (ctx) =>
     );
     const context = JSON.stringify({ 'kortix.bot.version': botPromptVersion(bot) });
     await world.db.query(
-      `INSERT INTO kortix.project_session_runtime_contexts (session_id, context, byte_size) VALUES ($1, $2::jsonb, octet_length($2))
+      `INSERT INTO kortix.project_session_runtime_contexts (session_id, context, byte_size) VALUES ($1, $2::jsonb, $3)
        ON CONFLICT (session_id) DO UPDATE SET context = EXCLUDED.context, byte_size = EXCLUDED.byte_size`,
-      [sessionId, context],
+      [sessionId, context, Buffer.byteLength(context)],
     );
   };
   try {

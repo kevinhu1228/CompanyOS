@@ -14,6 +14,7 @@ import type { FlowContext } from "../core/types";
 import { AgentPrincipalsWorld, assertDenial, git } from "../fixtures/agent-principals";
 import { CliSandbox } from "../fixtures/cli";
 import { serveFixtureRepoLocally } from "../fixtures/local-git";
+import { setFeatureAsOperator } from "../fixtures/feature-flags";
 
 const RANDOM_UUID = "00000000-0000-4000-a000-0000000000c1";
 
@@ -498,7 +499,7 @@ flow(
 const fakeGithubToken = (): string =>
   ["ghp", Array.from({ length: 36 }, (_, i) => "aB3dE5gH7jK9mN2pQ4sT6vW8yZ"[(i * 7) % 26]).join("")].join("_");
 
-const crManifest = (connectors: string[]) =>
+const crManifest = (connectors: string[], builderExtra: string[] = []) =>
   [
     "project:",
     "  name: example-org-cr-guard",
@@ -506,7 +507,7 @@ const crManifest = (connectors: string[]) =>
     "agents:",
     "  kortix: {}",
     "  builder:",
-    '    kortix_permissions: ["project.read", "project.write", "project.gitops.read", "project.gitops.push", "project.gitops.merge", "project.agent.write"]',
+    `    kortix_permissions: ["project.read", "project.write", "project.gitops.read", "project.gitops.push", "project.gitops.merge", "project.agent.write"${builderExtra.map((p) => `, "${p}"`).join("")}]`,
     "  curator:",
     '    kortix_permissions: ["project.read", "project.write", "project.gitops.read", "project.gitops.push", "project.gitops.merge", "project.connector.write"]',
     ...(connectors.length ? ["connectors:"] : []),
@@ -527,7 +528,7 @@ const CR_GUARD_ROUTES = [
 ];
 
 /** A governed project served over the Git proxy, and the git helpers both flows use. */
-async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?: boolean; connectors: string[] }) {
+async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?: boolean; connectors: string[]; builderExtra?: string[] }) {
   const { mkdtemp } = await import("node:fs/promises");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -535,7 +536,7 @@ async function crGuardWorld(ctx: FlowContext, label: string, opts: { enterprise?
   const project = await team.project({ managedGit: true });
   const world = await AgentPrincipalsWorld.open(ctx, { accountId: team.id, projectId: project.id });
   await world.localRepoPath();
-  await world.writeManifest(crManifest(opts.connectors));
+  await world.writeManifest(crManifest(opts.connectors, opts.builderExtra));
   const builder = await world.mintAgentSession({ agent: "builder", launcher: ctx.P.OWNER });
   const curator = await world.mintAgentSession({ agent: "curator", launcher: ctx.P.OWNER });
   const server = await serveFixtureRepoLocally(ctx, world.db, project.id, label);
@@ -867,6 +868,120 @@ flow(
       });
     } finally {
       cli.dispose();
+      await w.close();
+    }
+  },
+);
+
+/**
+ * CR-18 — an agent's change request merges by itself (Config Volume P1.3).
+ * With the project flag `change_request_automerge` on, a change request an
+ * agent session opens merges right after create, and after each push to its
+ * branch through the Git proxy, when the agent holds
+ * `project.config.automerge`. A check that needs a person keeps it open and
+ * the response names the check. With the flag off nothing changes.
+ */
+flow(
+  "CR-18",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    timeoutMs: 300_000,
+    routes: [...CR_GUARD_ROUTES, "PUT /v1/admin/api/projects/:id/features"],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
+    const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const w = await crGuardWorld(ctx, "CR-18", { connectors: [], builderExtra: ["project.config.automerge"] });
+    const builderAccount = await w.world.serviceAccountId("builder");
+    const curatorWork = await mkdtemp(join(tmpdir(), "ke2e-cr18-curator-"));
+    const curatorGit = (args: string[]) =>
+      git(args, {
+        cwd: curatorWork,
+        env: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "http.extraHeader", GIT_CONFIG_VALUE_0: `Authorization: Bearer ${w.curator.secret}` },
+      });
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    type Cr = { cr_id: string; number: number; status: string; merged_by: string | null; merge_mode?: string; auto_merge?: { status: string; code: string | null; reason: string | null; agent: string | null } };
+    const open = async (client: typeof w.builder.client, head: string, title: string) => {
+      const r = await client.post(crPath, { title, head_ref: head }, { params: w.params });
+      r.status(201);
+      return r.json<Cr>();
+    };
+    const manifest = crManifest([], ["project.config.automerge"]);
+    let held: Cr | null = null;
+    try {
+      await ctx.step("the platform operator turns change_request_automerge on → 200", async () => {
+        const r = await setFeatureAsOperator(ctx, w.project.id, "change_request_automerge", true);
+        if (r.enabled !== true) throw new Error(`flag ${JSON.stringify(r)}`);
+      });
+
+      await ctx.step("`builder` (holds project.config.automerge) pushes and opens a change request → 201 merged, merge_mode auto, merged_by its service account; main has the file", async () => {
+        await w.fromMain();
+        await writeFile(w.path("notes-auto.md"), "merged by itself\n");
+        await w.pushBranch("docs: auto");
+        const cr = await open(w.builder.client, w.builder.sessionId, "Auto");
+        if (cr.status !== "merged" || cr.merge_mode !== "auto" || cr.merged_by !== builderAccount || cr.auto_merge?.status !== "merged") {
+          throw new Error(`not auto-merged: ${JSON.stringify(cr)}`);
+        }
+        (await w.readCr(cr.cr_id)).status(200).body().has("$.change_request.status", "merged").has("$.change_request.merge_mode", "auto");
+        if ((await w.mainFile("notes-auto.md")) !== "merged by itself\n") throw new Error("main lacks notes-auto.md");
+      });
+
+      await ctx.step("`curator` (no project.config.automerge) pushes and opens → 201 open, auto_merge.code CR_AUTOMERGE_NOT_PERMITTED naming the permission; main unchanged", async () => {
+        await curatorGit(["clone", "-q", `${ctx.env.apiUrl.replace(/\/v1$/, "")}/v1/git/${w.project.id}`, "."]);
+        await writeFile(join(curatorWork, "notes-curator.md"), "needs review\n");
+        await curatorGit(["add", "-A"]);
+        await curatorGit(["-c", "user.name=curator", "-c", "user.email=curator@example.test", "commit", "-q", "-m", "docs: curator"]);
+        await curatorGit(["push", "-q", "origin", `HEAD:refs/heads/${w.curator.sessionId}`]);
+        const cr = await open(w.curator.client, w.curator.sessionId, "Curator");
+        if (cr.status !== "open" || cr.auto_merge?.code !== "CR_AUTOMERGE_NOT_PERMITTED" || !cr.auto_merge.reason?.includes("project.config.automerge")) {
+          throw new Error(`not held: ${JSON.stringify(cr)}`);
+        }
+        if ((await w.mainFile("notes-curator.md")) !== null) throw new Error("a held change request landed on main");
+      });
+
+      await ctx.step("`builder` opens a change request with an invalid kortix.yaml → 201 open, auto_merge.code MANIFEST_INVALID; main unchanged", async () => {
+        await w.fromMain();
+        await writeFile(w.path("kortix.yaml"), manifest.replace("  kortix: {}", "  kortix:\n    model: 42"));
+        await writeFile(w.path("notes-fixed.md"), "fixed on the next push\n");
+        await w.pushBranch("feat: broken manifest");
+        held = await open(w.builder.client, w.builder.sessionId, "Fix later");
+        if (held.status !== "open" || held.auto_merge?.code !== "MANIFEST_INVALID") throw new Error(`not held: ${JSON.stringify(held)}`);
+        if ((await w.mainFile("notes-fixed.md")) !== null) throw new Error("an invalid manifest landed on main");
+      });
+
+      await ctx.step("`builder` pushes the fix through the Git proxy → the open change request merges by itself, with no merge call; main has the file", async () => {
+        await writeFile(w.path("kortix.yaml"), manifest);
+        await w.pushBranch("fix: manifest");
+        // The proxy runs auto-merge after the push answers: poll the read-back
+        // (it says `checking` while the run holds the request).
+        const deadline = Date.now() + 10_000;
+        let status = "";
+        while (Date.now() < deadline) {
+          const r = await w.readCr(held!.cr_id);
+          status = r.json<{ change_request: Cr }>().change_request.status;
+          if (status === "merged") break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (status !== "merged") throw new Error(`still ${status} 10 s after the push`);
+        (await w.readCr(held!.cr_id)).status(200).body().has("$.change_request.merge_mode", "auto").has("$.change_request.auto_merge.status", "merged");
+        if ((await w.mainFile("notes-fixed.md")) !== "fixed on the next push\n") throw new Error("main lacks notes-fixed.md");
+      });
+
+      await ctx.step("the operator turns the flag off; `builder` opens a change request → 201 open with no auto_merge and no merge_mode", async () => {
+        await setFeatureAsOperator(ctx, w.project.id, "change_request_automerge", false);
+        await w.fromMain();
+        await writeFile(w.path("notes-off.md"), "flag off\n");
+        await w.pushBranch("docs: flag off");
+        const cr = await open(w.builder.client, w.builder.sessionId, "Flag off");
+        if (cr.status !== "open" || "auto_merge" in cr || "merge_mode" in cr) throw new Error(`flag off changed the response: ${JSON.stringify(cr)}`);
+        if ((await w.mainFile("notes-off.md")) !== null) throw new Error("flag off merged");
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, w.project.id, "change_request_automerge", null).catch(() => undefined);
+      await rm(curatorWork, { recursive: true, force: true });
       await w.close();
     }
   },

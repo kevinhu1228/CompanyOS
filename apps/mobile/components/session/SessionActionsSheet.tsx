@@ -9,7 +9,8 @@
  *
  * Layout (board 11b): the `KortixBottomSheetModal` title row, titled with
  * the session, close at the far left (Back while Rename or Share shows); one untitled
- * group of Rename · Share (when `can_manage_sharing !== false`) · Pin or
+ * group of Rename · Share (everyone: a member who may not change access reads
+ * who has it and still gets Copy link / Share…, web's Share button) · Pin or
  * Unpin · Archive or Unarchive · Restart sandbox · Stop (running only, both
  * need `can_manage_lifecycle !== false`);
  * then Delete session alone in its own group, destructive. Rename and Share
@@ -35,7 +36,7 @@
  * `session.compact` (pi). View changes and Compact need the live
  * runtime, so they show only for the thread on screen; a drawer long press on
  * another session shows none of the four. Rules:
- * `lib/session/session-actions.ts`. Export transcript is not on mobile.
+ * `lib/session/session-actions.ts`.
  *
  * Pin and Archive (KRTX-2418) change only the viewer's own list, so every
  * viewer who can open the session gets them, whatever its lifecycle
@@ -151,14 +152,14 @@ const PARENT_VIEW: Record<Exclude<SheetView, 'options'>, SheetView> = {
 type AfterClose = 'delete' | 'open-cr' | 'compact' | 'files' | null;
 
 /** A view `present` can open straight to, skipping the options. */
-export type SessionActionsInitialView = 'rename';
+export type SessionActionsInitialView = 'rename' | 'share';
 
 export interface SessionActionsSheetRef {
   /**
-   * Open the sheet for this session. `initialView: 'rename'` (COR-140) opens
-   * straight to the Rename view instead of the options list — what the
-   * thread header's title tap uses, so a rename has exactly one
-   * implementation. Back returns to the options, same as a normal push → Back.
+   * Open the sheet for this session. `initialView: 'rename'` (COR-140) or
+   * `'share'` (the People sheet's Add people) opens straight to that view
+   * instead of the options list, so a rename and a share each have exactly
+   * one implementation. Back returns to the options, same as a normal push → Back.
    */
   present: (session: ProjectSession, initialView?: SessionActionsInitialView) => void;
 }
@@ -522,7 +523,6 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
     const menuStatus = menuSession ? sessionDisplayStatus(menuSession) : null;
     const canManageLifecycle = menuSession?.can_manage_lifecycle !== false;
     const canOpenChangeRequest = changeRequestControlsFrom(cans).canOpen;
-    const canManageSharing = menuSession?.can_manage_sharing !== false;
     const listActions = menuSession ? sessionListActions(liveRow(menuSession)) : null;
     const topRows = sessionActionRows({
       isOpenThread,
@@ -634,9 +634,7 @@ export const SessionActionsSheet = React.forwardRef<SessionActionsSheetRef, Sess
                   ) : null}
                   <SettingsGroup>
                     <SettingsRow icon={Pencil} label="Rename" onPress={() => pushView('rename')} />
-                    {canManageSharing ? (
-                      <SettingsRow icon={ShareNetworkIcon} label="Share" onPress={() => pushView('share')} />
-                    ) : null}
+                    <SettingsRow icon={ShareNetworkIcon} label="Share" onPress={() => pushView('share')} />
                     {/* KRTX-2418: the viewer's own list, so no permission gate. */}
                     {listActions ? (
                       <SettingsRow

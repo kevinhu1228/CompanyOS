@@ -4,6 +4,7 @@ import { Hono } from 'hono';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import * as realAccess from '../projects/lib/access';
 import * as realTriggers from '../projects/lib/triggers';
+import * as realProjectResources from '../projects/lib/project-resources';
 import { parseManifestString, synthesizeBlankManifest } from '../projects/triggers';
 import type { ParsedManifest } from '../projects/triggers';
 
@@ -133,6 +134,13 @@ mock.module('../projects/lib/sandbox-env-sync', () => ({
   propagateProjectSecretsToActiveSandboxes: async (projectId: string) => {
     propagated.push(projectId);
   },
+}));
+
+// This fixture grants no agent or skill to anyone, so the caller's agent scope
+// hides nothing (`integration-agent-skill-scope-config-reads-http` covers a hidden agent).
+mock.module('../projects/lib/project-resources', () => ({
+  ...realProjectResources,
+  hiddenResourcesForRequest: async () => null,
 }));
 
 const { projectsApp } = await import('../projects/lib/app');

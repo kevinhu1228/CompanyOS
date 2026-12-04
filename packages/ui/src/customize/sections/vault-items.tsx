@@ -8,8 +8,7 @@ import {
   PlusIcon as Plus,
   TrashIcon as Trash,
 } from '@phosphor-icons/react';
-import { ApiError, ConnectorApprovalPendingError, listConnectorAgents, runConnector } from '@kortix/sdk';
-import { isMyKortixAgentName } from '@kortix/shared';
+import { ConnectorApprovalPendingError, runConnector, type Connection } from '@kortix/sdk';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
@@ -42,160 +41,154 @@ export const isKortixVault = (slug: string) => /^kortix[_-](?:vault|agent[_-]aut
 /** A saved sign-in address as a row shows it: the host, with a port when there is one. */
 const hostLabel = (url: string) => url.replace(/^https?:\/\//, '');
 
-export function VaultItemsSection({ projectId, slug, disabled }: { projectId: string; slug: string; disabled?: boolean }) {
+/**
+ * The items of a Kortix Vault account, for a person who may use it. Each
+ * account is one vault, shared like any connector account (each agent's own
+ * vault is shared with that agent; Share adds anyone else). Pick one of the
+ * vaults you can use, see its items (names only), add or change a login, its
+ * two-factor key and notes, or remove an item. Calls name the account, so they
+ * run in that vault and nowhere else.
+ */
+export function VaultItemsSection({
+  projectId,
+  slug,
+  vaults,
+  disabled,
+}: {
+  projectId: string;
+  slug: string;
+  /** The vault accounts this person may use. */
+  vaults: readonly Connection[];
+  disabled?: boolean;
+}) {
   const t = useTranslations('connectorPages');
   const queryClient = useQueryClient();
-  const agentsQuery = useQuery({
-    queryKey: ['vault-agents', projectId, slug],
-    queryFn: () => listConnectorAgents(projectId, slug),
-    retry: (count, error) => !(error instanceof ApiError && error.status === 403) && count < 2,
-  });
-  const forbidden = agentsQuery.error instanceof ApiError && agentsQuery.error.status === 403;
-  const agents = agentsQuery.data?.agents ?? [];
-  const [picked, setAgent] = useState<string | null>(null);
-  // Every agent may use the vault; until a person picks one, the first.
-  const agent = picked ?? agents[0]?.agent ?? null;
+  const [picked, setPicked] = useState<string | null>(null);
+  // The picked vault while it is still usable; otherwise the first one.
+  const vault = vaults.find((v) => v.connection_id === picked) ?? vaults[0] ?? null;
+  const account = vault?.connection_id ?? null;
 
-  const itemsKey = ['vault-items', projectId, slug, agent];
+  const itemsKey = ['vault-items', projectId, slug, account];
   const itemsQuery = useQuery({
     queryKey: itemsKey,
-    enabled: !!agent,
-    queryFn: () => runConnector<{ owner: string; items: VaultItemView[] }>(projectId, slug, 'list_items', { agent }),
+    enabled: !!account,
+    queryFn: () => runConnector<{ items: VaultItemView[] }>(projectId, slug, 'list_items', {}, { account: account! }),
   });
   const items = itemsQuery.data?.items ?? [];
 
   /** The dialog: closed, adding (null) or changing an item. */
   const [dialog, setDialog] = useState<{ item: VaultItemView | null } | null>(null);
   const [removeTarget, setRemoveTarget] = useState<VaultItemView | null>(null);
-  const openDialog = (item: VaultItemView | null) => setDialog({ item });
-
-  const failed = (held: string) => (error: unknown) => {
-    if (error instanceof ConnectorApprovalPendingError) return infoToast(held);
-    errorToast(error instanceof Error ? error.message : String(error));
-  };
 
   const remove = useMutation({
-    mutationFn: (item: VaultItemView) => runConnector(projectId, slug, 'remove_item', { agent, id: item.id }),
+    mutationFn: (item: VaultItemView) => runConnector(projectId, slug, 'remove_item', { id: item.id }, { account: account! }),
     onSuccess: (_output, item) => {
       successToast(t('vaultRemoved', { label: item.label }));
       setRemoveTarget(null);
       void queryClient.invalidateQueries({ queryKey: itemsKey });
     },
-    onError: failed(t('vaultRemovePendingApproval')),
+    onError: (error: unknown) => {
+      if (error instanceof ConnectorApprovalPendingError) return infoToast(t('vaultRemovePendingApproval'));
+      errorToast(error instanceof Error ? error.message : String(error));
+    },
   });
-
 
   return (
     <section className="space-y-3" data-testid="vault-items">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-1">
-          <Label>{t('vaultTitle')}</Label>
+          <Label>{t('vaultItemsTitle')}</Label>
           <Hint label={t('vaultDescription')}>
             <Button type="button" variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t('vaultDescription')}>
               <InfoIcon className="size-4" />
             </Button>
           </Hint>
         </div>
-        {forbidden ? null : (
-          <Button size="sm" variant="outline" onClick={() => openDialog(null)} disabled={disabled || !agent}>
+        {vault ? (
+          <Button size="sm" variant="outline" onClick={() => setDialog({ item: null })} disabled={disabled}>
             <Plus className="size-4" />
             {t('vaultAddLogin')}
           </Button>
-        )}
+        ) : null}
       </div>
 
-      {agentsQuery.isLoading ? (
-        <Skeleton className="h-9 w-56 rounded-md" />
-      ) : forbidden ? (
-        <EmptyState size="sm" icon={Key} title={t('vaultNeedsAdmin')} />
-      ) : agentsQuery.isError ? (
-        <ErrorState
-          size="sm"
-          title={t('vaultLoadFailed')}
-          description={agentsQuery.error instanceof Error ? agentsQuery.error.message : String(agentsQuery.error)}
-          action={<Button variant="outline" size="sm" onClick={() => void agentsQuery.refetch()}>{t('vaultRetry')}</Button>}
-        />
-      ) : agents.length === 0 ? (
-        <EmptyState size="sm" icon={Key} title={t('vaultNoAgents')} />
+      {!vault ? (
+        <EmptyState size="sm" icon={Key} title={t('vaultNoUsableVault')} description={t('vaultNoUsableVaultHint')} />
       ) : (
-        <Select value={agent ?? undefined} onValueChange={setAgent}>
-          <SelectTrigger className="w-56" aria-label={t('vaultAgent')}>
-            <SelectValue placeholder={t('vaultAgent')} />
-          </SelectTrigger>
-          <SelectContent>
-            {agents.map((a) => (
-              <SelectItem key={a.agent} value={a.agent}>
-                {isMyKortixAgentName(a.agent) ? t('vaultMyKortix') : a.agent}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <>
+          {vaults.length > 1 ? (
+            <Select value={account ?? undefined} onValueChange={setPicked}>
+              <SelectTrigger className="w-64" aria-label={t('vaultPickVault')}>
+                <SelectValue placeholder={t('vaultPickVault')} />
+              </SelectTrigger>
+              <SelectContent>
+                {vaults.map((v) => (
+                  <SelectItem key={v.connection_id} value={v.connection_id}>
+                    {v.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : null}
+
+          {itemsQuery.isLoading ? (
+            <div className="space-y-2">
+              <Skeleton className="h-14 rounded-md" />
+              <Skeleton className="h-14 rounded-md" />
+            </div>
+          ) : itemsQuery.isError ? (
+            <ErrorState
+              size="sm"
+              title={t('vaultLoadFailed')}
+              description={itemsQuery.error instanceof Error ? itemsQuery.error.message : String(itemsQuery.error)}
+              action={<Button variant="outline" size="sm" onClick={() => void itemsQuery.refetch()}>{t('vaultRetry')}</Button>}
+            />
+          ) : items.length === 0 ? (
+            <EmptyState size="sm" icon={Key} title={t('vaultEmpty', { vault: vault.label })} />
+          ) : (
+            <ul className="bg-popover divide-border divide-y rounded-md border">
+              {items.map((item) => (
+                <li key={item.id} className="flex items-center gap-3 px-4 py-3">
+                  <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
+                    {item.has_password || item.key ? <Key className="size-4" /> : <Note className="size-4" />}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <span className="block truncate text-sm font-medium">{item.label}</span>
+                    <InlineMeta>
+                      {item.login ? <span className="truncate">{item.login}</span> : null}
+                      {item.urls.length > 0 ? <span className="truncate">{item.urls.map(hostLabel).join(', ')}</span> : null}
+                      {item.has_password ? <span>{t('vaultHasPassword')}</span> : null}
+                      {item.key ? <span>{t(item.key.type === 'hotp' ? 'vaultHas2faCounter' : 'vaultHas2fa')}</span> : null}
+                      {item.recovery_codes_left > 0 ? <span>{t('vaultRecoveryCodes', { count: item.recovery_codes_left })}</span> : null}
+                      {item.has_note ? <span>{t('vaultHasNote')}</span> : null}
+                      {item.secret_fields.length > 0 ? <span className="truncate">{item.secret_fields.join(', ')}</span> : null}
+                    </InlineMeta>
+                  </div>
+                  <Button size="icon-sm" variant="ghost" aria-label={t('vaultEdit', { label: item.label })} onClick={() => setDialog({ item })} disabled={disabled}>
+                    <Pencil className="size-4" />
+                  </Button>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={t('vaultRemoveItem', { label: item.label })}
+                    onClick={() => setRemoveTarget(item)}
+                    disabled={disabled || remove.isPending}
+                  >
+                    <Trash className="size-4" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       )}
 
-      {!agent || forbidden ? null : itemsQuery.isLoading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-14 rounded-md" />
-          <Skeleton className="h-14 rounded-md" />
-        </div>
-      ) : itemsQuery.isError ? (
-        <ErrorState
-          size="sm"
-          title={t('vaultLoadFailed')}
-          description={itemsQuery.error instanceof Error ? itemsQuery.error.message : String(itemsQuery.error)}
-          action={<Button variant="outline" size="sm" onClick={() => void itemsQuery.refetch()}>{t('vaultRetry')}</Button>}
-        />
-      ) : items.length === 0 ? (
-        <EmptyState size="sm" icon={Key} title={t('vaultEmpty', { agent })} />
-      ) : (
-        <ul className="bg-popover divide-border divide-y rounded-md border">
-          {items.map((item) => (
-            <li key={item.id} className="flex items-center gap-3 px-4 py-3">
-              <div className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
-                {item.has_password || item.key ? <Key className="size-4" /> : <Note className="size-4" />}
-              </div>
-              <div className="min-w-0 flex-1 space-y-0.5">
-                <span className="block truncate text-sm font-medium">{item.label}</span>
-                <InlineMeta>
-                  {item.login ? <span className="truncate">{item.login}</span> : null}
-                  {item.urls.length > 0 ? <span className="truncate">{item.urls.map(hostLabel).join(', ')}</span> : null}
-                  {item.has_password ? <span>{t('vaultHasPassword')}</span> : null}
-                  {item.key ? <span>{t(item.key.type === 'hotp' ? 'vaultHas2faCounter' : 'vaultHas2fa')}</span> : null}
-                  {item.recovery_codes_left > 0 ? <span>{t('vaultRecoveryCodes', { count: item.recovery_codes_left })}</span> : null}
-                  {item.has_note ? <span>{t('vaultHasNote')}</span> : null}
-                  {item.secret_fields.length > 0 ? <span className="truncate">{item.secret_fields.join(', ')}</span> : null}
-                  <span>{item.added_by_person ? t('vaultAddedByPerson') : t('vaultSavedByAgent', { agent: agent && isMyKortixAgentName(agent) ? t('vaultMyKortix') : agent ?? '' })}</span>
-                </InlineMeta>
-              </div>
-              {item.added_by_person ? (
-                <Button
-                  size="icon-sm"
-                  variant="ghost"
-                  aria-label={t('vaultEdit', { label: item.label })}
-                  onClick={() => openDialog(item)}
-                  disabled={disabled}
-                >
-                  <Pencil className="size-4" />
-                </Button>
-              ) : null}
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={t('vaultRemoveItem', { label: item.label })}
-                onClick={() => setRemoveTarget(item)}
-                disabled={disabled || remove.isPending}
-              >
-                <Trash className="size-4" />
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {agent && dialog ? (
+      {vault && dialog ? (
         <VaultItemDialog
           projectId={projectId}
           slug={slug}
-          agent={agent}
+          account={vault.connection_id}
+          vaultLabel={vault.label}
           item={dialog.item}
           open
           onOpenChange={(open) => !open && setDialog(null)}
@@ -207,7 +200,7 @@ export function VaultItemsSection({ projectId, slug, disabled }: { projectId: st
         open={removeTarget !== null}
         onOpenChange={(open) => !open && setRemoveTarget(null)}
         title={t('vaultRemoveTitle', { label: removeTarget?.label ?? '' })}
-        description={t('vaultRemoveDescription', { agent: agent ?? '' })}
+        description={t('vaultRemoveDescription')}
         confirmLabel={t('vaultRemove')}
         confirmVariant="destructive"
         onConfirm={() => removeTarget && remove.mutate(removeTarget)}

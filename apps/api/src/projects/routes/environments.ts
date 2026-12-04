@@ -5,8 +5,7 @@ import { auth, errors, json } from '../../openapi';
 import { workspaceIdParam } from '../../shared/route-params';
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
-import { withProjectGitAuth } from '../lib/git';
-import { readManifest } from '../triggers';
+import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 
 // The environments a workspace's kortix.yaml declares (`environments`): the
 // machines its agents work on. kortix.yaml owns them; this only reads them,
@@ -73,7 +72,13 @@ export function registerEnvironmentsRoutes(): void {
       const loaded = await loadProjectForUser(c, projectId, 'read');
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_AGENT_READ);
-      const manifest = await readManifest(await withProjectGitAuth(loaded.row), { rethrowReadErrors: true }).catch(() => undefined);
+      // The config volume head of a workspace served from it, else git (`configReaderAt`).
+      const reader = await configReaderAt(loaded.row, loaded.row.defaultBranch, { gitAuth: 'eager' });
+      // A config volume that is down answers 503 (http-errors.ts), not "no readable kortix.yaml".
+      const manifest = await reader.readServedManifest({ rethrowReadErrors: true }).catch((err: unknown) => {
+        rethrowConfigVolumeUnavailable(err);
+        return undefined;
+      });
       if (manifest === undefined) return c.json({ error: 'The project has no readable kortix.yaml.', code: 'manifest_read' }, 400);
       return c.json(environmentsView(manifest?.raw ?? {}), 200);
     },

@@ -15,7 +15,15 @@ const resolve = mock(async (_input: unknown) => {
   return codex;
 });
 const credential = mock(async () => ({ access: 'synthetic-access', accountId: 'synthetic-provider-account' }));
-mock.module('../projects/surface', () => ({ resolveProjectSecretForConsumer: resolve }));
+mock.module('../projects/surface', () => ({
+  resolveProjectSecretForConsumer: resolve,
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+}));
 mock.module('./credentials/codex', () => ({ resolveCodexCredential: credential, resolveCodexAccountCredential: credential, CODEX_USER_AGENT: 'synthetic-agent' }));
 mock.module('../secrets/account-resource', () => ({ readAccountSecret: () => null, decryptAccountSecret: (_account: string, value: string) => {
   if (value === 'broken') throw new Error('Cannot decrypt');

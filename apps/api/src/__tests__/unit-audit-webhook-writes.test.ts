@@ -13,6 +13,9 @@
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { Hono } from 'hono';
 import type { Context } from 'hono';
+import { PROJECT_ACTIONS } from '@kortix/sdk/iam-actions';
+import type { Actor, Credential, PrincipalRef, TokenBinding } from '../iam/actor';
+import type { Verdict } from '../iam/authorize';
 
 /** Every `recordAuditEvent` the three mutations filed this test run. */
 const auditEvents: Array<Record<string, unknown>> = [];
@@ -44,6 +47,7 @@ const WEBHOOK_ROW = {
 
 mock.module('../shared/source-address-guard', () => ({
   assertAllowedSourceAddress: () => {},
+  assertAllowedEndpointUrl: (_address: string): void => {},
 }));
 
 /** The test-delivery/secret plumbing does not run in this test. */
@@ -56,13 +60,36 @@ mock.module('../shared/audit-webhooks', () => ({
 
 const USER = crypto.randomUUID();
 
-/** Auth/IAM stubs: the mutations' authorization is not the unit under test. */
+/**
+ * Auth/IAM stubs: the mutations' authorization is not the unit under test.
+ * A fake replaces its module for every importer, so it lists every name the
+ * router's module graph imports from it (`accounts/audit.ts` reaches
+ * `projects/surface`, whose graph reaches `iam/authorize`).
+ */
+const jwtActor = (userId: string, accountId: string, ctx: Actor['ctx'] = {}): Actor => ({ userId, accountId, credential: { kind: 'jwt' }, ctx });
 mock.module('../iam', () => ({
   ACCOUNT_ACTIONS: { ACCOUNT_WRITE: 'account.write', AUDIT_READ: 'audit.read' },
+  PROJECT_ACTIONS,
   assertAuthorized: async () => {},
+  authorize: async (_actor: Actor, _action: string, _obj?: unknown): Promise<Verdict> => ({ allowed: true, reason: 'role' }),
 }));
 mock.module('../iam/actor', () => ({
   actorOf: async (c: Context) => `${c.get('userId')}@actor`,
+  actorForUser: jwtActor,
+  actorForToken: async (userId: string, accountId: string, _tokenId: string | null | undefined, opts: { ctx?: Actor['ctx'] } = {}): Promise<Actor> =>
+    jwtActor(userId, accountId, opts.ctx ?? {}),
+  actorForServiceAccount: (serviceAccountId: string, accountId: string): Actor =>
+    ({ userId: serviceAccountId, accountId, credential: { kind: 'service_account', serviceAccountId }, ctx: {} }),
+  actingPrincipal: (actor: Actor): PrincipalRef => ({ type: 'user', id: actor.userId }),
+  actingTokenBinding: async (_actor: Actor): Promise<{ tokenId: string | undefined; binding: TokenBinding | null }> => ({ tokenId: undefined, binding: null }),
+  isAgentPrincipalActor: (_actor: Actor): boolean => false,
+  isAgentSessionToken: (_actor: Actor, _binding: TokenBinding | null): boolean => false,
+  credentialAgentGrant: (_actor: Actor) => null,
+  credentialOnBehalfOf: (_actor: Actor): string | null => null,
+  // projects/lib/session-token-grant.ts calls loadTokenBinding.invalidate; inert in this suite.
+  loadTokenBinding: Object.assign(async (_tokenId: string): Promise<TokenBinding | null> => null, { invalidate: () => {}, clear: () => {} }),
+  tokenCredential: async (tokenId: string, _accountId: string, _sessionId: string | null): Promise<Credential> => ({ kind: 'pat', tokenId, projectId: null }),
+  pendingPrincipalId: (email: string): string => `pending:${email.trim().toLowerCase()}`,
 }));
 
 const { auditRouter } = await import('../accounts/audit');

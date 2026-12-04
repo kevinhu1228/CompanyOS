@@ -11,7 +11,15 @@ import type { AppEnv } from '../types';
 
 const app = makeOpenApiApp<AppEnv>();
 
-mock.module('../projects/surface', () => ({ projectsApp: app }));
+mock.module('../projects/surface', () => ({
+  projectsApp: app,
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+}));
 /** What the gate's `visibleApp` answers: null = an App the caller cannot see. */
 const gate = { visible: null as Record<string, unknown> | null };
 mock.module('./route-access', () => ({

@@ -455,44 +455,7 @@ export async function commitFiles(opts: {
   }, opts.auth);
 }
 
-export async function commitFile(opts: {
-  owner: string;
-  repo: string;
-  path: string;
-  content: string;
-  message: string;
-  branch?: string;
-  existingSha?: string;
-  authorName?: string;
-  authorEmail?: string;
-  auth?: GitHubAuthContext;
-}): Promise<void> {
-  // Pin the commit identity explicitly. Without an `author`/`committer` the
-  // Contents API attributes the commit to whoever owns the token — which, on a
-  // server-side PAT, surfaces a personal GitHub user (e.g. "markokraemer
-  // committed") instead of Kortix. Defaulting here mirrors the identity used by
-  // every git-CLI commit path (branches.ts / merge.ts / seed.ts).
-  const ident = {
-    name: opts.authorName || 'Kortix',
-    email: opts.authorEmail || 'noreply@kortix.ai',
-  };
-  const body: Record<string, unknown> = {
-    message: opts.message,
-    content: Buffer.from(opts.content, 'utf8').toString('base64'),
-    author: ident,
-    committer: ident,
-  };
-  if (opts.branch) body.branch = opts.branch;
-  if (opts.existingSha) body.sha = opts.existingSha;
-
-  await ghFetch(`/repos/${opts.owner}/${opts.repo}/contents/${encodeURI(opts.path)}`, {
-    method: 'PUT',
-    body: JSON.stringify(body),
-  }, opts.auth);
-}
-
-/** GET an existing file's blob sha so `commitFile` can upsert. Returns null
- * if the file doesn't exist. */
+/** GET an existing file's blob sha. Returns null if the file doesn't exist. */
 export async function getFileSha(opts: {
   owner: string;
   repo: string;

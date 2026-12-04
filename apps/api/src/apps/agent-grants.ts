@@ -2,8 +2,7 @@
 // read can be tested against a real repository without the route stack.
 
 import { isEveryGrant } from '@kortix/manifest-schema';
-import type { GitBackedProject } from '../projects/git/types';
-import { readManifest } from '../projects/triggers';
+import { configSourceFor, type ConfigStoreProject } from '../projects/surface';
 
 export type AppAgentGrant = { agent_name: string; grant: 'all' | 'listed'; path: string };
 
@@ -46,13 +45,17 @@ export function agentsGrantingApp(
  * gate AGP-9, v0.13.31). `forceRefresh` proves the default branch current with
  * one `ls-remote` and fetches only when it moved.
  *
+ * A workspace served from its config volume reads the volume head
+ * (`configSourceFor`): never stale, so `forceRefresh` is a git-only option.
+ * Git reads with the project as given (`gitAuth: 'none'`), as before.
+ *
  * Throws when the manifest cannot be read; the route answers 503.
  */
 export async function readAgentsGrantingApp(
-  project: GitBackedProject,
+  project: ConfigStoreProject,
   appSlug: string,
 ): Promise<AppAgentGrant[]> {
-  const manifest = await readManifest(project, { rethrowReadErrors: true, forceRefresh: true });
+  const manifest = await configSourceFor(project, { gitAuth: 'none' }).readManifest({ rethrowReadErrors: true, forceRefresh: true });
   if (!manifest) return [];
   return agentsGrantingApp(manifest.raw.agents, appSlug, manifest.path, manifest.imports?.origins.agents);
 }

@@ -1144,7 +1144,24 @@ flow(
         if (!(await readFile(manifestPath, 'utf8')).includes('agp-hourly')) throw new Error('main lacks the merged trigger');
       });
       // From here on every CR from builder's branch is refused, so its commits stay unmerged.
-      await ctx.step('an agent grants only what it holds: builder cannot merge a CR making itself `all` → 403 agent_grant_escalation; main unchanged', async () => {
+      await ctx.step('an agent grants only what it holds: builder cannot merge a CR granting itself project.secret.write, which it lacks → 403 agent_grant_escalation; main unchanged', async () => {
+        const manifestPath = join(work, 'kortix.yaml');
+        const current = await readFile(manifestPath, 'utf8');
+        const widened = current.replace(/(builder:\n {4}kortix_permissions: \[[^\]]*)\]/, '$1,"project.secret.write"]');
+        if (widened === current) throw new Error('manifest edit did not apply');
+        await writeFile(manifestPath, widened);
+        await commitAndPush('agents: let builder write secrets');
+        const crId = await openCr('Builder writes secrets');
+        const before = await mainSha();
+        const r = await mergeAs(run.client, crId);
+        r.status(403).body().has('$.code', 'agent_grant_escalation');
+        if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
+        (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
+      });
+      // `all` also gives builder project.config.automerge, which only a merger
+      // who holds it may grant (projects/agents/automerge-grant.ts); that check
+      // runs before the grant ceiling.
+      await ctx.step('builder cannot merge a CR making itself `all`: it would newly hold project.config.automerge → 403 agent_scope_insufficient (project.config.automerge); main unchanged', async () => {
         const manifestPath = join(work, 'kortix.yaml');
         const current = await readFile(manifestPath, 'utf8');
         const widened = current.replace(/builder:\n {4}kortix_permissions: \[[^\]]*\]/, 'builder:\n    kortix_permissions: "all"');
@@ -1153,8 +1170,7 @@ flow(
         await commitAndPush('agents: make builder all');
         const crId = await openCr('Make builder all');
         const before = await mainSha();
-        const r = await mergeAs(run.client, crId);
-        r.status(403).body().has('$.code', 'agent_grant_escalation');
+        assertDenial(await mergeAs(run.client, crId), 'agent_scope_insufficient', 'project.config.automerge');
         if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
         (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
       });
@@ -1232,6 +1248,7 @@ flow(
       'GET /v1/connectors/workspaces/:projectId/catalog',
       'GET /v1/workspaces/:projectId/files',
       'GET /v1/accounts/:accountId/audit',
+      'PATCH /v1/accounts/:accountId/iam/session-oversight',
       'GET /v1/git/:project/info/refs',
       'POST /v1/git/:project/git-upload-pack',
       'POST /v1/git/:project/git-receive-pack',
@@ -1331,10 +1348,26 @@ flow(
             if (e[key] !== value) throw new Error(`${action}: ${key} = ${JSON.stringify(e[key])}, expected ${value}: ${JSON.stringify(e).slice(0, 800)}`);
           }
         }
+        // The run is the human's private session: without session oversight the owner reads
+        // who did what, never the row's metadata (the refs).
         const push = events.find((row) => row.action === 'git.push')!;
-        const ref = (push.metadata?.refs ?? []).find((r: any) => r.ref === `refs/heads/${run.sessionId}`);
-        if (!ref || ref.kind !== 'create' || ref.new_sha !== pushed || !/^0+$/.test(ref.old_sha)) {
-          throw new Error(`git.push refs do not record the branch create → ${pushed}: ${JSON.stringify(push.metadata).slice(0, 600)}`);
+        if (JSON.stringify(push.metadata) !== '{}') throw new Error(`git.push metadata of a private run is shown without session oversight: ${JSON.stringify(push.metadata).slice(0, 600)}`);
+        const oversight = (enabled: boolean) =>
+          world.owner.patch('/v1/accounts/:accountId/iam/session-oversight', { enabled }, { params: { accountId: team.id } });
+        (await oversight(true)).status(200);
+        try {
+          await eventually('the git.push refs with session oversight on', async () => {
+            const page = await world.owner.get('/v1/accounts/:accountId/audit', {
+              params: { accountId: team.id },
+              query: { project_id: project.id, session_id: run.sessionId, action: 'git.push' },
+            });
+            const row = page.statusCode === 200 ? page.json<{ events: Array<Record<string, any>> }>().events.find((e) => e.action === 'git.push') : undefined;
+            const ref = (row?.metadata?.refs ?? []).find((r: any) => r.ref === `refs/heads/${run.sessionId}`);
+            const ok = !!ref && ref.kind === 'create' && ref.new_sha === pushed && /^0+$/.test(ref.old_sha);
+            return { ok, detail: `git.push refs do not record the branch create → ${pushed}: ${JSON.stringify(row?.metadata ?? null).slice(0, 600)}` };
+          });
+        } finally {
+          (await oversight(false)).status(200);
         }
       });
     } finally {

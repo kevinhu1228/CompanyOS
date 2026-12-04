@@ -18,8 +18,11 @@ export const DATA_BOUNDARY_CODE = 'data_boundary';
 
 /**
  * The features a data boundary refuses. Stable ids: clients branch on them.
- * Models are not refused: every model works, and where its data goes depends
- * on its provider (the `models` part of the status says so).
+ * Refused today: `connectors` and the sandbox placements. `dictation`,
+ * `channels`, `web_search` and `push_notifications` were refused until
+ * 2026-12-04 and now work through the United States (accounts/data-boundary.ts);
+ * their ids stay so an older client still reads them. Models were never
+ * refused: where their data goes depends on the provider.
  */
 export type DataBoundaryFeature =
   | 'dictation'
@@ -74,8 +77,9 @@ export class DataBoundaryError extends Error {
 /**
  * The SQLSTATE the database write guard raises (migration
  * 20261202205151102_data_boundary_write_guard): a Composio or Pipedream
- * connection, a chat channel install, or Files outside the home region,
- * written while the switch is on. DETAIL names the refused feature.
+ * connection, Files outside the home region, or a sandbox or session outside
+ * the EU, written while the switch is on. DETAIL names the refused feature.
+ * Chat channel installs pass since 20261203230619826_data_boundary_allow_channels.
  */
 export const DATA_BOUNDARY_SQLSTATE = 'KB001';
 

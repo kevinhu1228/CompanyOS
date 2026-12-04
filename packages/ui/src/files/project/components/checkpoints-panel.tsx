@@ -6,7 +6,6 @@ import { useMemo, useState } from 'react';
 import { Button } from '../../../primitives/button';
 import Hint from '../../../primitives/hint';
 import Loading from '../../../primitives/loading';
-import { UserAvatar } from '../../../primitives/user-avatar';
 import type { ProjectCommit } from '@kortix/sdk';
 import { ArrowClockwiseIcon, ClockCounterClockwiseIcon } from '@phosphor-icons/react';
 
@@ -21,6 +20,7 @@ import {
   ReviewRow,
   ReviewRowSkeleton,
 } from './review-panel';
+import { VersionAuthorAvatar } from './version-author';
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -144,7 +144,8 @@ export function CheckpointsPanel({ open = false, onClose }: CheckpointsPanelProp
                       isActive={selectedSha === c.hash}
                       onSelect={() => setSelectedSha(c.hash)}
                     >
-                      <UserAvatar
+                      <VersionAuthorAvatar
+                        kind={c.author_kind}
                         email={c.author_email}
                         name={c.author_name}
                         size="sm"

@@ -91,3 +91,27 @@ test.each([200, 403])('projects create reports invalid or refused provisioning (
     expect(stderr).toContain('Provision unavailable');
   } finally { server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
 });
+
+test('workspaces create --eu-data-boundary starts the new workspace inside the EU data boundary; with --account it is refused (exit 2)', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'projects-create-eu-'));
+  const bodies: unknown[] = [];
+  const server = Bun.serve({ port: 0, async fetch(req) {
+    bodies.push(await req.json());
+    return Response.json({ project_id: 'synthetic-project', name: 'Synthetic', account_id: 'synthetic-account' });
+  }});
+  const config = join(cwd, 'config.json');
+  writeFileSync(config, JSON.stringify({ active: 'local', hosts: { local: { url: `http://127.0.0.1:${server.port}`, token: 'synthetic-token' } } }));
+  const env = { ...process.env, KORTIX_CONFIG_FILE: config, KORTIX_DISABLE_SANDBOX_ENV_FILE: '1', KORTIX_NO_UPDATE_CHECK: '1', NO_COLOR: '1' };
+  const cli = (...args: string[]) => Bun.spawn([process.execPath, resolve(import.meta.dir, '../index.ts'), ...args], { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+  try {
+    const created = cli('workspaces', 'create', 'Synthetic', '--eu-data-boundary');
+    expect(await created.exited).toBe(0);
+    expect(bodies).toEqual([{ name: 'Synthetic', new_workspace: true, data_boundary: 'eu' }]);
+
+    const refused = cli('workspaces', 'create', 'Synthetic', '--account', 'synthetic-account', '--eu-data-boundary');
+    const [code, stderr] = await Promise.all([refused.exited, new Response(refused.stderr).text()]);
+    expect(code).toBe(2);
+    expect(stderr).toContain('--eu-data-boundary');
+    expect(bodies).toHaveLength(1);
+  } finally { server.stop(true); rmSync(cwd, { recursive: true, force: true }); }
+});

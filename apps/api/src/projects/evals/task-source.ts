@@ -18,8 +18,8 @@ import { join } from 'node:path';
 import { EVAL_LIMITS, type EvalTaskSource } from '@kortix/api-contract';
 import { RELEASE_COMMIT } from '../../config';
 import { ttlMemo } from '../../shared/ttl-memo';
-import { listRepoDirectory, listRepoFiles, readRepoFileBytes, type GitBackedProject } from '../git';
-import { configSourceFor } from '../config-source';
+import type { GitBackedProject } from '../git';
+import { configReaderAt, configSourceFor, type ConfigRefReader } from '../config-source';
 import { resolveCommitSha } from '../git/commits';
 import { runGit, runGitBuffer } from '../git/mirror';
 import { HarborTaskError, parseHarborTask, taskNameMatches, type HarborTask } from './harbor-task';
@@ -63,14 +63,23 @@ export interface TaskTree {
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 const under = (path: string, folder: string) => !folder || path === folder || path.startsWith(`${folder}/`);
 
+/**
+ * The project's config at `commit` (`configReaderAt`): a git commit reads git
+ * at it, a config volume version id reads the volume at it, and a branch reads
+ * the volume head of a workspace served from its config volume, else git.
+ */
 export function projectTree(project: GitBackedProject, commit: string): TaskTree {
+  let picked: Promise<ConfigRefReader> | undefined;
+  const reader = () => (picked ??= configReaderAt(project, commit, { gitAuth: 'none' }));
   return {
     prefetch: async (paths) => {
+      // The volume has no batch read.
+      if ((await reader()).store === 'volume') return;
       const at = await resolveCommitSha(project, commit);
       await configSourceFor(project).prefetchFiles(paths, { at });
     },
     async list(path) {
-      return (await listRepoFiles(project, commit, path || null)).map((entry) => entry.path);
+      return (await (await reader()).listFiles(path || null)).map((entry) => entry.path);
     },
     async listSized(path) {
       // One level at a time: the directory listing carries blob sizes. A blob the store has not fetched has none (0).
@@ -78,7 +87,7 @@ export function projectTree(project: GitBackedProject, commit: string): TaskTree
       const folders = [path];
       while (folders.length && out.length < 2_000) {
         const folder = folders.shift()!;
-        const { entries } = await listRepoDirectory(project, commit, folder || null, { limit: 2_000 });
+        const entries = await (await reader()).listFolder(folder || null, { limit: 2_000 });
         for (const entry of entries) {
           if (entry.type === 'directory') folders.push(entry.path);
           else out.push({ path: entry.path, size: entry.size ?? 0 });
@@ -87,7 +96,7 @@ export function projectTree(project: GitBackedProject, commit: string): TaskTree
       return out;
     },
     async read(path) {
-      const bytes = await readRepoFileBytes(project, path, commit);
+      const bytes = await (await reader()).readFileBytes(path);
       return new Uint8Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     },
   };

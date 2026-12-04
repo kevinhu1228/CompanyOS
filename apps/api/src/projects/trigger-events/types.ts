@@ -56,6 +56,12 @@ export interface EventSourceProvider {
   listConnectorEventTypes?(input: { connectorId: string; app: string }): Promise<EventTypeInfo[]>;
   /** Apps the source offers events for. An app may list 0 types until it is connected (source `mcp`). */
   listApps(): Promise<EventApp[]>;
+  /**
+   * One instance feeds triggers of different configs (source `channel`): false
+   * means this trigger's config does not take the delivery, so it gets no run.
+   * Omitted: every trigger on the instance takes it.
+   */
+  deliveryMatches?(config: Record<string, unknown>, data: unknown): boolean;
   /** True once the shared connection has the provider-side credential `subscribe` needs. Omitted: any active connection counts. */
   connectionReady?(connection: EventSourceConnection): boolean | Promise<boolean>;
   subscribe(input: {

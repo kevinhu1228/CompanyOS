@@ -73,8 +73,8 @@ export const SETTINGS_SEARCH_ENTRIES: readonly SettingsSearchEntry[] = [
   {
     id: 'security-oversight',
     section: 'security',
-    label: 'Admins can open every session',
-    keywords: 'oversight admin view sessions audit',
+    label: 'Admins can open private sessions, channels and folders',
+    keywords: 'oversight admin view sessions channels files folders drive logins chatgpt claude privacy audit',
   },
   {
     id: 'security-active-sessions',

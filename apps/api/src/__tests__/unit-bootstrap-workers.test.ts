@@ -22,7 +22,11 @@ mock.module('../llm-gateway/models/runtime-catalog', () => ({ runtimeModelCatalo
 mock.module('../connectors/pipedream', () => ({ warmPipedreamCatalog: record('warmPipedreamCatalog') }));
 mock.module('../connectors/composio', () => ({ warmComposioDiscovery: record('warmComposioDiscovery') }));
 mock.module('../runtime-assets', () => ({ runtimeAssetsManifest: async () => {}, warmRuntimeChunkIndex: async () => {} }));
-mock.module('../shared/audit', () => ({ shutdownAuditEvents: async () => {} }));
+mock.module('../shared/audit', () => ({
+  shutdownAuditEvents: async () => {},
+  // projects/config-volume/project-folder-import.ts imports it; never called here.
+  recordAuditEvent: async () => {},
+}));
 mock.module('../shared/drain', () => ({ drainRequests: async () => ({ remaining: 0 }) }));
 mock.module('../shared/leader-election', () => ({
   runsSingletonWorkers: () => config.KORTIX_WORKERS_ENABLED,

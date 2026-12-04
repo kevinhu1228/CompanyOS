@@ -317,7 +317,14 @@ export const NativeSheet = React.forwardRef<BottomSheetModal, NativeSheetProps>(
         // Before it is presented the host has no width: measure at the sheet's.
         ...(measuring ? { width: nativeSheetContentWidth(windowWidth, SYSTEM_SHEET_GLASS) } : null),
       }
-    : styles.fill;
+    : {
+        ...styles.fill,
+        // The native host initially has no size. Bound Yoga before its first
+        // layout: otherwise a long list sizes the host to its content, leaving
+        // no scroll range and putting bottom controls below the screen.
+        height: maxHeight + insets.bottom,
+        maxHeight: maxHeight + insets.bottom,
+      };
   const body = (
     typeof children === 'function' ? (children as (props: { data?: unknown }) => React.ReactNode)({ data }) : children
   ) as React.ReactNode;

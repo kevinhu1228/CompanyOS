@@ -14,7 +14,6 @@ import {
   dictationAvailable,
   transcribeDictation,
 } from '../dictation/transcribe';
-import { accountDataBoundary } from '../../accounts/data-boundary-core';
 
 const path = '/{workspaceId}/dictation';
 const params = z.object({ workspaceId: z.string().uuid() });
@@ -59,8 +58,7 @@ export function registerDictationRoutes(): void {
       if (!loaded) return c.json({ error: 'Not found' }, 404);
       return c.json(
         {
-          // Off under the EU data boundary: the speech model runs outside the EU.
-          available: dictationAvailable() && !(await accountDataBoundary(loaded.row.accountId)),
+          available: dictationAvailable(),
           credits_per_minute: DICTATION_CREDITS_PER_MINUTE,
           max_seconds: DICTATION_MAX_SECONDS,
           max_bytes: DICTATION_MAX_BYTES,

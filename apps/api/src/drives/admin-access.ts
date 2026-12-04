@@ -1,6 +1,7 @@
-// A project admin opening another person's own folder (`/Users/<name>`).
-// Admins reach every person's folder (2026-11-02); the owner sees each admin
-// who did, per day, and every open leaves an audit event.
+// A workspace admin opening another person's own folder (`/Users/<name>`).
+// Admins reach a person's folder only while the account's owner-set oversight
+// policy is on (`hasAccountSessionOversight`, off by default); the owner sees
+// each admin who did, per day, and every open leaves an audit event.
 
 import { driveFolderAdminReads } from '@kortix/db';
 import { and, desc, eq, gte, sql } from 'drizzle-orm';

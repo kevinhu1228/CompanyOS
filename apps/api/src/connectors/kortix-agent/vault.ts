@@ -6,10 +6,10 @@
  * HOTP, RFC 4226) with its one-time recovery codes. Nothing leaves the
  * account's encrypted state except what a tool hands its caller.
  *
- * Per agent, never per workspace: the account holds one vault per caller
- * (./caller.ts), and every tool works in its caller's vault only. A person (a
- * call with no session) can hand items to a named agent's vault with `agent`,
- * but never reads that agent's secrets.
+ * One account is one vault. Who reaches it is the account's sharing, like
+ * any connector account: each agent's own vault is shared with that agent
+ * only, each person has a private one (./provision.ts), and the Share dialog
+ * shares a vault further.
  *
  * Every secret goes back under `caller_only` (`CALLER_ONLY_KEY`): the gateway
  * keeps it out of a held call's stored outcome and gives it to the caller only.
@@ -18,7 +18,6 @@
  */
 import { randomBytes, randomInt } from 'node:crypto';
 import { CALLER_ONLY_KEY } from '../args-preview';
-import { agentRingFor, type CallerRing, UnknownCaller } from './caller';
 import { decodeQrImage, QrImageError } from './qr';
 import { base32Decode, hotp, parseTotpKey, totp, TotpInputError, type TotpKey } from './totp';
 import { type AgentTool, type AgentToolContext, b, DESTRUCTIVE, i, optInt, optStr, READ, s, schema, strs, ToolInputError, WRITE } from './tool';
@@ -73,35 +72,24 @@ export interface VaultItem {
   recoveryCodes?: RecoveryCode[];
   addedAt: string;
   updatedAt?: string;
-  /**
-   * `person`: a person handed it to this agent's vault (`agent`), and no agent
-   * has written it since; a person may change it. Absent: the agent's own, and
-   * a person may only remove it, so nobody can point an agent's password at
-   * another site or swap its 2FA key.
-   */
-  addedBy?: 'person';
 }
 
-/**
- * One vault per caller (./caller.ts): an agent's, My Kortix's for one person,
- * or a person's own. Stored as `rings`, the name from when the vault held
- * two-factor keys only. A tool reads and writes only its caller's vault.
- */
+/** The vault in an account's state: its items. */
 export interface VaultData {
-  rings?: Record<string, { entries?: VaultItem[] }>;
+  entries?: VaultItem[];
 }
 
 type VaultContext = AgentToolContext<VaultData>;
 
-/** The items of one vault. Pure. */
-export const ringOf = (data: VaultData, ring: string): VaultItem[] => data.rings?.[ring]?.entries ?? [];
+/** The vault's items. Pure. */
+export const itemsOf = (data: VaultData): VaultItem[] => data.entries ?? [];
 
-/** `data` with one vault's items replaced; every other vault untouched. Refuses a vault over {@link VAULT_MAX_BYTES}. */
-export function withRing(data: VaultData, ring: string, entries: VaultItem[]): VaultData {
+/** `data` with the items replaced. Refuses a vault over {@link VAULT_MAX_BYTES}. */
+export function withItems(data: VaultData, entries: VaultItem[]): VaultData {
   if (JSON.stringify(entries).length > VAULT_MAX_BYTES) {
     throw new ToolInputError(`this vault would pass ${VAULT_MAX_BYTES / 1024 / 1024} MiB; remove items or shorten notes first`);
   }
-  return { ...data, rings: { ...data.rings, [ring]: { entries } } };
+  return { ...data, entries };
 }
 
 const issuerOf = (e: VaultItem) => e.issuer ?? e.key?.issuer ?? null;
@@ -121,7 +109,6 @@ function view(entry: VaultItem) {
     secret_fields: Object.keys(entry.fields ?? {}),
     key: entry.key ? (entry.key.type === 'hotp' ? { type: 'hotp', digits: entry.key.digits } : { type: 'totp', digits: entry.key.digits, period: entry.key.period }) : null,
     recovery_codes_left: codesLeft(entry),
-    ...(entry.addedBy === 'person' ? { added_by_person: true } : {}),
     added_at: entry.addedAt,
     ...(entry.updatedAt ? { updated_at: entry.updatedAt } : {}),
   };
@@ -361,11 +348,11 @@ type IssuedCode = ReturnType<typeof callerOnlyCode> & ({ expires_in_seconds: num
  * most one period plus the margin). HOTP: the next counter's code; the counter
  * moves on atomically. Either way two calls at once get two different codes.
  */
-async function issueCode(entryId: string, vault: CallerRing, ctx: Pick<VaultContext, 'now' | 'sleep' | 'update'>): Promise<IssuedCode> {
+async function issueCode(entryId: string, ctx: Pick<VaultContext, 'now' | 'sleep' | 'update'>): Promise<IssuedCode> {
   let reserved: { key: TotpKey; step: number } | undefined;
   let issued: IssuedCode | undefined;
   await ctx.update((data) =>
-    withRing(data, vault.key, ringOf(data, vault.key).map((e) => {
+    withItems(data, itemsOf(data).map((e) => {
       if (e.id !== entryId || !e.key) return e;
       if (e.key.type === 'hotp') {
         const counter = e.key.counter ?? 0;
@@ -400,35 +387,6 @@ const ITEM_NAME = {
 };
 const URL_ARG = { url: s('The page you sign in on, or its domain: finds the item saved for that site.') };
 const ITEM_FINDER = { ...ITEM_NAME, ...URL_ARG };
-const AGENT = {
-  agent: s('People with connector administration only, outside a session: the agent whose vault this goes to (its name in kortix.yaml; "mykortix" is your My Kortix). A person may add items there and change or remove the ones people added; an agent\'s own items can only be removed. An agent leaves it out: it always works in its own vault.', { maxLength: 100 }),
-};
-
-/** The vault a call works in, and whether a person is handing items to another vault. */
-async function vaultOf(args: Record<string, unknown>, ctx: VaultContext): Promise<{ vault: CallerRing; handing: boolean }> {
-  const agent = optStr(args, 'agent');
-  if (!agent) return { vault: ctx.ring, handing: false };
-  try {
-    return { vault: await agentRingFor(ctx.ring, agent, ctx.state.projectId), handing: true };
-  } catch (error) {
-    if (error instanceof UnknownCaller) throw new ToolInputError(error.message);
-    throw error;
-  }
-}
-
-/**
- * Who may change `target`: its own agent always; a person handing items only
- * when people added it ({@link VaultItem.addedBy}). Throws for anyone else.
- */
-function assertMayChange(target: VaultItem, handing: boolean, vault: CallerRing): void {
-  if (handing && target.addedBy !== 'person') {
-    throw new ToolInputError(`${target.label} is ${vault.owner}'s own login: a person may remove it, not change it`);
-  }
-}
-
-/** The ownership a write leaves: a person's write keeps a person's item; the agent's own write makes it the agent's. */
-const ownedBy = (handing: boolean): Pick<VaultItem, 'addedBy'> => (handing ? { addedBy: 'person' } : { addedBy: undefined });
-
 /** `urls` with the origin of `url` added once; null when `url` is not a web address or a domain. */
 function withUrl(urls: readonly string[] | undefined, url: string | undefined): string[] {
   const list = [...(urls ?? [])];
@@ -444,10 +402,9 @@ function withUrl(urls: readonly string[] | undefined, url: string | undefined): 
 const isFull = (entries: readonly VaultItem[]) => entries.length >= VAULT_MAX_ITEMS;
 const FULL = `this vault holds ${VAULT_MAX_ITEMS} items; remove one first`;
 
-/** Drop the `addedBy: undefined` a spread leaves, so stored items stay minimal. */
+/** Drop empty fields and URL lists, so stored items stay minimal. */
 function tidy(item: VaultItem): VaultItem {
   const out = { ...item };
-  if (out.addedBy === undefined) delete out.addedBy;
   if (!out.fields || Object.keys(out.fields).length === 0) delete out.fields;
   if (!out.urls || out.urls.length === 0) delete out.urls;
   return out;
@@ -458,7 +415,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'save_item',
     title: 'Save a login or note',
     description:
-      'Save a site login (login, password, url) or a secure note in your own vault, encrypted in Kortix; no other agent can read it. When you sign up on a site, call this BEFORE you submit the form with generate_password: true: it returns a new strong password in caller_only.password to type in, and it is already saved. The same id, or the same site (issuer or url) and login, updates that item: only the fields you give change (a new password replaces the old one; secret_fields merge, an empty value removes one). A note with the same label updates that note. Anything else is a new item. Never shows a stored secret back except a password it generated.' + SECRETS_TO,
+      'Save a site login (login, password, url) or a secure note in your vault (the Kortix Vault account this call runs in), encrypted in Kortix; only agents and people it is shared with reach it. When you sign up on a site, call this BEFORE you submit the form with generate_password: true: it returns a new strong password in caller_only.password to type in, and it is already saved. The same id, or the same site (issuer or url) and login, updates that item: only the fields you give change (a new password replaces the old one; secret_fields merge, an empty value removes one). A note with the same label updates that note. Anything else is a new item. Never shows a stored secret back except a password it generated.' + SECRETS_TO,
     inputSchema: schema({
       id: s('The item to update, from list_items.'),
       issuer: s('The site, e.g. "GitHub". Defaults to the url\'s domain.', { maxLength: NAME_MAX_CHARS }),
@@ -471,11 +428,9 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
       secure_note: s('A secure note: free text kept encrypted, e.g. a license, setup answers, or how this account was made. Replaces the stored note.', { maxLength: NOTE_MAX_CHARS }),
       secret_fields: { type: 'object', additionalProperties: { type: 'string' }, description: 'Other secrets by name, e.g. {"api_key":"…","pin":"…"}. Merged into the stored ones; an empty value removes that field.' },
       label: s('Your own name for it. Default: "<issuer> (<login>)". A note with no site needs one.', { maxLength: NAME_MAX_CHARS }),
-      ...AGENT,
     }),
     annotations: WRITE,
     async run(args, ctx) {
-      const { vault, handing } = await vaultOf(args, ctx);
       const url = optStr(args, 'url');
       const host = url ? hostOf(url) : null;
       if (url && !host) throw new ToolInputError('url is not a web address or a domain');
@@ -493,7 +448,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
       let saved: VaultItem | undefined;
       let outcome: 'added' | 'updated' = 'added';
       await ctx.update((data) => {
-        const entries = ringOf(data, vault.key);
+        const entries = itemsOf(data);
         const target = id
           ? findEntry(entries, { id })
           : (issuer || url) && login
@@ -501,7 +456,6 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
             : !issuer && !login && label
               ? entries.find((e) => e.label.toLowerCase() === label.toLowerCase())
               : undefined;
-        if (target) assertMayChange(target, handing, vault);
         if (!target && !issuer && !label) throw new ToolInputError('give issuer or url (the site), or label for a note');
         if (!target && isFull(entries)) throw new ToolInputError(FULL);
         const base: VaultItem = target ?? { id: newId(), label: label ?? defaultLabel(issuer, login), addedAt: at };
@@ -519,12 +473,11 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
           urls: withUrl(base.urls, url),
           fields: merged,
           ...(target ? { updatedAt: at } : {}),
-          ...ownedBy(handing),
         });
         outcome = target ? 'updated' : 'added';
-        return withRing(data, vault.key, target ? entries.map((e) => (e.id === target.id ? saved! : e)) : [...entries, saved]);
+        return withItems(data, target ? entries.map((e) => (e.id === target.id ? saved! : e)) : [...entries, saved]);
       });
-      return { ...view(saved!), owner: vault.owner, result: outcome, ...(generated ? callerOnly({ password }) : {}) };
+      return { ...view(saved!), result: outcome, ...(generated ? callerOnly({ password }) : {}) };
     },
   },
   {
@@ -535,7 +488,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     inputSchema: schema(ITEM_FINDER),
     annotations: READ,
     async run(args, ctx) {
-      const entry = findEntry(ringOf(ctx.state.data, ctx.ring.key), args);
+      const entry = findEntry(itemsOf(ctx.state.data), args);
       const secrets: Record<string, unknown> = {};
       if (loginOf(entry)) secrets.login = loginOf(entry);
       if (entry.password) secrets.password = entry.password;
@@ -551,30 +504,28 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
   {
     name: 'list_items',
     title: 'List vault items',
-    description: 'The items in your vault (owner names whose it is): id, label, issuer, login, sign-in addresses, which secrets each holds (password, note, field names, two-factor key, unused recovery codes), and added_by_person for an item a person handed you. Never a secret. Filter like get_item, or leave every filter out for all.',
-    inputSchema: schema({ ...ITEM_FINDER, ...AGENT }),
+    description: 'The items in your vault: id, label, issuer, login, sign-in addresses, which secrets each holds (password, note, field names, two-factor key, unused recovery codes). Never a secret. Filter like get_item, or leave every filter out for all.',
+    inputSchema: schema({ ...ITEM_FINDER }),
     annotations: READ,
     async run(args, ctx) {
-      const { vault } = await vaultOf(args, ctx);
-      const entries = ringOf(ctx.state.data, vault.key);
-      return { owner: vault.owner, items: (matchEntries(entries, args) ?? entries).map(view) };
+      const entries = itemsOf(ctx.state.data);
+      return { items: (matchEntries(entries, args) ?? entries).map(view) };
     },
   },
   {
     name: 'remove_item',
     title: 'Remove a vault item',
     description: 'Delete one item and every secret in it: login, password, note, fields, two-factor key and recovery codes. Do it only when the account is closed or the item is wrong. To turn two-factor off but keep the login, use remove_key.',
-    inputSchema: schema({ id: s('The item id from list_items.'), ...AGENT }, ['id']),
+    inputSchema: schema({ id: s('The item id from list_items.') }, ['id']),
     annotations: DESTRUCTIVE,
     async run(args, ctx) {
-      const { vault } = await vaultOf(args, ctx);
       let removed: VaultItem | undefined;
       await ctx.update((data) => {
-        const entries = ringOf(data, vault.key);
+        const entries = itemsOf(data);
         removed = findEntry(entries, { id: optStr(args, 'id') });
-        return withRing(data, vault.key, entries.filter((e) => e.id !== removed!.id));
+        return withItems(data, entries.filter((e) => e.id !== removed!.id));
       });
-      return { owner: vault.owner, removed: view(removed!) };
+      return { removed: view(removed!) };
     },
   },
   {
@@ -596,11 +547,9 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
       algorithm: s('SHA1 (default), SHA256 or SHA512.'),
       type: s('totp (default, time-based) or hotp (counter-based). Taken from the URI when it has one.'),
       counter: i('hotp only: the counter of the next code; 0 by default.'),
-      ...AGENT,
     }),
     annotations: WRITE,
     async run(args, ctx) {
-      const { vault, handing } = await vaultOf(args, ctx);
       const key = await keyFrom(args);
       const id = optStr(args, 'id');
       const url = optStr(args, 'url');
@@ -609,7 +558,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
       let entry: VaultItem | undefined;
       let outcome: 'added' | 'unchanged' | 'replaced' = 'added';
       await ctx.update((data) => {
-        const entries = ringOf(data, vault.key);
+        const entries = itemsOf(data);
         // The same key again (a retried call) is the item already stored.
         const same = entries.find((e) => e.key?.secret === key.secret && e.key.type === key.type);
         if (same) {
@@ -622,19 +571,18 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
           ? findEntry(entries, { id })
           : entries.find((e) => (sameSite(e, key.issuer) || sameSite(e, url)) && (!key.account || !loginOf(e) || sameText(loginOf(e), key.account)));
         if (target) {
-          assertMayChange(target, handing, vault);
           outcome = target.key ? 'replaced' : 'added';
-          entry = tidy({ ...target, key, issuer: issuerOf(target) ?? key.issuer, login: loginOf(target) ?? key.account, label: explicitLabel ?? target.label, urls: withUrl(target.urls, url), updatedAt: at, ...ownedBy(handing) });
-          return withRing(data, vault.key, entries.map((e) => (e.id === target.id ? entry! : e)));
+          entry = tidy({ ...target, key, issuer: issuerOf(target) ?? key.issuer, login: loginOf(target) ?? key.account, label: explicitLabel ?? target.label, urls: withUrl(target.urls, url), updatedAt: at });
+          return withItems(data, entries.map((e) => (e.id === target.id ? entry! : e)));
         }
         if (isFull(entries)) throw new ToolInputError(FULL);
-        entry = tidy({ id: newId(), label: explicitLabel ?? defaultLabel(key.issuer ?? (url ? hostOf(url) : null), key.account), issuer: key.issuer ?? (url ? hostOf(url) : null), login: key.account, key, urls: withUrl(undefined, url), addedAt: at, ...ownedBy(handing) });
+        entry = tidy({ id: newId(), label: explicitLabel ?? defaultLabel(key.issuer ?? (url ? hostOf(url) : null), key.account), issuer: key.issuer ?? (url ? hostOf(url) : null), login: key.account, key, urls: withUrl(undefined, url), addedAt: at });
         outcome = 'added';
-        return withRing(data, vault.key, [...entries, entry]);
+        return withItems(data, [...entries, entry]);
       });
       // The stored key: a retried call keeps the stored HOTP counter.
-      const issued = await issueCode(entry!.id, vault, ctx);
-      return { ...view(entry!), owner: vault.owner, result: outcome, ...issued };
+      const issued = await issueCode(entry!.id, ctx);
+      return { ...view(entry!), result: outcome, ...issued };
     },
   },
   {
@@ -644,11 +592,11 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     inputSchema: schema(ITEM_FINDER),
     annotations: READ,
     async run(args, ctx) {
-      const entry = findEntry(ringOf(ctx.state.data, ctx.ring.key), args);
+      const entry = findEntry(itemsOf(ctx.state.data), args);
       if (!entry.key) {
         throw new ToolInputError(`${entry.label} has no authenticator key; use use_recovery_code, or add the key with add_key`);
       }
-      return { id: entry.id, label: entry.label, ...(await issueCode(entry.id, ctx.ring, ctx)) };
+      return { id: entry.id, label: entry.label, ...(await issueCode(entry.id, ctx)) };
     },
   },
   {
@@ -659,11 +607,9 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     inputSchema: schema({
       ...ITEM_FINDER,
       recovery_codes: strs('The recovery codes, one string per code, exactly as the site shows them.'),
-      ...AGENT,
     }, ['recovery_codes']),
     annotations: WRITE,
     async run(args, ctx) {
-      const { vault, handing } = await vaultOf(args, ctx);
       const codes = parseRecoveryCodes(args.recovery_codes);
       const id = optStr(args, 'id');
       const url = optStr(args, 'url');
@@ -673,7 +619,7 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
       const at = new Date(ctx.now()).toISOString();
       let saved: VaultItem | undefined;
       await ctx.update((data) => {
-        const entries = ringOf(data, vault.key);
+        const entries = itemsOf(data);
         // A write names its item exactly: by id, or by site and login, or by its whole label.
         const hits = id
           ? [findEntry(entries, { id })]
@@ -684,16 +630,15 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
             );
         if (hits.length > 1) throw new ToolInputError(`${hits.length} items match (${hits.map((h) => `${h.id} ${h.label}`).join(', ')}); give the id`);
         let target = hits[0];
-        if (target) assertMayChange(target, handing, vault);
-        else {
+        if (!target) {
           if (!issuer && !label) throw new ToolInputError('no item matches; give issuer or url (the site) to create one');
           if (isFull(entries)) throw new ToolInputError(FULL);
           target = { id: newId(), label: label ?? defaultLabel(issuer, login), issuer, login, addedAt: at };
         }
-        saved = tidy({ ...target, recoveryCodes: codes.map((code) => ({ code, usedAt: null })), urls: withUrl(target.urls, url), ...(hits[0] ? { updatedAt: at } : {}), ...ownedBy(handing) });
-        return withRing(data, vault.key, hits[0] ? entries.map((e) => (e.id === target!.id ? saved! : e)) : [...entries, saved]);
+        saved = tidy({ ...target, recoveryCodes: codes.map((code) => ({ code, usedAt: null })), urls: withUrl(target.urls, url), ...(hits[0] ? { updatedAt: at } : {}) });
+        return withItems(data, hits[0] ? entries.map((e) => (e.id === target!.id ? saved! : e)) : [...entries, saved]);
       });
-      return { ...view(saved!), owner: vault.owner, saved: codes.length };
+      return { ...view(saved!), saved: codes.length };
     },
   },
   {
@@ -706,14 +651,14 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     async run(args, ctx) {
       let picked: { entry: VaultItem; code: string } | undefined;
       await ctx.update((data) => {
-        const entries = ringOf(data, ctx.ring.key);
+        const entries = itemsOf(data);
         const entry = findEntry(entries, args);
         const next = (entry.recoveryCodes ?? []).find((c) => c.usedAt === null);
         if (!next) throw new ToolInputError(`${entry.label} has no unused recovery codes; generate new ones on the site and store them with save_recovery_codes`);
         const usedAt = new Date(ctx.now()).toISOString();
         const updated = { ...entry, recoveryCodes: entry.recoveryCodes!.map((c) => (c === next ? { ...c, usedAt } : c)) };
         picked = { entry: updated, code: next.code };
-        return withRing(data, ctx.ring.key, entries.map((e) => (e.id === entry.id ? updated : e)));
+        return withItems(data, entries.map((e) => (e.id === entry.id ? updated : e)));
       });
       const left = codesLeft(picked!.entry);
       return {
@@ -729,23 +674,21 @@ export const VAULT_TOOLS: readonly AgentTool<VaultData>[] = [
     name: 'remove_key',
     title: 'Remove a 2FA key',
     description: 'Delete an item\'s two-factor key and recovery codes, and keep its login, password and the rest. Do this only after two-factor authentication is turned off on that site. An item with nothing else left is removed.',
-    inputSchema: schema({ id: s('The item id from list_items.'), ...AGENT }, ['id']),
+    inputSchema: schema({ id: s('The item id from list_items.') }, ['id']),
     annotations: DESTRUCTIVE,
     async run(args, ctx) {
-      const { vault, handing } = await vaultOf(args, ctx);
       let result: { kept: VaultItem | null; removed: VaultItem } | undefined;
       await ctx.update((data) => {
         // Built from the stored item inside the update: a save that landed a moment ago stays.
-        const entries = ringOf(data, vault.key);
+        const entries = itemsOf(data);
         const entry = findEntry(entries, { id: optStr(args, 'id') });
-        assertMayChange(entry, handing, vault);
         const { key: _key, recoveryCodes: _codes, ...rest } = entry;
         const keep = !!(rest.password || rest.note || rest.urls?.length || (rest.fields && Object.keys(rest.fields).length));
         const kept = keep ? tidy({ ...rest, updatedAt: new Date(ctx.now()).toISOString() }) : null;
         result = { kept, removed: entry };
-        return withRing(data, vault.key, entries.flatMap((e) => (e.id !== entry.id ? [e] : kept ? [kept] : [])));
+        return withItems(data, entries.flatMap((e) => (e.id !== entry.id ? [e] : kept ? [kept] : [])));
       });
-      return result!.kept ? { owner: vault.owner, removed_key_from: view(result!.kept) } : { owner: vault.owner, removed: view(result!.removed) };
+      return result!.kept ? { removed_key_from: view(result!.kept) } : { removed: view(result!.removed) };
     },
   },
 ];

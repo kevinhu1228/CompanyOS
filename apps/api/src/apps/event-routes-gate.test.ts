@@ -23,6 +23,12 @@ mock.module('../projects/surface', () => ({
   ingestAppEvents: async () => ({}),
   insertAppRun: async () => ({}),
   parseAppEventsBody: () => ({ events: [] }),
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
 }));
 
 const { appEventsApp: app, registerAppEventRoutes } = await import('./event-routes');

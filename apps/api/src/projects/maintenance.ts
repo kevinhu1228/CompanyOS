@@ -15,6 +15,7 @@ import { sweepAppVolumes } from '../apps/volumes';
 import { reclaimAppSiteBlobs } from '../apps/static-site';
 import { type GitBackedProject, deleteRemoteSessionBranch } from './git';
 import { retireMonitorBoxes } from './lib/monitor-retire';
+import { SESSION_PUSHED_TIP_KEY } from './lib/session-foreign-push';
 import { purgeFiredAppRuns } from './lib/app-runs';
 import { SESSION_DELETE_ROWS_DAYS } from './session-log-purge';
 import { purgeExpiredTriggerRuns } from './trigger-execution-store';
@@ -257,7 +258,10 @@ export async function sweepExpiredSessionBranches(now = new Date()): Promise<{
         .update(projectSessions)
         .set({
           // Merged in SQL: the content purge may have emptied the metadata since the read.
-          metadata: sql`coalesce(${projectSessions.metadata}, '{}'::jsonb) || ${JSON.stringify({
+          // The branch is gone, so the session's pushed tip goes too: a resumed
+          // session's next push creates the branch again and is its first
+          // recorded push (lib/session-foreign-push.ts). The foreign mark stays.
+          metadata: sql`(coalesce(${projectSessions.metadata}, '{}'::jsonb) - ${SESSION_PUSHED_TIP_KEY}::text) || ${JSON.stringify({
             branch_gc: { deleted_at: now.toISOString(), branch_name: row.branchName, remote_deleted: remoteDeleted },
           })}::jsonb`,
           // No updatedAt: clients read it as the last activity of a session
@@ -307,6 +311,14 @@ export async function runSweepsBounded<const T extends readonly (() => Promise<u
   return settled.map((result) => ('value' in result ? result.value : undefined)) as {
     -readonly [K in keyof T]: Awaited<ReturnType<T[K]>>;
   };
+}
+
+/** Preserve the name with each callback while the bounded pool settles every sweep. */
+async function runNamedSweeps<T extends Record<string, () => Promise<unknown>>>(sweeps: T) {
+  const results = await runSweepsBounded(Object.entries(sweeps).map(([name, sweep]) =>
+    async () => [name, await sweep()],
+  ));
+  return Object.fromEntries(results) as { [K in keyof T]: Awaited<ReturnType<T[K]>> };
 }
 
 /** Test-only visibility into the lock — never used by runtime code. */
@@ -369,96 +381,55 @@ function quotaGcFailed(provider: 'daytona' | 'platinum', err: unknown) {
   };
 }
 
+function sweepOrEmpty<T, E>(run: () => Promise<T>, warning: string, empty: () => E): Promise<T | E> {
+  return run().catch((err) => {
+    console.warn(warning, err instanceof Error ? err.message : err);
+    return empty();
+  });
+}
+
 /** Every maintenance sweep, SWEEP_CONCURRENCY at a time. A failing sweep logs and returns its empty result. */
 function runMaintenanceSweeps() {
-  return runSweepsBounded([
+  const sweeps = {
     // Provider-authoritative idle reaper + state/billing reconcile (the fix for
     // boxes that never auto-stopped and kept billing). Backstops the webhooks.
-    () => reapAndReconcileSandboxes().catch((err) => {
-      console.warn(
-        '[project-maintenance] reaper failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { ...EMPTY_REAP_RESULT };
-    }),
+    idle: () => sweepOrEmpty(() => reapAndReconcileSandboxes(), '[project-maintenance] reaper failed:', () => ({ ...EMPTY_REAP_RESULT })),
     // Billing safety net: close metering for any active compute row whose box
     // is not actually running (catches orphans / missed webhooks).
-    () => reconcileOrphanComputeSessions().catch((err) => {
-      console.warn(
-        '[project-maintenance] orphan-compute reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { checked: 0, closed: 0, errors: 0, byReason: undefined };
-    }),
+    orphanCompute: () => sweepOrEmpty(() => reconcileOrphanComputeSessions(), '[project-maintenance] orphan-compute reconcile failed:', () => ({ checked: 0, closed: 0, errors: 0, byReason: undefined })),
     // Session-side leak fix: reconcile project_sessions stuck in an ACTIVE
     // status with no running box behind them — invisible to the provider reaper
     // above (which keys off an `active` sandbox row). A stuck row reads as a
     // live session in every list and status view. DB-only, so it drains
     // even while Daytona is throttling the box reaper.
-    () => reconcileStuckActiveSessions().catch((err) => {
-      console.warn(
-        '[project-maintenance] stuck-session reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { candidates: 0, reconciled: 0, billingClosed: 0, errors: 0 };
-    }),
+    stuckSessions: () => sweepOrEmpty(() => reconcileStuckActiveSessions(), '[project-maintenance] stuck-session reconcile failed:', () => ({ candidates: 0, reconciled: 0, billingClosed: 0, errors: 0 })),
     // Prompt-delivery backstop: execute queued session_lifecycle_commands the
     // scheduler drain should have taken minutes ago (leader dead / scheduler
     // disabled) — the other half of "queued — agent picking up" forever.
-    () => reconcileUndeliveredPrompts().catch((err) => {
-      console.warn(
-        '[project-maintenance] undelivered-prompt reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { claimed: 0, succeeded: 0, failed: 0, queued: 0 };
-    }),
+    undeliveredPrompts: () => sweepOrEmpty(() => reconcileUndeliveredPrompts(), '[project-maintenance] undelivered-prompt reconcile failed:', () => ({ claimed: 0, succeeded: 0, failed: 0, queued: 0 })),
     // The other end of the same queue: FORWARDED prompts whose ledger
     // confirmation never arrived. It only ever closes rows — a prompt that
     // reads `delivering` for ever is a composer that never stops working.
-    () => reconcileForwardedPrompts().catch((err) => {
-      console.warn(
-        '[project-maintenance] forwarded-prompt reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { scanned: 0, confirmed: 0, forceClosed: 0 };
-    }),
+    forwardedPrompts: () => sweepOrEmpty(() => reconcileForwardedPrompts(), '[project-maintenance] forwarded-prompt reconcile failed:', () => ({ scanned: 0, confirmed: 0, forceClosed: 0 })),
     // Provider-authoritative orphan-BOX reaper: stops boxes still running on
     // the provider (this env) with no live DB row — the leak the DB-driven
     // reaper above structurally can't see. STOP-only, label-scoped, age-gated.
-    () => reapOrphanProviderBoxes().catch((err) => {
-      console.warn(
-        '[project-maintenance] orphan-box reaper failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { listed: 0, orphans: 0, stopped: 0, errors: 0 };
-    }),
-    () => sweepExpiredSessionBranches(),
+    orphanBoxes: () => sweepOrEmpty(() => reapOrphanProviderBoxes(), '[project-maintenance] orphan-box reaper failed:', () => ({ listed: 0, orphans: 0, stopped: 0, errors: 0 })),
+    branches: () => sweepExpiredSessionBranches(),
     // Partial-bill active compute once its window reaches the maintenance
     // interval, so running-session charges appear before the stop hook.
     // Also reconciles `active` sandboxes left with no open compute row (the
     // close-without-reopen defect — see reconcileMissingComputeSessions).
-    () => tickRunningComputeCharges().catch((err) => {
-      console.warn(
-        '[project-maintenance] compute tick failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { settled: 0, reconciled: 0 };
-    }),
+    computeTick: () => sweepOrEmpty(() => tickRunningComputeCharges(), '[project-maintenance] compute tick failed:', () => ({ settled: 0, reconciled: 0 })),
     // Heal snapshot build-log rows orphaned at "building" by a process
     // restart/crash, globally across all projects.
-    () => reconcileStaleBuilds().catch((err) => {
-      console.warn(
-        '[project-maintenance] stale-build reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { checked: 0, closedReady: 0, closedFailed: 0 };
-    }),
+    staleBuilds: () => sweepOrEmpty(() => reconcileStaleBuilds(), '[project-maintenance] stale-build reconcile failed:', () => ({ checked: 0, closedReady: 0, closedFailed: 0 })),
     // GC superseded template snapshots (content-addressed names orphaned by
     // every identity drift) before a provider's org image cap fills up:
     // Daytona 100 snapshots, Platinum `PLATINUM_TEMPLATE_QUOTA` templates.
     // Pressure-gated + bounded; no-op while the ORG total is small.
-    () => reconcileSnapshotQuota().catch((err) => quotaGcFailed('daytona', err)),
-    () => reconcilePlatinumTemplateQuota().catch((err) => quotaGcFailed('platinum', err)),
+    snapshotGc: () => reconcileSnapshotQuota().catch((err) => quotaGcFailed('daytona', err)),
+    platinumTemplateGc: () => reconcilePlatinumTemplateQuota().catch((err) => quotaGcFailed('platinum', err)),
     // App deployment images (`kortix-app-<deploymentId>`): one per build,
     // counted against Platinum's per-org template cap. The quota GC above
     // reaps an untracked one only after its idle floor. Deletes only images whose deployment THIS
@@ -467,7 +438,7 @@ function runMaintenanceSweeps() {
     // Then retention: retire superseded deployments first (their images become
     // reclaimable on this pass), and free static blobs and archives nothing
     // uses any more. One positional slot, three isolated steps.
-    async () => {
+    appImages: async () => {
       const retention = await sweepAppRetention().catch((err) => {
         logger.warn('[project-maintenance] App retention failed:', err instanceof Error ? err.message : err);
         return { apps: 0, retired: 0, siteFilesReleased: 0, failedBuildLogLines: 0, artifacts: 0, errors: 1 };
@@ -499,90 +470,56 @@ function runMaintenanceSweeps() {
     // Private Connector email attachments expire after 24 hours. Successful
     // sends become non-replayable immediately, then this sweep deletes them
     // after the signed-URL ingestion grace window.
-    () => cleanupExpiredConnectorAttachments().catch((err) => {
-      console.warn(
-        '[project-maintenance] connector-attachment cleanup failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { deleted: 0, errors: 1 };
-    }),
-    () => import('./prompt-attachments').then(({ cleanupExpiredPromptAttachments }) => cleanupExpiredPromptAttachments()).catch((err) => {
+    connectorAttachments: () => sweepOrEmpty(() => cleanupExpiredConnectorAttachments(), '[project-maintenance] connector-attachment cleanup failed:', () => ({ deleted: 0, errors: 1 })),
+    promptAttachments: () => import('./prompt-attachments').then(({ cleanupExpiredPromptAttachments }) => cleanupExpiredPromptAttachments()).catch((err) => {
       console.warn('[project-maintenance] prompt-attachment cleanup failed:', err instanceof Error ? err.message : err);
       return { deleted: 0, errors: 1 };
     }),
     // A timed-out provider start can complete after its request owner exits.
     // Stop that late VM while the durable row remains stopped and unbilled.
-    () => reconcileRuntimeWakeFences().catch((err) => {
-      console.warn(
-        '[project-maintenance] runtime-wake reconcile failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { checked: 0, stopped: 0, removed: 0, errors: 1 };
-    }),
+    runtimeWakes: () => sweepOrEmpty(() => reconcileRuntimeWakeFences(), '[project-maintenance] runtime-wake reconcile failed:', () => ({ checked: 0, stopped: 0, removed: 0, errors: 1 })),
     // Nothing else ever re-checks a PARKED sandbox: the reaper's candidate
     // predicate is `status = 'active'` and the wake fence only sees rows with
     // a live wake. So a box the provider lost while it sat parked stayed
     // advertised as resumable until a user tripped over it — 16,243 prod rows
     // had never been re-verified, 16 of them already dead (2026-08-13).
     // Rotating + bounded, and it also clears the flag when a runtime is back.
-    () => verifyParkedRuntimes().catch((err) => {
-      console.warn(
-        '[project-maintenance] parked-runtime verification failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { examined: 0, lost: 0, healed: 0, errors: 1 };
-    }),
+    parkedRuntimes: () => sweepOrEmpty(() => verifyParkedRuntimes(), '[project-maintenance] parked-runtime verification failed:', () => ({ examined: 0, lost: 0, healed: 0, errors: 1 })),
     // Monitor boxes left live when the box was removed: stop them and close
     // their compute windows (lib/monitor-retire.ts). Goes with the table.
-    () => retireMonitorBoxes().catch((err) => {
+    monitorBoxesRetired: () => retireMonitorBoxes().catch((err) => {
       console.warn('[project-maintenance] monitor-box retirement failed:', err instanceof Error ? err.message : err);
       return { retired: 0, errors: 1 };
     }),
     // 30-day retention on fired one-off App runs (lib/app-runs.ts). App
     // events are workspace events now: the event log keeps them.
-    () => purgeFiredAppRuns().catch((err) => {
-      console.warn(
-        '[project-maintenance] App run retention failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return 0;
-    }),
+    monitorEventsPurged: () => sweepOrEmpty(() => purgeFiredAppRuns(), '[project-maintenance] App run retention failed:', () => (0)),
     // A deleted session's box is removed until the provider confirms it is
     // gone; one failed remove no longer leaves its disk behind for good.
-    () => removeArchivedProviderBoxes().catch((err) => {
-      console.warn(
-        '[project-maintenance] archived-box removal failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { examined: 0, removed: 0, failed: 1 };
-    }),
+    archivedRemovals: () => sweepOrEmpty(() => removeArchivedProviderBoxes(), '[project-maintenance] archived-box removal failed:', () => ({ examined: 0, removed: 0, failed: 1 })),
     // A `provisioning` row whose restart/recovery owner is gone is converged
     // to the provider's state; nothing else ever acts on such a row.
-    () => convergeStuckProvisioningRuntimes().catch((err) => {
-      console.warn(
-        '[project-maintenance] stuck-provisioning converge failed:',
-        err instanceof Error ? err.message : err,
-      );
-      return { examined: 0, activated: 0, parked: 0, lost: 0, archived: 0, errors: 1 };
-    }),
+    stuckProvisioning: () => sweepOrEmpty(() => convergeStuckProvisioningRuntimes(), '[project-maintenance] stuck-provisioning converge failed:', () => ({ examined: 0, activated: 0, parked: 0, lost: 0, archived: 0, errors: 1 })),
     // Trigger run history (KRTX-1743): non-cron runs 30 days, rejected runs 7.
-    () => purgeExpiredTriggerRuns().catch((err) => {
+    triggerRunsPurged: () => purgeExpiredTriggerRuns().catch((err) => {
       logger.warn('[project-maintenance] trigger-run retention failed', { error: err instanceof Error ? err.message : String(err) });
       return 0;
     }),
     // A run whose turn ended on a path with no turn-end relay (reaper, stop,
     // a box that went away) is closed from the turn ledger here.
-    () => settleTriggerRunsFromTurns().catch((err) => {
+    triggerRunsSettled: () => settleTriggerRunsFromTurns().catch((err) => {
       logger.warn('[project-maintenance] trigger-run settle failed', { error: err instanceof Error ? err.message : String(err) });
       return 0;
     }),
     // A /workspace-volume session's box stopped past the idle-delete window is
     // removed; its next open boots a fresh box on the volume.
-    () => retireIdleVolumeBoxes().catch((err) => {
+    idleVolumeRetires: () => retireIdleVolumeBoxes().catch((err) => {
       logger.warn('[project-maintenance] idle volume box retire failed', { error: err instanceof Error ? err.message : String(err) });
       return { retired: 0, removed: 0, failed: 1, held: 0 };
     }),
-  ]);
+  };
+  return runNamedSweeps(sweeps);
+
 }
 
 /** The cycle's `completed` line when any sweep acted, then the unconditional heartbeat. */
@@ -590,7 +527,7 @@ function logMaintenanceCycle(
   sweeps: Awaited<ReturnType<typeof runMaintenanceSweeps>>,
   cycleStartedAt: number,
 ): void {
-  const [
+  const {
     idle,
     orphanCompute,
     stuckSessions,
@@ -614,7 +551,7 @@ function logMaintenanceCycle(
     triggerRunsPurged,
     triggerRunsSettled,
     idleVolumeRetires,
-  ] = sweeps;
+  } = sweeps;
   const hadAction = Boolean(
     idle.stopped ||
       idle.reconciled ||

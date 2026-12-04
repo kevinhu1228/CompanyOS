@@ -568,9 +568,9 @@ function Message({
 }
 
 const TOOL_CALLS = [
-  { slug: "gmail", name: "Gmail", label: "toolGmail" },
-  { slug: "hubspot", name: "HubSpot", label: "toolHubspot" },
-  { slug: "slack", name: "Slack", label: "toolSlack" },
+  { slug: "gmail", name: "Gmail", labelKey: "toolGmail" },
+  { slug: "hubspot", name: "HubSpot", labelKey: "toolHubspot" },
+  { slug: "slack", name: "Slack", labelKey: "toolSlack" },
 ] as const;
 const APP_GRID = [
   "github", "notion", "linear", "figma",
@@ -592,7 +592,7 @@ function ToolCalls({
         <span key={call.slug} className="flex h-9 items-center gap-2.5 px-3">
           <AppLogo slug={call.slug} />
           <span className="text-foreground w-16 shrink-0 text-xs">{call.name}</span>
-          <span className="text-muted-foreground truncate text-xs">{labels[call.label]}</span>
+          <span className="text-muted-foreground truncate text-xs">{labels[call.labelKey]}</span>
           <SolidCheckIcon className="text-kortix-green ml-auto size-4 shrink-0" />
         </span>
       ))}

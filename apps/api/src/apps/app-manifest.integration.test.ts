@@ -22,7 +22,16 @@ mock.module('../connectors/manifest-mutation', () => ({
   },
 }));
 const { withoutAppTriggers } = await import('../projects/lib/app-trigger-retire');
-mock.module('../projects/surface', () => ({ withProjectGitAuth: async (row: unknown) => row, withoutAppTriggers }));
+mock.module('../projects/surface', () => ({
+  withProjectGitAuth: async (row: unknown) => row,
+  withoutAppTriggers,
+  // drives/project-folder.ts, drives/routes.ts and the project folder import load these; inert in this suite.
+  loadProjectFolderImport: async () => ({}),
+  projectCapabilityAllowed: async () => false,
+  refusesSelfMerge: () => false,
+  repositoryAccessFromSessionMetadata: () => true,
+  resolveChangeRequestBase: () => ({ ok: true, baseRef: 'main' }),
+}));
 const { commitAppFields, syncDeclaredApps } = await import('./app-manifest');
 
 let project: SeededProject;

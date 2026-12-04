@@ -60,10 +60,10 @@ import type { ForwardRequest, ForwardState } from './context';
 // touched it. Each one is read when it is called, not when this module loads:
 // a suite whose own imports load this module before its stubs still reaches them.
 const REAL_PRE_PROMPT_DEPS: PrePromptEnvSyncDeps = {
-  syncEnv: (input) => syncSandboxEnvForPrompt(input),
-  remintGrant: (input) => remintGrantForAgentSwitch(input),
-  bindTurnIdentity: (input) => bindSessionTurnIdentity(input),
-  generateTitle: (input) => generateSessionTitleFromFirstPrompt(input),
+  syncEnv: (...args) => syncSandboxEnvForPrompt(...args),
+  remintGrant: (...args) => remintGrantForAgentSwitch(...args),
+  bindTurnIdentity: (...args) => bindSessionTurnIdentity(...args),
+  generateTitle: (...args) => generateSessionTitleFromFirstPrompt(...args),
   claudeSubscriptionMissing: async (input) =>
     missingClaudeSubscription({
       accountId: input.accountId,

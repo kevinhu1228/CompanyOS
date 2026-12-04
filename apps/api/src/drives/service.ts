@@ -470,8 +470,9 @@ export async function driveSubjectFor(
   bound: string | null = null,
   /**
    * A person's own credential (browser login or PAT, no session binding,
-   * `isHumanCaller`): an admin then reaches people's own folders too. Never a
-   * session's or an agent's.
+   * `isHumanCaller`): with the account's oversight policy on, a workspace
+   * owner or admin then reaches people's own folders too. Never a session's
+   * or an agent's.
    */
   human = false,
   /** The agents the person may use (`filterAccessibleObjects`); absent: none. */
@@ -534,11 +535,15 @@ export async function driveSubjectFor(
       subject: { userId, groupIds, agentIds, admin: false, privateChannelFolders, projectFolderMade },
     };
   }
+  // People's own folders are private by default, admins included. Only the
+  // account's owner-set "admins can open every session" policy opens them, to
+  // a workspace owner or admin as a person (`hasAccountSessionOversight`).
+  const adminPeople = admin && human && bound === null && (await hasAccountSessionOversight(userId, drive.accountId));
   return {
     userId,
     grants,
     personalFolder,
-    subject: { userId, groupIds, agentIds, admin, adminPeople: admin && human && bound === null, privateChannelFolders, projectFolderMade },
+    subject: { userId, groupIds, agentIds, admin, adminPeople, privateChannelFolders, projectFolderMade },
   };
 }
 

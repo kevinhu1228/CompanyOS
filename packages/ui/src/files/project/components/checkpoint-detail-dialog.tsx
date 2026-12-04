@@ -9,7 +9,6 @@ import { Input } from '../../../primitives/input';
 import Loading from '../../../primitives/loading';
 import { ScrollArea } from '../../../primitives/scroll-area';
 import { Skeleton } from '../../../primitives/skeleton';
-import { UserAvatar } from '../../../primitives/user-avatar';
 import { cn } from '../../../lib/utils';
 import type { ProjectCommitFile } from '@kortix/sdk';
 import {
@@ -29,9 +28,11 @@ import {
   XIcon as X,
 } from '@phosphor-icons/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { isConfigVersionId, shortVersionLabel } from '../config-version';
 import { useProjectContext } from '../context';
 import { useCommit, useCommitDiff } from '../hooks/use-commits';
 import { DiffRenderer } from './diff-renderer';
+import { VersionAuthorAvatar } from './version-author';
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -92,7 +93,7 @@ function statusBadgeFor(status: ProjectCommitFile['status']) {
   };
   const { text, variant } = map[status];
   return (
-    <Badge variant={variant} size="sm" className="tracking-wider uppercase">
+    <Badge variant={variant} size="sm">
       {text}
     </Badge>
   );
@@ -262,7 +263,8 @@ export function CheckpointDetailDialog({
 }: CheckpointDetailDialogProps) {
   const tHardcodedUi = useTranslations('hardcodedUi');
   const ctx = useProjectContext();
-  const activeRef = ctx?.ref ?? '';
+  // A config volume version is on no branch: the dialog names none for it.
+  const activeRef = isConfigVersionId(sha) ? '' : (ctx?.ref ?? '');
 
   const { data, isLoading, error } = useCommit(sha);
 
@@ -380,12 +382,12 @@ export function CheckpointDetailDialog({
         className={cn(
           'border-border bg-background gap-0 p-0',
           'h-[92vh] max-h-[1100px] w-[96vw] max-w-[1400px] sm:max-w-[1400px]',
-          'flex flex-col overflow-hidden rounded-2xl',
+          'flex flex-col overflow-hidden',
         )}
         aria-describedby={undefined}
       >
         <DialogTitle className="sr-only">
-          {tHardcodedUi.raw('i18nComplete.textee325afd9b4e')} {data?.short_hash ?? sha?.slice(0, 7)}
+          {tHardcodedUi.raw('i18nComplete.textee325afd9b4e')} {data?.short_hash ?? (sha ? shortVersionLabel(sha) : '')}
         </DialogTitle>
 
         {/* Top bar */}
@@ -462,9 +464,14 @@ export function CheckpointDetailDialog({
               {/* author chip */}
               <span
                 className="bg-muted/60 hidden items-center gap-1.5 rounded-full py-0.5 pr-2 pl-0.5 text-xs md:inline-flex"
-                title={`${data.author_name} <${data.author_email}>`}
+                title={data.author_email ? `${data.author_name} <${data.author_email}>` : data.author_name}
               >
-                <UserAvatar email={data.author_email} name={data.author_name} size="xs" />
+                <VersionAuthorAvatar
+                  kind={data.author_kind}
+                  email={data.author_email}
+                  name={data.author_name}
+                  size="xs"
+                />
                 <span className="max-w-30 truncate">{data.author_name}</span>
               </span>
 

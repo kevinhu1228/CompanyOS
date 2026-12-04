@@ -15,9 +15,9 @@ import { MCP_SOURCE_ID, connectorEventApp } from '../trigger-events/mcp-source';
 import { streamSchedules } from '../trigger-events/poll-store';
 import { ensureProjectTriggerRuntime } from '../trigger-runtime-catalog';
 import { nextTriggerScheduleSlot, validateTriggerCron, validateTriggerTimezone } from '../trigger-schedule';
-import { GIT_TRIGGER_SESSION_MODES, type GitTriggerEventFields, type GitTriggerLogFields, type GitTriggerSessionMode, type GitTriggerSpec, type GitTriggerType, type LoadedTriggers, MANIFEST_FILENAME, type ParsedManifest, defaultTriggerSessionMode, eventOnlyKeyError, extractTriggers, parseExpectEventWithin, parseMaxLateness, parseOverlap, parseRunCaps, parseAppField, parseEventFields, parseLogFields, parseEvery, parseTargetField, readManifest, triggerSpecToFlatEntry, MONITOR_REMOVED } from '../triggers';
+import { GIT_TRIGGER_SESSION_MODES, type GitTriggerEventFields, type GitTriggerLogFields, type GitTriggerSessionMode, type GitTriggerSpec, type GitTriggerType, type LoadedTriggers, MANIFEST_FILENAME, type ParsedManifest, defaultTriggerSessionMode, eventOnlyKeyError, extractTriggers, parseExpectEventWithin, parseMaxLateness, parseOverlap, parseRunCaps, parseAppField, parseEventFields, parseLogFields, parseEvery, parseTargetField, triggerSpecToFlatEntry, MONITOR_REMOVED } from '../triggers';
+import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 import { PRIVATE_TRIGGER_SESSION_ACCESS, loadTriggerSessionAccessMap } from '../trigger-session-access';
-import { withProjectGitAuth } from './git';
 import { type ProjectRow, deriveKortixApiRoot, normalizeBoolean, normalizeString } from './serializers';
 import { triggersPausedForProject } from './trigger-scheduler-state';
 import { readAccountAutomationPause } from '../../accounts/automation-pause';
@@ -50,19 +50,22 @@ export async function loadTriggersForResponse(
   viewer?: { userId: string; bound: string | null },
 ): Promise<TriggerList> {
   const viewerUserId = viewer?.userId;
-  const gitProject = await withProjectGitAuth(project);
+  // The config volume head of a workspace served from it, else git (`configReaderAt`).
+  const reader = await configReaderAt(project, project.defaultBranch, { gitAuth: 'eager' });
   let manifest: ParsedManifest | null = null;
   let loaded: LoadedTriggers;
   try {
-    manifest = await readManifest(gitProject);
+    manifest = await reader.readServedManifest();
     loaded = manifest ? extractTriggers(manifest) : { specs: [], errors: [] };
   } catch (error) {
+    // A config volume that is down answers 503 (http-errors.ts), never a list with a manifest error.
+    rethrowConfigVolumeUnavailable(error);
     loaded = {
       specs: [],
       errors: [
         {
           slug: '(manifest)',
-          path: gitProject.manifestPath || MANIFEST_FILENAME,
+          path: project.manifestPath || MANIFEST_FILENAME,
           error: error instanceof Error ? error.message : String(error),
         },
       ],

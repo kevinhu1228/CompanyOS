@@ -581,20 +581,10 @@ export async function filterAccessibleObjects(
   objectIds: readonly string[],
 ): Promise<string[]> {
   if (objectIds.length === 0) return [];
-  // Step 1, as in `authorize`: act-as runs every agent of the target account,
-  // and nothing anywhere else. Checked before the principal memo.
-  if (isImpersonatingAccount(actor.userId, actor.accountId)) return [...objectIds];
-  if (isImpersonationBlockedAccount(actor.userId, actor.accountId)) return [];
-  const principal = actingPrincipal(actor);
-  const [rec, facts] = await Promise.all([
-    resolvePrincipal(principal, actor.accountId),
-    workspaceFactsOf(actor.accountId),
-  ]);
-  if (!rec) return [];
-  if (facts.closing && rec.accountRoleKey !== 'owner') return [];
-  if (rec.isSuperAdmin) return [...objectIds];
-  if (rec.kind !== 'member') return [...objectIds];
-  if (isImplicitManager(rec.accountRoleKey)) return [...objectIds];
+  const gate = await objectAccessGate(actor);
+  if (gate.kind === 'all') return [...objectIds];
+  if (gate.kind === 'none') return [];
+  const { principal, rec, facts } = gate;
 
   const roles = await loadSystemRoles();
   const systemRole = effectiveProjectRole(roles, rec, projectId, facts.soleProjectId);
@@ -615,6 +605,44 @@ export async function filterAccessibleObjects(
     if (!principals || principals.length === 0) return unscopedOpen || managerTier || openToEveryMember(objectType, id);
     return principals.some((p) => objectGrantReaches(p, principal.id, groups));
   });
+}
+
+type ObjectAccessGate =
+  | { kind: 'all' }
+  | { kind: 'none' }
+  | { kind: 'scoped'; principal: PrincipalRef; rec: PrincipalRecord; facts: Awaited<ReturnType<typeof workspaceFactsOf>> };
+
+/**
+ * The caller-level steps of {@link filterAccessibleObjects}, before any object
+ * grant: `all` passes every object, `none` passes none, `scoped` goes on to the
+ * per-object grants.
+ */
+async function objectAccessGate(actor: Actor): Promise<ObjectAccessGate> {
+  // Step 1, as in `authorize`: act-as runs every agent of the target account,
+  // and nothing anywhere else. Checked before the principal memo.
+  if (isImpersonatingAccount(actor.userId, actor.accountId)) return { kind: 'all' };
+  if (isImpersonationBlockedAccount(actor.userId, actor.accountId)) return { kind: 'none' };
+  const principal = actingPrincipal(actor);
+  const [rec, facts] = await Promise.all([
+    resolvePrincipal(principal, actor.accountId),
+    workspaceFactsOf(actor.accountId),
+  ]);
+  if (!rec) return { kind: 'none' };
+  if (facts.closing && rec.accountRoleKey !== 'owner') return { kind: 'none' };
+  if (rec.isSuperAdmin) return { kind: 'all' };
+  if (rec.kind !== 'member') return { kind: 'all' };
+  if (isImplicitManager(rec.accountRoleKey)) return { kind: 'all' };
+  return { kind: 'scoped', principal, rec, facts };
+}
+
+/**
+ * True when {@link filterAccessibleObjects} passes every object of every type
+ * to this actor, whatever the grants: act-as, a super admin, a principal that
+ * is not an account member (a service account, an agent session), an owner or
+ * an admin. A caller can skip loading the objects for such an actor.
+ */
+export async function actorSeesEveryObject(actor: Actor): Promise<boolean> {
+  return (await objectAccessGate(actor)).kind === 'all';
 }
 
 /**

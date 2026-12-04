@@ -29,7 +29,7 @@ import { requestAgentPrincipalReach } from '../lib/personal-resources';
 import { readJsonObject } from '../../shared/http-body';
 import { canonicalConnectorAlias } from '../lib/session-connector-bindings';
 import { connectionIdsWithCredentials } from '../../connectors/credentials';
-import { kortixAgentAccountRefusal, provisionKortixAgentAccountIfOwn } from '../../connectors/kortix-agent/provision';
+import { provisionKortixAgentAccountIfOwn } from '../../connectors/kortix-agent/provision';
 import {
   ConnectionViewSchema,
   computerConnectionFields,
@@ -430,8 +430,6 @@ export function registerConnectionsRoutes(): void {
       // former `user`-strategy connector with no connect flow at all.
       const ownerType = 'member' as const;
       const ownerId = loaded.userId;
-      const refusal = await kortixAgentAccountRefusal({ connectorId: connector.connectorId, providerType: connector.providerType, config: connector.config, label });
-      if (refusal) return c.json({ error: refusal, code: 'kortix_agent_single_account' }, 409);
       const { connection, created } = await reconcileConnectionRow({
         accountId: loaded.row.accountId,
         projectId,
@@ -570,8 +568,6 @@ export function registerConnectionsRoutes(): void {
           409,
         );
       }
-      const refusal = await kortixAgentAccountRefusal({ connectorId: connector.connectorId, providerType: connector.providerType, config: connector.config, label });
-      if (refusal) return c.json({ error: refusal, code: 'kortix_agent_single_account' }, 409);
       const { connection, created } = await reconcileConnectionRow({
         accountId: loaded.row.accountId,
         projectId,

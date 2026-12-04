@@ -8,6 +8,11 @@ import { TreeJobs } from '../config-releases/tree-jobs';
 mock.module('../lib/logger', () => ({ logger: { info() {}, warn() {} } }));
 mock.module('../projects/git/mirror', () => ({
   reapGitCacheOverBudget: async () => ({ totalBytes: 0, deleted: 0, freedBytes: 0 }),
+  // projects/config-volume/project-folder-import.ts imports these; never called here.
+  ensureCommitTrees: async () => {},
+  ensureStoreObjects: async () => 0,
+  refreshMirror: async () => '',
+  runGitBuffer: async () => ({ stdout: Buffer.alloc(0), stderr: '' }),
 }));
 const { runTmpReaperSweep } = await import('./tmp-reaper');
 

@@ -61,7 +61,13 @@ export const FIRST_PROMPT_MAX_CHARS = 500;
  * session-bound token) may edit every channel. `access` decides which private
  * channels exist for them.
  */
-export type SpaceViewer = { userId: string; manager: boolean; access: SpaceAccess };
+/**
+ * `overseesPrivate`: a manager who may act on a private channel they are not in
+ * (rename, archive, its people). Only with the account's session oversight
+ * (`hasAccountSessionOversight`, an owner's Security setting); without it such
+ * a channel does not exist for them, as for every other non-member.
+ */
+export type SpaceViewer = { userId: string; manager: boolean; overseesPrivate: boolean; access: SpaceAccess };
 
 /** A channel is edited by its creator or a project manager, the rule a channel link's delete follows. A DM is never edited. */
 function canEditSpace(row: SpaceRow, viewer: SpaceViewer): boolean {
@@ -456,12 +462,12 @@ export async function updateChannel(
     .where(and(eq(projectSpaces.projectId, projectId), eq(projectSpaces.spaceId, spaceId)))
     .limit(1);
   // Another member's DM is not found, never "not editable". So is a private
-  // channel the caller may not see, except for a manager: they archive and
-  // rename it without reading it.
+  // channel the caller may not see, except for a manager under session
+  // oversight: they archive and rename it without reading it.
   if (!row || (row.kind === 'dm' && row.dmUserId !== userId)) return spaceNotFound();
   const hidden = !canSeeSpace(row, viewer.access);
-  if (hidden && !viewer.manager) return spaceNotFound();
-  if (hidden && (input.description !== undefined || input.visibility !== undefined)) {
+  if (hidden && !viewer.overseesPrivate) return spaceNotFound();
+  if (hidden && (input.description !== undefined || input.visibility !== undefined || input.agents !== undefined)) {
     return {
       error: {
         status: 403,
