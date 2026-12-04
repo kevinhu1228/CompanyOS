@@ -441,13 +441,18 @@ async function crOpen(argv: string[], opts: CtxOpts, json = false): Promise<numb
   } catch (err) {
     return surfaceApiError(err);
   }
+  // 200 `updated: true`: this session's open request from the branch took the
+  // new title; no second request exists (project flag `change_request_lifecycle`).
+  // Read before the check reads below: a read of the request does not say it.
+  const updated = created.updated === true;
   created = await waitForCheck(ctx, created);
 
   if (json) {
-    emitJson(await crJsonPayload(ctx, created));
+    const payload = await crJsonPayload(ctx, created);
+    emitJson(updated ? { ...payload, change_request: { ...payload.change_request, updated: true } } : payload);
   } else {
     process.stdout.write(
-      `\n  ${C.green}✓${C.reset} Opened ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
+      `\n  ${C.green}✓${C.reset} ${updated ? 'Updated' : 'Opened'} ${C.bold}CR #${created.number}${C.reset}: ${created.title}\n`,
     );
     process.stdout.write(
       `  ${C.dim}${displayBranch(created.head_ref)} → ${displayBranch(created.base_ref)}${C.reset}\n`,

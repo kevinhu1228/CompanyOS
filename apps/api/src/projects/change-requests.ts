@@ -491,12 +491,21 @@ export function openChangeRequestsOfSessionBranch(
     .limit(10);
 }
 
-/** Close an open request. Lost race: it is merged or closed already. */
-export function closeChangeRequest(crId: string, closedBy: string): Promise<TransitionResult<ChangeRequestRow>> {
+/**
+ * Close an open request. Lost race: it is merged or closed already, or
+ * `guard` no longer holds. `closedBy` null: the platform closed it (the
+ * expiry job, change-request-expiry.ts).
+ */
+export function closeChangeRequest(
+  crId: string,
+  closedBy: string | null,
+  options: { guard?: SQL } = {},
+): Promise<TransitionResult<ChangeRequestRow>> {
   const now = new Date();
   return transitionStatus(changeRequests, changeRequests.status, CHANGE_REQUEST_TRANSITIONS.close, {
     where: eq(changeRequests.crId, crId),
     set: { closedAt: now, closedBy, updatedAt: now },
+    guard: options.guard,
   });
 }
 
@@ -654,18 +663,25 @@ export async function getNextCrNumber(projectId: string): Promise<number> {
  *  regex on the outer message never matched and a racing open paged as an
  *  unhandled 500). Classify with isUniqueViolation, which reads the chain,
  *  like the wallet's duplicate guard does.
+ *
+ *  `eachAttempt` runs each allocation and insert: inside a transaction, pass
+ *  `withDbTransaction` so each attempt is a savepoint (a collision aborts only
+ *  that attempt, not the caller's transaction).
  */
 export async function insertChangeRequest(
   values: Omit<typeof changeRequests.$inferInsert, 'number'>,
+  eachAttempt: <T>(attempt: () => Promise<T>) => Promise<T> = (attempt) => attempt(),
 ): Promise<typeof changeRequests.$inferSelect | null> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const number = await getNextCrNumber(values.projectId);
     try {
-      const [row] = await db
-        .insert(changeRequests)
-        .values({ ...values, number })
-        .returning();
-      return row;
+      return await eachAttempt(async () => {
+        const number = await getNextCrNumber(values.projectId);
+        const [row] = await db
+          .insert(changeRequests)
+          .values({ ...values, number })
+          .returning();
+        return row;
+      });
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
     }

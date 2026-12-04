@@ -76,6 +76,20 @@ test('openChangeRequest returns the auto-merge outcome typed: merge_mode and aut
   expect(merged.auto_merge?.reason).toBeNull();
 });
 
+// Config Volume P1.5: an agent session that opens again while its request is
+// open updates that request (200, `updated: true`); a new one answers 201.
+test('openChangeRequest says when it updated the open request instead of writing one: updated', async () => {
+  nextResponse = { status: 200, body: { cr_id: 'cr-4', number: 4, status: 'open', title: 'Second title', updated: true } };
+  const again = await openChangeRequest('P1', { title: 'Second title', head_ref: 'session-4' });
+  const updated: boolean | undefined = again.updated;
+  expect(updated).toBe(true);
+  expect(again.cr_id).toBe('cr-4');
+
+  nextResponse = { status: 201, body: { cr_id: 'cr-5', number: 5, status: 'open', title: 'New' } };
+  const created = await openChangeRequest('P1', { title: 'New', head_ref: 'session-5' });
+  expect(created.updated).toBeUndefined();
+});
+
 // Config Volume P1.6: one call undoes a merged request on its base branch.
 test('revertChangeRequest POSTs the revert route and returns the revert record', async () => {
   const record = { commit_sha: 'c3', reverted_by: 'user-1', reverted_at: '2026-12-04T00:00:00.000Z' };

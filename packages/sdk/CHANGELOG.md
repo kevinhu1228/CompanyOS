@@ -5,6 +5,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (one open change request per agent session; additive)
+- `ChangeRequest.updated`: `true` in the answer of `openChangeRequest` when an agent session
+  opened again while its request from the same branch into the same base was open. The API
+  updates that request (the new title, and the new description when one is given) and answers
+  `200` instead of writing a second request (`201`). Project flag `change_request_lifecycle`
+  only; a person's create always writes a new request. Optional: absent on a new request and
+  on an older API.
+
 ### Added (the store that answered a files listing or a history; additive)
 - `WorkspaceDirectoryListing.source`, `WorkspaceFileHistoryResponse.source` and
   `WorkspaceCommitsResponse.source`: `'config_volume'` or `'git'`, the store the API read. A
@@ -32,12 +40,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added (feature flags `config_volume` and `change_request_automerge`; additive)
 - `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `config_volume`: the workspace config on one
   versioned Platinum volume. Operator-only and off by default; the API lists it only while it is
-  on, and no feature code reads it yet. `KortixProject.experimental.config_volume` carries it.
+  on. `KortixProject.experimental.config_volume` carries it.
 - `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `change_request_automerge`: an agent's change
-  request will merge by itself when the flag is on and the agent holds `project.config.automerge`.
-  Operator-only and off by default; the API lists it only while it is on, and no feature code
-  reads it yet. The reader lands in a later change. `KortixProject.experimental.change_request_automerge`
-  carries it.
+  request merges by itself when the flag is on and the agent holds `project.config.automerge`.
+  Operator-only and off by default; the API lists it only while it is on.
+  `KortixProject.experimental.change_request_automerge` carries it.
 
 ### Added (channel delivery health; additive)
 - `getChannelDeliveryHealth(projectId)` and `kortix.project(id).channels.health()`: `GET

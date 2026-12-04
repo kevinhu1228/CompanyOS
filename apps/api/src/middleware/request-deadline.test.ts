@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test';
-import { isExempt, requestDeadlineMs } from './request-deadline';
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { Hono } from 'hono';
+import { isExempt, requestDeadline, requestDeadlineAt, requestDeadlineMs } from './request-deadline';
 
 function ctx(path: string, method = 'POST') {
   return {
@@ -189,5 +190,35 @@ describe('App machine exec has the 95 s completion deadline', () => {
       expect(isExempt(ctx(path, method))).toBe(false);
       expect(requestDeadlineMs(ctx(path, method))).toBe(general);
     }
+  });
+});
+
+/**
+ * When a request's deadline answers, for work inside the handler that must
+ * finish before it (the change request create checks, Config Volume P1.5).
+ * The clock is faked: the deadline is the request's start plus its deadline.
+ */
+describe('requestDeadlineAt', () => {
+  const T0 = Date.parse('2026-12-01T00:00:00Z');
+  function appAt(path: string) {
+    const app = new Hono();
+    app.use('*', requestDeadline);
+    app.all(path, (c) => c.json({ at: requestDeadlineAt(c), ms: requestDeadlineMs(c) }));
+    return app;
+  }
+  afterEach(() => setSystemTime());
+
+  test('a bounded request: its start plus its deadline', async () => {
+    setSystemTime(new Date(T0));
+    const path = '/v1/projects/00000000-0000-4000-a000-000000000001/change-requests';
+    const body = (await (await appAt(path).request(path, { method: 'POST' })).json()) as { at: number | null; ms: number | null };
+    expect(body.ms).toBeGreaterThan(0);
+    expect(body.at).toBe(T0 + body.ms!);
+  });
+
+  test('an exempt request: null', async () => {
+    setSystemTime(new Date(T0));
+    const body = (await (await appAt('/v1/mcp').request('/v1/mcp', { method: 'POST' })).json()) as { at: number | null };
+    expect(body.at).toBeNull();
   });
 });

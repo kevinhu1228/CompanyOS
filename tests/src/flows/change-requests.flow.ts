@@ -1323,3 +1323,130 @@ flow(
     }
   },
 );
+
+/**
+ * CR-21 — an agent session keeps one open change request (Config Volume
+ * P1.5). With the project flag `change_request_lifecycle` on, a session that
+ * opens a change request again from its own branch into the same base, while
+ * its request from there is open, updates that request: 200 with
+ * `updated: true`, the same id and number, the new title and description,
+ * and the new head. No second request is written. A person's create always
+ * writes a new request, and with the flag off the session's create does too.
+ * Concurrent opens and the close after 7 days without activity are DB suites
+ * (`integration-change-request-session-open-http.test.ts`,
+ * `integration-change-request-expiry.test.ts`): a flow cannot move the clock.
+ */
+flow(
+  "CR-21",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    timeoutMs: 300_000,
+    routes: [
+      ...CR_GUARD_ROUTES,
+      "PUT /v1/admin/api/projects/:id/features",
+      "GET /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/close",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
+    const { writeFile } = await import("node:fs/promises");
+    const w = await crGuardWorld(ctx, "CR-21", { connectors: [] });
+    const cli = new CliSandbox("cr21-cli");
+    const agentEnv = { KORTIX_TOKEN: w.builder.secret, KORTIX_PROJECT_ID: w.project.id, KORTIX_API_URL: ctx.env.apiUrl };
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const head = w.builder.sessionId;
+    type Cr = { cr_id: string; number: number; status: string; title: string; description: string; updated?: boolean };
+    const open = (client: typeof w.builder.client, title: string, description?: string) =>
+      client.post(crPath, { title, head_ref: head, ...(description ? { description } : {}) }, { params: w.params });
+    /** The open change requests the builder's session opened. */
+    const openSessionRequests = async () => {
+      const r = await w.world.owner.get(crPath, { params: w.params, query: { origin_session_id: head } });
+      r.status(200);
+      return r.json<{ change_requests: Cr[] }>().change_requests.filter((cr) => cr.status === "open");
+    };
+    const close = async (crId: string) => (await w.world.owner.post(`${crPath}/:crId/close`, {}, { params: { ...w.params, crId } })).status(200);
+    let first = { cr_id: "", number: 0 };
+    try {
+      await ctx.step("the platform operator turns change_request_lifecycle on → 200", async () => {
+        const r = await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", true);
+        if (r.enabled !== true) throw new Error(`flag ${JSON.stringify(r)}`);
+      });
+
+      await ctx.step("`builder` pushes notes.md on its session branch and opens a change request → 201 open, without `updated`", async () => {
+        await w.fromMain();
+        await writeFile(w.path("notes.md"), "one\n");
+        await w.pushBranch("docs: notes one");
+        const r = await open(w.builder.client, "Notes, first try", "The first description.");
+        r.status(201).body().schema(ChangeRequestSchema).has("$.status", "open");
+        const body = r.json<Cr>();
+        if (body.updated !== undefined) throw new Error(`a new request answered updated: ${JSON.stringify(body.updated)}`);
+        first = { cr_id: body.cr_id, number: body.number };
+      });
+
+      await ctx.step("`builder` pushes a second commit and opens again with a new title and description → 200 with the same cr_id and number, `updated: true`, the new title, description and head; GET reads them back and the session has one open request", async () => {
+        await writeFile(w.path("notes.md"), "one\ntwo\n");
+        await w.pushBranch("docs: notes two");
+        const tip = (await w.agentGit(["rev-parse", "HEAD"])).trim();
+        const r = await open(w.builder.client, "Notes, second try", "The second description.");
+        r.status(200)
+          .body()
+          .schema(ChangeRequestSchema)
+          .has("$.cr_id", first.cr_id)
+          .has("$.number", first.number)
+          .has("$.updated", true)
+          .has("$.status", "open")
+          .has("$.title", "Notes, second try")
+          .has("$.description", "The second description.")
+          .has("$.head_commit_sha", tip);
+        (await w.readCr(first.cr_id))
+          .status(200)
+          .body()
+          .has("$.change_request.title", "Notes, second try")
+          .has("$.change_request.description", "The second description.")
+          .has("$.change_request.head_commit_sha", tip);
+        const open_ = await openSessionRequests();
+        if (open_.length !== 1 || open_[0]!.cr_id !== first.cr_id) throw new Error(`open requests ${JSON.stringify(open_)}`);
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` with a third title → exit 0, prints `Updated CR #<number>`; the one open request has the third title and keeps the second description", async () => {
+        const res = await cli.run(["cr", "open", "--head", head, "--title", "Notes, third try"], { env: agentEnv });
+        if (res.exitCode !== 0 || !res.stdout.includes(`Updated CR #${first.number}: Notes, third try`)) {
+          throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        }
+        const open_ = await openSessionRequests();
+        if (open_.length !== 1 || open_[0]!.cr_id !== first.cr_id || open_[0]!.title !== "Notes, third try" || open_[0]!.description !== "The second description.") {
+          throw new Error(`open requests ${JSON.stringify(open_)}`);
+        }
+      });
+
+      await ctx.step("OWNER opens a change request from the same branch twice → 201 and 201, two new requests: a person's create never updates one", async () => {
+        const created: Cr[] = [];
+        for (const title of ["Person, first", "Person, second"]) {
+          const r = await open(w.world.owner, title);
+          r.status(201).body().has("$.status", "open").has("$.title", title);
+          created.push(r.json<Cr>());
+        }
+        if (new Set([first.cr_id, ...created.map((cr) => cr.cr_id)]).size !== 3) throw new Error(`requests ${JSON.stringify(created)}`);
+        if (created.some((cr) => cr.updated !== undefined)) throw new Error(`a person's create answered updated: ${JSON.stringify(created)}`);
+        for (const cr of created) await close(cr.cr_id);
+      });
+
+      await ctx.step("the operator turns the flag off; `builder` opens again → 201, a second open request of the session", async () => {
+        await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", false);
+        const r = await open(w.builder.client, "Flag off, second request");
+        r.status(201).body().has("$.status", "open").has("$.title", "Flag off, second request");
+        const second = r.json<Cr>();
+        if (second.cr_id === first.cr_id || second.updated !== undefined) throw new Error(`flag off answered ${JSON.stringify(second)}`);
+        const open_ = await openSessionRequests();
+        if (open_.length !== 2) throw new Error(`open requests ${JSON.stringify(open_)}`);
+        for (const cr of open_) await close(cr.cr_id);
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", null).catch(() => undefined);
+      cli.dispose();
+      await w.close();
+    }
+  },
+);

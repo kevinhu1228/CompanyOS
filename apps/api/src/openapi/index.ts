@@ -111,10 +111,22 @@ function compactIssue(issue: unknown): unknown {
 }
 
 /**
- * A response's `issues`: the first 20 (union branches compacted, about 16 KB at
- * most past the first issue), plus `issue_count` with the total. Zod reports one
- * issue per failing array element, so the whole list let a 1.5 MB request
- * answer 68 MB. `unit-bounded-issues-guard` keeps every response on it.
+ * Errors first, then warnings, each in its own order. A kortix.yaml lists its
+ * issues in file order, so 20 warnings ahead of an error pushed the error past
+ * the cap. An issue without a `severity` (Zod's) counts as an error.
+ */
+function errorsFirst<T>(issues: readonly T[]): readonly T[] {
+  const isWarning = (issue: T) => (issue as { severity?: unknown } | null)?.severity === 'warning';
+  if (!issues.some(isWarning)) return issues;
+  return [...issues.filter((issue) => !isWarning(issue)), ...issues.filter(isWarning)];
+}
+
+/**
+ * A response's `issues`: the first 20, errors before warnings (union branches
+ * compacted, about 16 KB at most past the first issue), plus `issue_count` with
+ * the total. Zod reports one issue per failing array element, so the whole list
+ * let a 1.5 MB request answer 68 MB. `unit-bounded-issues-guard` keeps every
+ * response on it.
  */
 export function boundedIssues<T>(
   issues: readonly T[] | undefined,
@@ -123,7 +135,7 @@ export function boundedIssues<T>(
   const all = issues ?? [];
   const kept: T[] = [];
   let bytes = 0;
-  for (const issue of all.slice(0, limit)) {
+  for (const issue of errorsFirst(all).slice(0, limit)) {
     const compact = compactIssue(issue) as T;
     bytes += JSON.stringify(compact)?.length ?? 0;
     if (kept.length > 0 && bytes > RESPONSE_ISSUE_BYTES) break;

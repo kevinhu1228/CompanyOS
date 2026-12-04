@@ -17,6 +17,8 @@ const ORIGINAL_ENV = { ...process.env };
 let tmp: string;
 let server: ReturnType<typeof Bun.serve> | null = null;
 let created: Record<string, unknown> = {};
+/** The status of the create answer: 201 a new request, 200 the session's open request updated. */
+let createStatus = 201;
 /** The answers of GET <cr>, one per read; the last repeats. Empty: `created`. */
 let reads: Array<Record<string, unknown>> = [];
 let getCalls = 0;
@@ -56,7 +58,7 @@ function startServer(): string {
       const base = `/v1/workspaces/${PROJECT}`;
       if (url.pathname === base) return Response.json({});
       if (url.pathname === `${base}/change-requests` && req.method === 'POST') {
-        return Response.json(changeRequest(created), { status: 201 });
+        return Response.json(changeRequest(created), { status: createStatus });
       }
       if (url.pathname === `${base}/change-requests/${CR_ID}/diff`) {
         return Response.json({ files_changed: 1, files: [], additions: 1, deletions: 0 });
@@ -201,6 +203,7 @@ describe('kortix cr open and cr show print what happens next', () => {
     tmp = mkdtempSync(join(tmpdir(), 'kortix-cr-outcome-'));
     process.env = { ...ORIGINAL_ENV };
     created = {};
+    createStatus = 201;
     reads = [];
     getCalls = 0;
   });
@@ -271,6 +274,42 @@ describe('kortix cr open and cr show print what happens next', () => {
     const payload = JSON.parse(r.stdout);
     expect(payload.change_request.status).toBe('merged');
     expect(payload.change_request.auto_merge.status).toBe('merged');
+  });
+
+  // Config Volume P1.5: a session that opens again while its request is open
+  // updates that request; the API answers 200 with `updated: true`.
+  const firstLine = (stdout: string) => stdout.split('\n').map((l) => l.trim()).find(Boolean);
+
+  test('open of a request the API updated prints Updated, not Opened, then what happens next', async () => {
+    createStatus = 200;
+    created = { title: 'Second title', updated: true };
+    const r = await runCli(OPEN, writeConfig(startServer()));
+    expect(r.code).toBe(0);
+    expect(firstLine(r.stdout)).toBe('✓ Updated CR #7: Second title');
+    expect(r.stdout).not.toContain('Opened');
+    expect(outcomeLines(r.stdout).filter((l) => !l.startsWith('✓ Updated'))).toEqual(['Waits for a person to review and merge it.']);
+  });
+
+  test('open of a new request prints Opened', async () => {
+    const r = await runCli(OPEN, writeConfig(startServer()));
+    expect(r.code).toBe(0);
+    expect(firstLine(r.stdout)).toBe('✓ Opened CR #7: Rename the flag');
+  });
+
+  test('an update whose check runs says Updated after the reads, and --json keeps updated: true', async () => {
+    createStatus = 200;
+    created = { ...checking, updated: true };
+    reads = [checking, mergedAuto];
+    const config = writeConfig(startServer());
+    const r = await runCli(OPEN, config, FAST);
+    expect(r.code).toBe(0);
+    expect(firstLine(r.stdout)).toBe('✓ Updated CR #7: Rename the flag');
+    getCalls = 0;
+    const j = await runCli([...OPEN, '--json'], config, FAST);
+    expect(j.code).toBe(0);
+    const payload = JSON.parse(j.stdout);
+    expect(payload.change_request.updated).toBe(true);
+    expect(payload.change_request.status).toBe('merged');
   });
 
   test('open --json prints the request in the shape show --json prints', async () => {

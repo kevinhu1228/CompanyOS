@@ -2888,6 +2888,12 @@ export const ChangeRequestSchema = z.object({
       reverted_at: z.string(),
     })
     .optional(),
+  /** Only in the answer of `POST /v1/projects/:id/change-requests`: `true`
+   *  when an agent session opened again while its request from the same
+   *  branch into the same base was open, and that request took the new
+   *  title (`200`, project flag `change_request_lifecycle`). Absent when the
+   *  create wrote a new request (`201`) and on every other read. */
+  updated: z.boolean().optional(),
 });
 export type ChangeRequest = z.infer<typeof ChangeRequestSchema>;
 
