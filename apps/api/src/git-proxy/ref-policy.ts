@@ -40,12 +40,15 @@
  *   monitor  → nothing. Monitor boxes clone at default-branch HEAD and never
  *              push; there is no principal behind one to hold a scope.
  *   user     → any ref they may PUSH; deletion is asked of their project role.
- *              `kortix ship` on `main` is a shipped, advertised flow and stays
- *              free, but `project.gitops.push` authorizes a push, not every
- *              destructive shape of one: a deletion is not recoverable from the
- *              client that issued it and the branch is frequently someone
- *              else's. `manager` is seeded with `.ref.delete`, so a manager is
- *              unaffected; a plain member with push rights is refused.
+ *              `kortix ship` on `main` is a shipped, advertised flow, but
+ *              `project.gitops.push` authorizes a push, not every destructive
+ *              shape of one: a deletion is not recoverable from the client
+ *              that issued it and the branch is frequently someone else's.
+ *              `manager` is seeded with `.ref.delete`, so a manager is
+ *              unaffected; a plain member with push rights is refused. A push
+ *              to the default branch asks the reads of the capability events
+ *              (`CAPABILITY_EVENTS`) of their project role: every built-in
+ *              role with push holds them.
  *   internal → unconstrained above the floor. Server-side writers
  *              (change-request merge, dashboard config commits) do not traverse
  *              this proxy at all; the variant exists so that "who may move a
@@ -60,7 +63,7 @@
  * ruleset does NOT block the change-request merge path, because that path
  * pushes an ordinary fast-forward or merge commit. See the PR description.
  */
-import { MANIFEST_WRITE_ACTIONS } from '../projects/change-request-policy';
+import { CAPABILITY_EVENTS, MANIFEST_WRITE_ACTIONS } from '../projects/change-request-policy';
 import { isDelete, type RefUpdate } from './receive-pack';
 
 /**
@@ -113,7 +116,8 @@ export interface RefDenial {
    *
    * Resolving these is deliberately the CALLER's job and happens only when a
    * denial exists, so the common paths (a session pushing its own branch, a
-   * person pushing anything) pay no authorization round trip at all.
+   * person pushing any branch but the default one) pay no authorization round
+   * trip at all.
    */
   requires?: GitRefScope[];
 }
@@ -174,8 +178,7 @@ function denyFor(
       // A push to the default branch skips the change-request merge, and with
       // it the manifest check there. It needs every permission that check could
       // ask for, so it cannot land a config change its pusher could not merge
-      // (`MANIFEST_SECTION_ACTIONS`). A person's push role implies them; an
-      // agent names them.
+      // (`MANIFEST_SECTION_ACTIONS`). An agent names them in its grant.
       if (update.ref === `${HEADS_PREFIX}${ctx.defaultBranch}`) requires.push(...MANIFEST_WRITE_ACTIONS);
       if (requires.length === 0) return null;
       const toDefault = !isDelete(update) && update.ref === `${HEADS_PREFIX}${ctx.defaultBranch}`;
@@ -193,7 +196,7 @@ function denyFor(
       };
     }
 
-    case 'user':
+    case 'user': {
       // Deletion is stated as a requirement for every principal so the policy
       // asks one question rather than branching on who is asking. For a person
       // ref-scopes.ts resolves it against their project role.
@@ -203,7 +206,23 @@ function denyFor(
           requires: ['project.gitops.ref.delete'],
         };
       }
+      // A push to the default branch lands kortix.yaml with no merge gate, and
+      // a trigger in it can hear the capability events (`CAPABILITY_EVENTS`):
+      // change-request merges and failed runs. It needs their reads, as the
+      // merge gate asks them of such a trigger. A custom role grants exactly
+      // the actions it lists, so `project.gitops.push` does not imply them;
+      // the Manager holds both. The pack cannot be read here, so every push to
+      // the default branch asks them, resolved against the person's role as a
+      // deletion is (ref-scopes.ts).
+      if (update.ref === `${HEADS_PREFIX}${ctx.defaultBranch}`) {
+        const reads = Object.values(CAPABILITY_EVENTS);
+        return {
+          reason: `pushing ${ctx.defaultBranch} needs ${reads.join(' and ')}: a kortix.yaml trigger on it can hear change-request merges and failed runs`,
+          requires: [...reads],
+        };
+      }
       return null;
+    }
   }
 }
 

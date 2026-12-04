@@ -542,7 +542,8 @@ async function gateReceivePack(
 
   // Pure policy first: it needs no I/O and answers every ordinary push. Only a
   // denial is worth an authorization check, so a session pushing its own branch
-  // and a person pushing anything both reach the upstream without one.
+  // and a person pushing any branch but the default one both reach the
+  // upstream without one.
   const projectRef = { projectId: auth.project.projectId, accountId: auth.project.accountId };
   const refCaller = { agentGrant: getAgentGrant(c), ctx: deriveRequestContext(c) };
   const denials: { ref: string; reason: string }[] = await denialsAfterScopes(

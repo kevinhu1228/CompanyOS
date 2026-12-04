@@ -573,6 +573,17 @@ export function transientGitMirrorCause(err: unknown): GitOperationError | null 
  */
 export const GIT_MIRROR_UNAVAILABLE_CODE = 'git_mirror_unavailable';
 
+/** The body of that 503, for every route that answers it. */
+export const GIT_MIRROR_UNAVAILABLE_BODY = {
+  error: true,
+  code: GIT_MIRROR_UNAVAILABLE_CODE,
+  message: 'git mirror is temporarily unavailable',
+  status: 503,
+} as const;
+
+/** The `Retry-After` of that 503, in seconds. */
+export const GIT_MIRROR_RETRY_AFTER_S = '10';
+
 /**
  * GitHub rejects a push that a repository rule, branch protection or a
  * server-side hook forbids rather than a stale tip. The prod Better Stack

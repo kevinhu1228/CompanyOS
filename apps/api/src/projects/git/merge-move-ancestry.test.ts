@@ -39,7 +39,7 @@ mock.module('./commits', () => ({
     return Promise.resolve(resolved);
   },
 }));
-const { HeadMovedError, mergeBranches, moveBaseBranch } = await import('./merge');
+const { HeadMovedError, mergeBranches, moveBaseBranch, pushKnownNotLanded } = await import('./merge');
 const { refreshMirror } = await import('./mirror');
 
 const IDENTITY = {
@@ -79,6 +79,8 @@ describe('a base branch moves only forward', () => {
 
     const refused = await moveBaseBranch(fx.project, repoPath, 'main', tip, sideways).then(() => null, (error: unknown) => error);
     expect(refused).toBeInstanceOf(HeadMovedError);
+    // Refused before any push: known not to have landed, so a merge clears the move it stored.
+    expect(pushKnownNotLanded(refused)).toBe(true);
     expect(upstreamTip('main')).toBe(tip);
     expect(git(repoPath, 'rev-parse', 'refs/heads/main')).toBe(tip);
 

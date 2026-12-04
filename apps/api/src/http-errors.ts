@@ -23,7 +23,8 @@ import {
   REQUEST_DEADLINE_CODE,
 } from './middleware/request-deadline';
 import {
-  GIT_MIRROR_UNAVAILABLE_CODE,
+  GIT_MIRROR_RETRY_AFTER_S,
+  GIT_MIRROR_UNAVAILABLE_BODY,
   isRemotePushPolicyRejection,
   pushPolicyWarning,
   transientGitMirrorCause,
@@ -186,22 +187,14 @@ function handleTransientGitMirrorFailure(
         signal: transientGitError.signal,
       },
     );
-    c.header('Retry-After', '10');
-    return c.json(
-      {
-        error: true,
-        // A stable code lets the SDK/frontend classify this transient 503 as
-        // an EXPECTED, retryable degradation (silent to Sentry) instead of an
-        // opaque `ApiError` — the API-side classification alone only de-noises
-        // the API's OWN Sentry; the 503 response crosses into the FRONTEND
-        // Sentry (a separate app) via `handleApiError`. See
-        // `projects/git/mirror.ts`'s `GIT_MIRROR_UNAVAILABLE_CODE`.
-        code: GIT_MIRROR_UNAVAILABLE_CODE,
-        message: 'git mirror is temporarily unavailable',
-        status: 503,
-      },
-      503,
-    );
+    c.header('Retry-After', GIT_MIRROR_RETRY_AFTER_S);
+    // A stable code lets the SDK/frontend classify this transient 503 as
+    // an EXPECTED, retryable degradation (silent to Sentry) instead of an
+    // opaque `ApiError` — the API-side classification alone only de-noises
+    // the API's OWN Sentry; the 503 response crosses into the FRONTEND
+    // Sentry (a separate app) via `handleApiError`. See
+    // `projects/git/mirror.ts`'s `GIT_MIRROR_UNAVAILABLE_CODE`.
+    return c.json({ ...GIT_MIRROR_UNAVAILABLE_BODY }, 503);
   }
   return null;
 }

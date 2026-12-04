@@ -2873,8 +2873,12 @@ export const ChangeRequestSchema = z.object({
       checked_at: z.string(),
       /** True on a transient hold (`CR_HEAD_NOT_PUSHED`, `CR_HEAD_MOVED`,
        *  `CR_GOVERNANCE_UNVERIFIED`, `MANIFEST_UNREADABLE`, `CR_MERGE_FAILED`,
-       *  `CR_AUTOMERGE_FAILED`): the next push to the branch checks it again.
-       *  False when it needs a person. Absent on older records. */
+       *  `git_mirror_unavailable`, `CR_AUTOMERGE_FAILED`): the next push to
+       *  the branch checks it again. `git_mirror_unavailable`: the merge
+       *  pushed and git did not answer whether it landed; the run checks it
+       *  again 1 to 3 s later, up to 3 checks in all, and a check that finds
+       *  it on the base records the merge. False when it needs a person.
+       *  Absent on older records. */
       retryable: z.boolean().optional(),
     })
     .optional(),

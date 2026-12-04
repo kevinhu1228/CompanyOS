@@ -10,12 +10,15 @@
  *
  * A PATCH skips the check only when every key it sends is one that cannot
  * change which events the trigger hears or where a run delivers them
- * (`DELIVERY_SAFE_PATCH_KEYS`: enabled, name, timezone, the run caps). The
- * prompt, the agent, the target, a session field and the filter decide where
- * a merge's payload goes: the trigger they leave is checked.
+ * (`DELIVERY_SAFE_TRIGGER_FIELDS`: enabled, name, timezone, the run caps),
+ * and `enabled` only when it turns the trigger off: turning it on resumes
+ * delivery. The prompt, the agent, the target, a session field and the filter
+ * decide where a merge's payload goes: the trigger they leave is checked.
  *
  * A trigger that lands in kortix.yaml through a change-request merge asks the
- * same actions at the merge gate (`requiredManifestActions`).
+ * same actions at the merge gate (`requiredManifestActions`), from the same
+ * table: a change of only those fields that does not turn the trigger on asks
+ * `project.trigger.update` alone.
  *
  * The events with such a grant: `change_request.merged`
  * (`perm:project.gitops.read`, a request no private session opened) and
@@ -28,6 +31,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { accountMembers, changeRequests, projectTriggerRuntime, projects } from '@kortix/db';
 import { and, eq, sql } from 'drizzle-orm';
+import { isMap, isSeq, parseDocument, type YAMLMap } from 'yaml';
 import { syncProjectConnectors } from '../connectors/sync';
 import { app } from '../index';
 import { clearAuthorizeCaches } from '../iam/authorize';
@@ -375,4 +379,122 @@ describe('a caller who holds the actions keeps today\'s behavior', () => {
       expect(patched.status, await patched.text()).toBe(200);
     });
   }
+});
+
+describe('the delivery-safe fields of a capability trigger: PATCH and merge ask the same', () => {
+  // A `log *` trigger hears both capability events.
+  const slug = 'everything-watch';
+  /** Without project.trigger.read: may read and merge requests. */
+  let writerId = '';
+  let writer = '';
+  /** Without either read: may edit triggers, may not read a request. */
+  let noReads = '';
+
+  beforeAll(async () => {
+    writerId = crypto.randomUUID();
+    writer = await personWithoutAs(writerId, ['project.trigger.read']);
+    noReads = await personWithout(['project.gitops.read', 'project.trigger.read']);
+    const created = await send('POST', '', manager, triggerBody(slug, { type: 'log', events: ['*'] }));
+    expect(created.status, await created.text()).toBe(201);
+  });
+
+  /** The trigger's entry in `kortix.yaml` on main, as a YAML document and the entry node. */
+  function mainEntry(): { doc: ReturnType<typeof parseDocument>; entry: YAMLMap } {
+    const doc = parseDocument(world.fileOnMain('kortix.yaml')!);
+    const triggers = doc.get('triggers');
+    if (!isSeq(triggers)) throw new Error('kortix.yaml on main has no trigger list');
+    const entry = triggers.items.find((item) => isMap(item) && item.get('slug') === slug);
+    if (!isMap(entry)) throw new Error(`kortix.yaml on main has no trigger ${slug}`);
+    return { doc, entry: entry as YAMLMap };
+  }
+  const enabledOnMain = () => mainEntry().entry.get('enabled') !== false;
+  const setEnabled = async (enabled: boolean) => {
+    const res = await send('PATCH', `/${slug}`, manager, { enabled });
+    expect(res.status, await res.text()).toBe(200);
+    expect(enabledOnMain()).toBe(enabled);
+  };
+
+  /** Opens request `number` by the writer: main's kortix.yaml with `edit` applied to the trigger's entry. */
+  async function requestEditing(number: number, edit: (entry: YAMLMap) => void): Promise<void> {
+    const { doc, entry } = mainEntry();
+    edit(entry);
+    world.providerPush(`cr-${number}`, { 'kortix.yaml': doc.toString() });
+    await db.insert(changeRequests).values({
+      accountId: world.project.account_id,
+      projectId: world.project.project_id,
+      number,
+      title: `Change ${number}`,
+      baseRef: 'main',
+      headRef: `cr-${number}`,
+      status: 'open',
+      createdBy: writerId,
+    });
+  }
+  const merge = (number: number, token: string) => world.post(`/v1/projects/${world.project.project_id}/change-requests/${number}/merge`, token, {});
+
+  test('PATCH without either read: rename, timezone, run caps and disable answer 200; turning it on answers 403 naming the read, nothing written', async () => {
+    for (const [token, read] of [
+      [writer, 'project.trigger.read'],
+      [noReads, 'project.gitops.read'],
+    ] as const) {
+      await setEnabled(true);
+      // `enabled: true` on a trigger that is on turns nothing on: a form that sends every field still saves.
+      for (const patch of [
+        { enabled: true },
+        { name: 'Everything, renamed' },
+        { timezone: 'Europe/Berlin' },
+        { max_runs_per_hour: 5, max_runs_per_day: 20 },
+        { enabled: false },
+      ]) {
+        const res = await send('PATCH', `/${slug}`, token, patch);
+        expect(res.status, `${JSON.stringify(patch)} ${await res.text()}`).toBe(200);
+      }
+      expect(enabledOnMain()).toBe(false);
+      const before = world.tip('main');
+      const res = await send('PATCH', `/${slug}`, token, { enabled: true });
+      const body = await res.text();
+      expect(res.status, body).toBe(403);
+      expect(body).toContain(read);
+      expect(world.tip('main')).toBe(before);
+      expect(enabledOnMain()).toBe(false);
+    }
+  });
+
+  test('merge without project.trigger.read: a request that only disables the trigger merges', async () => {
+    await setEnabled(true);
+    await requestEditing(4, (entry) => entry.set('enabled', false));
+    const res = await merge(4, writer);
+    expect(res.status, await res.text()).toBe(200);
+    expect((await world.row(4)).status).toBe('merged');
+    expect(enabledOnMain()).toBe(false);
+  });
+
+  // kortix.yaml refuses a `timezone` on a log trigger (the validator: the log
+  // drives it), so no merge can set one here; change-request-policy.test.ts
+  // runs the timezone row of the gate.
+  test('merge without project.trigger.read: a request that renames it and sets its run caps merges', async () => {
+    await requestEditing(5, (entry) => {
+      entry.set('name', 'Everything, renamed by a request');
+      entry.set('max_runs_per_hour', 4);
+      entry.set('max_runs_per_day', 12);
+      entry.set('hard_run_caps', true);
+    });
+    const res = await merge(5, writer);
+    expect(res.status, await res.text()).toBe(200);
+    expect((await world.row(5)).status).toBe('merged');
+    expect(world.fileOnMain('kortix.yaml')).toContain('Everything, renamed by a request');
+  });
+
+  test('merge without project.trigger.read: a request that turns the trigger on is refused naming the read; nothing merges', async () => {
+    await setEnabled(false);
+    await requestEditing(6, (entry) => entry.delete('enabled'));
+    const before = world.tip('main');
+    const res = await merge(6, writer);
+    const body = await res.text();
+    expect(res.status, body).toBe(403);
+    expect(body).toContain('project.trigger.read');
+    expect(world.tip('main')).toBe(before);
+    expect((await world.row(6)).status).toBe('open');
+    expect(enabledOnMain()).toBe(false);
+  });
 });

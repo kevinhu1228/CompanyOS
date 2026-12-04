@@ -120,12 +120,34 @@ describe('session principal', () => {
 
 describe('user principal', () => {
   test.each([
-    ['the default branch', 'refs/heads/main'],
     ['a feature branch', 'refs/heads/feature'],
+    ['a long-lived trunk that is not the default branch', 'refs/heads/dev'],
     ['a tag', 'refs/tags/v1.0.0'],
     ['a session branch', `refs/heads/${SESSION_ID}`],
   ])('may push %s — a human at a laptop keeps ordinary git', (_label, ref) => {
     expect(evaluateRefUpdates(user, ctx, [update(ref)])).toEqual([]);
+  });
+
+  test('a push to the default branch needs the reads that gate the capability events, resolved against the role', () => {
+    // It lands kortix.yaml with no merge gate, and a trigger there can hear
+    // change-request merges and failed runs. A custom role grants exactly what
+    // it lists, so push does not imply these reads.
+    for (const pushed of [update('refs/heads/main'), create('refs/heads/main'), update('refs/heads/main', B, A)]) {
+      const [denial] = evaluateRefUpdates(user, ctx, [pushed]);
+      expect(denial!.requires).toEqual(['project.gitops.read', 'project.trigger.read']);
+      expect(denial!.reason).toContain('project.gitops.read');
+      expect(denial!.reason).toContain('project.trigger.read');
+      expect(denial!.reason).not.toContain('\n');
+    }
+    // The whole manifest-write list is not asked of a person: the proxy cannot read the pack.
+    const [denial] = evaluateRefUpdates(user, ctx, [update('refs/heads/main')]);
+    expect(denial!.requires).not.toContain('project.agent.write');
+    // The default branch is read from the project.
+    expect(evaluateRefUpdates(user, { defaultBranch: 'dev' }, [update('refs/heads/main')])).toEqual([]);
+    expect(evaluateRefUpdates(user, { defaultBranch: 'dev' }, [update('refs/heads/dev')])[0]!.requires).toEqual([
+      'project.gitops.read',
+      'project.trigger.read',
+    ]);
   });
 
   test('deleting a non-default branch is stated as needing the delete scope', () => {
@@ -155,7 +177,7 @@ describe('user principal', () => {
   test('force-push is NOT judged here — it is not decidable without the pack', () => {
     // Ancestry lives in objects the proxy has not received. The upstream
     // ruleset owns this; the policy must not pretend to answer it.
-    expect(evaluateRefUpdates(user, ctx, [update('refs/heads/main', B, A)])).toEqual([]);
+    expect(evaluateRefUpdates(user, ctx, [update('refs/heads/feature', B, A)])).toEqual([]);
   });
 });
 

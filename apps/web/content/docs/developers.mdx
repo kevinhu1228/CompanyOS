@@ -442,7 +442,8 @@ A **Manager** holds all five. Workspace owners and admins act as Managers. See [
 
 **People** with push access:
 
-- may push any branch, including the default branch;
+- may push any branch;
+- need `project.gitops.read` and `project.trigger.read` to push the default branch: a `kortix.yaml` trigger on it can hear change-request merges and failed runs. The Manager holds both. A custom role with `project.gitops.push` but without them pushes every other branch;
 - need `project.gitops.ref.delete` to delete a branch;
 - can never delete the default branch. Nobody can.
 
@@ -471,8 +472,9 @@ Kortix refuses the whole push when it refuses one ref. Git prints the reason for
 | --- | --- |
 | `<branch> is the default branch and cannot be deleted` | A delete of the default branch. |
 | `deleting <ref> requires git ref-delete authority` | A person without `project.gitops.ref.delete` deleted a branch. |
+| `pushing <branch> needs project.gitops.read and project.trigger.read: …` | A person who lacks one of the two permissions pushed the default branch. |
 | `a session may only push its own branch (…)` | A session without `project.gitops.ref.any` pushed another branch. |
-| `pushing <branch> skips change-request review and needs agent and trigger write permission; …` | A session pushed the default branch without `project.gitops.ref.any` and the manifest permissions. |
+| `pushing <branch> skips change-request review and needs every kortix.yaml write permission; …` | A session pushed the default branch without `project.gitops.ref.any` and the manifest permissions. |
 | `pushing <branch> could change agent grants without review, and an agent grants only what it holds; …` | A governed agent pushed the default branch but does not hold every permission it could grant. |
 | `a session may not delete its own branch` | A session without `project.gitops.ref.delete` deleted its branch. |
 
@@ -605,7 +607,7 @@ A session token reads a change request through the request's session: its own se
 | --- | --- |
 | `agents`, `default_agent`, `builtin_agents`, `tools`, `extensions`, `evals` | `project.agent.write` |
 | `connectors`, `policies`, `policy`, `approvals`, an agent's `policy_sets` | `project.connector.write` |
-| `triggers` | `project.trigger.create`, `.update` or `.delete`; `trigger_session_readers`: `.update` |
+| `triggers` | `project.trigger.create`, `.update` or `.delete`; `trigger_session_readers`: `.update`. A trigger that can hear `change_request.merged` also needs `project.gitops.read`, and one that can hear `handler.failed` `project.trigger.read`, unless the change only renames it, sets its time zone or run limits, or turns it off. |
 | `apps` | `project.app.write` |
 | `skills` | `project.skill.write` |
 | `commands` | `project.command.write` |
@@ -676,6 +678,7 @@ Each command takes `--workspace <id>` and `--host <name>`. `ls`, `show`, `diff`,
 | `CR_SECRET_OVERRIDE_REFUSED` | `403` | An agent session, a service account, a workspace-bound key or an OAuth token sent `allow_secrets`. Only a person may. |
 | `CR_HEAD_MOVED` | `409` | The head or the base branch moved after the merge checked it. Nothing merged. Retry. |
 | `CR_GOVERNANCE_UNVERIFIED` | `503` | Kortix could not read the change request to check the merge. Nothing merged. Retry. |
+| `git_mirror_unavailable` | `503` | The merge pushed to the git host, and the host did not answer whether the push landed. Retry after `Retry-After`: the retry records the merge when it landed, and merges it when it did not. |
 | (manifest unreadable) | `502` | Kortix could not read the manifest from the head branch. |
 
 ### The Review page

@@ -606,9 +606,10 @@ export function registerTriggersRoutes(): void {
         async (manifest) => {
           const current = extractTriggers(manifest).specs.find((s) => s.slug === slug);
           if (!current) return { ok: false, error: 'Not found', status: 404 };
-          // A PATCH of any key outside `DELIVERY_SAFE_PATCH_KEYS` checks the
-          // trigger it leaves as a create checks it (POST /triggers).
-          const needsSourceCheck = patchNeedsSourceCheck(body);
+          // A PATCH of any key outside `DELIVERY_SAFE_PATCH_KEYS`, or one that
+          // turns the trigger on, checks the trigger it leaves as a create
+          // checks it (POST /triggers).
+          const needsSourceCheck = patchNeedsSourceCheck(body, current);
           if (!touchesManifest) {
             if (needsSourceCheck) {
               const sourceProblem = await triggerSourceProblem(c, loaded, current);

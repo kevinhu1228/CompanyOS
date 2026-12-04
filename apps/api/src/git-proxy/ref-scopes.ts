@@ -8,10 +8,12 @@
  * LAZY BY CONSTRUCTION. This is called only when the pure policy has already
  * produced a denial, so the paths that matter pay nothing:
  *
- *   - a session pushing its own branch  → no denial, no call, no query
- *   - a person pushing anything         → no denial, no call, no query
- *   - a session pushing `main`          → one authorization check, almost
- *                                         always another denial
+ *   - a session pushing its own branch    → no denial, no call, no query
+ *   - a person pushing another branch     → no denial, no call, no query
+ *   - a person pushing the default branch → one authorization check per read
+ *                                           of the capability events
+ *   - a session pushing `main`            → one authorization check, almost
+ *                                           always another denial
  *
  * The alternative — resolving a full scope set up front on every push — would
  * put a cross-region round trip on the hot path of every clone and fetch, which

@@ -588,21 +588,23 @@ export async function moveBaseBranch(
     hostFromRepoUrl(project.repoUrl),
     project.gitAuthHeaders,
   );
+  // Every failure before the push below is known not to have landed.
   if (ancestry.exitCode === 1) {
     invalidateProjectMirror(project.projectId);
-    // Before any push: nothing landed.
     throw knownNotLanded(new HeadMovedError(fromSha, toSha));
   }
   if (ancestry.exitCode !== 0) {
-    throw new Error(`git merge-base --is-ancestor failed (exit ${ancestry.exitCode}): ${ancestry.stderr.trim().slice(0, 500)}`);
+    throw knownNotLanded(
+      new Error(`git merge-base --is-ancestor failed (exit ${ancestry.exitCode}): ${ancestry.stderr.trim().slice(0, 500)}`),
+    );
   }
   try {
     await runGit(['update-ref', `refs/heads/${baseRef}`, toSha, fromSha], repoPath, false);
   } catch (error) {
     invalidateProjectMirror(project.projectId);
-    // The mirror's compare-and-set lost, before any push: nothing landed.
+    // The mirror's compare-and-set lost: the base moved.
     if (isExpectedFileRevisionRace(error)) throw knownNotLanded(new HeadMovedError(fromSha, 'unknown'));
-    throw error;
+    throw knownNotLanded(error);
   }
   // `--no-thin`: see commit-writer.ts. A thin pack reads the previous version
   // of each file the move changes to delta against it.
@@ -619,18 +621,18 @@ export async function moveBaseBranch(
 /** The errors of a base move git knows did not land (`pushKnownNotLanded`). */
 const notLanded = new WeakSet<object>();
 
-function knownNotLanded<T extends object>(error: T): T {
-  notLanded.add(error);
+function knownNotLanded<T>(error: T): T {
+  if (typeof error === 'object' && error !== null) notLanded.add(error);
   return error;
 }
 
 /**
- * True when git knows the base move behind `error` did not land. Only
- * `moveBaseBranch` says so: a failure before its push, or a push where no
- * earlier attempt had an unknown outcome and either git refused the ref
- * (`isPushRefusal`) or the remote tip is known and does not contain the move.
- * Every other failure (a timeout, a text no rule knows, an unknown tip, a tip
- * that contains the move) may hide a push the remote took.
+ * True when git knows the base move behind `error` did not land and cannot
+ * land later. Only `moveBaseBranch` says so: a failure before its push, or a
+ * failed push that `settleFailedPush` judged known. Every other failure (a
+ * timeout, a text no rule knows, a tip that is still the lease's, an unknown
+ * tip, a tip that contains the move) may hide a push the remote took or will
+ * still take.
  */
 export function pushKnownNotLanded(error: unknown): boolean {
   return typeof error === 'object' && error !== null && notLanded.has(error);
@@ -640,14 +642,33 @@ export function pushKnownNotLanded(error: unknown): boolean {
  * After a failed push: returns when the remote holds `toSha` (it landed),
  * else puts the mirror's ref back and throws.
  *
- * The move is known not to have landed only when no earlier attempt had an
- * unknown outcome (`earlierUnknown`) and git refused the ref, or the remote
- * tip is known and lacks the move. Then the error is tagged
- * (`pushKnownNotLanded`): `HeadMovedError` when the remote tip moved (the
- * merge checks again), else git's refusal. Otherwise the outcome is unknown:
- * the unknown-outcome git error rethrows (the earlier attempt's, else this
- * one), never `HeadMovedError`, so nothing merges the head again and the
- * stored move stays for the next merge of the request.
+ * Every attempt pushed with a lease on `fromSha`. A remote tip that is not
+ * `fromSha` and lacks the move ("closed") proves the move cannot land later:
+ * the lease can no longer pass, and the move is not on the base. A tip that
+ * is still `fromSha` proves nothing: the remote may still commit a pack it
+ * received, and the lease passes. There only git's refusal of the last
+ * attempt (`isPushRefusal`) proves it, and only when no earlier attempt had
+ * an unknown outcome (`earlierUnknown`): that attempt may still land.
+ *
+ * | remote tip read after the failed push            | git refused the last attempt, no earlier unknown | any other failure |
+ * |--------------------------------------------------|--------------------------------------------------|-------------------|
+ * | `toSha`                                          | landed                                           | landed            |
+ * | no branch (`null`)                               | known                                            | known             |
+ * | not `fromSha`, the store shows it lacks the move | known                                            | known             |
+ * | not `fromSha`, the store does not hold it        | known                                            | unknown           |
+ * | not `fromSha`, contains the move                 | known                                            | unknown           |
+ * | `fromSha`                                        | known                                            | unknown           |
+ * | no answer                                        | known                                            | unknown           |
+ *
+ * Known: the error is tagged (`pushKnownNotLanded`). It is `HeadMovedError`
+ * when the remote tip moved or git named a lease race (the merge checks
+ * again), else git's own error; a branch rule's rejection always rethrows as
+ * is. Unknown: the unknown-outcome git error rethrows (the earlier
+ * attempt's, else this one), never `HeadMovedError`, so nothing merges the
+ * head again and the stored move stays for the next merge of the request.
+ * merge-push-outcome.test.ts runs every row. An accepted residual:
+ * a base that returns to exactly `fromSha` after a closed read (ABA) lets a
+ * pack the remote still holds land after all, with no move stored.
  */
 async function settleFailedPush(
   project: GitBackedProject,
@@ -662,27 +683,24 @@ async function settleFailedPush(
     () => undefined,
   );
   if (remoteTip === toSha) return;
-  const known =
-    earlierUnknown === undefined &&
-    (isPushRefusal(error) || (remoteTip !== undefined && (await tipLacks(project, repoPath, remoteTip, fromSha, toSha))));
+  const closed = remoteTip !== undefined && remoteTip !== fromSha && (await tipLacks(project, repoPath, remoteTip, toSha));
+  const known = closed || (earlierUnknown === undefined && isPushRefusal(error));
   await restoreRef(repoPath, baseRef, fromSha, toSha);
   if (!known) throw earlierUnknown ?? error;
-  const thrown =
+  throw knownNotLanded(
     !isRemotePushPolicyRejection(error) && ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error))
       ? new HeadMovedError(fromSha, remoteTip ?? 'unknown')
-      : error;
-  if (typeof thrown === 'object' && thrown !== null) knownNotLanded(thrown);
-  throw thrown;
+      : error,
+  );
 }
 
 /**
- * Does the remote tip `tip` lack `toSha`? True for the tip the push started
- * from, for a missing branch, and for a tip the mirror holds that does not contain it. False when
- * it contains it, or when the mirror cannot say (the tip is not fetched).
+ * Does the remote tip `tip` lack `toSha`? True for a missing branch (`null`)
+ * and for a tip the store holds that does not contain it. False when it
+ * contains it, or when the store cannot say (it does not hold the tip).
  */
-async function tipLacks(project: GitBackedProject, repoPath: string, tip: string | null, fromSha: string, toSha: string): Promise<boolean> {
-  // `null`: the remote has no such branch, so it lacks the move.
-  if (tip === null || tip === fromSha) return true;
+async function tipLacks(project: GitBackedProject, repoPath: string, tip: string | null, toSha: string): Promise<boolean> {
+  if (tip === null) return true;
   const ancestry = await runGitCapture(
     ['merge-base', '--is-ancestor', toSha, tip],
     repoPath,

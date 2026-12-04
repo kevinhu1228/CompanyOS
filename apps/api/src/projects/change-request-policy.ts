@@ -10,8 +10,18 @@
  * branch SERVER-side, never passing through the proxy at all.
  */
 import { normalizeTriggerEntry, parseManifestText } from '@kortix/manifest-schema';
-import { CAPABILITY_EVENTS, capabilitiesSourceNeeds, type TriggerSource } from './events/capability-events';
+import {
+  CAPABILITY_EVENTS,
+  capabilitiesSourceNeeds,
+  DELIVERY_SAFE_TRIGGER_FIELDS,
+  triggerEntryEnabled,
+  type TriggerSource,
+} from './events/capability-events';
 import { describeSecretFindings, type SecretFinding, type SecretScan } from './secret-scan';
+
+// The git proxy reads the capability events through this module
+// (git-proxy/ref-policy.ts): a person's push to the default branch.
+export { CAPABILITY_EVENTS };
 
 /** Which branch does a change request opened from a session target? */
 export type CrBaseDecision =
@@ -205,8 +215,12 @@ export function requiredManifestActions(baseText: string | null, headText: strin
   const was = triggersByKey(before.triggers);
   const now = triggersByKey(after.triggers);
   for (const [key, { json, item }] of now) {
-    if (was.get(key)?.json === json) continue;
-    required.add(was.has(key) ? 'project.trigger.update' : 'project.trigger.create');
+    const before = was.get(key);
+    if (before?.json === json) continue;
+    required.add(before ? 'project.trigger.update' : 'project.trigger.create');
+    // An edit of delivery-safe fields only, that does not turn the trigger
+    // on: what its PATCH asks (lib/trigger-source-access.ts).
+    if (before && deliverySafeEdit(before.item, item)) continue;
     // A trigger that can hear a capability event: what its route asks
     // (lib/trigger-source-access.ts). One that cannot be read asks them all.
     const source = triggerSource(item);
@@ -262,6 +276,29 @@ function triggersByKey(value: unknown): Map<string, { json: string; item: unknow
   } else if (value && typeof value === 'object') {
     for (const [key, item] of Object.entries(value)) out.set(key, { json: canonicalJson(item), item });
   }
+  return out;
+}
+
+const isRow = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Does the edit of one trigger entry change only `DELIVERY_SAFE_TRIGGER_FIELDS`
+ * without turning the trigger on? Both sides are read as the trigger parser
+ * reads them (`normalizeTriggerEntry`), so an `on:` entry and its flat form
+ * compare equal. An entry that is not a table is no safe edit.
+ */
+function deliverySafeEdit(before: unknown, after: unknown): boolean {
+  const was = normalizeTriggerEntry(before);
+  const now = normalizeTriggerEntry(after);
+  if (!isRow(was) || !isRow(now)) return false;
+  if (!triggerEntryEnabled(was.enabled) && triggerEntryEnabled(now.enabled)) return false;
+  return canonicalJson(withoutDeliverySafeFields(was)) === canonicalJson(withoutDeliverySafeFields(now));
+}
+
+/** A copy of a normalized trigger entry without its delivery-safe fields. */
+function withoutDeliverySafeFields(row: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...row };
+  for (const { manifestField } of DELIVERY_SAFE_TRIGGER_FIELDS) delete out[manifestField];
   return out;
 }
 

@@ -16,7 +16,8 @@
  * The move a merge stores before its push (`metadata.merge_pending`) is
  * recorded by the next merge only when it landed, always at the head it
  * pushed, by the caller who pushed it. A caller whose head is another answers
- * 409. A push the remote refused clears it.
+ * 409. A push the remote refused clears it. A push whose outcome is unknown
+ * keeps it and answers the retryable 503.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -557,23 +558,35 @@ describe('a push attempt with an unknown outcome, then a lease refusal', () => {
   });
 });
 
+/** The answer to a merge whose push has an unknown outcome: the retryable 503 of a git mirror that is down. */
+async function expectUnknownOutcome(res: Response): Promise<void> {
+  const body = (await res.json()) as { code?: string };
+  expect(res.status, JSON.stringify(body)).toBe(503);
+  expect(body.code).toBe('git_mirror_unavailable');
+  expect(res.headers.get('retry-after')).not.toBeNull();
+}
+
 describe('a merge whose push failed with a text no rule knows', () => {
-  test('the remote tip is the one the push started from: nothing landed, the stored move is cleared', async () => {
+  test('the remote tip is the one the push started from: the remote may still take the pack, so the stored move stays and the answer is 503; the next merge lands it once', async () => {
     await openRequest(18, 'feature-18.txt');
     const head = headOf('cr-18');
     const before = mainTip();
     const { res } = await againstHangingRemote('fails-unknown', () => post('18/merge'));
-    expect(res.status, await res.text()).not.toBe(200);
+    await expectUnknownOutcome(res);
     expect(mainTip()).toBe(before);
     const row = await rowOf(18);
     expect(row.status).toBe('open');
-    expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+    expect(Object.keys(row.metadata ?? {})).toContain('merge_pending');
 
-    // A later direct push of the head is no merge of this request.
-    pushToMain(head);
-    const next = await post('18/merge');
-    expect(next.status, await next.text()).not.toBe(200);
-    expect((await rowOf(18)).mergeCommitSha).toBeNull();
+    // The remote answers again. The stored move is not on the base, so the merge runs and lands once.
+    const retry = await post('18/merge');
+    const merged = (await retry.json()) as { merge: { merge_commit_sha: string } };
+    expect(retry.status, JSON.stringify(merged)).toBe(200);
+    expect(merged.merge.merge_commit_sha).toBe(head);
+    expect(git(upstream.repoUrl, 'rev-list', '--count', `${before}..main`).trim()).toBe('1');
+    const done = await rowOf(18);
+    expect(done.status).toBe('merged');
+    expect(Object.keys(done.metadata ?? {})).not.toContain('merge_pending');
   });
 
   test('the remote tip contains the move (a push on top of it): the stored move stays; the next merge records it once', async () => {
@@ -582,7 +595,7 @@ describe('a merge whose push failed with a text no rule knows', () => {
     const before = mainTip();
     ontopFile = 'ontop-19.txt';
     const { res } = await againstHangingRemote('took-unknown-ontop', () => post('19/merge'));
-    expect(res.status, await res.text()).not.toBe(200);
+    await expectUnknownOutcome(res);
     const tip = mainTip();
     expect(onMain(head)).toBe(true);
     expect(Object.keys((await rowOf(19)).metadata ?? {})).toContain('merge_pending');
@@ -602,7 +615,7 @@ describe('a merge whose push failed with a text no rule knows', () => {
     const head = headOf('cr-10');
     const before = mainTip();
     const { res } = await againstHangingRemote('took-unknown', () => post('10/merge'));
-    expect(res.status, await res.text()).not.toBe(200);
+    await expectUnknownOutcome(res);
     expect(mainTip()).toBe(head);
     expect(Object.keys((await rowOf(10)).metadata ?? {})).toContain('merge_pending');
 

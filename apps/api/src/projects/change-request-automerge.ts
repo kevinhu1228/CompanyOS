@@ -66,6 +66,7 @@ import { logger } from '../lib/logger';
 import { validateAccountTokenById } from '../repositories/account-tokens';
 import { grantHolds } from './agents/automerge-grant';
 import { mergeChangeRequest } from './change-request-merge';
+import { GIT_MIRROR_UNAVAILABLE_CODE } from './git/mirror';
 import { sessionTokenNoticeFilter } from './lib/change-request-prompt';
 import { CR_AUTOMERGE_FOREIGN_PUSH, foreignPushReason, sessionBranchProvenance } from './lib/session-foreign-push';
 import {
@@ -125,6 +126,7 @@ const RETRYABLE_CODES: ReadonlySet<string> = new Set([
   'CR_HEAD_NOT_PUSHED',
   'MANIFEST_UNREADABLE',
   'CR_MERGE_FAILED',
+  GIT_MIRROR_UNAVAILABLE_CODE,
   CR_AUTOMERGE_FAILED,
 ]);
 
@@ -286,6 +288,7 @@ function holdReason(code: string, body: Record<string, unknown>, cr: ChangeReque
     return `The pushed commit ${expectedHeadSha.slice(0, 12)} is not on branch "${cr.headRef}".`;
   }
   if (code === 'CR_MERGE_FAILED') return 'The merge failed in git.';
+  if (code === GIT_MIRROR_UNAVAILABLE_CODE) return 'Git did not answer whether the merge landed.';
   if (code === 'CR_HEAD_MOVED') return `Branch "${cr.headRef}" moved while it was checked.`;
   if (code === 'CR_GOVERNANCE_UNVERIFIED' || code === 'MANIFEST_UNREADABLE') return `The change on branch "${cr.headRef}" could not be read.`;
   if (RETRYABLE_CODES.has(code)) return 'Auto-merge stopped on an unexpected error.';
@@ -308,7 +311,8 @@ interface RunInput {
 
 type RunResult =
   | { kind: 'done'; row: ChangeRequestRow | null }
-  | { kind: 'held'; row: ChangeRequestRow | null; retryable: boolean };
+  /** `pushOutcomeUnknown`: the merge pushed and git did not answer whether it landed; its move is stored. */
+  | { kind: 'held'; row: ChangeRequestRow | null; retryable: boolean; pushOutcomeUnknown: boolean };
 
 /** One check-and-merge of a request this run holds the lease of. Never throws. */
 async function runOnce(input: RunInput): Promise<RunResult> {
@@ -322,7 +326,8 @@ async function runOnce(input: RunInput): Promise<RunResult> {
       (await recordAutoMergeHeld(cr.crId, record('held', { code, reason, agent, head_commit_sha: headSha, retryable }), token, {
         keepFinalHold: code === 'CR_HEAD_NOT_PUSHED',
       })) ?? (await getCrById(cr.crId, project.projectId));
-    return { kind: 'held', row, retryable };
+    // The merge service answers this code only for a push with an unknown outcome.
+    return { kind: 'held', row, retryable, pushOutcomeUnknown: code === GIT_MIRROR_UNAVAILABLE_CODE };
   };
   try {
     const gate = await automergeGate(project, identity);
@@ -398,7 +403,12 @@ async function runOnce(input: RunInput): Promise<RunResult> {
  *
  * `retries: 'push'` (after a push, in the background) makes up to 2 more
  * attempts of a transient hold, 1 s and 3 s apart; `'none'` (the create
- * route) makes one. A head handed to a later holder came from a push: that
+ * route) makes one. A merge whose push has an unknown outcome
+ * (`git_mirror_unavailable`) is checked again with either, 1 s apart with
+ * `'none'`, within `MAX_RUNS`: the check that finds its stored move on the
+ * base records the merge. After the last check the request stays open with
+ * its moves stored, and the next push or a person's merge records a move that
+ * landed. A head handed to a later holder came from a push: that
  * holder gets the push budget. The durable retry and a run lost to a process
  * stop belong to the worker job of plan task P1.5.
  *
@@ -508,11 +518,15 @@ async function runHoldingLease(
       holder.checkedHead = expectedHeadSha;
       if (result.kind === 'done' || runs >= MAX_RUNS) return holder;
       // A push arrived during this check: the next check reads what it wrote.
-      // Otherwise a transient hold waits, then reads the noted head again.
+      // Otherwise a transient hold waits, then reads the noted head again. A
+      // push with an unknown outcome is checked again with any `retries`: the
+      // next check records its stored move when it landed. Without it, the
+      // request would stay open with its change on the base until a push.
       const adopted = await adoptNotedHead();
       if (!adopted) {
-        if (!result.retryable || delays.length === 0) return holder;
-        await sleep(delays.shift()!);
+        const wait = delays.shift() ?? (result.pushOutcomeUnknown ? PUSH_RETRY_DELAYS_MS[0] : undefined);
+        if (!result.retryable || wait === undefined) return holder;
+        await sleep(wait);
       }
       if (!(await renewLease(cr.crId, token, LEASE_TTL_MS))) return holder;
       if (!adopted) await adoptNotedHead();

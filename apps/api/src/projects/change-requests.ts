@@ -396,48 +396,66 @@ function mergedMetadata(patch?: Record<string, unknown>): SQL {
 }
 
 /**
- * The move of the base branch a merge built, stored on the request before its
- * push (`metadata.merge_pending`). A push can land on the remote while the
- * route cannot tell (git timed out, and the tip read after it gave no answer):
- * the route answers 503 and records nothing. The next merge of the request
- * finds `commit_sha` on the base and records that merge
- * (change-request-merge.ts). The merge record clears it (`mergedMetadata`),
- * and so does a push git knows did not land (`clearMergePending`).
+ * A move of the base branch a merge attempt built, stored on the request
+ * before its push (`metadata.merge_pending`, a list). A push can land on the
+ * remote while the route cannot tell (git timed out, and the tip read after it
+ * gave no answer): the route answers 503 and records nothing. The next merge
+ * of the request finds `commit_sha` on the base and records that merge
+ * (change-request-merge.ts). The merge record clears the list
+ * (`mergedMetadata`). An attempt whose push git knows did not land clears its
+ * own move only (`clearMergePending`): two merges of one request at once each
+ * store their own, and the move whose push landed stays when the other clears.
  */
 export interface MergePending {
+  /** The merge attempt that stored the move: the key `clearMergePending` clears by. */
+  attempt: string;
   /** The commit the base moves to: the merge commit, or the head for a fast-forward. */
   commit_sha: string;
   base_sha_before: string;
   head_sha: string;
   fast_forward: boolean;
-  /** Who started that merge: the row's `merged_by` when it is recorded. Absent on a move an older build stored. */
+  /** Who started that merge: the row's `merged_by` when it is recorded. */
   merged_by?: string;
   /** The secret check record of that merge (`secret_override`, `secret_scan_skipped`), if any. Never a value. */
   secrets?: Record<string, unknown>;
 }
 
-/** Store the move a merge is about to push. One UPDATE that keeps every other metadata key. */
+/**
+ * The most moves stored on one request. Each attempt of a merge stores one
+ * (`CR_MERGE_ATTEMPTS` per merge), so a few merges of one request at once
+ * fit; the oldest drops first. Each merge reads every stored move before it
+ * stores its own, so a dropped move was already found not on the base.
+ */
+export const MERGE_PENDING_MAX = 8;
+
+/**
+ * Append the move a merge attempt is about to push. One UPDATE that keeps
+ * every other metadata key and every other attempt's move.
+ */
 export async function recordMergePending(crId: string, pending: MergePending): Promise<void> {
+  const stored = sql`${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text`;
+  const list = sql`(case jsonb_typeof(${stored}) when 'array' then ${stored} else '[]'::jsonb end) || jsonb_build_array(${JSON.stringify(pending)}::jsonb)`;
+  // The last MERGE_PENDING_MAX entries.
+  const kept = sql`jsonb_path_query_array(${list}, ${`$[last - ${MERGE_PENDING_MAX - 1} to last]`}::jsonpath)`;
   await db
     .update(changeRequests)
-    .set({
-      metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || ${JSON.stringify({ [MERGE_PENDING_KEY]: pending })}::jsonb`,
-    })
+    .set({ metadata: sql`coalesce(${changeRequests.metadata}, '{}'::jsonb) || jsonb_build_object(${MERGE_PENDING_KEY}::text, ${kept})` })
     .where(and(eq(changeRequests.crId, crId), eq(changeRequests.status, 'open')));
 }
 
 const SHA = /^[0-9a-f]{40}$/;
 
-/** The stored move of a request (`recordMergePending`), or null when none is stored or it is malformed. */
-export function mergePendingOf(row: Pick<ChangeRequestRow, 'metadata'>): MergePending | null {
-  const raw = (row.metadata as Record<string, unknown> | null)?.[MERGE_PENDING_KEY] as Partial<MergePending> | undefined;
+/** One stored move, or null when it is malformed. */
+function mergePendingEntry(raw: unknown): MergePending | null {
   if (!raw || typeof raw !== 'object') return null;
-  const { commit_sha, base_sha_before, head_sha, fast_forward, merged_by, secrets } = raw;
+  const { attempt, commit_sha, base_sha_before, head_sha, fast_forward, merged_by, secrets } = raw as Partial<MergePending>;
+  if (typeof attempt !== 'string' || attempt.length === 0) return null;
   if (typeof commit_sha !== 'string' || !SHA.test(commit_sha)) return null;
   if (typeof base_sha_before !== 'string' || !SHA.test(base_sha_before)) return null;
   if (typeof head_sha !== 'string' || !SHA.test(head_sha)) return null;
   if (typeof fast_forward !== 'boolean') return null;
   return {
+    attempt,
     commit_sha,
     base_sha_before,
     head_sha,
@@ -447,19 +465,34 @@ export function mergePendingOf(row: Pick<ChangeRequestRow, 'metadata'>): MergePe
   };
 }
 
+/** The stored moves of a request (`recordMergePending`), oldest first. A malformed entry is skipped. */
+export function mergePendingOf(row: Pick<ChangeRequestRow, 'metadata'>): MergePending[] {
+  const raw = (row.metadata as Record<string, unknown> | null)?.[MERGE_PENDING_KEY];
+  if (!Array.isArray(raw)) return [];
+  return raw.map(mergePendingEntry).filter((entry): entry is MergePending => entry !== null);
+}
+
 /**
- * Clear the stored move to `commitSha`: git knows its push did not land. Only
- * that move: a later merge's own stays.
+ * Clear the move merge attempt `attempt` stored: git knows its push did not
+ * land. Only that move: every other attempt's move stays. The key goes when
+ * the list is empty.
  */
-export async function clearMergePending(crId: string, commitSha: string): Promise<void> {
+export async function clearMergePending(crId: string, attempt: string): Promise<void> {
+  const rest = sql`(select coalesce(jsonb_agg(e.value order by e.ord), '[]'::jsonb)
+    from jsonb_array_elements(${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text) with ordinality as e(value, ord)
+    where e.value ->> 'attempt' is distinct from ${attempt})`;
   await db
     .update(changeRequests)
-    .set({ metadata: sql`${changeRequests.metadata} - ${MERGE_PENDING_KEY}::text` })
+    .set({
+      metadata: sql`case when ${rest} = '[]'::jsonb then ${changeRequests.metadata} - ${MERGE_PENDING_KEY}::text
+        else ${changeRequests.metadata} || jsonb_build_object(${MERGE_PENDING_KEY}::text, ${rest}) end`,
+    })
     .where(
       and(
         eq(changeRequests.crId, crId),
         eq(changeRequests.status, 'open'),
-        sql`${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text ->> 'commit_sha' = ${commitSha}`,
+        sql`jsonb_typeof(${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text) = 'array'`,
+        sql`${changeRequests.metadata} -> ${MERGE_PENDING_KEY}::text @> jsonb_build_array(jsonb_build_object('attempt', ${attempt}::text))`,
       ),
     );
 }

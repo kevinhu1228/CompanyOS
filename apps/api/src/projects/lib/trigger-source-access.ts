@@ -6,7 +6,7 @@
  * Its own module, not a route file: a route module never imports another one.
  */
 import type { Context } from 'hono';
-import { capabilitiesSourceNeeds } from '../events/capability-events';
+import { capabilitiesSourceNeeds, DELIVERY_SAFE_TRIGGER_FIELDS, triggerEntryEnabled } from '../events/capability-events';
 import type { GitTriggerSpec } from '../triggers';
 import { assertProjectCapability, type loadProjectForUser } from './access';
 import { readableCr } from './change-request-read';
@@ -17,23 +17,24 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
 /**
  * The trigger PATCH keys that cannot change which events a trigger hears, or
- * where and how a run delivers what it heard. A PATCH of only these keys skips
- * the source check (`patchNeedsSourceCheck`). Every other key (the prompt, the
- * agent, the target, a session field, the filter, the Space) decides where a
- * merge's payload goes, so the trigger it leaves is checked as a create is.
+ * where and how a run delivers what it heard: the `patchKey` of each row of
+ * `DELIVERY_SAFE_TRIGGER_FIELDS`, the table the merge gate reads too. A PATCH
+ * of only these keys skips the source check (`patchNeedsSourceCheck`), unless
+ * it turns the trigger on. Every other key (the prompt, the agent, the target,
+ * a session field, the filter, the Space) decides where a merge's payload
+ * goes, so the trigger it leaves is checked as a create is.
  */
-export const DELIVERY_SAFE_PATCH_KEYS: Readonly<Record<string, string>> = {
-  enabled: 'turns runs on or off; a run that starts still goes where the trigger sends it',
-  name: 'the label people read; no run reads it',
-  timezone: 'when a schedule fires; it selects no event and no recipient',
-  max_runs_per_hour: 'how many runs may start; it selects no event and no recipient',
-  max_runs_per_day: 'how many runs may start; it selects no event and no recipient',
-  hard_run_caps: 'how many runs may start; it selects no event and no recipient',
-};
+export const DELIVERY_SAFE_PATCH_KEYS: ReadonlySet<string> = new Set(DELIVERY_SAFE_TRIGGER_FIELDS.map((field) => field.patchKey));
 
-/** True when a trigger PATCH with this body must check its source (`triggerSourceProblem`). */
-export function patchNeedsSourceCheck(body: Record<string, unknown>): boolean {
-  return Object.keys(body).some((key) => !Object.hasOwn(DELIVERY_SAFE_PATCH_KEYS, key));
+/**
+ * True when a trigger PATCH with this body must check its source
+ * (`triggerSourceProblem`): it sends a key outside `DELIVERY_SAFE_PATCH_KEYS`,
+ * or it turns the `current` trigger on.
+ */
+export function patchNeedsSourceCheck(body: Record<string, unknown>, current: Pick<GitTriggerSpec, 'enabled'>): boolean {
+  return Object.keys(body).some(
+    (key) => !DELIVERY_SAFE_PATCH_KEYS.has(key) || (key === 'enabled' && !current.enabled && triggerEntryEnabled(body.enabled)),
+  );
 }
 
 /**
