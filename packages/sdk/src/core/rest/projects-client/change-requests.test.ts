@@ -1,6 +1,12 @@
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
-import { listChangeRequests, openChangeRequest, updateChangeRequest, type ChangeRequest } from './change-requests';
+import {
+  listChangeRequests,
+  openChangeRequest,
+  revertChangeRequest,
+  updateChangeRequest,
+  type ChangeRequest,
+} from './change-requests';
 
 let calls: { url: string; method: string; body: unknown }[] = [];
 let nextResponse: { status: number; body: unknown } = { status: 200, body: {} };
@@ -68,6 +74,42 @@ test('openChangeRequest returns the auto-merge outcome typed: merge_mode and aut
   const mode: 'manual' | 'auto' | undefined = merged.merge_mode;
   expect(mode).toBe('auto');
   expect(merged.auto_merge?.reason).toBeNull();
+});
+
+// Config Volume P1.6: one call undoes a merged request on its base branch.
+test('revertChangeRequest POSTs the revert route and returns the revert record', async () => {
+  const record = { commit_sha: 'c3', reverted_by: 'user-1', reverted_at: '2026-12-04T00:00:00.000Z' };
+  nextResponse = {
+    status: 200,
+    body: {
+      change_request: { cr_id: 'cr-1', status: 'merged', revert: record },
+      revert: { commit_sha: 'c3', merge_commit_sha: 'c2', base_sha_before: 'c2', base_sha_after: 'c3' },
+      also_reverted: [{ cr_id: 'cr-0', number: 4 }],
+    },
+  };
+  const result = await revertChangeRequest('P1', 'cr-1');
+  expect(calls[0]).toEqual({
+    url: 'http://test.local/workspaces/P1/change-requests/cr-1/revert',
+    method: 'POST',
+    body: {},
+  });
+  const reverted: { commit_sha: string; reverted_by: string; reverted_at: string } | undefined =
+    result.change_request.revert;
+  expect(reverted).toEqual(record);
+  expect(result.revert.merge_commit_sha).toBe('c2');
+  expect(result.revert.base_sha_after).toBe('c3');
+  expect(result.also_reverted).toEqual([{ cr_id: 'cr-0', number: 4 }]);
+
+  await revertChangeRequest('P1', 'cr-1', { allow_secrets: true });
+  expect(calls[1].body).toEqual({ allow_secrets: true });
+});
+
+test('revertChangeRequest throws the server error when the request was already reverted', async () => {
+  nextResponse = {
+    status: 409,
+    body: { error: 'Change request #4 is already reverted.', code: 'CR_ALREADY_REVERTED' },
+  };
+  await expect(revertChangeRequest('P1', 'cr-1')).rejects.toThrow('Change request #4 is already reverted.');
 });
 
 // Type fixtures: `pnpm --filter @kortix/sdk typecheck` rejects this file when

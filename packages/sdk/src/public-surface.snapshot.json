@@ -1518,6 +1518,7 @@
     "retrySessionPrompt",
     "retryWorkspaceEvalTrial",
     "revealCredential",
+    "revertChangeRequest",
     "reviewItemTarget",
     "reviewSegmentForStatus",
     "reviewVerdictAllowed",

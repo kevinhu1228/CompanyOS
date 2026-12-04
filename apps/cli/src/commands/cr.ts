@@ -47,9 +47,12 @@ Subcommands:
   diff <cr> [--no-color] [--json]        Show the CR's unified diff.
   open --head <ver> [--base <ver>]       Open a new CR.
        --title "<text>" [--description "<text>"]
-                                         Prints what happens to it next.
+       [--session <id>]                  Prints what happens to it next.
                                          With --json, prints the CR as
-                                         show --json does.
+                                         show --json does. --session (default:
+                                         $KORTIX_SESSION_ID) names the session
+                                         that made the changes: one you may
+                                         prompt, or the CR is refused (403).
   merge <cr> [--message "<text>"]        Merge an open CR into its base. A merge
         [--allow-secrets]                that adds what looks like a key or token
                                          is refused (409, file:line and rule);
@@ -65,8 +68,9 @@ Subcommands:
 <cr> can be a CR number (e.g. 3) or a CR uuid.
 
 request-changes records the note on the CR and delivers it to the originating
-session, booting its sandbox if it is asleep. It needs project.review.act —
-the same leaf the Review Center uses, not gitops.push.
+session when you may prompt that session, booting its sandbox if it is asleep.
+It needs project.review.act — the same leaf the Review Center uses, not
+gitops.push.
 
 Global options:
   --workspace <id>   Operate on this workspace id (default: linked).
@@ -589,12 +593,13 @@ async function crRequestChanges(argv: string[], opts: CtxOpts, json = false): Pr
     emitJson(resp);
     return 0;
   }
-  // `delivering` is the server saying it has an originating session to prompt.
-  // Delivery itself is fire-and-forget, so never claim the agent received it.
+  // `delivering` is the server saying it queued the note for the originating
+  // session. It is false when there is none, or when you may not prompt it.
+  // The agent reads it later, so never claim the agent received it.
   process.stdout.write(
     resp.delivering
       ? `${status.ok(`Delivering to the agent — it will revise ${C.bold}CR #${cr.number}${C.reset}`)}\n`
-      : `${status.ok(`Saved on ${C.bold}CR #${cr.number}${C.reset}`)} ${C.dim}(no originating session to deliver to)${C.reset}\n`,
+      : `${status.ok(`Saved on ${C.bold}CR #${cr.number}${C.reset}`)} ${C.dim}(not sent: no originating session you may prompt)${C.reset}\n`,
   );
   return 0;
 }

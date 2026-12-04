@@ -51,6 +51,9 @@ export function bindProjectOperationsWorkspace(projectId: string) {
         P.openChangeRequest(projectId, ...a),
       merge: (...a: DropFirst<Parameters<typeof P.mergeChangeRequest>>) =>
         P.mergeChangeRequest(projectId, ...a),
+      /** Undo a merged request with one new commit on its base branch. */
+      revert: (...a: DropFirst<Parameters<typeof P.revertChangeRequest>>) =>
+        P.revertChangeRequest(projectId, ...a),
       close: (...a: DropFirst<Parameters<typeof P.closeChangeRequest>>) =>
         P.closeChangeRequest(projectId, ...a),
       reopen: (...a: DropFirst<Parameters<typeof P.reopenChangeRequest>>) =>

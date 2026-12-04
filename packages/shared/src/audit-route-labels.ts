@@ -638,6 +638,7 @@ export const AUDIT_ROUTE_LABELS: Readonly<Record<string, AuditRouteLabel | strin
   'GET /v1/projects/:workspaceId/change-requests/:crId/merge-preview': { action: 'change_request.merge.preview', title: 'Previewed change request merge' },
   'POST /v1/projects/:workspaceId/change-requests/:crId/reopen': { action: 'change_request.reopen', title: 'Reopened change request' },
   'POST /v1/projects/:workspaceId/change-requests/:crId/request-changes': { action: 'change_request.request_changes', title: 'Requested changes on change request' },
+  'POST /v1/projects/:workspaceId/change-requests/:crId/revert': { action: 'change_request.revert', title: 'Reverted change request' },
   'GET /v1/projects/:workspaceId/channels/health': { action: 'channel.health.read', title: 'Checked channel health' },
   'GET /v1/projects/:workspaceId/channels/bindings': { action: 'channel.binding.list', title: 'Listed channel bindings' },
   'PATCH /v1/projects/:workspaceId/channels/bindings/:bindingId': { action: 'channel.binding.update', title: 'Updated channel binding' },

@@ -2010,6 +2010,20 @@
       "when": 1796324678352,
       "tag": "20261203190438_app_gallery_folder",
       "breakpoints": true
+    },
+    {
+      "idx": 287,
+      "version": "7",
+      "when": 1796347468916,
+      "tag": "20261204012428_change_request_revert",
+      "breakpoints": true
+    },
+    {
+      "idx": 288,
+      "version": "7",
+      "when": 1796353488690,
+      "tag": "20261204030448_change_request_revert_pending",
+      "breakpoints": true
     }
   ]
 }
