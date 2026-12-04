@@ -186,7 +186,6 @@ mock.module('./prompt-attachments', () => ({ cleanupExpiredPromptAttachments: as
 mock.module('./reaping/parked-runtime-verification', () => ({ verifyParkedRuntimes: async () => ({ examined: 61, lost: 0, healed: 0, errors: 0 }) }));
 mock.module('./lib/monitor-retire', () => ({ retireMonitorBoxes: async () => ({ retired: 0, errors: 0 }) }));
 mock.module('./lib/app-runs', () => ({ purgeFiredAppRuns: async () => 0 }));
-mock.module('./lib/monitor-ingest', () => ({ purgeExpiredMonitorEvents: async () => 0 }));
 mock.module('./trigger-execution-store', () => ({ purgeExpiredTriggerRuns: async () => 0 }));
 mock.module('./lib/trigger-run-outcome', () => ({ settleTriggerRunsFromTurns: async () => 0 }));
 mock.module('./reaping/idle-volume-retire', () => ({ retireIdleVolumeBoxes: async () => ({ retired: 0, removed: 0, failed: 0, held: 0 }) }));

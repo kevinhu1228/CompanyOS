@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "Направите један да се агент покрене када се у овом радном простору забележи догађај.",
       "textPhoneChannel": "Telefon",
       "triggerOnCall": "Na poziv",
-      "triggerDueNow": "Na redu sada"
+      "triggerDueNow": "Na redu sada",
+      "textdc20b3d5d2cd": "Библиотека",
+      "text2b938243440a": "Радни простор · DPA"
     },
     "publicShareConfirm": {
       "title": "Направити јавни линк?",

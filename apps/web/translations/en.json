@@ -21786,7 +21786,9 @@
       "text3eca5ea78f9c": "Create one to have an agent run when an event is recorded in this workspace.",
       "textPhoneChannel": "Phone",
       "triggerOnCall": "On call",
-      "triggerDueNow": "Due now"
+      "triggerDueNow": "Due now",
+      "textdc20b3d5d2cd": "Library",
+      "text2b938243440a": "Workspace · DPA"
     },
     "publicShareConfirm": {
       "title": "Create a public link?",

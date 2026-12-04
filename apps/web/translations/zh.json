@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "创建一个，在此工作区记录到事件时运行智能体。",
       "textPhoneChannel": "电话",
       "triggerOnCall": "调用时",
-      "triggerDueNow": "即将运行"
+      "triggerDueNow": "即将运行",
+      "textdc20b3d5d2cd": "资料库",
+      "text2b938243440a": "工作区 · DPA"
     },
     "publicShareConfirm": {
       "title": "创建公开链接？",
@@ -29128,7 +29130,7 @@
     "viewTemplates": "查看模板",
     "templates": {
       "title": "机器人模板",
-      "fact": "共 {count} 个模板。每个模板都会填好新机器人的名称、描述和说明。",
+      "fact": "{count, plural, other {共 # 个模板}}。每个模板都会填好新机器人的名称、描述和说明。",
       "categories": "分类",
       "all": "全部",
       "featured": "精选",

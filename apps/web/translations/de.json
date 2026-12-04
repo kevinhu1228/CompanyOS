@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "Erstelle einen, damit ein Agent läuft, wenn in diesem Workspace ein Ereignis aufgezeichnet wird.",
       "textPhoneChannel": "Telefon",
       "triggerOnCall": "Bei Aufruf",
-      "triggerDueNow": "Jetzt fällig"
+      "triggerDueNow": "Jetzt fällig",
+      "textdc20b3d5d2cd": "Bibliothek",
+      "text2b938243440a": "Workspace · AVV"
     },
     "publicShareConfirm": {
       "title": "Öffentlichen Link erstellen?",

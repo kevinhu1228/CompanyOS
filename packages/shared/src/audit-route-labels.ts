@@ -26,6 +26,23 @@ import type { AuditRouteLabel } from './audit-labels';
 
 // biome-ignore format: one route per line, so a diff names exactly the route that changed
 export const AUDIT_ROUTE_LABELS: Readonly<Record<string, AuditRouteLabel | string>> = {
+  'GET /v1/projects/:workspaceId/bots': { action: 'bot.list', title: 'Listed Bots' },
+  'POST /v1/projects/:workspaceId/bots': { action: 'bot.create', title: 'Created Bot' },
+  'GET /v1/projects/:workspaceId/bots/:botId': { action: 'bot.read', title: 'Viewed Bot' },
+  'PATCH /v1/projects/:workspaceId/bots/:botId': { action: 'bot.update', title: 'Updated Bot' },
+  'POST /v1/projects/:workspaceId/bots/:botId/archive': { action: 'bot.archive', title: 'Archived Bot' },
+  'POST /v1/projects/:workspaceId/bots/:botId/unarchive': { action: 'bot.unarchive', title: 'Unarchived Bot' },
+  'POST /v1/projects/:workspaceId/bots/:botId/chat': { action: 'bot.chat', title: 'Started Bot chat' },
+  'GET /v1/projects/:workspaceId/bots/:botId/runs': { action: 'bot.run.list', title: 'Listed Bot runs' },
+  'GET /v1/projects/:workspaceId/bots/:botId/inbox': { action: 'bot.inbox.list', title: 'Listed Bot inbox' },
+  'POST /v1/projects/:workspaceId/bots/:botId/inbox': { action: 'bot.inbox.create', title: 'Created Bot inbox item' },
+  'POST /v1/projects/:workspaceId/bots/:botId/inbox/:itemId/resolve': { action: 'bot.inbox.resolve', title: 'Resolved Bot inbox item' },
+  'GET /v1/projects/:workspaceId/bots/:botId/members': { action: 'bot.member.list', title: 'Listed Bot members' },
+  'PUT /v1/projects/:workspaceId/bots/:botId/members/:principalType/:principalId': { action: 'bot.member.add', title: 'Added Bot member' },
+  'DELETE /v1/projects/:workspaceId/bots/:botId/members/:principalType/:principalId': { action: 'bot.member.remove', title: 'Removed Bot member' },
+  'GET /v1/projects/:workspaceId/bots/:botId/channels': { action: 'bot.channel.list', title: 'Listed Bot channels' },
+  'PUT /v1/projects/:workspaceId/bots/:botId/channels/:spaceId': { action: 'bot.channel.add', title: 'Added Bot channel' },
+  'DELETE /v1/projects/:workspaceId/bots/:botId/channels/:spaceId': { action: 'bot.channel.remove', title: 'Removed Bot channel' },
   'POST /v1/qualiloop/chat': { action: 'qualiloop.chat.create', title: 'Started a QualiLoop turn' },
   'GET /.well-known/oauth-authorization-server': { action: 'oauth.server_metadata.read', title: 'Read OAuth server metadata' },
   'GET /.well-known/oauth-protected-resource': { action: 'mcp.resource_metadata.read', title: 'Read MCP resource metadata' },

@@ -461,7 +461,7 @@ export async function updateChannel(
   if (!row || (row.kind === 'dm' && row.dmUserId !== userId)) return spaceNotFound();
   const hidden = !canSeeSpace(row, viewer.access);
   if (hidden && !viewer.manager) return spaceNotFound();
-  if (hidden && (input.description !== undefined || input.visibility !== undefined)) {
+  if (hidden && (input.description !== undefined || input.visibility !== undefined || input.agents !== undefined)) {
     return {
       error: {
         status: 403,

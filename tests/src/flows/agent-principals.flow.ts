@@ -1144,7 +1144,24 @@ flow(
         if (!(await readFile(manifestPath, 'utf8')).includes('agp-hourly')) throw new Error('main lacks the merged trigger');
       });
       // From here on every CR from builder's branch is refused, so its commits stay unmerged.
-      await ctx.step('an agent grants only what it holds: builder cannot merge a CR making itself `all` → 403 agent_grant_escalation; main unchanged', async () => {
+      await ctx.step('an agent grants only what it holds: builder cannot merge a CR granting itself project.secret.write, which it lacks → 403 agent_grant_escalation; main unchanged', async () => {
+        const manifestPath = join(work, 'kortix.yaml');
+        const current = await readFile(manifestPath, 'utf8');
+        const widened = current.replace(/(builder:\n {4}kortix_permissions: \[[^\]]*)\]/, '$1,"project.secret.write"]');
+        if (widened === current) throw new Error('manifest edit did not apply');
+        await writeFile(manifestPath, widened);
+        await commitAndPush('agents: let builder write secrets');
+        const crId = await openCr('Builder writes secrets');
+        const before = await mainSha();
+        const r = await mergeAs(run.client, crId);
+        r.status(403).body().has('$.code', 'agent_grant_escalation');
+        if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
+        (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
+      });
+      // `all` also gives builder project.config.automerge, which only a merger
+      // who holds it may grant (projects/agents/automerge-grant.ts); that check
+      // runs before the grant ceiling.
+      await ctx.step('builder cannot merge a CR making itself `all`: it would newly hold project.config.automerge → 403 agent_scope_insufficient (project.config.automerge); main unchanged', async () => {
         const manifestPath = join(work, 'kortix.yaml');
         const current = await readFile(manifestPath, 'utf8');
         const widened = current.replace(/builder:\n {4}kortix_permissions: \[[^\]]*\]/, 'builder:\n    kortix_permissions: "all"');
@@ -1153,8 +1170,7 @@ flow(
         await commitAndPush('agents: make builder all');
         const crId = await openCr('Make builder all');
         const before = await mainSha();
-        const r = await mergeAs(run.client, crId);
-        r.status(403).body().has('$.code', 'agent_grant_escalation');
+        assertDenial(await mergeAs(run.client, crId), 'agent_scope_insufficient', 'project.config.automerge');
         if ((await mainSha()) !== before) throw new Error('a refused merge moved main');
         (await world.owner.post(`${crPath}/:crId/close`, {}, { params: { projectId: project.id, crId } })).status(200);
       });

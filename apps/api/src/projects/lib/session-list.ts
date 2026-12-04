@@ -223,7 +223,7 @@ function sessionListFilterSql(filter: SessionListFilter, viewerId: string): SQL 
   // top-level list. Opened by id ("View work") they still load.
   if (filter.parent === 'root' && !filter.spaceId)
     conditions.push(sql`not exists (select 1 from kortix.bot_runs as bot_chat_run where bot_chat_run.session_id = ${t.sessionId} and bot_chat_run.trigger = 'chat')`);
-  else if (filter.parent) conditions.push(eq(t.parentSessionId, filter.parent));
+  if (filter.parent && filter.parent !== 'root') conditions.push(eq(t.parentSessionId, filter.parent));
   if (filter.startedBy) conditions.push(startedBySql(filter.startedBy, viewerId));
   if (filter.spaceId) conditions.push(eq(t.spaceId, filter.spaceId));
   if (filter.group === 'none') conditions.push(isNull(t.groupId));

@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "作成すると、このワークスペースでイベントが記録されたときにエージェントが実行されます。",
       "textPhoneChannel": "電話",
       "triggerOnCall": "呼び出し時",
-      "triggerDueNow": "実行待ち"
+      "triggerDueNow": "実行待ち",
+      "textdc20b3d5d2cd": "ライブラリ",
+      "text2b938243440a": "ワークスペース · DPA"
     },
     "publicShareConfirm": {
       "title": "公開リンクを作成しますか？",
@@ -29128,7 +29130,7 @@
     "viewTemplates": "テンプレートを見る",
     "templates": {
       "title": "ボットのテンプレート",
-      "fact": "{count} 件のテンプレート。新しいボットの名前、説明、指示を入力します。",
+      "fact": "{count, plural, other {# 件のテンプレート}}。新しいボットの名前、説明、指示を入力します。",
       "categories": "カテゴリ",
       "all": "すべて",
       "featured": "おすすめ",

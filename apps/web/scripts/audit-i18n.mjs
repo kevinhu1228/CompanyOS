@@ -218,6 +218,10 @@ const ignoredPathParts = [
   // the English card text the landing scrolls to, like the command palette
   // registry (see the file's header, #12077).
   '/packages/ui/src/workspace/admin/settings-search.ts',
+  // Bot role templates (#13082) are English data by design: a template's
+  // instructions are a prompt the person edits before creating the Bot (see the
+  // file's header). The picker chrome around them goes through `botPage`.
+  '/packages/ui/src/workspace/bots/bot-templates.ts',
   // English-only copy of the design-system guidance rebuild (#12031): demo
   // fixtures and section titles of the /design-system catalog. Exact files, so
   // the rest of the tree stays audited. Move the copy into design-system keys

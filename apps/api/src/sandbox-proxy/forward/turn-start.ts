@@ -59,10 +59,10 @@ import type { ForwardRequest, ForwardState } from './context';
 // would cache the real ones for the whole process the first time any test
 // touched it.
 const REAL_PRE_PROMPT_DEPS: PrePromptEnvSyncDeps = {
-  syncEnv: syncSandboxEnvForPrompt,
-  remintGrant: remintGrantForAgentSwitch,
-  bindTurnIdentity: bindSessionTurnIdentity,
-  generateTitle: generateSessionTitleFromFirstPrompt,
+  syncEnv: (...args) => syncSandboxEnvForPrompt(...args),
+  remintGrant: (...args) => remintGrantForAgentSwitch(...args),
+  bindTurnIdentity: (...args) => bindSessionTurnIdentity(...args),
+  generateTitle: (...args) => generateSessionTitleFromFirstPrompt(...args),
   claudeSubscriptionMissing: async (input) =>
     missingClaudeSubscription({
       accountId: input.accountId,

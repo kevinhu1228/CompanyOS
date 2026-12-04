@@ -653,6 +653,7 @@ export function registerProjectFilesRoutes(): void {
         const revision = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
         return c.json({ path, ref, content: bytes.toString('utf8'), revision }, 200);
       } catch (error) {
+        rethrowDatabaseError(error);
         const unavailable = volumeUnavailable(c, projectId, error);
         if (unavailable) return unavailable as never;
         const failed = volumeReadFailure(error);
@@ -731,6 +732,7 @@ export function registerProjectFilesRoutes(): void {
         const bytes = await files.source.readFileBytes(treePath, { at: files.at });
         return new Response(new Uint8Array(bytes), { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } });
       } catch (error) {
+        rethrowDatabaseError(error);
         const unavailable = volumeUnavailable(c, projectId, error);
         if (unavailable) return unavailable as never;
         const failed = volumeReadFailure(error);

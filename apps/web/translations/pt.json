@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "Crie um para que um agente rode quando um evento for registrado neste espaço de trabalho.",
       "textPhoneChannel": "Telefone",
       "triggerOnCall": "Ao ser chamado",
-      "triggerDueNow": "Pendente agora"
+      "triggerDueNow": "Pendente agora",
+      "textdc20b3d5d2cd": "Biblioteca",
+      "text2b938243440a": "Espaço de trabalho · DPA"
     },
     "publicShareConfirm": {
       "title": "Criar um link público?",

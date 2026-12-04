@@ -21741,7 +21741,9 @@
       "text3eca5ea78f9c": "Créez-en un pour lancer un agent quand un événement est enregistré dans cet espace de travail.",
       "textPhoneChannel": "Téléphone",
       "triggerOnCall": "À l'appel",
-      "triggerDueNow": "À exécuter"
+      "triggerDueNow": "À exécuter",
+      "textdc20b3d5d2cd": "Bibliothèque",
+      "text2b938243440a": "Espace de travail · DPA"
     },
     "publicShareConfirm": {
       "title": "Créer un lien public ?",
