@@ -229,6 +229,33 @@ scan "Icon used as a spinner" \
   '\banimate-(spin|spinner-spin)\b|\b(CircleNotch|SpinnerGap|Spinner)Icon\b' \
   "Loading is the spinner (import Loading from '@kortix/ui/loading'). SessionDotMatrix marks session-scoped work" all "$LOADING_RE"
 
+# ── Components (kortix-design-system) ────────────────────────────────────────
+
+# The primitives themselves and the /design-system page (marketing scope) import these.
+# sonner is enforced by tests/unit/toast-single-source.test.ts, not here.
+scan "Banned primitive in feature code" \
+  "from ['\"]@kortix/ui/(section-card|list|dialog)['\"]|import \\{[^}]*\\b(Tooltip|TooltipTrigger|TooltipContent)\\b[^}]*\\} from ['\"]@kortix/ui/tooltip['\"]" \
+  'Modal for a dialog, Hint for a tooltip, Card or hairline rows for SectionCard and List (kortix-design-system references/banned-and-required.md)' \
+  app '(/primitives/)'
+
+# Line-based: it sees a control whose tag and className share one line; check
+# multi-line JSX by hand (kortix-design-system self-check). TabsList may set a
+# horizontal inset (panels.md, Tabs pattern), so only its height is checked.
+scan "Control resized with a className" \
+  '<(Button|Input|SelectTrigger)[[:space:]][^>]*className="([^"]* )?(h|py|px|size)-[0-9]|<TabsList[[:space:]][^>]*className="([^"]* )?(h|py)-[0-9]' \
+  'pick the step on the ladder (node .agents/skills/kortix-design-system/scripts/controls.mjs), never h-*, py-*, px-* or size-* (kortix-design-system references/controls.md)' \
+  app
+
+scan "Deprecated or legacy Button size or variant" \
+  '<Button[[:space:]][^>]*(size="(icon|base|magic-sm|toolbar)"|variant="(brand|blue|blue-ghost|blue-secondary|danger|secondary-outline|sidebar|background|input|accent|muted|foreground|outline-foreground|inverse|invert-outline-foreground|transparent|text|ghost-input|ghost-sidebar|outline-sidebar|success|error|info|warning)")' \
+  'sizes: icon-sm for icon, xs for base. Variants: default, outline, secondary, ghost, destructive, link; outline-ghost for Cancel (kortix-design-system references/controls.md, Button variants)' \
+  app
+
+scan "Raw z-index on a layer" \
+  '\bz-\[[0-9]+\]' \
+  'overlay layers come from @kortix/ui/lib/z-stack; in-flow stacking uses z-10 / z-20' \
+  app '(/lib/z-stack\.|/primitives/)'
+
 # ── Motion ──────────────────────────────────────────────────────────────────
 # D3: duration-fast/normal/moderate/slow/slower compile (tokens.css emits
 # @utility rules), so the fix hints below are real.

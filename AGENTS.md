@@ -893,28 +893,13 @@ or connectors. A desktop user-agent test does not prove native hit testing.
 Report any unverified desktop behavior explicitly. Do not promise that tests
 prevent every future regression.
 
-When touching any visual surface in `apps/web`, treat brand fit as a release
-gate, not polish:
-
-- Read `.agents/skills/kortix-brand/SKILL.md` before writing the first
-  `className` or the first user-facing string. It routes you to the value law:
-  the complete allowlist of every color, spacing step, type rung, radius,
-  elevation, and duration you may use. Note `--spacing: 0.23rem` — Tailwind's
-  scale is 8% tighter here, so a 16px mockup padding is `p-4`, never
-  `p-[16px]`. Run `.agents/skills/kortix-brand/scripts/audit.sh` over your
-  changed paths before opening the PR; it must be clean on files you touched.
-  `references/visual/visual-system.json` is the only file with values: edit it,
-  then run `scripts/generate-tokens.ts`. Never edit a generated region of
-  `globals.css` by hand.
-- Read `.agents/skills/kortix-design-system/SKILL.md` next and compose existing
-  primitives from `@kortix/ui/*` before inventing local chrome.
-- Match the current Jay Suthar / Kortix product aesthetic: calm neutral surfaces,
-  dense-but-legible UI, black/white plus one earned accent, token-driven spacing,
-  and no decorative color, glow, or one-off rounded boxes.
-- Use recent product surfaces as references before editing: `/design-system`,
-  `packages/ui/src/workspace/layout/project-home.tsx`,
-  `apps/web/src/components/ui/wallpaper-background.tsx`, and the account/IAM
-  screens called out by the design-system skill.
-- Verify visual work in the browser and include the exact lint/typecheck commands
-  you ran in the PR. If it does not look native beside Jay-authored UI, keep
-  iterating before shipping.
+When touching any visual surface in `apps/web`, brand fit is a release gate.
+Load `.agents/skills/kortix-brand/SKILL.md` for values and copy, then follow the
+Workflow in `.agents/skills/kortix-design-system/SKILL.md`: it names the recipe,
+the `audit.sh` command, the typecheck and the self-check. The rules live in
+those skills only; do not restate them here. Control sizes, variants and radii
+come from the primitives on your branch
+(`node .agents/skills/kortix-design-system/scripts/controls.mjs`), not from
+memory rules: memory holds the unmerged `design-system-v2` ladder. If the
+result does not look native beside the existing product UI, keep iterating
+before shipping.

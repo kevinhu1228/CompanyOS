@@ -8,7 +8,7 @@
  * and the rendered thing on the right. Parallel blocks read as a table, and
  * the explanation sits behind the info icon (`InfoHint`, a hover card) instead
  * of a description paragraph under every title. The rule is in
- * `.agents/skills/kortix-design-system/SKILL.md`, "Spec grammar".
+ * `.agents/skills/kortix-design-system/references/patterns.md`.
  *
  * Nothing here holds a value: colors, spacing and type come from the tokens.
  */
