@@ -655,4 +655,52 @@ describe('a change_request trigger names only a request its creator may read', (
     expect(accepted.status, JSON.stringify(stored)).toBe(201);
     expect(JSON.stringify(stored)).toContain((await world.row(72)).crId);
   });
+
+  test('an unknown id, a request the caller may not read, and any request when the caller lacks gitops.read get the same answer: status, code and message', async () => {
+    // A person with WRITER's role minus project.gitops.read: may create triggers, may read no request.
+    const NOREAD = crypto.randomUUID();
+    const noReadRole = crypto.randomUUID();
+    const accountId = world.project.account_id;
+    const projectId = world.project.project_id;
+    try {
+      await db.execute(sql`
+        insert into auth.users (id, email, instance_id, aud, role)
+        values (${NOREAD}::uuid, ${`action-read-${NOREAD.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated')`);
+      await insertIntoView(db, accountMembers, [{ userId: NOREAD, accountId, accountRole: 'member', isSuperAdmin: false }]);
+      await db.execute(sql`
+        insert into kortix.roles (role_id, account_id, key, name, scope_type, is_system)
+        values (${noReadRole}, ${accountId}, ${`noread-${noReadRole.slice(0, 8)}`}, 'Writer without gitops.read', 'project', false)`);
+      await db.execute(sql`
+        insert into kortix.role_permissions (role_id, action)
+        select ${noReadRole}::uuid, action from kortix.role_permissions
+         where role_id = ${writerRole}::uuid and action <> 'project.gitops.read'`);
+      await db.execute(sql`
+        insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
+        values (${accountId}, 'user', ${NOREAD}, ${noReadRole}, 'project', ${projectId})`);
+      await upsertResourceGrant({ accountId, projectId, resourceType: 'agent', resourceId: 'builder', principalType: 'member', principalId: NOREAD, grantedBy: world.OWNER });
+      clearAuthorizeCaches();
+      const noRead = await world.personToken(NOREAD);
+
+      const answer = async (token: string, crId: string) => {
+        const res = await app.request(`/v1/projects/${projectId}/triggers/runtime`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt: 'CR merged', source: { type: 'change_request', cr_id: crId }, target: { agent: 'builder' } }),
+        });
+        return { status: res.status, body: (await res.text()).replaceAll(crId, '<id>') };
+      };
+      const unknown = await answer(writer, crypto.randomUUID());
+      expect(unknown.status, unknown.body).toBe(400);
+      const unreadable = await answer(writer, (await world.row(71)).crId);
+      // A request that exists (WRITER's own): without gitops.read the caller reads none.
+      const noGitopsRead = await answer(noRead, (await world.row(72)).crId);
+      expect(unreadable).toEqual(unknown);
+      expect(noGitopsRead).toEqual(unknown);
+    } finally {
+      await db.execute(sql`delete from kortix.role_assignments where role_id = ${noReadRole}::uuid`);
+      await db.execute(sql`delete from kortix.role_permissions where role_id = ${noReadRole}::uuid`);
+      await db.execute(sql`delete from kortix.roles where role_id = ${noReadRole}::uuid`);
+      await db.execute(sql`delete from auth.users where id = ${NOREAD}::uuid`);
+    }
+  });
 });
