@@ -1405,6 +1405,10 @@
           "name": "Automatisches Zusammenführen von Änderungsanfragen",
           "description": "Eine Änderungsanfrage eines Agents mit der Berechtigung `project.config.automerge` wird von selbst zusammengeführt, statt auf eine Prüfung zu warten. Kortix schaltet es ein, Workspace für Workspace."
         },
+        "change_request_lifecycle": {
+          "name": "Lebenszyklus von Änderungsanfragen",
+          "description": "Kortix lehnt eine Änderungsanfrage eines Agenten ab, wenn ihre kortix.yaml nicht gültig ist oder ihr Branch mit dem Basis-Branch in Konflikt steht. Der Agent korrigiert den Branch und öffnet die Anfrage erneut. Kortix schaltet es ein, Workspace für Workspace."
+        },
         "agent_rail": {
           "name": "Agenten-Leiste",
           "description": "Auf dem Desktop zeigt die Leiste den Workspace, My Kortix und die primären Agenten, die gemeinsamen Seiten (Prüfen, Alle Sitzungen, Drive, Apps, Ziele) und Anpassen. Ein Agent öffnet seine eigene Seitenleiste: Neue Sitzung, direkt darunter seine Einstellungen (Anweisungen, Trigger, Konnektoren, Skills, Mehr) und seine Sitzungen."

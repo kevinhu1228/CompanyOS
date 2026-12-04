@@ -161,6 +161,8 @@ export type FeatureFlagKey =
   | 'config_volume'
   /** Change-request auto-merge: an agent that holds `project.config.automerge` has its change merged by itself. Operator-only, off by default; no feature code reads it yet. */
   | 'change_request_automerge'
+  /** Change-request rules for agent sessions: a request an agent session opens with an invalid kortix.yaml (`422 MANIFEST_INVALID`) or a conflict with its base (`409 MERGE_CONFLICT`) is refused at create. Operator-only, off by default. */
+  | 'change_request_lifecycle'
   /** Kortix Vault: a per-agent password manager (logins, passwords, 2FA keys, recovery codes, notes). Off by default. */
   | 'agent_vault'
   /** Kortix Agentic Payments: payment cards for agents with limits and a ledger. Work in progress, off by default. */
@@ -238,6 +240,7 @@ export const FEATURE_FLAG_KEYS: readonly FeatureFlagKey[] = [
   'agent_rail',
   'config_volume',
   'change_request_automerge',
+  'change_request_lifecycle',
   'agent_vault',
   'agent_payments',
 ] as const;
@@ -268,8 +271,9 @@ export interface FeatureFlagView {
    */
   default_enabled?: boolean;
   /**
-   * True for an internal-only flag (`config_volume` and `change_request_automerge` today). The
-   * catalog lists one only while it is on, so agents and people can see it.
+   * True for an internal-only flag (`config_volume`, `change_request_automerge`
+   * and `change_request_lifecycle` today). The catalog lists one only while it
+   * is on, so agents and people can see it.
    * Only a Kortix platform operator can change it: `PATCH /features` answers
    * `403` with `feature_operator_only`. Absent on servers older than this field.
    */

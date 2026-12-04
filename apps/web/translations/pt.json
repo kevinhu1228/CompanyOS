@@ -1405,6 +1405,10 @@
           "name": "Mesclagem automática de solicitações de alteração",
           "description": "Uma solicitação de alteração de um agente com a permissão `project.config.automerge` é mesclada sozinha em vez de esperar uma revisão. A Kortix ativa, um espaço de trabalho por vez."
         },
+        "change_request_lifecycle": {
+          "name": "Ciclo de vida das solicitações de alteração",
+          "description": "A Kortix recusa uma solicitação de alteração de um agente quando o kortix.yaml dela não é válido ou o branch dela entra em conflito com o branch base. O agente corrige o branch e abre a solicitação de novo. A Kortix ativa, um espaço de trabalho por vez."
+        },
         "agent_rail": {
           "name": "Barra de agentes",
           "description": "No desktop, a barra lista o espaço de trabalho, My Kortix e os agentes principais, as páginas compartilhadas (Revisão, Todas as sessões, Drive, Apps, Metas) e Personalizar. Um agente abre sua própria barra lateral: Nova sessão, logo abaixo suas configurações (Instruções, Gatilhos, Conectores, Habilidades, Mais) e suas sessões."

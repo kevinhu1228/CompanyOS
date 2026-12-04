@@ -166,10 +166,14 @@ function denialRefusal(error: HTTPException, code: string, action: string | null
   };
 }
 
-/** The would-be-merged manifest must validate; null when it does or when there is none. */
-async function manifestRefusal(
+/**
+ * The would-be-merged manifest must validate; null when it does or when there
+ * is none. The create checks of an agent's request (change-request-lifecycle.ts)
+ * run it too.
+ */
+export async function manifestRefusal(
   project: Awaited<ReturnType<typeof withProjectGitAuth>>,
-  change: MergeClassification,
+  change: Pick<MergeClassification, 'manifestRef'>,
 ): Promise<MergeRefusal | null> {
   // Read from what the merge makes authoritative, preferring kortix.yaml over
   // kortix.yml. A head without a manifest still merges. The same validator

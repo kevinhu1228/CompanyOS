@@ -270,10 +270,10 @@ describe('PATCH /v1/projects/:projectId/features', () => {
   });
 });
 
-// `config_volume` and `change_request_automerge` are internal-only
-// (catalogHidden): `PATCH` refuses them to a project manager and the operator
-// route writes them. No code reads either flag yet.
-describe('operator-only flags: config_volume and change_request_automerge', () => {
+// `config_volume`, `change_request_automerge` and `change_request_lifecycle`
+// are internal-only (catalogHidden): `PATCH` refuses them to a project manager
+// and the operator route writes them.
+describe('operator-only flags: config_volume, change_request_automerge and change_request_lifecycle', () => {
   // `config_volume` is available only with a Platinum key and without the kill
   // switch: pin both so a developer's apps/api/.env.local does not change the result.
   const saved = { platinumKey: config.PLATINUM_API_KEY, configVolumes: config.KORTIX_CONFIG_VOLUMES };
@@ -299,7 +299,7 @@ describe('operator-only flags: config_volume and change_request_automerge', () =
     return res.json();
   }
 
-  for (const feature of ['config_volume', 'change_request_automerge']) {
+  for (const feature of ['config_volume', 'change_request_automerge', 'change_request_lifecycle']) {
     test(`${feature}: a project manager's PATCH is 403 feature_operator_only; the operator's PUT is 200 and reads back; the Settings list shows it only while on`, async () => {
       for (const enabled of [true, false, null]) {
         const refused = await patch(`/v1/projects/${PROJECT}/features`, JSON.stringify({ feature, enabled }));
