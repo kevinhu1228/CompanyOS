@@ -107,7 +107,7 @@ describe("a commit through PUT /files/content to a session's own branch", () => 
     const cr = await open(mine);
     expect(cr.status).toBe('open');
     expect(cr.auto_merge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_FOREIGN_PUSH', retryable: false, head_commit_sha: null });
-    expect(cr.auto_merge!.reason).toBe(`Branch "${mine.branch}" moved outside this session's own pushes through Kortix: a person must review and merge this request.`);
+    expect(cr.auto_merge!.reason).toBe(`Branch "${mine.branch}" moved outside this session's own pushes through Kortix.`);
     for (const sha of [own, commit]) expect(JSON.stringify(cr.auto_merge)).not.toContain(sha.slice(0, 7));
     expect(world.tip('main')).toBe(mainBefore);
     expect(world.fileOnMain('notes/t6-person.md')).toBeNull();

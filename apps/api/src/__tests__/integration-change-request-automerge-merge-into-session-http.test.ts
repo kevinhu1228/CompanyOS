@@ -94,7 +94,7 @@ describe("a change-request merge into a session's own branch", () => {
     const cr = await open(mine);
     expect(cr.status).toBe('open');
     expect(cr.auto_merge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_FOREIGN_PUSH', retryable: false, head_commit_sha: null });
-    expect(cr.auto_merge!.reason).toBe(`Branch "${mine.branch}" moved outside this session's own pushes through Kortix: a person must review and merge this request.`);
+    expect(cr.auto_merge!.reason).toBe(`Branch "${mine.branch}" moved outside this session's own pushes through Kortix.`);
     expect(world.tip('main')).toBe(mainBefore);
   });
 

@@ -94,7 +94,7 @@ async function sessionMetadata(sessionId: string): Promise<Record<string, unknow
 
 function expectForeignHold(autoMerge: AutoMerge | undefined, branch: string, commits: string[]): void {
   expect(autoMerge).toMatchObject({ status: 'held', code: 'CR_AUTOMERGE_FOREIGN_PUSH', retryable: false, head_commit_sha: null });
-  expect(autoMerge!.reason).toBe(`Branch "${branch}" moved outside this session's own pushes through Kortix: a person must review and merge this request.`);
+  expect(autoMerge!.reason).toBe(`Branch "${branch}" moved outside this session's own pushes through Kortix.`);
   for (const sha of commits) expect(JSON.stringify(autoMerge)).not.toContain(sha.slice(0, 7));
 }
 

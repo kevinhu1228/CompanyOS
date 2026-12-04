@@ -38,9 +38,9 @@ export const SESSION_PUSHED_TIP_KEY = 'auto_merge_pushed_tip' satisfies (typeof 
 /** The hold code: the branch may hold commits the session did not push through Kortix. A person decides. */
 export const CR_AUTOMERGE_FOREIGN_PUSH = 'CR_AUTOMERGE_FOREIGN_PUSH';
 
-/** The reason of a `CR_AUTOMERGE_FOREIGN_PUSH` hold. It names the branch, never a person or a commit. */
+/** The reason of a `CR_AUTOMERGE_FOREIGN_PUSH` hold: the cause only, one sentence. It names the branch, never a person or a commit. */
 export function foreignPushReason(branch: string): string {
-  return `Branch "${branch}" moved outside this session's own pushes through Kortix: a person must review and merge this request.`;
+  return `Branch "${branch}" moved outside this session's own pushes through Kortix.`;
 }
 
 const ZERO_SHA = /^0+$/;

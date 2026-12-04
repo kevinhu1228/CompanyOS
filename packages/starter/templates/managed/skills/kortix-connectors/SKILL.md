@@ -299,10 +299,10 @@ for the viewer. Load `kortix-system` → `<credentials>` for secure intake.
 - Confirm irreversible work before a destructive call.
 - `rm --apply`, `add --apply`, `catalog install` and the `policy` and
   `policy-sets` commands change `kortix.yaml` on the default branch at once,
-  with no change request. Run them only for what the human asked. To propose
-  a change for review, edit `kortix.yaml` in your clone and open a change
-  request; merging one that changes `connectors`, `policies` or `policy`
-  needs `workspace.connector.write`.
+  with no change request. Run them only for what the human asked. To change
+  it through a change request, edit `kortix.yaml` in your clone and open one
+  (act on its outcome line: `kortix-system`); merging one that changes
+  `connectors`, `policies` or `policy` needs `workspace.connector.write`.
 - Never write a key, token or password into a file: code, `kortix.yaml`
   (`headers:` included) or `.env`. Store it with `kortix secrets set` or
   `kortix secrets request` (Credentials above). A change request whose commits
