@@ -13,7 +13,13 @@
  *   with `allowSecrets` saves it), a Platinum without the P2.3 contract (fails
  *   closed, the plan cancelled), three `head_moved` in a row (503 `config_busy`).
  * - After a save: the compile record of the new version is stored, and the
- *   new-version notify ran once with its id.
+ *   new-version notify ran once with its id. A `noop` answer stores nothing.
+ * - Checks run on what lands: a retry checks again on the head it saves on.
+ *   Write rights per path, config paths only, the file mode kept, the
+ *   secret override for a person only (never a session principal).
+ * - An unknown commit outcome is resolved only by the repeated commit call
+ *   on the same upload. A failed path-index write is filled by the next
+ *   write's reconcile.
  *
  * The git store (flag off) is covered by
  * projects/config-source/apply-change-git.test.ts. No real sleep: the clock of
@@ -24,6 +30,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'b
 const { and, eq, sql } = await import('drizzle-orm');
 const { accountMembers, configCompiled, configVersionPaths, projectSessions, projects, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
+const pathIndex = await import('../projects/config-volume/paths');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { insertIntoView } = await import('./helpers/compat-views');
 const { applyConfigChange } = await import('../projects/config-source/apply-change');
@@ -32,7 +39,7 @@ const { ConfigBaseUnsupportedError, ConfigRemovesUnsupportedError, findConfigVol
 const { readCompiledConfig, resetCompiledMemo } = await import('../projects/config-volume/compiled');
 const triggers = await import('../projects/lib/config-convergence-triggers');
 const { loadProjectRow } = await import('../projects/lib/project-access');
-const { clearAuthorizeCaches } = await import('../iam/authorize');
+const { authorize, clearAuthorizeCaches } = await import('../iam/authorize');
 const { tokenCredential } = await import('../iam/actor');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { ensureAgentServiceAccount } = await import('../repositories/service-accounts');
@@ -48,6 +55,7 @@ afterEach(() => {
   fake.beforeCommit = null;
   fake.legacy.noBaseEcho = false;
   fake.legacy.noRemovesCount = false;
+  fake.noopWhenUnchanged = false;
   notify.mockClear();
 });
 afterAll(() => {
@@ -62,30 +70,38 @@ const MANIFEST = [
   'agents:',
   '  worker:',
   '    tools: "*"',
-  '    kortix_permissions: [project.agent.write]',
+  '    kortix_permissions: [project.agent.write, project.file.write]',
   '    connectors: []',
   '    secrets: []',
   '',
 ].join('\n');
 const HELPER = 'agents:\n  helper:\n    tools: "*"\n';
+const RUN_SH = '#!/bin/sh\necho one\n';
 /** Synthetic, assembled at runtime: no literal a secret scanner flags. */
 const FAKE_GITHUB_TOKEN = ['ghp', Array.from({ length: 36 }, (_, i) => 'aB3dE5gH7jK9mN2pQ4sT6vW8yZ'[(i * 7) % 26]).join('')].join('_');
 
 let labels = 0;
 
-/** A workspace served from its config volume (V1: the manifest and two agent prompts), with an owner, an editor without `project.connector.write` and `project.config.automerge`, and a governed agent session. */
+/**
+ * A workspace served from its config volume (V1: the manifest, two agent
+ * prompts, an import file, a skill with a 0o755 script), with an owner, an
+ * editor without `project.connector.write` and `project.config.automerge`, a
+ * filer who also lacks `project.agent.write`, and a governed agent session.
+ */
 async function workspace() {
   const label = `cvap-${++labels}`;
   const { projectId, cv } = await workspaceWithVolume(fake, label, {
-    [V1]: { 'kortix.yaml': MANIFEST, 'agents/a.md': 'Agent A.\n', 'agents/b.md': 'Agent B.\n', 'team/helper.yaml': HELPER },
+    [V1]: { 'kortix.yaml': MANIFEST, 'agents/a.md': 'Agent A.\n', 'agents/b.md': 'Agent B.\n', 'team/helper.yaml': HELPER, 'skills/tool/SKILL.md': 'Tool.\n', 'skills/tool/run.sh': RUN_SH },
   });
+  fake.modesAt.set(V1, new Map([['skills/tool/run.sh', 0o755]]));
   await db.update(projects).set({ metadata: { experimental: { config_volume: true } } }).where(eq(projects.projectId, projectId));
   resetConfigSourceWarnings();
   const project = (await loadProjectRow(projectId))!;
   const accountId = project.accountId;
   const owner = crypto.randomUUID();
   const editor = crypto.randomUUID();
-  for (const [id, name] of [[owner, 'Synthetic Owner'], [editor, 'Synthetic Editor']] as const) {
+  const filer = crypto.randomUUID();
+  for (const [id, name] of [[owner, 'Synthetic Owner'], [editor, 'Synthetic Editor'], [filer, 'Synthetic Filer']] as const) {
     await db.execute(sql`
       insert into auth.users (id, email, instance_id, aud, role, raw_user_meta_data)
       values (${id}::uuid, ${`cvap-${id.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${JSON.stringify({ name })}::jsonb)`);
@@ -93,6 +109,7 @@ async function workspace() {
   await insertIntoView(db, accountMembers, [
     { userId: owner, accountId, accountRole: 'owner' },
     { userId: editor, accountId, accountRole: 'member', isSuperAdmin: false },
+    { userId: filer, accountId, accountRole: 'member', isSuperAdmin: false },
   ]);
   // The editor: every Manager action except project.connector.write and project.config.automerge.
   const role = crypto.randomUUID();
@@ -107,7 +124,18 @@ async function workspace() {
   await db.execute(sql`
     insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
     values (${accountId}, 'user', ${editor}, ${role}, 'project', ${projectId})`);
-  // A governed agent session of `worker`: it holds project.agent.write, no connector, no secret.
+  // The filer: the editor's actions without project.agent.write (it keeps project.file.write and project.skill.write).
+  const filerRole = crypto.randomUUID();
+  await db.execute(sql`
+    insert into kortix.roles (role_id, account_id, key, name, scope_type, is_system)
+    values (${filerRole}, ${accountId}, ${`cvap-filer-${filerRole.slice(0, 8)}`}, 'Files without agents', 'project', false)`);
+  await db.execute(sql`
+    insert into kortix.role_permissions (role_id, action)
+    select ${filerRole}::uuid, action from kortix.role_permissions where role_id = ${role}::uuid and action <> 'project.agent.write'`);
+  await db.execute(sql`
+    insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
+    values (${accountId}, 'user', ${filer}, ${filerRole}, 'project', ${projectId})`);
+  // A governed agent session of `worker`: it holds project.agent.write and project.file.write, no connector, no secret.
   const sessionId = crypto.randomUUID();
   await db.insert(projectSessions).values({ sessionId, accountId, projectId, branchName: `session-${sessionId.slice(0, 8)}`, agentName: 'worker', createdBy: owner });
   await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId, projectId, status: 'active', externalId: `cvap-${sessionId.slice(0, 8)}` });
@@ -118,14 +146,14 @@ async function workspace() {
     projectId,
     sessionId,
     name: 'synthetic-session',
-    agentGrant: { agent: 'worker', permissions: ['project.agent.write'], connectors: [], env: [], apps: [] },
+    agentGrant: { agent: 'worker', permissions: ['project.agent.write', 'project.file.write'], connectors: [], env: [], apps: [] },
     serviceAccountId,
   });
   clearAuthorizeCaches();
   const person = (userId: string): Actor => ({ userId, accountId, credential: { kind: 'jwt' }, ctx: {} });
   const agent: Actor = { userId: owner, accountId, credential: await tokenCredential(token.tokenId, accountId, sessionId), ctx: {} };
   const volumeId = cv.volume.name;
-  return { projectId, project, volumeId, owner: person(owner), editor: person(editor), agent, sessionId, ownerId: owner };
+  return { projectId, project, volumeId, owner: person(owner), editor: person(editor), filer: person(filer), agent, sessionId, ownerId: owner };
 }
 
 type W = Awaited<ReturnType<typeof workspace>>;
@@ -141,6 +169,19 @@ const fileAtHead = (w: W, path: string) => fake.volumes.get(w.volumeId)!.get(hea
 const writesSince = (mark: number) => fake.writes.slice(mark);
 const apply = (w: W, actor: Actor, c: ReturnType<typeof change>, authType?: string) =>
   applyConfigChange(actor, w.project, c, { now: NOW, ...(authType ? { authType } : {}) });
+const commitOutcomes = (mark: number) => writesSince(mark).filter((x) => x.op === 'commit').map((x) => x.outcome);
+/** The versions of the workspace that have a stored compile record. */
+const compiledVersions = async (w: W) =>
+  (await db.select({ versionId: configCompiled.versionId }).from(configCompiled).where(eq(configCompiled.projectId, w.projectId))).map((r) => r.versionId).sort();
+/** The path index rows of one version. */
+const pathRows = async (w: W, versionId: string) =>
+  (
+    await db
+      .select({ path: configVersionPaths.path, kind: configVersionPaths.authorKind, label: configVersionPaths.authorLabel, message: configVersionPaths.message })
+      .from(configVersionPaths)
+      .where(and(eq(configVersionPaths.projectId, w.projectId), eq(configVersionPaths.versionId, versionId)))
+  ).sort((x, y) => x.path.localeCompare(y.path));
+const versionIds = (w: W) => [...fake.volumes.get(w.volumeId)!.keys()];
 
 /** Platinum writes since `mark` show no commit and no staged plan left open. */
 function savedNothing(mark: number) {
@@ -231,7 +272,7 @@ describe('one version per change', () => {
     const r = await apply(w, w.owner, change({ 'agents/c.md': 'Agent A.\n' }, { removes: ['agents/a.md'] }));
     expect(r.status).toBe('applied');
     expect(writesSince(mark).filter((x) => x.op === 'commit').length).toBe(1);
-    expect([...fake.volumes.get(w.volumeId)!.get(headOf(w))!.keys()].sort()).toEqual(['agents/b.md', 'agents/c.md', 'kortix.yaml', 'team/helper.yaml']);
+    expect([...fake.volumes.get(w.volumeId)!.get(headOf(w))!.keys()].sort()).toEqual(['agents/b.md', 'agents/c.md', 'kortix.yaml', 'skills/tool/SKILL.md', 'skills/tool/run.sh', 'team/helper.yaml']);
   });
 
   test('after a save: the compile record of the new version is stored and the notify ran once with its id', async () => {
@@ -281,7 +322,7 @@ describe('refusals save nothing', () => {
   test('a change after which an agent newly holds project.config.automerge needs a writer who holds it: 403 naming it', async () => {
     const w = await workspace();
     const mark = fake.writes.length;
-    const grant = change({ 'kortix.yaml': MANIFEST.replace('[project.agent.write]', '[project.agent.write, project.config.automerge]') });
+    const grant = change({ 'kortix.yaml': MANIFEST.replace('project.file.write]', 'project.file.write, project.config.automerge]') });
     expect(await apply(w, w.editor, grant)).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
     expect(writesSince(mark)).toEqual([]);
     expect((await apply(w, w.owner, grant)).status).toBe('applied');
@@ -346,5 +387,168 @@ describe('refusals save nothing', () => {
     expect(await apply(w, w.owner, change({ 'agents/a.md': 'x' }, { base: unknown }))).toMatchObject({ http_status: 400, code: 'config_base_unknown', base: unknown });
     expect(await apply(w, w.owner, change({ 'agents/a.md': 'x' }, { base: 'main' }))).toMatchObject({ http_status: 400, code: 'config_base_invalid' });
     expect(writesSince(mark)).toEqual([]);
+  });
+});
+
+describe('checks run on what lands', () => {
+  test('another write between base and the landing head makes the change newly grant automerge: the retry answers the 403 a direct save at that head answers', async () => {
+    const w = await workspace();
+    const power = 'agents:\n  helper:\n    tools: "*"\n    kortix_permissions: [project.config.automerge]\n';
+    let other: string | null = null;
+    // The other write imports prompts/: on the new head, the change's file joins the manifest.
+    fake.beforeCommit = (volumeId) => {
+      if (!other) other = fake.land(volumeId, { 'kortix.yaml': `imports: [prompts]\n${MANIFEST}` });
+    };
+    const mark = fake.writes.length;
+    const viaRetry = await apply(w, w.editor, change({ 'prompts/power.yaml': power }));
+    fake.beforeCommit = null;
+    const direct = await apply(w, w.editor, change({ 'prompts/power.yaml': power }, { base: other! }));
+    expect(direct).toMatchObject({ status: 'refused', http_status: 403, action: 'project.config.automerge' });
+    expect(viaRetry).toEqual(direct);
+    expect(commitOutcomes(mark)).toEqual(['head_moved']);
+    expect(headOf(w)).toBe(other!);
+  });
+});
+
+describe('write rights per path', () => {
+  test('a member with file write but no agent write: 403 on an agent file and on a skill removal, as the agent and skills routes answer; its skill edit lands', async () => {
+    const w = await workspace();
+    const denied = await authorize(w.filer, 'project.agent.write', { type: 'project', id: w.projectId });
+    expect(denied.allowed).toBe(false);
+    const mark = fake.writes.length;
+    expect(await apply(w, w.filer, change({ 'agents/a.md': 'Edited.\n' }))).toMatchObject({ status: 'refused', http_status: 403, code: denied.reason, action: 'project.agent.write' });
+    expect(await apply(w, w.filer, change({}, { removes: ['skills/tool/run.sh'] }))).toMatchObject({ status: 'refused', http_status: 403, code: denied.reason, action: 'project.agent.write' });
+    expect(writesSince(mark)).toEqual([]);
+    expect((await apply(w, w.filer, change({ 'skills/tool/SKILL.md': 'Tool, edited.\n' }))).status).toBe('applied');
+  });
+
+  test('a path that is no config path, or workspace content: 400 config_path_invalid naming it', async () => {
+    const w = await workspace();
+    const mark = fake.writes.length;
+    expect(await apply(w, w.owner, change({ 'notes/todo.md': 'Not config.\n' }))).toMatchObject({ http_status: 400, code: 'config_path_invalid', paths: ['notes/todo.md'] });
+    expect(await apply(w, w.owner, change({ 'memory/today.md': 'Content.\n', 'agents/a.md': 'Fine.\n' }))).toMatchObject({
+      http_status: 400,
+      code: 'config_path_invalid',
+      paths: ['memory/today.md'],
+    });
+    expect(writesSince(mark)).toEqual([]);
+  });
+});
+
+describe('file mode', () => {
+  test('a 0o755 skill script rewritten stays 0o755; a new file is 0o644', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.owner, change({ 'skills/tool/run.sh': '#!/bin/sh\necho two\n', 'skills/tool/new.sh': '#!/bin/sh\n' }));
+    if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+    expect(fake.modesAt.get(r.version.id)?.get('skills/tool/run.sh')).toBe(0o755);
+    expect(fake.modesAt.get(r.version.id)?.get('skills/tool/new.sh')).toBe(0o644);
+  });
+
+  test('another write changes only the mode of a path the change writes: 409 naming it', async () => {
+    const w = await workspace();
+    let other: string | null = null;
+    fake.beforeCommit = (volumeId) => {
+      if (!other) other = fake.land(volumeId, { 'skills/tool/run.sh': RUN_SH }, [], { 'skills/tool/run.sh': 0o644 });
+    };
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'skills/tool/run.sh': '#!/bin/sh\necho two\n' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 409, code: 'config_conflict', files: ['skills/tool/run.sh'] });
+    expect(commitOutcomes(mark)).toEqual(['head_moved']);
+    expect(headOf(w)).toBe(other!);
+  });
+});
+
+describe('secret override parity', () => {
+  test('a person with full identity, allowSecrets, but a session principal: 403 config_secret_override_refused', async () => {
+    const w = await workspace();
+    const secret = change({ 'agents/a.md': `Agent A.\ntoken: ${FAKE_GITHUB_TOKEN}\n` }, { allowSecrets: true });
+    const mark = fake.writes.length;
+    const r = await applyConfigChange(w.owner, w.project, secret, { now: NOW, authType: 'supabase', sessionPrincipal: true });
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'config_secret_override_refused' });
+    expect(writesSince(mark)).toEqual([]);
+  });
+});
+
+describe('an unknown commit outcome', () => {
+  // `storage_unavailable`, not Platinum's `unavailable`: the transport replays that one itself (a call Platinum never ran).
+  test('a 503 on commit while another write lands the same bytes and another file: the repeated commit answers head_moved; nothing is recorded under the other version', async () => {
+    const w = await workspace();
+    let other: string | null = null;
+    fake.beforeCommit = (volumeId) => {
+      if (!other) other = fake.land(volumeId, { 'agents/a.md': 'Edited.\n', 'agents/b.md': 'Other writer.\n' });
+    };
+    fake.failCommit(503, 'storage_unavailable');
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 409, code: 'config_conflict', files: ['agents/a.md'] });
+    expect(commitOutcomes(mark)).toEqual(['fault_503', 'head_moved']);
+    expect(writesSince(mark).map((x) => x.op)).toEqual(['plan', 'commit', 'commit']);
+    expect(await compiledVersions(w)).toEqual([]);
+    expect(await pathRows(w, other!)).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  test('the first commit landed and its answer was lost: the repeated call answers that commit; afterSave runs once, for it', async () => {
+    const w = await workspace();
+    let other: string | null = null;
+    fake.failCommit(503, 'storage_unavailable', {
+      land: true,
+      after: (volumeId) => {
+        other = fake.land(volumeId, { 'agents/b.md': 'Other writer.\n' });
+      },
+    });
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }, { message: 'edit a' }));
+    const landed = versionIds(w)[1]!;
+    expect(versionIds(w)).toEqual([V1, landed, other!]);
+    expect(r).toMatchObject({ status: 'applied', version: { id: landed } });
+    expect(commitOutcomes(mark)).toEqual(['fast', 'repeat']);
+    // Never cancelled and planned again: the cancel would answer 409 (the upload committed) and a new plan head_moved.
+    expect(writesSince(mark).map((x) => x.op)).toEqual(['plan', 'commit', 'commit']);
+    expect(notify.mock.calls).toEqual([[w.projectId, landed, 'config-change']]);
+    expect(await compiledVersions(w)).toEqual([landed]);
+    expect(await pathRows(w, landed)).toEqual([{ path: 'agents/a.md', kind: 'person', label: 'Synthetic Owner', message: 'edit a' }]);
+    expect(await pathRows(w, other!)).toEqual([]);
+  });
+
+  test('every repeated commit call answers 503: throws config_save_unknown after three calls; no afterSave', async () => {
+    const w = await workspace();
+    for (let i = 0; i < 3; i++) fake.failCommit(503, 'storage_unavailable');
+    const mark = fake.writes.length;
+    await expect(apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }))).rejects.toMatchObject({ status: 503, code: 'config_save_unknown' });
+    expect(commitOutcomes(mark)).toEqual(['fault_503', 'fault_503', 'fault_503']);
+    expect(writesSince(mark).filter((x) => x.op === 'plan').length).toBe(1);
+    expect(await compiledVersions(w)).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe('after the save', () => {
+  test('a change Platinum answers noop: applied with the head; no compile record, no path rows, no notify', async () => {
+    const w = await workspace();
+    fake.noopWhenUnchanged = true;
+    const r = await apply(w, w.owner, change({ 'agents/a.md': 'Agent A.\n' }));
+    expect(r).toMatchObject({ status: 'applied', version: { id: V1 } });
+    expect(versionIds(w)).toEqual([V1]);
+    expect(await compiledVersions(w)).toEqual([]);
+    expect(await pathRows(w, V1)).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  test('a failed path-index write is filled by the next write\'s reconcile', async () => {
+    const w = await workspace();
+    const one = await apply(w, w.owner, change({ 'agents/a.md': 'One.\n' }, { message: 'one' }));
+    if (one.status !== 'applied') throw new Error(JSON.stringify(one));
+    const record = spyOn(pathIndex, 'recordVersionPaths').mockRejectedValueOnce(new Error('synthetic outage'));
+    try {
+      const two = await apply(w, w.owner, change({ 'agents/b.md': 'Two.\n' }, { base: one.version.id, message: 'two' }));
+      if (two.status !== 'applied') throw new Error(JSON.stringify(two));
+      expect(await pathRows(w, two.version.id)).toEqual([]);
+      const three = await apply(w, w.owner, change({ 'agents/a.md': 'Three.\n' }, { base: two.version.id, message: 'three' }));
+      expect(three.status).toBe('applied');
+      expect(await pathRows(w, two.version.id)).toEqual([{ path: 'agents/b.md', kind: 'person', label: 'Synthetic Owner', message: 'two' }]);
+    } finally {
+      record.mockRestore();
+    }
   });
 });

@@ -34,6 +34,17 @@
  * `base_id` is no longer the head. `legacy` turns the echo or the count off:
  * a Platinum that predates them. `beforeCommit` runs before a commit lands:
  * another writer acting in between.
+ *
+ * A commit call repeated on an upload that ended answers what the first call
+ * answered: the commit it landed, or `409 head_moved` (Platinum's P2.3
+ * contract); an upload it never saw answers `404 upload_not_found`.
+ * `failCommit` answers the next commit call with a fault, after landing it
+ * or not (an answer lost on the way back). A plan's `mode` is kept: a
+ * listing at the new version names it (`modesAt`), a file written without
+ * one is 0o644 when its old copy had a mode, and the other files keep
+ * theirs. `noopWhenUnchanged` answers `noop` (no new version) for a commit
+ * that changes no byte. `GET …/diff?to=` answers the paths a version changed
+ * against the version before it.
  */
 import { config } from '../../config';
 
@@ -65,8 +76,12 @@ export interface FakePlatinum {
   legacy: { noBaseEcho: boolean; noRemovesCount: boolean };
   /** Runs before a commit lands (after its base check passes the plan): another writer acting in between. */
   beforeCommit: ((volumeId: string) => void) | null;
-  /** Land a version on `volumeId`'s head as another writer would: the head's files with `files` written and `removes` gone. Answers its id. */
-  land(volumeId: string, files: Record<string, string>, removes?: string[]): string;
+  /** Land a version on `volumeId`'s head as another writer would: the head's files with `files` written and `removes` gone, `modes` set. Answers its id. */
+  land(volumeId: string, files: Record<string, string>, removes?: string[], modes?: Record<string, number>): string;
+  /** Answer the next commit call with `status` and `code`; `land: true` lands it first (the answer is lost), then runs `after`. */
+  failCommit(status: number, code: string, opts?: { land?: boolean; after?: (volumeId: string) => void }): void;
+  /** True: a commit that changes no byte answers `noop` with the head, and no version is made. */
+  noopWhenUnchanged: boolean;
   /** When true, every call takes one macrotask, so calls made at once overlap. */
   slow: boolean;
   /** The most calls in flight at once since `resetInFlight()`. */
@@ -134,20 +149,41 @@ export function fakePlatinum(): FakePlatinum {
   const blocks = new Map<string, Uint8Array>();
   const uploads = new Map<
     string,
-    { volumeId: string; files: Array<{ path: string; blocks: string[] }>; removes: string[]; said: { on_behalf_of?: { kind: string; id: string; label: string }; message?: string } }
+    {
+      volumeId: string;
+      files: Array<{ path: string; blocks: string[]; mode?: number }>;
+      removes: string[];
+      said: { on_behalf_of?: { kind: string; id: string; label: string }; message?: string };
+    }
   >();
+  /** Upload id → the answer a repeated commit call gets (the upload ended). */
+  const ended = new Map<string, () => Response>();
+  const commitFaults: Array<{ status: number; code: string; land: boolean; after?: (volumeId: string) => void }> = [];
+  const knobs = { noopWhenUnchanged: false };
   let versionSeq = 0;
   let uploadSeq = 0;
   /** A new version id in Platinum's form, after every id a test seeds (`vc_000…n`). */
   const newVersionId = () => `vc_9${String(++versionSeq).padStart(25, '0')}`;
   const headOf = (versions: Map<string, Map<string, string | Uint8Array>>) => [...versions.keys()].at(-1)!;
-  function landOn(volumeId: string, files: Map<string, string | Uint8Array>, removes: string[]): string {
+  const sameBytes = (a: string | Uint8Array | undefined, b: string | Uint8Array | undefined) =>
+    a !== undefined && b !== undefined && Buffer.compare(Buffer.from(a as Uint8Array), Buffer.from(b as Uint8Array)) === 0;
+  function landOn(volumeId: string, files: Map<string, string | Uint8Array>, removes: string[], modes: Map<string, number | undefined> = new Map()): string {
     const versions = volumes.get(volumeId)!;
-    const next = new Map(versions.get(headOf(versions))!);
+    const head = headOf(versions);
+    const next = new Map(versions.get(head)!);
     for (const path of removes) next.delete(path);
     for (const [path, body] of files) next.set(path, body);
     const id = newVersionId();
     versions.set(id, next);
+    // Modes: the head's carry over; a written file takes the plan's, or Platinum's 0o644 when its old copy named one.
+    const before = modesAt.get(head);
+    const after = new Map([...(before ?? [])].filter(([path]) => next.has(path)));
+    for (const path of files.keys()) {
+      const mode = modes.get(path);
+      if (mode !== undefined) after.set(path, mode);
+      else if (after.has(path)) after.set(path, 0o644);
+    }
+    if (after.size) modesAt.set(id, after);
     return id;
   }
   let inFlight = 0;
@@ -227,22 +263,65 @@ export function fakePlatinum(): FakePlatinum {
     }
     if (method === 'POST' && rest[0] === 'files' && rest[1] === 'upload' && rest[3] === 'commit') {
       const staged = uploads.get(id);
-      if (!staged) return refuse(404, 'upload_not_found');
-      uploads.delete(id);
       const { base_id } = json(body) as { base_id?: string };
+      if (!staged) {
+        const repeat = ended.get(id);
+        writes.push({ op: 'commit', upload: id, ...(base_id ? { base_id } : {}), outcome: repeat ? 'repeat' : 'not_found' });
+        return repeat ? repeat() : refuse(404, 'upload_not_found');
+      }
+      const fault = commitFaults.shift();
       hooks.beforeCommit?.(volumeId);
+      if (fault && !fault.land) {
+        // Lost before it reached the commit: the upload stays staged.
+        writes.push({ op: 'commit', upload: id, ...(base_id ? { base_id } : {}), outcome: `fault_${fault.status}` });
+        return refuse(fault.status, fault.code);
+      }
+      uploads.delete(id);
       if (!legacy.noBaseEcho && base_id !== undefined && base_id !== headOf(versions)) {
         writes.push({ op: 'commit', upload: id, base_id, outcome: 'head_moved' });
+        ended.set(id, () => refuse(409, 'head_moved'));
         return refuse(409, 'head_moved');
       }
       const files = new Map(staged.files.map((f) => [f.path.replace(/^\//, ''), new Uint8Array(Buffer.concat(f.blocks.map((b) => blocks.get(b)!)))]));
-      const landed = landOn(volumeId, files, staged.removes);
+      const head = headOf(versions);
+      const atHead = versions.get(head)!;
+      if (knobs.noopWhenUnchanged && staged.removes.length === 0 && [...files].every(([path, bytes]) => sameBytes(atHead.get(path), bytes))) {
+        writes.push({ op: 'commit', upload: id, ...(base_id ? { base_id } : {}), outcome: 'noop' });
+        const answer = { commit_id: head, outcome: 'noop', head_commit_id: head };
+        ended.set(id, () => Response.json(answer));
+        return Response.json(answer);
+      }
+      const landed = landOn(volumeId, files, staged.removes, new Map(staged.files.map((f) => [f.path.replace(/^\//, ''), f.mode])));
       if (staged.said.on_behalf_of) onBehalfOf.set(landed, staged.said.on_behalf_of);
       if (staged.said.message) messages.set(landed, staged.said.message);
       writes.push({ op: 'commit', upload: id, ...(base_id ? { base_id } : {}), outcome: 'fast' });
-      return Response.json({ commit_id: landed, outcome: 'fast', head_commit_id: landed });
+      const answer = { commit_id: landed, outcome: 'fast', head_commit_id: landed };
+      ended.set(id, () => Response.json(answer));
+      if (fault) {
+        fault.after?.(volumeId);
+        return refuse(fault.status, fault.code);
+      }
+      return Response.json(answer);
     }
     return null;
+  }
+
+  /** `GET …/diff?to=<id>`: the paths `to` changed against the version before it (Platinum's diff, one page). */
+  function diff(volumeId: string, query: URLSearchParams): Response {
+    const versions = volumes.get(volumeId)!;
+    const ids = [...versions.keys()];
+    const to = query.get('to') ?? '';
+    const at = ids.indexOf(to);
+    if (at < 0) return refuse(404, 'commit_not_found');
+    if (at === 0) return refuse(400, 'bad_request');
+    const older = versions.get(ids[at - 1]!)!;
+    const newer = versions.get(to)!;
+    const modeOf = (id: string, path: string) => modesAt.get(id)?.get(path) ?? modes.get(path);
+    const changes = [...new Set([...older.keys(), ...newer.keys()])]
+      .sort()
+      .filter((path) => !sameBytes(older.get(path), newer.get(path)) || modeOf(ids[at - 1]!, path) !== modeOf(to, path))
+      .map((path) => ({ status: !older.has(path) ? 'added' : !newer.has(path) ? 'deleted' : 'modified', path: `/${path}`, old_path: null, type: 'file', before: null, after: null }));
+    return Response.json({ from_commit_id: ids[at - 1], to_commit_id: to, changes, next_cursor: null });
   }
 
   async function answer(url: URL, method: string, signal: AbortSignal | undefined, body: unknown): Promise<Response> {
@@ -263,6 +342,7 @@ export function fakePlatinum(): FakePlatinum {
     const written = upload(volumeId!, rest, method, body);
     if (written) return written;
     if (rest[0] === 'commits' && method === 'GET') return commitsAnswer([...versions.keys()], rest[1], url.searchParams, onBehalfOf, messages);
+    if (rest[0] === 'diff' && rest.length === 1 && method === 'GET') return diff(volumeId!, url.searchParams);
     const at = url.searchParams.get('at') ?? '';
     const files = versions.get(at);
     if (!files) return refuse(404, 'commit_not_found');
@@ -310,8 +390,17 @@ export function fakePlatinum(): FakePlatinum {
     set beforeCommit(hook) {
       hooks.beforeCommit = hook;
     },
-    land(volumeId, files, removes = []) {
-      return landOn(volumeId, new Map(Object.entries(files)), removes);
+    land(volumeId, files, removes = [], modes = {}) {
+      return landOn(volumeId, new Map(Object.entries(files)), removes, new Map(Object.entries(modes)));
+    },
+    failCommit(status, code, opts = {}) {
+      commitFaults.push({ status, code, land: opts.land === true, ...(opts.after ? { after: opts.after } : {}) });
+    },
+    get noopWhenUnchanged() {
+      return knobs.noopWhenUnchanged;
+    },
+    set noopWhenUnchanged(value: boolean) {
+      knobs.noopWhenUnchanged = value;
     },
     get slow() {
       return state.slow;
@@ -361,6 +450,8 @@ export function fakePlatinum(): FakePlatinum {
       hooks.beforeCommit = null;
       legacy.noBaseEcho = false;
       legacy.noRemovesCount = false;
+      commitFaults.length = 0;
+      knobs.noopWhenUnchanged = false;
     },
   };
 }

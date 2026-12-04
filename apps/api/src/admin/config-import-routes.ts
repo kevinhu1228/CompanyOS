@@ -59,7 +59,8 @@ export function registerConfigImportRoutes(): void {
         'when the manifest does not parse (with `git_sha`, `last_good_commit` and `parse_error`: format, kind, line, column; never the file text) or its imports do not resolve, ' +
         'when a path a reader needs lies under memory/ or apps/<slug>/, when a path a reader opens by name is a symlink or lies under one, ' +
         'when a config symlink does not lead to a file, when a path is not one the volume accepts, when a volume file is no config path in git any more, or when another write moved the head; ' +
-        '413 when a file is over 5 MB, the tree over 100 MB, or the tree over the route bound of 500 files and 25 MB (`config_import_use_script`: run the batch script).',
+        '413 when a file is over 5 MB, the tree over 100 MB, or the tree over the route bound of 500 files and 25 MB (`config_import_use_script`: run the batch script); ' +
+        '503 `base_unsupported` or `removes_unsupported` when the storage service cannot check the base version or remove files yet (nothing changed).',
       ...auth,
       request: { params: z.object({ id: z.string() }) },
       responses: {
@@ -87,6 +88,11 @@ export function registerConfigImportRoutes(): void {
         if (err instanceof m.ConfigImportVerifyError) {
           logger.error(`[config-import] project ${projectId}: ${err.message}`);
           return c.json({ error: err.message, code: 'config_import_verify_failed', version_id: err.versionId, paths: err.paths.slice(0, 200) }, 500);
+        }
+        // A storage service without the base check or removals (fail closed: the save is never sent without them).
+        if (err instanceof m.ConfigBaseUnsupportedError || err instanceof m.ConfigRemovesUnsupportedError) {
+          logger.warn(`[config-import] project ${projectId}: Platinum answered without ${err.code === 'base_unsupported' ? 'the base_id echo' : 'a removes count'}; nothing changed`);
+          return c.json({ error: `${err.message}: the volume head is as it was. Run the import again when the storage service is updated.`, code: err.code }, 503);
         }
         if (err instanceof m.DriveStorageError) {
           const landed = (Object.values(m.CONFIG_SAVE_MAY_HAVE_LANDED) as string[]).includes(err.code ?? '');

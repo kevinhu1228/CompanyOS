@@ -186,6 +186,18 @@ export async function versionRecords(projectId: string, versionIds: readonly str
   return new Map(rows.map((row) => [row.versionId, changeOf(row)]));
 }
 
+/** The version of the newest row the index holds for the project (by version time), or null when it holds none. One query. */
+export async function newestIndexedVersion(projectId: string): Promise<string | null> {
+  const t = configVersionPaths;
+  const [row] = await db
+    .select({ versionId: t.versionId })
+    .from(t)
+    .where(eq(t.projectId, projectId))
+    .orderBy(desc(t.createdAt), desc(t.versionId))
+    .limit(1);
+  return row?.versionId ?? null;
+}
+
 /**
  * The paths the index recorded for `versionIds` (what each changed against
  * the version before it), as one list in byte order; null when one of them

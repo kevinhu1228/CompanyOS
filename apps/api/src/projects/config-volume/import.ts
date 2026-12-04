@@ -70,7 +70,7 @@ import { loadProjectRow } from '../lib/project-access';
 import { ensureConfigVolume, readConfigFileBytes, reconcileConfigHead, saveConfigVersionBytes, whileIndexPending, type ConfigVolume } from './index';
 import { recordVersionPaths, versionRecords } from './paths';
 
-export { CONFIG_SAVE_MAY_HAVE_LANDED, ConfigFileTooLargeError } from './index';
+export { CONFIG_SAVE_MAY_HAVE_LANDED, ConfigBaseUnsupportedError, ConfigFileTooLargeError, ConfigRemovesUnsupportedError } from './index';
 export { DriveStorageError };
 export {
   CONFIG_IMPORT_FILE_MAX_BYTES,
@@ -243,7 +243,7 @@ export async function importGitTipIntoVolume(cv: ConfigVolume, reader: GitConfig
     throw new ConfigImportRefusedError(
       'config_import_removes_unsupported',
       409,
-      `The config volume holds ${removes.length} file(s) that are no config path in git at ${tip.sha} any more (${removes.slice(0, 5).join(', ')}). Removals arrive with Platinum task P2.3; until then this workspace cannot be imported again.`,
+      `The config volume holds ${removes.length} file(s) that are no config path in git at ${tip.sha} any more (${removes.slice(0, 5).join(', ')}). The import cannot remove files from the config volume yet, so this workspace cannot be imported again until it can.`,
       { git_sha: tip.sha, paths: removes.slice(0, 200) },
     );
   }

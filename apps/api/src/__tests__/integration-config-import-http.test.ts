@@ -11,6 +11,8 @@
  *   log line of the request holds text of the file.
  * - A tree over the route's bound (500 files) answers 413
  *   `config_import_use_script` before any Platinum call.
+ * - A re-import on a Platinum without the `base_id` echo answers 503
+ *   `base_unsupported`, and the volume head does not move.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 
@@ -22,7 +24,7 @@ const { createAccountToken } = await import('../repositories/account-tokens');
 const { insertIntoView } = await import('./helpers/compat-views');
 const { findConfigVolume } = await import('../projects/config-volume');
 const { logger } = await import('../lib/logger');
-const { cleanupFixtures, installFakePlatinum, platinum, removeFakePlatinum, tipSha, workspace } = await import('./helpers/config-import');
+const { cleanupFixtures, headOf, installFakePlatinum, platinum, removeFakePlatinum, tipSha, workspace } = await import('./helpers/config-import');
 
 const MEMBER = crypto.randomUUID();
 const OPERATOR = crypto.randomUUID();
@@ -133,5 +135,25 @@ describe('POST /v1/admin/api/projects/:id/config-volume/import', () => {
     expect(body.code).toBe('config_import_use_script');
     expect(body.error).toContain('src/scripts/config-volume-import.ts');
     expect(platinum.requests).toEqual([]);
+  });
+
+  test('a re-import on a Platinum without the base_id echo answers 503 base_unsupported; the volume head did not move', async () => {
+    const { projectId, operator, repo } = await workspaceWithTokens('config-import-http-legacy', FILES);
+    expect((await post(projectId, operator)).status).toBe(200);
+    const cv = (await findConfigVolume(projectId))!;
+    const volume = [...platinum.volumes.values()].find((v) => v.id === cv.volume.name)!;
+    const head = headOf(volume).id;
+    expect(cv.head).toBe(head);
+    await repo.push({ 'agents/a.md': 'A, changed.\n' });
+    platinum.reset();
+    platinum.legacy.noBaseEcho = true;
+    const res = await post(projectId, operator);
+    expect(res.status).toBe(503);
+    const body = await res.json();
+    expect(body).toMatchObject({ code: 'base_unsupported' });
+    expect(body.error).toContain('Nothing changed');
+    expect(platinum.requests.filter((r) => /^POST .*\/commit$/.test(r))).toEqual([]);
+    expect(headOf(volume).id).toBe(head);
+    expect((await findConfigVolume(projectId))!.head).toBe(head);
   });
 });

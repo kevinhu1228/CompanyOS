@@ -1164,6 +1164,29 @@ export async function listVolumeCommits(volume: DriveVolume, limit = 100, opts: 
  * its own only every 10 minutes when something changed, so a caller whose
  * writes are versions (Memory pages) commits after each one.
  */
+/**
+ * The paths commit `to` changed against its parent, from Platinum's `GET
+ * /diff` (compared from the two commits' indexes; no file data is read), as
+ * volume paths with no leading `/`: each change's path, and the old path of a
+ * rename. Follows the cursor up to `maxPages` pages of 1,000 changes.
+ */
+export async function volumeCommitChangedPaths(volume: DriveVolume, to: string, maxPages = 10): Promise<string[]> {
+  const paths = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const q = new URLSearchParams({ to, limit: '1000', ...(cursor ? { cursor } : {}) });
+    const r = await callJson<{ changes?: Array<{ path: string; old_path?: string | null }>; next_cursor?: string | null }>(volume, `${v(volume)}/diff?${q}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    for (const change of r.changes ?? []) {
+      for (const path of [change.path, change.old_path]) if (path) paths.add(path.replace(/^\/+/, ''));
+    }
+    cursor = r.next_cursor ?? null;
+    if (!cursor) return [...paths];
+  }
+  throw new DriveStorageError(503, `The changes of commit ${to} span more than ${maxPages} pages`, 'diff_too_large');
+}
+
 export async function commitVolume(volume: DriveVolume): Promise<void> {
   await call(volume, `${v(volume)}/commit`, { method: 'POST', body: '{}' });
 }
