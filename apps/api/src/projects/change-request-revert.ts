@@ -408,7 +408,15 @@ async function carriedOrUnavailable(
     if (other.crId === cr.crId || !other.headCommitSha) continue;
     if (!(await mergeOfOwnHead(repoPath, { ...record, head: other.headCommitSha }))) continue;
     const carrier = { cr_id: other.crId, number: other.number };
-    if ((await refsVisibleTo(merge.projectId, [carrier], visibleTo)).length === 0) {
+    // A failed read names no request: the refusal stays the 409, never a 500.
+    const visible = await refsVisibleTo(merge.projectId, [carrier], visibleTo).catch((error: unknown) => {
+      logger.warn('[cr-revert] could not read whether the caller may read the carrying request', {
+        projectId: merge.projectId,
+        error: error instanceof Error ? error.name : typeof error,
+      });
+      return [] as ChangeRequestRef[];
+    });
+    if (visible.length === 0) {
       return refuse(409, 'CR_REVERT_CARRIED', {
         error:
           `Change request #${cr.number} landed through the merge of another change request. ` +
