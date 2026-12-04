@@ -787,7 +787,7 @@ const FLAGS: readonly FeatureFlagDef[] = [
     key: 'change_request_lifecycle',
     name: 'Change request lifecycle',
     description:
-      'An agent cannot open a change request whose kortix.yaml does not validate or that conflicts with the base branch. The agent fixes its branch and opens it again. Kortix turns it on, one workspace at a time.',
+      'Kortix refuses a change request from an agent when its kortix.yaml does not validate or its branch conflicts with the base branch. The agent fixes the branch and opens the request again. Kortix turns it on, one workspace at a time.',
     stability: 'experimental',
     available: () => true,
     // Off everywhere: no environment switch. A project's own choice turns it on.

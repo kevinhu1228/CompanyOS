@@ -1407,7 +1407,7 @@
         },
         "change_request_lifecycle": {
           "name": "Lebenszyklus von Änderungsanfragen",
-          "description": "Ein Agent kann keine Änderungsanfrage öffnen, deren kortix.yaml nicht gültig ist oder die mit dem Basis-Branch in Konflikt steht. Der Agent korrigiert seinen Branch und öffnet sie erneut. Kortix schaltet es ein, Workspace für Workspace."
+          "description": "Kortix lehnt eine Änderungsanfrage eines Agenten ab, wenn ihre kortix.yaml nicht gültig ist oder ihr Branch mit dem Basis-Branch in Konflikt steht. Der Agent korrigiert den Branch und öffnet die Anfrage erneut. Kortix schaltet es ein, Workspace für Workspace."
         },
         "agent_rail": {
           "name": "Agenten-Leiste",

@@ -1407,7 +1407,7 @@
         },
         "change_request_lifecycle": {
           "name": "变更请求生命周期",
-          "description": "智能体无法打开 kortix.yaml 未通过校验、或与基础分支冲突的变更请求。智能体修复自己的分支后再重新打开。由 Kortix 按工作区逐个开启。"
+          "description": "当智能体的变更请求中 kortix.yaml 未通过校验，或其分支与基础分支冲突时，Kortix 会拒绝该请求。智能体修复分支后重新打开请求。由 Kortix 按工作区逐个开启。"
         },
         "agent_rail": {
           "name": "智能体栏",

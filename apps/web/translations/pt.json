@@ -1407,7 +1407,7 @@
         },
         "change_request_lifecycle": {
           "name": "Ciclo de vida das solicitações de alteração",
-          "description": "Um agente não pode abrir uma solicitação de alteração cujo kortix.yaml não é válido ou que entra em conflito com o branch base. O agente corrige seu branch e a abre de novo. A Kortix ativa, um espaço de trabalho por vez."
+          "description": "A Kortix recusa uma solicitação de alteração de um agente quando o kortix.yaml dela não é válido ou o branch dela entra em conflito com o branch base. O agente corrige o branch e abre a solicitação de novo. A Kortix ativa, um espaço de trabalho por vez."
         },
         "agent_rail": {
           "name": "Barra de agentes",
