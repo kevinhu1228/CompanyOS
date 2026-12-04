@@ -73,23 +73,33 @@ async function mergeBaseAt(repoPath: string, baseRef: string, headRef: string): 
 
 /**
  * The head refs whose tip is now part of `tipSha`, each with that tip: their
- * work landed through another merge (KRTX-3371). Reads the mirror's refs as
- * they stand, so a head pushed after the last fetch reads as not landed and its
- * request stays open.
+ * work landed through another merge (KRTX-3371). `notIn`: the base before that
+ * merge; a tip it already held did not land through this merge and is left
+ * out. Reads the mirror's refs as they stand, so a head pushed after the last
+ * fetch reads as not landed and its request stays open.
  */
 export async function headRefsLandedIn(
   project: GitBackedProject,
   tipSha: string,
   headRefs: readonly string[],
+  options: { notIn?: string } = {},
 ): Promise<Map<string, string>> {
   validateSha(tipSha);
+  if (options.notIn) validateSha(options.notIn);
   const landed = new Map<string, string>();
   if (headRefs.length === 0) return landed;
   const repoPath = await refreshMirror(project);
   // Git performs the ancestry walk once, rather than spawning two processes
   // per open request (up to 200), after the merge has already been pushed.
+  // Both filters hold together (git 2.29+).
   const result = await runGitCapture(
-    ['for-each-ref', `--merged=${tipSha}`, '--format=%(refname) %(objectname)', 'refs/heads/'],
+    [
+      'for-each-ref',
+      `--merged=${tipSha}`,
+      ...(options.notIn ? [`--no-merged=${options.notIn}`] : []),
+      '--format=%(refname) %(objectname)',
+      'refs/heads/',
+    ],
     repoPath,
   );
   if (result.exitCode !== 0) throw new Error('Could not classify carried change-request heads');

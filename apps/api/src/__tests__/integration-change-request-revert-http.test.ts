@@ -242,6 +242,32 @@ describe('revert a merged change request', () => {
     expect((await rowOf(4)).revertCommitSha).toBe(body.revert.commit_sha);
   });
 
+  test("a request whose head was on the base before a merge is not carried by it; that merge's revert leaves it as it was", async () => {
+    // Request 20's head reached main outside Kortix (a direct push): the
+    // request stays open, as it does today outside any merge.
+    const pushedDirectly = pushCommit('direct', { 'direct.txt': 'direct\n' });
+    git(upstream.repoUrl, 'update-ref', 'refs/heads/main', pushedDirectly);
+    await openRequest(20, 'direct');
+    pushCommit('after-direct', { 'after-direct.txt': 'after\n' });
+    await openRequest(21, 'after-direct');
+    const merged = await post('21/merge');
+    const mergeBody = (await merged.json()) as { also_merged: Array<{ number: number }> };
+    expect(merged.status, JSON.stringify(mergeBody)).toBe(200);
+    expect(mergeBody.also_merged).toEqual([]);
+    const direct = await rowOf(20);
+    expect(direct.status).toBe('open');
+    expect(direct.mergeCommitSha).toBeNull();
+
+    const res = await post('21/revert');
+    const body = (await res.json()) as RevertBody;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.also_reverted).toEqual([]);
+    expect(filesOnMain()).not.toContain('after-direct.txt');
+    // The direct push stays on main, and its request's row is unchanged.
+    expect(filesOnMain()).toContain('direct.txt');
+    expect(await rowOf(20)).toEqual(direct);
+  });
+
   test('a request that is not merged answers 409 CR_NOT_MERGED', async () => {
     pushCommit('open', { 'open.txt': 'open\n' });
     await openRequest(5, 'open');

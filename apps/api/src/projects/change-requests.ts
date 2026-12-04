@@ -589,7 +589,8 @@ const LANDED_CHECK_LIMIT = 200;
 
 /**
  * Marks merged every other open request on `baseRef` whose head the merge
- * carried into the base, and returns them (KRTX-3371). Merging the top of a
+ * carried into the base, and returns them (KRTX-3371): its head is on the new
+ * tip and was not on the base before the merge (`resolveLanded` decides). Merging the top of a
  * stack fast-forwards the base past every request below it; those stayed
  * `open` forever. `resolveLanded` maps each head ref that landed to its tip.
  * The update is guarded on `status = 'open'`, so a request closed or merged

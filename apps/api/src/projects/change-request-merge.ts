@@ -692,7 +692,12 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
     exceptCrId: cr.crId,
     mergedBy: input.mergedBy,
     merge: result,
-    resolveLanded: (headRefs) => headRefsLandedIn(projectForGit, result.base_sha_after, headRefs),
+    // Carried = on the new tip and not on the base before this merge. A head
+    // already on the base (a direct push, or an earlier merge whose marking
+    // failed) did not land through this merge: its request stays as it is,
+    // open, as it stays outside any merge, and this merge's revert never
+    // records it.
+    resolveLanded: (headRefs) => headRefsLandedIn(projectForGit, result.base_sha_after, headRefs, { notIn: result.base_sha_before }),
   }).catch((error: unknown) => {
     logger.warn('[cr-merge] could not mark the requests the merge carried', {
       projectId,
