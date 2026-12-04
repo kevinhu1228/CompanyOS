@@ -81,3 +81,25 @@ test('the tabbed picker keeps a full-height scrolling list and selects the final
   expect(onTab).toHaveBeenCalledWith(0);
   await act(async () => tree.unmount());
 });
+
+test('a searchable model-only picker bounds the scrolling list without Agent tabs', async () => {
+  const rendered: { tree?: ReactTestRenderer } = {};
+  await act(async () => {
+    rendered.tree = create(
+      <PickerSheet
+        title="Model"
+        options={Array.from({ length: 20 }, (_, i) => ({ key: `${i}`, label: `Model ${i}` }))}
+        activeKey="0"
+        onSelect={mock()}
+        searchLabel="Search models"
+        emptyLabel="No matching models"
+      />,
+    );
+  });
+  const { tree } = rendered;
+  if (!tree) throw new Error('PickerSheet did not render');
+  const scroll = tree.root.find((node: { type: unknown }) => node.type === 'scroll');
+  expect(scroll.props.style).toEqual({ flex: 1 });
+  expect(scroll.parent?.props.style).toEqual({ flex: 1 });
+  await act(async () => tree.unmount());
+});

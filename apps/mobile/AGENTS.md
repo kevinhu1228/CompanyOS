@@ -308,6 +308,10 @@ a binary built without it: that binary keeps gorhom. Android keeps gorhom.
   list's last row end at the visible edge once the sheet rests (the end eases
   there in 200 ms after a drag to a new detent; during the drag it stays where
   it was). `SheetFill` is a `flex: 1` view and a `PinnedBar` needs no shift.
+  The box is the full detent's height (`maxHeight` + the bottom inset) from
+  its first layout: before UIKit sizes the host it has no height, and an
+  unbounded box grew to its content, so a long model list did not scroll and
+  the Agent · Model tabs sat below the screen (KRTX-4980).
   The title
   row sits where gorhom drew it (10pt under the top: the native grabber); an
   untitled sheet starts 24pt down, gorhom's default handle height.
