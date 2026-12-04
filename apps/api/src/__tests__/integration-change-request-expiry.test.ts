@@ -162,7 +162,9 @@ describe('change request expiry', () => {
 
     const notices = await noticesOf(session);
     expect(notices.map((notice) => notice.source)).toEqual(['system:cr-expired']);
-    expect(notices[0]!.payload).toContain(`CR #${expired.number} \\"Old work\\" was closed: no activity for 7 days.`);
+    expect(notices[0]!.payload).toContain(`CR #${expired.number} was closed: no activity for 7 days.`);
+    // No title: a writer may edit it.
+    expect(notices[0]!.payload).not.toContain('Old work');
     expect(await noticesOf(otherSession)).toEqual([]);
 
     // The next tick finds nothing more: the closed request is no longer open.

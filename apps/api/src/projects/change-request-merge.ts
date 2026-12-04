@@ -16,6 +16,7 @@
  */
 import type { AgentGrant, changeRequests } from '@kortix/db';
 import type { ChangeRequest } from '@kortix/api-contract';
+import type { SQL } from 'drizzle-orm';
 import { HTTPException } from 'hono/http-exception';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import type { Actor } from '../iam/actor';
@@ -37,6 +38,7 @@ import { grantNewlyHolds } from './agents/automerge-grant';
 import {
   markChangeRequestsLanded,
   recordChangeRequestMerge,
+  refsVisibleTo,
   serializeChangeRequest,
   type ChangeRequestRef,
 } from './change-requests';
@@ -123,12 +125,20 @@ export interface MergeChangeRequestInput {
    */
   notifyOriginSession?: () => boolean;
   /**
-   * A manual merge by a session-bound caller: the sessions it may send the
-   * merge notice to (`mergeNoticeFilterFor`). A session it refuses gets no
-   * notice. Absent: no caller filter. Every notice also passes the creator
-   * test in `emitChangeRequestsMerged`.
+   * A merge by a session-bound caller, manual or automatic: the sessions it
+   * may send the merge notice to (`sessionTokenNoticeFilter`). A session it
+   * refuses gets no notice. Absent: no caller filter (a person outside a
+   * session). Every notice also passes the creator test in
+   * `emitChangeRequestsMerged`.
    */
   mayNotifySession?: (sessionId: string) => Promise<boolean>;
+  /**
+   * The caller's read filter (`ProjectReadView.where`): `also_merged` names
+   * only the carried requests it allows. Every carried request is still
+   * marked merged. Undefined: the full view. Required, so a new caller states
+   * what its answer may name.
+   */
+  visibleTo: SQL | undefined;
 }
 
 export interface MergeSuccessBody {
@@ -675,10 +685,19 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
   });
 
   invalidateProjectMirror(projectId);
+  // Every carried request's origin hears of the merge (each notice passes its own tests).
   afterMerge(input, projectForGit, result, alsoMerged);
+  // The answer names only what the caller may read. A failed read names none: the merge is durable.
+  const served = await refsVisibleTo(projectId, alsoMerged, input.visibleTo).catch((error: unknown) => {
+    logger.warn('[cr-merge] could not filter the carried requests by the caller\'s read view', {
+      projectId,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return [] as ChangeRequestRef[];
+  });
   return {
     ok: true,
     row: merged.row,
-    body: { change_request: serializeChangeRequest(merged.row), merge: result, also_merged: alsoMerged },
+    body: { change_request: serializeChangeRequest(merged.row), merge: result, also_merged: served },
   };
 }

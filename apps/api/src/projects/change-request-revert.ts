@@ -28,6 +28,7 @@
  */
 import type { changeRequests } from '@kortix/db';
 import type { ChangeRequest } from '@kortix/api-contract';
+import type { SQL } from 'drizzle-orm';
 import { PROJECT_ACTIONS } from '../iam/actions';
 import { logger } from '../lib/logger';
 import { rethrowDatabaseError } from '../shared/database-errors';
@@ -52,6 +53,7 @@ import {
   getCrById,
   recordChangeRequestRevert,
   recordRevertPending,
+  refsVisibleTo,
   serializeChangeRequest,
   type ChangeRequestRef,
   type MergeKey,
@@ -75,6 +77,13 @@ export interface RevertChangeRequestInput {
   allowSecrets?: boolean;
   /** Stored as `reverted_by`. */
   revertedBy: string;
+  /**
+   * The caller's read filter (`ProjectReadView.where`): `also_reverted` and
+   * the carrier of `CR_REVERT_CARRIED` name only requests it allows. Every
+   * request the merge carried still gets the revert record. Undefined: the
+   * full view. Required, so a new caller states what its answer may name.
+   */
+  visibleTo: SQL | undefined;
 }
 
 export interface RevertSuccessBody {
@@ -87,7 +96,10 @@ export interface RevertSuccessBody {
     base_sha_before: string;
     base_sha_after: string;
   };
-  /** The other requests the same merge carried: the revert undid them too, and each has the record. */
+  /**
+   * The other requests the same merge carried that the caller may read: the
+   * revert undid them too, and each has the record.
+   */
   also_reverted: ChangeRequestRef[];
 }
 
@@ -161,7 +173,17 @@ export async function revertChangeRequest(input: RevertChangeRequestInput): Prom
     logger.warn('[cr-revert] the revert landed but its record was not written', { projectId, cr: cr.number });
     row = (await getCrById(cr.crId, projectId)) ?? cr;
   }
+  // The audit row records every request the revert undid; the answer names
+  // only those the caller may read.
   const alsoReverted = rows.filter((other) => other.crId !== cr.crId).map((other) => ({ cr_id: other.crId, number: other.number }));
+  const served = await refsVisibleTo(projectId, alsoReverted, input.visibleTo).catch((error: unknown) => {
+    // The revert is durable: a failed read names none.
+    logger.warn('[cr-revert] could not filter the carried requests by the caller\'s read view', {
+      projectId,
+      error: error instanceof Error ? error.name : typeof error,
+    });
+    return [] as ChangeRequestRef[];
+  });
 
   invalidateProjectMirror(projectId);
   afterBaseBranchMoved(input.project, projectForGit, { baseRef: cr.baseRef, commitSha: landed.commitSha, operation: 'revert' });
@@ -181,7 +203,7 @@ export async function revertChangeRequest(input: RevertChangeRequestInput): Prom
         base_sha_before: landed.tipSha,
         base_sha_after: landed.commitSha,
       },
-      also_reverted: alsoReverted,
+      also_reverted: served,
     },
     audit: {
       merge_commit_sha: record.mergeCommit,
@@ -254,7 +276,7 @@ async function checkRevertAttempt(
       code: 'CR_REVERT_NOT_ON_BASE',
     });
   }
-  if (!(await mergeOfOwnHead(repoPath, record))) return carriedOrUnavailable(cr, repoPath, record, merge);
+  if (!(await mergeOfOwnHead(repoPath, record))) return carriedOrUnavailable(cr, repoPath, record, merge, input.visibleTo);
 
   const built = await buildRevertCommit(projectForGit, repoPath, { tipSha, record, message: revertMessage(cr, record) });
   if (built.kind === 'conflict') {
@@ -365,23 +387,34 @@ async function recordLandedRevert(
 /**
  * The record names a merge that did not land this request's own head: another
  * request's merge carried it (KRTX-3371). Its revert is that request's revert,
- * which undoes every request the merge carried: refused here, naming it.
+ * which undoes every request the merge carried: refused here. The refusal
+ * names that request only when the caller may read it (`visibleTo`).
  */
 async function carriedOrUnavailable(
   cr: ChangeRequestRow,
   repoPath: string,
   record: MergeRecord,
   merge: MergeKey,
+  visibleTo: SQL | undefined,
 ): Promise<MergeRefusal> {
   for (const other of await changeRequestsOfMerge(merge)) {
     if (other.crId === cr.crId || !other.headCommitSha) continue;
     if (!(await mergeOfOwnHead(repoPath, { ...record, head: other.headCommitSha }))) continue;
+    const carrier = { cr_id: other.crId, number: other.number };
+    if ((await refsVisibleTo(merge.projectId, [carrier], visibleTo)).length === 0) {
+      return refuse(409, 'CR_REVERT_CARRIED', {
+        error:
+          `Change request #${cr.number} landed through the merge of another change request. ` +
+          'Nothing was reverted. Reverting that request undoes every change request its merge carried.',
+        code: 'CR_REVERT_CARRIED',
+      });
+    }
     return refuse(409, 'CR_REVERT_CARRIED', {
       error:
         `Change request #${cr.number} landed through the merge of change request #${other.number}. ` +
         `Nothing was reverted. Revert #${other.number}: it undoes every change request that merge carried.`,
       code: 'CR_REVERT_CARRIED',
-      carried_by: { cr_id: other.crId, number: other.number },
+      carried_by: carrier,
     });
   }
   return refuse(409, 'CR_REVERT_UNAVAILABLE', {

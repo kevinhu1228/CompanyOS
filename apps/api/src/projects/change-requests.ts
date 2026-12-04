@@ -303,6 +303,27 @@ export async function supersededByFor(
 }
 
 /**
+ * Of `refs`, the requests `visibleTo` (the caller's read filter) allows, in
+ * their order. As `supersededByFor`: an answer never names a request outside
+ * the caller's read view. The merge's `also_merged`, the revert's
+ * `also_reverted` and the carrier of `CR_REVERT_CARRIED` are built with it.
+ * Undefined `visibleTo`: the full view, every ref.
+ */
+export async function refsVisibleTo(
+  projectId: string,
+  refs: readonly ChangeRequestRef[],
+  visibleTo: SQL | undefined,
+): Promise<ChangeRequestRef[]> {
+  if (refs.length === 0 || !visibleTo) return [...refs];
+  const rows = await db
+    .select({ crId: changeRequests.crId })
+    .from(changeRequests)
+    .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, refs.map((ref) => ref.cr_id)), visibleTo));
+  const visible = new Set(rows.map((row) => row.crId));
+  return refs.filter((ref) => visible.has(ref.cr_id));
+}
+
+/**
  * The status writes of a change request. Each is one compare-and-set
  * (`shared/status-transition.ts`), so a merge, a close and a reopen that race
  * cannot leave a merged request `closed` or `open`:

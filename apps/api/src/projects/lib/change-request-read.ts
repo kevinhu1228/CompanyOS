@@ -7,6 +7,8 @@
  * Its own module, not a route file: both change request route files call it,
  * and a route module never imports another route module.
  */
+import { changeRequests } from '@kortix/db';
+import type { SQL } from 'drizzle-orm';
 import { PROJECT_ACTIONS } from '../../iam/actions';
 import { getCrById } from '../change-requests';
 import { assertProjectCapability } from './access';
@@ -28,4 +30,15 @@ export async function readableCr(
   if (!cr) return null;
   const view = await projectReadView(c, loaded);
   return (await view.allows({ sessionId: cr.originSessionId, createdBy: cr.createdBy })) ? cr : null;
+}
+
+/**
+ * The same read test over many requests, as SQL (`ProjectReadView.where`):
+ * what an answer about other requests may name. Undefined: the full view.
+ */
+export async function changeRequestReadFilter(
+  c: Parameters<typeof projectReadView>[0],
+  loaded: Parameters<typeof projectReadView>[1],
+): Promise<SQL | undefined> {
+  return (await projectReadView(c, loaded)).where(changeRequests.originSessionId, changeRequests.createdBy);
 }
