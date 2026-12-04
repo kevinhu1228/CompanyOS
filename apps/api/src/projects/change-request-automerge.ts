@@ -58,6 +58,7 @@
 import type { AgentGrant, changeRequests } from '@kortix/db';
 import { isMyKortixAgentName } from '@kortix/shared';
 import { PROJECT_ACTIONS } from '../iam/actions';
+import { agentMayPerform } from '../iam/agent-scope';
 import { actorForToken, isAgentPrincipalActor, type Actor } from '../iam/actor';
 import { authorize } from '../iam/authorize';
 import { resolveFeatureFlag } from '../feature-flags/registry';
@@ -65,6 +66,7 @@ import { logger } from '../lib/logger';
 import { validateAccountTokenById } from '../repositories/account-tokens';
 import { grantHolds } from './agents/automerge-grant';
 import { mergeChangeRequest } from './change-request-merge';
+import { sessionTokenNoticeFilter } from './lib/change-request-prompt';
 import { CR_AUTOMERGE_FOREIGN_PUSH, foreignPushReason, sessionBranchProvenance } from './lib/session-foreign-push';
 import {
   AUTO_MERGE_ORIGIN_KEY,
@@ -351,6 +353,17 @@ async function runOnce(input: RunInput): Promise<RunResult> {
       expectedHeadSha,
       ownPushedTip: provenance.tip,
       notifyOriginSession: input.notifyOriginSession,
+      // The merge notices of a session token: its own session, and a session
+      // the token may message, as a manual merge by the same token.
+      mayNotifySession: sessionTokenNoticeFilter({
+        userId: identity.actor.userId,
+        accountId: project.accountId,
+        projectId: project.projectId,
+        sessionId: session.sessionId,
+        agentMayPrompt: agentMayPerform(identity.agentGrant, PROJECT_ACTIONS.PROJECT_SESSION_START),
+      }),
+      // Its answer is never served: the callers serve the row.
+      visibleTo: undefined,
       // `checked_at` is stamped here, before the merge runs.
       metadataPatch: {
         auto_merge: record('merged', { code: null, reason: null, agent: gate.agent, head_commit_sha: null, retryable: false }),

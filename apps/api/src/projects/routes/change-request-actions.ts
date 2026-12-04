@@ -13,7 +13,7 @@ import { closeChangeRequest, getCrById, reopenChangeRequest, serializeChangeRequ
 import { assertProjectCapability, loadProjectForUser } from '../lib/access';
 import { projectsApp } from '../lib/app';
 import { mergeNoticeFilterFor } from '../lib/change-request-prompt';
-import { readableCr } from '../lib/change-request-read';
+import { changeRequestReadFilter, readableCr } from '../lib/change-request-read';
 import { normalizeString } from '../lib/serializers';
 import { readJsonObject } from '../../shared/http-body';
 import { workspaceIdParam } from '../../shared/route-params';
@@ -40,7 +40,7 @@ export function registerChangeRequestActionsRoutes(): void {
           }) } } },
       },
       responses: {
-        200: json(z.any(), '`{change_request, merge, also_merged}`. `also_merged` lists the other open requests on the same base whose commits the merge carried; each is now merged.'),
+        200: json(z.any(), '`{change_request, merge, also_merged}`. `also_merged` lists the other open requests on the same base whose commits the merge carried and that the caller may read; each is now merged.'),
         ...errors(403, 404, 409, 422, 502, 503),
       },
     }),
@@ -115,6 +115,8 @@ export function registerChangeRequestActionsRoutes(): void {
         mergedBy: loaded.userId,
         // A session token's merge notice reaches only a session it may message.
         mayNotifySession: mergeNoticeFilterFor(c, loaded),
+        // `also_merged` names only what the caller may read, as GET does.
+        visibleTo: await changeRequestReadFilter(c, loaded),
       });
       if (!merged.ok) {
         if (merged.rethrow) throw merged.rethrow;
@@ -148,7 +150,7 @@ export function registerChangeRequestActionsRoutes(): void {
           }) } } },
       },
       responses: {
-        200: json(z.any(), '`{change_request, revert: {commit_sha, merge_commit_sha, base_sha_before, base_sha_after}, also_reverted}`. `also_reverted` lists the other requests the same merge carried; the revert undid them too.'),
+        200: json(z.any(), '`{change_request, revert: {commit_sha, merge_commit_sha, base_sha_before, base_sha_after}, also_reverted}`. `also_reverted` lists the other requests the same merge carried that the caller may read; the revert undid them too.'),
         ...errors(403, 404, 409, 422, 502, 503),
       },
     }),
@@ -214,6 +216,8 @@ export function registerChangeRequestActionsRoutes(): void {
         cr,
         allowSecrets: body.allow_secrets === true,
         revertedBy: loaded.userId,
+        // `also_reverted` and the carrier of a refusal name only what the caller may read.
+        visibleTo: await changeRequestReadFilter(c, loaded),
       });
       if (!reverted.ok) {
         if (reverted.rethrow) throw reverted.rethrow;

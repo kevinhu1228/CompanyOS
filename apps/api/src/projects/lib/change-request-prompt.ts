@@ -1,8 +1,8 @@
 /**
  * Who a change request action may send a message into. Request-changes sends
- * its note to the request's origin session, and a manual merge sends the
- * `system:cr-merged` notice to the origin of every request it lands. Both ask
- * this one question of the caller.
+ * its note to the request's origin session, and a merge (manual or automatic)
+ * sends the `system:cr-merged` notice to the origin of every request it lands.
+ * Both ask this one question of the caller.
  *
  * Its own module, not a route file: both change request route files call it,
  * and a route module never imports another route module.
@@ -56,16 +56,42 @@ export async function mayPromptSession(c: Context, loaded: Loaded, sessionId: st
 }
 
 /**
+ * The sessions a merge by a session-bound token may send its notice to: the
+ * token's own session, and a session the token may message
+ * (`sessionTokenMayMessage`, the rule request-changes uses). Plain facts, no
+ * request: the merge route builds it from the request, and auto-merge
+ * (`change-request-automerge.ts`) from the session token it read.
+ */
+export function sessionTokenNoticeFilter(token: {
+  userId: string;
+  accountId: string;
+  projectId: string;
+  /** The session the token is bound to. */
+  sessionId: string;
+  /** The token's agent grant includes project.session.start. */
+  agentMayPrompt: boolean;
+}): (sessionId: string) => Promise<boolean> {
+  const caller: PromptCaller = { agentMayPrompt: token.agentMayPrompt, bound: token.sessionId };
+  const facts = { userId: token.userId, row: { accountId: token.accountId, projectId: token.projectId } };
+  return async (sessionId) => sessionId === token.sessionId || (await callerMayPrompt(caller, facts, sessionId));
+}
+
+/**
  * The sessions a manual merge may send its notice to, for this caller. A
- * caller with no session binding (a person, a plain PAT): no filter, as
- * before; the creator test in `emitChangeRequestsMerged` still applies. A
- * session-bound caller: its own session, and a session it may prompt
- * (`mayPromptSession`), so a token never steers a session it may not message.
+ * caller with no session binding (a person, a plain PAT): no filter; the
+ * creator test in `emitChangeRequestsMerged` still applies, and the notice
+ * carries no text a caller can edit. A session-bound caller:
+ * `sessionTokenNoticeFilter`, so a token never steers a session it may not
+ * message.
  */
 export function mergeNoticeFilterFor(c: Context, loaded: Loaded): ((sessionId: string) => Promise<boolean>) | undefined {
   const caller = promptCaller(c);
-  const bound = caller.bound;
-  if (bound === null) return undefined;
-  const facts = { userId: loaded.userId, row: { accountId: loaded.row.accountId, projectId: loaded.row.projectId } };
-  return async (sessionId) => sessionId === bound || (await callerMayPrompt(caller, facts, sessionId));
+  if (caller.bound === null) return undefined;
+  return sessionTokenNoticeFilter({
+    userId: loaded.userId,
+    accountId: loaded.row.accountId,
+    projectId: loaded.row.projectId,
+    sessionId: caller.bound,
+    agentMayPrompt: caller.agentMayPrompt,
+  });
 }
