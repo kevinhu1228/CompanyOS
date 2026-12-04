@@ -1248,6 +1248,7 @@ flow(
       'GET /v1/connectors/workspaces/:projectId/catalog',
       'GET /v1/workspaces/:projectId/files',
       'GET /v1/accounts/:accountId/audit',
+      'PATCH /v1/accounts/:accountId/iam/session-oversight',
       'GET /v1/git/:project/info/refs',
       'POST /v1/git/:project/git-upload-pack',
       'POST /v1/git/:project/git-receive-pack',
@@ -1347,10 +1348,26 @@ flow(
             if (e[key] !== value) throw new Error(`${action}: ${key} = ${JSON.stringify(e[key])}, expected ${value}: ${JSON.stringify(e).slice(0, 800)}`);
           }
         }
+        // The run is the human's private session: without session oversight the owner reads
+        // who did what, never the row's metadata (the refs).
         const push = events.find((row) => row.action === 'git.push')!;
-        const ref = (push.metadata?.refs ?? []).find((r: any) => r.ref === `refs/heads/${run.sessionId}`);
-        if (!ref || ref.kind !== 'create' || ref.new_sha !== pushed || !/^0+$/.test(ref.old_sha)) {
-          throw new Error(`git.push refs do not record the branch create → ${pushed}: ${JSON.stringify(push.metadata).slice(0, 600)}`);
+        if (JSON.stringify(push.metadata) !== '{}') throw new Error(`git.push metadata of a private run is shown without session oversight: ${JSON.stringify(push.metadata).slice(0, 600)}`);
+        const oversight = (enabled: boolean) =>
+          world.owner.patch('/v1/accounts/:accountId/iam/session-oversight', { enabled }, { params: { accountId: team.id } });
+        (await oversight(true)).status(200);
+        try {
+          await eventually('the git.push refs with session oversight on', async () => {
+            const page = await world.owner.get('/v1/accounts/:accountId/audit', {
+              params: { accountId: team.id },
+              query: { project_id: project.id, session_id: run.sessionId, action: 'git.push' },
+            });
+            const row = page.statusCode === 200 ? page.json<{ events: Array<Record<string, any>> }>().events.find((e) => e.action === 'git.push') : undefined;
+            const ref = (row?.metadata?.refs ?? []).find((r: any) => r.ref === `refs/heads/${run.sessionId}`);
+            const ok = !!ref && ref.kind === 'create' && ref.new_sha === pushed && /^0+$/.test(ref.old_sha);
+            return { ok, detail: `git.push refs do not record the branch create → ${pushed}: ${JSON.stringify(row?.metadata ?? null).slice(0, 600)}` };
+          });
+        } finally {
+          (await oversight(false)).status(200);
         }
       });
     } finally {

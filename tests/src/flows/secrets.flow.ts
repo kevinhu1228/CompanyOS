@@ -596,6 +596,7 @@ flow('SEC-POOL-6', {
     'GET /v1/accounts/:accountId/secret-resources',
     'PUT /v1/projects/:projectId/sessions/:sessionId/provider-secret-pools/:providerId',
     'POST /v1/llm/chat/completions',
+    'PATCH /v1/accounts/:accountId/iam/session-oversight',
     'DELETE /v1/accounts/:accountId/secret-resources/:secretId',
   ],
 }, deletingSandboxRows(async (ctx, track) => {
@@ -693,9 +694,28 @@ flow('SEC-POOL-6', {
       .has('$.error.message', '2 selected ChatGPT accounts need reconnection: "ChatGPT · Newer", "ChatGPT · Older".');
   });
 
-  await ctx.step('the owner sees the member accounts marked too', async () => {
-    const marked = await marks(owner);
-    if (!marked[newer] || !marked[older]) throw new Error(`the owner does not see the marks: ${JSON.stringify(marked)}`);
+  // A member's own login is private work: the owner lists it only while the
+  // account's session oversight (Security) is on.
+  await ctx.step('with session oversight off, the owner lists neither member account', async () => {
+    const listed = await owner.get(listPath, { params });
+    listed.status(200);
+    const ids = listed.json<{ secrets: Array<{ secret_id: string }> }>().secrets.map((secret) => secret.secret_id);
+    if (ids.includes(newer) || ids.includes(older)) throw new Error('the owner lists a member\'s own ChatGPT account without session oversight');
+  });
+
+  await ctx.step('with session oversight on, the owner sees both member accounts marked', async () => {
+    const { waitFor } = await import('../core/poll');
+    (await owner.patch('/v1/accounts/:accountId/iam/session-oversight', { enabled: true }, { params })).status(200);
+    try {
+      // Another API process can hold a refused oversight check for up to 15 s.
+      const marked = await waitFor(() => marks(owner), {
+        until: () => true, timeoutMs: 30_000, intervalMs: 500,
+        description: 'the owner to list the member accounts', retryOnError: (error) => /is not listed/.test(String(error)),
+      });
+      if (!marked[newer] || !marked[older]) throw new Error(`the owner does not see the marks: ${JSON.stringify(marked)}`);
+    } finally {
+      (await owner.patch('/v1/accounts/:accountId/iam/session-oversight', { enabled: false }, { params })).status(200);
+    }
   });
 
   await ctx.step('the member deletes both accounts', async () => {
