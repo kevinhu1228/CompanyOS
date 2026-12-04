@@ -49,6 +49,18 @@ export class DriveStorageError extends Error {
 }
 
 /**
+ * Platinum's `409 head_moved`: the volume head is not the write's `base_id`,
+ * and nothing changed. `mergePending`: Platinum's body says a merge job is
+ * about to move the head (`merge_pending: true`, Platinum #4027).
+ */
+export class DriveHeadMovedError extends DriveStorageError {
+  constructor(readonly mergePending: boolean) {
+    super(409, mergePending ? 'The volume head is about to move: a merge is pending' : 'The volume head moved', 'head_moved');
+    this.name = 'DriveHeadMovedError';
+  }
+}
+
+/**
  * The status a route that predates the limit refusals answers (artifacts,
  * memory): the statuses it always had. A limit refusal reads as it did before
  * them: storage full 409, too large 413, busy 503.
@@ -86,6 +98,8 @@ export function formatBytes(bytes: number): string {
 interface PlatinumRefusal {
   error?: string;
   code?: string;
+  /** On `409 head_moved`: a merge job is about to move the head. */
+  merge_pending?: unknown;
   limit?: string;
   max?: number;
   used?: number;
@@ -375,6 +389,7 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
       throw new DriveStorageError(503, 'Drive storage is unavailable, try again shortly', code);
     case 409:
       if (code === 'volume_busy') throw new DriveStorageError(409, 'The drive is attached to a running session', code);
+      if (code === 'head_moved') throw new DriveHeadMovedError(refusal.merge_pending === true);
       if (code === 'not_a_directory') throw new DriveStorageError(409, 'That path is a file, not a folder', code);
       // A version older than storage keeps (or one that never existed): not a name clash.
       if (code === 'read_point_gone') throw new DriveStorageError(404, 'That version is no longer available', code);

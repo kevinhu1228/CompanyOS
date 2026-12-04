@@ -533,11 +533,15 @@ describe('config volume: a save is one commit', () => {
     expect(requests.some((r) => r.startsWith('DELETE '))).toBe(false);
     expect(volOf().commits.length).toBe(2);
     expect(result).toMatchObject({ status: 'applied', version: { id: headOf(volOf()).id } });
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([500]);
 
     requests = [];
+    sleep.mockClear();
     faults = [0, 1, 2].map(() => ({ match: COMMIT, status: 503, code: 'storage_unavailable' }));
     await expect(save(volume, 'third', { base: headOf(volOf()).id })).rejects.toMatchObject({ status: 503, code: cv.CONFIG_SAVE_MAY_HAVE_LANDED.unknown });
     expect([count(PLAN), count(COMMIT)]).toEqual([1, 3]);
+    // 0.5 s before the second call, 1 s before the third.
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([500, 1000]);
     expect(volOf().commits.length).toBe(2);
   });
 

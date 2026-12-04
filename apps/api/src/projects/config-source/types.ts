@@ -301,8 +301,10 @@ export interface ConfigWrite {
  * `head_moved` for a write with a `base`, and for a write without one on a
  * project whose manifest declares `config_validator` (see `ConfigWrite.base`).
  * The known exceptions are on {@link ConfigWriter.applyChange}.
+ * `merge_pending` (the volume store only): Platinum said a merge job is about
+ * to move the head.
  */
-export type ConfigWriteResult = ConfigChangeApplied | { status: 'head_moved' };
+export type ConfigWriteResult = ConfigChangeApplied | { status: 'head_moved'; merge_pending?: true };
 
 /** Saves config. */
 export interface ConfigWriter {

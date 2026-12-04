@@ -45,6 +45,16 @@
  * theirs. `noopWhenUnchanged` answers `noop` (no new version) for a commit
  * that changes no byte. `GET …/diff?to=` answers the paths a version changed
  * against the version before it.
+ *
+ * Production shapes: `dropAttribution` makes the version answers name no
+ * `on_behalf_of` and no message (production Platinum stores neither yet);
+ * `listsNoMode` makes listings name no mode (a host whose gateway sends none)
+ * while `GET …/files/stat` still names it, as `0o100000 | bits` (0o644 when
+ * the version names none). `mergePending` answers every plan that names
+ * `base_id` with `409 head_moved` and `merge_pending: true` (Platinum #4027:
+ * a merge job is about to move the head). `holdCommitAnswer` lands the next
+ * commit and holds its answer until the test releases it: a save that landed
+ * and has not run its after-save steps yet.
  */
 import { config } from '../../config';
 
@@ -82,6 +92,14 @@ export interface FakePlatinum {
   failCommit(status: number, code: string, opts?: { land?: boolean; after?: (volumeId: string) => void }): void;
   /** True: a commit that changes no byte answers `noop` with the head, and no version is made. */
   noopWhenUnchanged: boolean;
+  /** True: version answers name no `on_behalf_of` and no message, as production Platinum. */
+  dropAttribution: boolean;
+  /** True: listings name no mode; the stat route still does. */
+  listsNoMode: boolean;
+  /** True: a plan that names `base_id` answers `409 head_moved` with `merge_pending: true`. */
+  mergePending: boolean;
+  /** Land the next successful commit, then hold its answer until `release()`; `landed` resolves with its version id. */
+  holdCommitAnswer(): { landed: Promise<string>; release: () => void };
   /** When true, every call takes one macrotask, so calls made at once overlap. */
   slow: boolean;
   /** The most calls in flight at once since `resetInFlight()`. */
@@ -113,13 +131,14 @@ function commitsAnswer(
   query: URLSearchParams,
   onBehalfOf: FakePlatinum['onBehalfOf'],
   messages: FakePlatinum['messages'],
+  dropAttribution = false,
 ): Response {
   const commit = (i: number) => ({
     id: ids[i]!,
     kind: 'commit',
     author: { kind: 'system', id: null },
-    on_behalf_of: onBehalfOf.get(ids[i]!) ?? null,
-    message: messages.get(ids[i]!) ?? null,
+    on_behalf_of: dropAttribution ? null : (onBehalfOf.get(ids[i]!) ?? null),
+    message: dropAttribution ? null : (messages.get(ids[i]!) ?? null),
     created_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
     parent_id: i > 0 ? ids[i - 1]! : null,
   });
@@ -159,7 +178,8 @@ export function fakePlatinum(): FakePlatinum {
   /** Upload id → the answer a repeated commit call gets (the upload ended). */
   const ended = new Map<string, () => Response>();
   const commitFaults: Array<{ status: number; code: string; land: boolean; after?: (volumeId: string) => void }> = [];
-  const knobs = { noopWhenUnchanged: false };
+  const knobs = { noopWhenUnchanged: false, dropAttribution: false, listsNoMode: false, mergePending: false };
+  let commitHold: { landed: (id: string) => void; released: Promise<void> } | null = null;
   let versionSeq = 0;
   let uploadSeq = 0;
   /** A new version id in Platinum's form, after every id a test seeds (`vc_000…n`). */
@@ -227,7 +247,7 @@ export function fakePlatinum(): FakePlatinum {
   }
 
   /** The block upload of a config save; null for any other call. */
-  function upload(volumeId: string, rest: string[], method: string, body: unknown): Response | null {
+  function upload(volumeId: string, rest: string[], method: string, body: unknown): Response | Promise<Response> | null {
     const versions = volumes.get(volumeId);
     if (!versions) return null;
     const route = rest.join('/');
@@ -239,6 +259,7 @@ export function fakePlatinum(): FakePlatinum {
       const id = `up_${++uploadSeq}`;
       const removes = (plan.removes ?? []).map((p) => p.replace(/^\//, ''));
       writes.push({ op: 'plan', upload: id, ...(plan.base_id ? { base_id: plan.base_id } : {}), removes, files: plan.files.map((f) => f.path.replace(/^\//, '')) });
+      if (knobs.mergePending && plan.base_id !== undefined) return Response.json({ error: 'head_moved', code: 'head_moved', merge_pending: true }, { status: 409 });
       if (!legacy.noBaseEcho && plan.base_id !== undefined && plan.base_id !== head) return refuse(409, 'head_moved');
       if (!legacy.noRemovesCount && removes.some((p) => !versions.get(head)!.has(p))) return refuse(409, 'path_not_found');
       uploads.set(id, { volumeId, files: plan.files, removes: legacy.noRemovesCount ? [] : removes, said: { on_behalf_of: plan.on_behalf_of, message: plan.message } });
@@ -301,6 +322,12 @@ export function fakePlatinum(): FakePlatinum {
         fault.after?.(volumeId);
         return refuse(fault.status, fault.code);
       }
+      if (commitHold) {
+        const hold = commitHold;
+        commitHold = null;
+        hold.landed(landed);
+        return hold.released.then(() => Response.json(answer));
+      }
       return Response.json(answer);
     }
     return null;
@@ -326,7 +353,8 @@ export function fakePlatinum(): FakePlatinum {
 
   async function answer(url: URL, method: string, signal: AbortSignal | undefined, body: unknown): Promise<Response> {
     const [, , , volumeId, ...rest] = url.pathname.split('/').map(decodeURIComponent); // /v1/volumes/<id>/…
-    const route = rest.join('/') === 'files/content' ? 'content' : rest.join('/') === 'files' ? 'list' : 'other';
+    const joined = rest.join('/');
+    const route = joined === 'files/content' ? 'content' : joined === 'files' ? 'list' : joined === 'files/stat' ? 'stat' : 'other';
     const path = url.searchParams.get('path') ?? '/';
     const call = `${route} ${path}`;
     calls.push(call);
@@ -340,14 +368,21 @@ export function fakePlatinum(): FakePlatinum {
     const versions = volumes.get(volumeId ?? '');
     if (!versions) return refuse(404, 'volume_not_found');
     const written = upload(volumeId!, rest, method, body);
-    if (written) return written;
-    if (rest[0] === 'commits' && method === 'GET') return commitsAnswer([...versions.keys()], rest[1], url.searchParams, onBehalfOf, messages);
+    if (written) return await written;
+    if (rest[0] === 'commits' && method === 'GET') return commitsAnswer([...versions.keys()], rest[1], url.searchParams, onBehalfOf, messages, knobs.dropAttribution);
     if (rest[0] === 'diff' && rest.length === 1 && method === 'GET') return diff(volumeId!, url.searchParams);
     const at = url.searchParams.get('at') ?? '';
     const files = versions.get(at);
     if (!files) return refuse(404, 'commit_not_found');
     if (method !== 'GET') return refuse(400, 'unhandled');
     if (path.includes('\0') || Buffer.byteLength(path) > 4096 || path.split('/').some((name) => Buffer.byteLength(name) > 255)) return refuse(400, 'bad_request');
+    if (route === 'stat') {
+      const name = path.replace(/^\//, '');
+      const body = files.get(name);
+      if (body === undefined) return refuse(404, 'path_not_found');
+      const bits = modesAt.get(at)?.get(name) ?? modes.get(name) ?? 0o644;
+      return Response.json({ path: `/${name}`, type: 'file', size: size(body), mtime: LISTED_MTIME, mode: 0o100000 | bits, uid: 0, gid: 0, symlink_target: null, version: null, commit_id: at });
+    }
     if (route === 'content') {
       const name = path.replace(/^\//, '');
       const body = files.get(name);
@@ -365,7 +400,7 @@ export function fakePlatinum(): FakePlatinum {
       const entries = inside
         .filter(([p]) => recursive || !p.slice(under.length).includes('/'))
         .map(([p, body]) => {
-          const mode = modesAt.get(at)?.get(p) ?? modes.get(p);
+          const mode = knobs.listsNoMode ? undefined : (modesAt.get(at)?.get(p) ?? modes.get(p));
           return { path: `/${p}`, type: 'file', ...(unsized.has(p) ? {} : { size: size(body) }), mtime: LISTED_MTIME, ...(mode !== undefined ? { mode } : {}) };
         });
       return Response.json({ entries, next_cursor: null });
@@ -401,6 +436,32 @@ export function fakePlatinum(): FakePlatinum {
     },
     set noopWhenUnchanged(value: boolean) {
       knobs.noopWhenUnchanged = value;
+    },
+    get dropAttribution() {
+      return knobs.dropAttribution;
+    },
+    set dropAttribution(value: boolean) {
+      knobs.dropAttribution = value;
+    },
+    get listsNoMode() {
+      return knobs.listsNoMode;
+    },
+    set listsNoMode(value: boolean) {
+      knobs.listsNoMode = value;
+    },
+    get mergePending() {
+      return knobs.mergePending;
+    },
+    set mergePending(value: boolean) {
+      knobs.mergePending = value;
+    },
+    holdCommitAnswer() {
+      let landed!: (id: string) => void;
+      let release!: () => void;
+      const landedP = new Promise<string>((resolve) => (landed = resolve));
+      const released = new Promise<void>((resolve) => (release = resolve));
+      commitHold = { landed, released };
+      return { landed: landedP, release };
     },
     get slow() {
       return state.slow;
@@ -452,6 +513,10 @@ export function fakePlatinum(): FakePlatinum {
       legacy.noRemovesCount = false;
       commitFaults.length = 0;
       knobs.noopWhenUnchanged = false;
+      knobs.dropAttribution = false;
+      knobs.listsNoMode = false;
+      knobs.mergePending = false;
+      commitHold = null;
     },
   };
 }

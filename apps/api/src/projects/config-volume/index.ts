@@ -43,6 +43,7 @@ import type { ConfigAuthor, ConfigVersion } from '@kortix/api-contract';
 import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import {
+  DriveHeadMovedError,
   DriveStorageError,
   cancelVolumeUpload,
   commitVolumeUpload,
@@ -57,6 +58,7 @@ import {
   putVolumeUploadBlock,
   readVolumeFile,
   restoreVolume,
+  statVolumeFile,
   type DriveVolume,
   type VolumeAttribution,
   type VolumeEntry,
@@ -74,7 +76,7 @@ import { ConfigPathInvalidError, ConfigVersionInvalidError, type ConfigTreeEntry
 import { RepoFileNotFoundError } from '../git/files';
 import { normalizeTreePath } from '../git/mirror';
 import { authorKindOf, configAttribution, plainAttribution } from './attribution';
-import { newestIndexedVersion, recordVersionPaths, versionRecords } from './paths';
+import { hasVersionPaths, recordVersionPaths, versionRecords } from './paths';
 import { findConfigVolumeRow, insertConfigVolumeRow, moveConfigVolumeHead, type ConfigVolumeRow } from './rows';
 
 export { authorKindOf, configAttribution } from './attribution';
@@ -111,8 +113,10 @@ export const CONFIG_SAVE_MAY_HAVE_LANDED = {
   unknown: 'config_save_unknown',
 } as const;
 
-/** Commit calls of one upload with `base_id`, the first included, before its outcome counts as unknown. */
+/** Commit calls of one upload, the first included, before its outcome counts as unknown. */
 const COMMIT_CALLS = 3;
+/** The wait before each repeated commit call: 0.5 s before the second, 1 s before the third. */
+const COMMIT_REPEAT_WAITS_MS = [500, 1_000];
 
 /**
  * A save with `removes` on a Platinum whose upload plan predates removals (its
@@ -200,6 +204,22 @@ const volumeOf = (row: Pick<ConfigVolumeRow, 'volumeId' | 'region'>): DriveVolum
 /** Platinum's head of the volume; null when it has none. */
 async function platinumHead(volume: DriveVolume): Promise<string | null> {
   return (await getDriveVolume(volume, AbortSignal.timeout(15_000))).head_commit_id ?? null;
+}
+
+/** Platinum's head of the config volume, read now; null when it has none. One Platinum call, no Postgres write. */
+export async function readLiveConfigHead(cv: ConfigVolume): Promise<string | null> {
+  return platinumHead(cv.volume);
+}
+
+/**
+ * The permission bits of `path` at version `at`, from Platinum's stat (a
+ * listing names the mode only from hosts whose gateway sends it); null when
+ * the stat names none (`0`). One Platinum call.
+ */
+export async function statConfigFileMode(cv: ConfigVolume, path: string, at: string): Promise<number | null> {
+  const stat = await statVolumeFile(cv.volume, volumePath(path), at);
+  const bits = (stat.mode ?? 0) & 0o7777;
+  return bits === 0 ? null : bits;
 }
 
 /** Open (create when missing) a block volume by name in `region`. */
@@ -291,33 +311,56 @@ export async function reconcileConfigHead(cv: ConfigVolume): Promise<string | nu
   return live;
 }
 
-/** Versions listed per fill, newest first, to find the ones the path index lacks. */
-const PATH_FILL_SCAN = 20;
+/** Versions per page of the walk back to the newest indexed version, newest first. */
+const PATH_FILL_PAGE = 20;
+/** Pages one fill walks at most: the newest indexed version is looked for in the newest 200 versions. */
+const PATH_FILL_PAGES = 10;
 /** Versions one fill records at most (one Platinum diff each), oldest first. */
-const PATH_FILL_MAX = 5;
+const PATH_FILL_MAX = 10;
 
 /**
- * Fill the path index for the versions saved since its newest row, when a
- * write did not record them (a path-index write that failed after its save,
- * a restore). One query when the head has rows. Otherwise one version listing
- * of {@link PATH_FILL_SCAN} and, per version that has no row (the oldest
- * {@link PATH_FILL_MAX} first), one Platinum diff: its changed paths, by the
- * author and message the version names (`system` when it names none), at its
- * time. A project with no row at all is not filled: its import has not
- * recorded a version yet. Never throws: a failure is logged, and the next
- * reconcile tries again.
+ * Fill the path index for the versions saved after the newest version that
+ * has rows, when a write did not record them (a path-index write that failed
+ * after its save, another writer's save, a restore). One query when the head
+ * has rows (the common case: the write path records its own version), one
+ * more when the project has none (its import has not recorded a version yet:
+ * nothing is filled). Otherwise it walks the versions back from the head,
+ * {@link PATH_FILL_PAGE} per page and at most {@link PATH_FILL_PAGES} pages
+ * (one listing and one query each), to the newest version that has rows, and
+ * records the oldest {@link PATH_FILL_MAX} after it: per version one Platinum
+ * diff, its changed paths by the author and message the version names
+ * (`system` when it names none, as production Platinum), at its time. The
+ * next reconcile goes on from there. When no version within the walk has
+ * rows, nothing is recorded and a warning names the volume: a hole of more
+ * than 200 versions is an operator's. Never throws: a failure is logged, and
+ * the next reconcile tries again.
  */
 async function fillPathIndex(cv: ConfigVolume, projectId: string, head: string): Promise<void> {
   try {
-    const newest = await newestIndexedVersion(projectId);
-    if (newest === null || newest === head) return;
-    const listed = await listVolumeCommits(cv.volume, PATH_FILL_SCAN);
-    const stop = listed.findIndex((c) => c.id === newest);
+    if ((await versionRecords(projectId, [head])).has(head)) return;
+    if (!(await hasVersionPaths(projectId))) return;
+    const unindexed: VolumeCommit[] = [];
+    let anchored = false;
+    let before: string | undefined;
+    for (let page = 0; page < PATH_FILL_PAGES && !anchored; page++) {
+      const listed = await listVolumeCommits(cv.volume, PATH_FILL_PAGE, before ? { before } : {});
+      if (listed.length === 0) break;
+      const recorded = await versionRecords(projectId, listed.map((c) => c.id));
+      for (const c of listed) {
+        if (recorded.has(c.id)) {
+          anchored = true;
+          break;
+        }
+        unindexed.push(c);
+      }
+      before = listed.at(-1)!.id;
+    }
+    if (!anchored) {
+      logger.warn(`[config-volume] ${cv.volume.name}: no version with path rows in the newest ${PATH_FILL_PAGE * PATH_FILL_PAGES}; the path index is not filled`);
+      return;
+    }
     // The volume's first commit has no parent to diff against (and holds no file).
-    const since = (stop < 0 ? listed : listed.slice(0, stop)).filter((c) => c.parent_id !== null);
-    if (since.length === 0) return;
-    const recorded = await versionRecords(projectId, since.map((c) => c.id));
-    const missing = since.filter((c) => !recorded.has(c.id)).reverse().slice(0, PATH_FILL_MAX);
+    const missing = unindexed.filter((c) => c.parent_id !== null).reverse().slice(0, PATH_FILL_MAX);
     for (const c of missing) {
       const paths = await volumeCommitChangedPaths(cv.volume, c.id);
       const said = c.on_behalf_of;
@@ -625,7 +668,8 @@ async function stageUpload(
  * save has a base). Platinum answers a repeated call with the first call's
  * outcome: the commit it landed, or `409 head_moved` (thrown: nothing landed).
  * A call the first one never reached commits now. A `503` is sent again, up
- * to {@link COMMIT_CALLS} calls in all. Any other answer does not say
+ * to {@link COMMIT_CALLS} calls in all, 0.5 s and 1 s apart
+ * ({@link COMMIT_REPEAT_WAITS_MS}). Any other answer does not say
  * (Platinum answers `404 not_found` for an upload that lapsed or was
  * cancelled, and for one whose record is gone, which may have landed): it
  * throws `config_save_unknown`, as does a third `503`. The upload is never
@@ -636,6 +680,7 @@ async function stageUpload(
 async function repeatCommit(cv: ConfigVolume, uploadId: string, base: string | undefined, first: DriveStorageError): Promise<unknown> {
   let last = first;
   for (let call = 2; call <= COMMIT_CALLS; call++) {
+    await Bun.sleep(COMMIT_REPEAT_WAITS_MS[call - 2]!);
     try {
       return await commitVolumeUpload(cv.volume, uploadId, base !== undefined ? { base_id: base } : undefined);
     } catch (err) {
@@ -685,7 +730,9 @@ async function commitFiles(cv: ConfigVolume, save: StagedSave, blocks: Map<strin
  *   against Platinum's head: a different head answers `head_moved` and saves
  *   nothing. The base also rides to Platinum as `base_id` on the plan and the
  *   commit, so two API replicas that both pass this check cannot both land:
- *   Platinum's `409 head_moved` answers `head_moved` too. A Platinum that does
+ *   Platinum's `409 head_moved` answers `head_moved` too, with
+ *   `merge_pending: true` when Platinum says a merge job is about to move
+ *   the head. A Platinum that does
  *   not echo `base_id` throws {@link ConfigBaseUnsupportedError}; one that
  *   answers `merged` to a commit with `base_id` throws `config_save_merged`.
  * - `removes` ride in the same commit. A Platinum without removals throws
@@ -731,7 +778,7 @@ export async function saveConfigVersionBytes(
   try {
     commit = await commitFiles(cv, { files, removes, ...(write.base !== undefined ? { base: write.base } : {}) }, blocks, configAttribution(write.author, write.message));
   } catch (err) {
-    if (write.base !== undefined && isHeadMoved(err)) return { status: 'head_moved' };
+    if (write.base !== undefined && isHeadMoved(err)) return { status: 'head_moved', ...(err instanceof DriveHeadMovedError && err.mergePending ? { merge_pending: true as const } : {}) };
     throw err;
   }
   switch (commit.outcome) {

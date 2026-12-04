@@ -35,7 +35,11 @@
  *    `project.agent.write` (the agent config route); `skills/` needs
  *    `project.skill.write`, and a remove there also `project.agent.write`
  *    (the skills route); every other path `project.file.write` (the files
- *    route). 403 naming the action, with the route's code.
+ *    route). The manifest and the files it imports (at the head or after the
+ *    change) need no path right: they take only the section actions of
+ *    check 3, as the agent config route edits `kortix.yaml` with
+ *    `project.agent.write` alone. 403 naming the action, with the route's
+ *    code.
  * 3. Section permissions: each `kortix.yaml` section the change moves needs
  *    the action its direct route asserts (`requiredManifestActions`); a change
  *    after which an agent newly holds `project.config.automerge` needs a
@@ -51,26 +55,33 @@
  *    2-second budget; after it, every line of the remaining files is scanned.
  * 6. Validation of the tree the save makes, compiled through the P3.3 compile
  *    function: 422 `MANIFEST_INVALID` with issues.
- * Then the save with `base_id` and each file's mode (its mode at `base`, 0o644
- * for a new file; a direct route sets no mode either). On `head_moved`: read
+ * Then the save with `base_id` and each file's mode: its mode at `base`
+ * (from the listing, or from Platinum's stat when the listing names none;
+ * any execute bit keeps 0o755), 0o644 for a new file. On `head_moved`: read
  * the new head; when no path of the change differs between `base` and it
  * (bytes, mode, or presence), run checks 1 to 4 and 6 again on it and save on
  * it; else 409 `config_conflict` naming the paths. At most {@link MAX_SAVES}
- * saves, then 503 `config_busy`.
+ * saves, then 503 `config_busy`. A `head_moved` with `merge_pending` (a merge
+ * job is about to move the head) first waits for the head to change,
+ * without spending a save: a head read after 250 ms, doubling, all the waits
+ * of one call at most {@link MERGE_WAIT_MS}. A `merge_pending` after those
+ * are spent answers 503 `config_busy`.
  *
  * After the save: store the compile record of the new version, record the
- * path index, then `notifyConfigVersionSaved`. A failure here is logged and
- * never undoes the save. A `noop` answer (the change equals the head) writes
+ * path index (the writer's author and message replace what a path-index fill
+ * recorded first), then `notifyConfigVersionSaved`. A failure here is logged
+ * and never undoes the save. A `noop` answer (the change equals the head) writes
  * nothing.
  *
  * Platinum reads (the volume client; Postgres reads are not counted):
  * - the first attempt: per distinct folder of the changed paths, one listing
  *   at `base` (for the mode); per written file present at `base`, one file
- *   read; plus the compile of `base` (listings and the manifest and its
- *   imports). The file reads and the compile reads are skipped when `base`'s
+ *   read, and one stat when the listing names no mode; plus the compile of
+ *   `base` (listings and the manifest and its imports). The file reads and the compile reads are skipped when `base`'s
  *   stored compile record holds them;
  * - each save: one head read (the reconcile), one plan, the missing blocks,
  *   one commit;
+ * - each wait for a pending merge: one head read per wait;
  * - each retry after `head_moved`: one head read, then per distinct folder one
  *   listing and per present changed path one file read at the new head, plus
  *   what the new head's compile needs beyond its stored record (none when a
@@ -102,8 +113,10 @@ import {
   CONFIG_FILE_MAX_BYTES,
   findConfigVolume,
   readConfigTree,
+  readLiveConfigHead,
   reconcileConfigHead,
   saveConfigVersionBytes,
+  statConfigFileMode,
   type ConfigFileMode,
   type ConfigVolume,
 } from '../config-volume/index';
@@ -124,6 +137,11 @@ export const MAX_SAVES = 3;
 /** The time the secret scan's diffs of one change may take in all; after it, every line of the remaining files is scanned. */
 const SCAN_DIFF_BUDGET_MS = 2_000;
 
+/** The waits for a pending merge of one change, in all. */
+export const MERGE_WAIT_MS = 5_000;
+/** The first wait for a pending merge; each next one doubles. */
+const MERGE_POLL_FIRST_MS = 250;
+
 /** A change to save as one version. */
 export interface ConfigChange {
   files: ConfigChangeFile[];
@@ -135,17 +153,25 @@ export interface ConfigChange {
   allowSecrets?: boolean;
 }
 
-/** What the caller knows about the request beyond the actor. */
-export interface ApplyConfigChangeOptions {
-  /** `c.get('authType')`: with the actor, decides whether the caller is the person (`actsAsFullIdentity`). Absent: never. */
-  authType?: string;
-  /** The request acts as a session principal (`isProjectSessionPrincipal`): never the person, as the merge rules it. */
-  sessionPrincipal?: boolean;
+/**
+ * What the caller knows about the request beyond the actor. A caller that
+ * passes `authType` passes `sessionPrincipal` too: the type requires it, so
+ * no request can be taken for the person by leaving it out.
+ */
+export type ApplyConfigChangeOptions = {
   /** Kortix itself writes (a migration, a scheduled job): the author is `system`. */
   system?: boolean;
   /** The clock of the stored compile record (tests). */
   now?: Date;
-}
+} & (
+  | {
+      /** `c.get('authType')`: with the actor, decides whether the caller is the person (`actsAsFullIdentity`). */
+      authType: string;
+      /** The request acts as a session principal (`isProjectSessionPrincipal`): never the person, as the merge rules it. */
+      sessionPrincipal: boolean;
+    }
+  | { authType?: undefined; sessionPrincipal?: undefined }
+);
 
 /**
  * `applied` with the new version, or `refused` with its status, code and
@@ -257,11 +283,17 @@ async function applyToVolume(
   const atBase = await statesAt(cv, base.reader, change.base, changedPaths(planned));
   const missing = planned.removes.filter((path) => atBase.get(path) === null);
   if (missing.length) return refused(400, 'config_path_not_found', `The config at ${change.base} holds no file at these paths.`, { paths: missing });
-  // The mode each written file keeps: its mode at `base`, 0o644 for a new file (Platinum's default, and git's for a new file).
-  const modes = new Map(planned.files.map((f) => [f.path, modeToSend(atBase.get(f.path) ?? null)]));
+  // The mode each written file keeps: its mode at `base` (the stat's when the listing names none), 0o644 for a new file (Platinum's default, and git's).
+  const modes = new Map<string, ConfigFileMode | undefined>();
+  for (const f of planned.files) {
+    const state = atBase.get(f.path) ?? null;
+    const mode = state !== null && state[2] === null ? await statConfigFileMode(cv, f.path, change.base) : null;
+    modes.set(f.path, modeToSend(state, mode));
+  }
 
   const author = await authorOf(actor, opts);
   let on: Landing = { id: change.base, ...base };
+  let mergeWaitLeft = MERGE_WAIT_MS;
   for (let save = 1; ; save++) {
     const before = await compileFromReader(on.reader, on.id, manifestPath);
     const after = overlay(on.reader, on.record, planned);
@@ -291,6 +323,13 @@ async function applyToVolume(
     if (save >= MAX_SAVES) {
       return refused(503, 'config_busy', `Other writes kept moving the config; nothing was saved after ${MAX_SAVES} tries. Try again.`, { retryable: true });
     }
+    if (result.merge_pending) {
+      if (mergeWaitLeft <= 0) {
+        return refused(503, 'config_busy', `A merge kept the config busy for ${MERGE_WAIT_MS / 1000} s; nothing was saved. Try again.`, { retryable: true });
+      }
+      // The wait spends no save: the next attempt runs on whatever head the merge left.
+      mergeWaitLeft -= await waitForHeadChange(cv, on.id, mergeWaitLeft);
+    }
     const head = await reconcileConfigHead(cv);
     if (!head) throw new Error(`The config volume ${cv.volume.name} has no head after a head_moved answer`);
     const next = await versionReaderOf(cv, head);
@@ -310,11 +349,32 @@ const changedPaths = (planned: PlannedChange) => [...planned.files.map((f) => f.
 const parentOf = (path: string) => (path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
 const sameState = (a: FileState | null, b: FileState | null) => (a === null || b === null ? a === b : a[1] === b[1] && a[2] === b[2]);
 
-/** The mode a written file is saved with: its mode now, 0o644 when it is new, none (Platinum's default) when the listing names none. */
-function modeToSend(state: FileState | null): ConfigFileMode | undefined {
+/**
+ * The mode a written file is saved with: 0o755 when its mode now (the
+ * listing's, else `statMode`) has an execute bit, else 0o644; 0o644 when it is
+ * new; none (Platinum's default) when neither the listing nor the stat names one.
+ */
+function modeToSend(state: FileState | null, statMode: number | null): ConfigFileMode | undefined {
   if (state === null) return 0o644;
-  if (state[2] === null) return undefined;
-  return state[2] === 0o755 ? 0o755 : 0o644;
+  const mode = state[2] ?? statMode;
+  if (mode === null) return undefined;
+  return (mode & 0o111) !== 0 ? 0o755 : 0o644;
+}
+
+/**
+ * Wait for the head to move off `from` (a pending merge lands): a head read
+ * after 250 ms, then after each doubled wait, until it differs or `budgetMs`
+ * is spent. Answers the time waited.
+ */
+async function waitForHeadChange(cv: ConfigVolume, from: string, budgetMs: number): Promise<number> {
+  let waited = 0;
+  for (let wait = MERGE_POLL_FIRST_MS; waited < budgetMs; wait *= 2) {
+    const ms = Math.min(wait, budgetMs - waited);
+    await Bun.sleep(ms);
+    waited += ms;
+    if ((await readLiveConfigHead(cv)) !== from) break;
+  }
+  return waited;
 }
 
 /** A listing of a name that is a file (`409 not_a_directory`): the folder holds nothing. */
@@ -416,13 +476,25 @@ function configPathRefusal(
   return refused(400, 'config_path_invalid', 'A config change writes config paths only: the manifest, the config folders, and the files the manifest names.', { paths: bad });
 }
 
-/** The actions the direct routes assert for the paths of the change (check 2), in the order they assert them. */
-function pathActions(planned: PlannedChange): string[] {
+/** The manifest and the files it imports, at either side of the change: they take only the section actions (check 3). */
+function manifestFiles(...compiled: CompiledVersion[]): Set<string> {
+  const files = new Set<string>();
+  for (const c of compiled) {
+    if (!c.manifest) continue;
+    files.add(c.manifest.path);
+    for (const f of c.manifest.imports?.files ?? []) files.add(f.path);
+  }
+  return files;
+}
+
+/** The actions the direct routes assert for the paths of the change (check 2), in the order they assert them; none for `manifest` paths. */
+function pathActions(planned: PlannedChange, manifest: Set<string>): string[] {
   const actions: string[] = [];
   const need = (...more: string[]) => {
     for (const action of more) if (!actions.includes(action)) actions.push(action);
   };
   const of = (path: string, remove: boolean) => {
+    if (manifest.has(path)) return;
     if (path.startsWith('agents/')) return need(PROJECT_ACTIONS.PROJECT_AGENT_WRITE);
     if (path.startsWith('skills/')) return need(PROJECT_ACTIONS.PROJECT_SKILL_WRITE, ...(remove ? [PROJECT_ACTIONS.PROJECT_AGENT_WRITE] : []));
     return need(PROJECT_ACTIONS.PROJECT_FILE_WRITE);
@@ -438,7 +510,7 @@ async function checkChange(actor: Actor, projectId: string, before: CompiledVers
   const afterText = after.manifest?.content ?? null;
   const grantsBefore = grantsOfManifestText(beforeText);
   const grantsAfter = grantsOfManifestText(afterText);
-  const required = [...pathActions(planned), ...requiredManifestActions(beforeText, afterText)];
+  const required = [...pathActions(planned, manifestFiles(before, after)), ...requiredManifestActions(beforeText, afterText)];
   if (grantNewlyHolds(grantsBefore, grantsAfter, PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE)) required.push(PROJECT_ACTIONS.PROJECT_CONFIG_AUTOMERGE);
   for (const action of new Set(required)) {
     const verdict = await authorize(actor, action, { type: 'project', id: projectId });
@@ -521,7 +593,10 @@ async function afterSave(
     });
   await storeCompiledVersion(cv, version.id, record, { manifestPath, ...(opts.now ? { now: opts.now } : {}) }).catch(log('storing the compile record'));
   // A failed write here is filled by the next reconcile (`reconcileConfigHead`).
-  await recordVersionPaths(projectId, version.id, changedPaths(planned), version.author, version.message, new Date(version.created_at)).catch(log('recording the path index'));
+  // The writer's author and message replace what a fill recorded from Platinum first (production Platinum names neither).
+  await recordVersionPaths(projectId, version.id, changedPaths(planned), version.author, version.message, new Date(version.created_at), { replaceAttribution: true }).catch(
+    log('recording the path index'),
+  );
   notifyConfigVersionSaved(projectId, version.id, 'config-change');
 }
 

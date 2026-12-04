@@ -18,12 +18,16 @@
  *   Write rights per path, config paths only, the file mode kept, the
  *   secret override for a person only (never a session principal).
  * - An unknown commit outcome is resolved only by the repeated commit call
- *   on the same upload. A failed path-index write is filled by the next
- *   write's reconcile.
+ *   on the same upload, 0.5 s and 1 s apart. A failed path-index write is
+ *   filled by the next write's reconcile, paging back to the newest indexed
+ *   version; the writer's own row wins over a fill that ran first.
+ * - `kortix.yaml` and its imports take only the section actions.
+ * - A `head_moved` with `merge_pending` waits for the head, at most 5 s.
  *
  * The git store (flag off) is covered by
  * projects/config-source/apply-change-git.test.ts. No real sleep: the clock of
- * the stored record is passed in.
+ * the stored record is passed in, and `Bun.sleep` is a fake clock that
+ * records every wait.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 
@@ -35,7 +39,8 @@ const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-confi
 const { insertIntoView } = await import('./helpers/compat-views');
 const { applyConfigChange } = await import('../projects/config-source/apply-change');
 const { resetConfigSourceWarnings } = await import('../projects/config-source');
-const { ConfigBaseUnsupportedError, ConfigRemovesUnsupportedError, findConfigVolume, readConfigFile } = await import('../projects/config-volume');
+const { ConfigBaseUnsupportedError, ConfigRemovesUnsupportedError, findConfigVolume, readConfigFile, reconcileConfigHead } = await import('../projects/config-volume');
+const volumesApi = await import('../drives/volumes');
 const { readCompiledConfig, resetCompiledMemo } = await import('../projects/config-volume/compiled');
 const triggers = await import('../projects/lib/config-convergence-triggers');
 const { loadProjectRow } = await import('../projects/lib/project-access');
@@ -47,6 +52,13 @@ type Actor = import('../iam/actor').Actor;
 
 const fake = fakePlatinum();
 const notify = spyOn(triggers, 'notifyConfigVersionSaved').mockImplementation(() => undefined);
+/** Every wait of the write path, in ms, in order; `onSleep` runs after each with the total so far (a fake clock). */
+const sleeps: number[] = [];
+let onSleep: ((totalMs: number) => void) | null = null;
+const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
+  sleeps.push(Number(ms));
+  onSleep?.(sleeps.reduce((a, b) => a + b, 0));
+});
 beforeAll(() => {
   if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-config-change-apply');
   fake.install();
@@ -56,10 +68,16 @@ afterEach(() => {
   fake.legacy.noBaseEcho = false;
   fake.legacy.noRemovesCount = false;
   fake.noopWhenUnchanged = false;
+  fake.dropAttribution = false;
+  fake.listsNoMode = false;
+  fake.mergePending = false;
+  sleeps.length = 0;
+  onSleep = null;
   notify.mockClear();
 });
 afterAll(() => {
   fake.uninstall();
+  sleep.mockRestore();
   notify.mockRestore();
 });
 
@@ -86,7 +104,8 @@ let labels = 0;
  * A workspace served from its config volume (V1: the manifest, two agent
  * prompts, an import file, a skill with a 0o755 script), with an owner, an
  * editor without `project.connector.write` and `project.config.automerge`, a
- * filer who also lacks `project.agent.write`, and a governed agent session.
+ * filer who also lacks `project.agent.write`, an agent writer who lacks
+ * `project.file.write` instead, and a governed agent session.
  */
 async function workspace() {
   const label = `cvap-${++labels}`;
@@ -101,7 +120,8 @@ async function workspace() {
   const owner = crypto.randomUUID();
   const editor = crypto.randomUUID();
   const filer = crypto.randomUUID();
-  for (const [id, name] of [[owner, 'Synthetic Owner'], [editor, 'Synthetic Editor'], [filer, 'Synthetic Filer']] as const) {
+  const agentWriter = crypto.randomUUID();
+  for (const [id, name] of [[owner, 'Synthetic Owner'], [editor, 'Synthetic Editor'], [filer, 'Synthetic Filer'], [agentWriter, 'Synthetic Agent Writer']] as const) {
     await db.execute(sql`
       insert into auth.users (id, email, instance_id, aud, role, raw_user_meta_data)
       values (${id}::uuid, ${`cvap-${id.slice(0, 8)}@example.test`}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', ${JSON.stringify({ name })}::jsonb)`);
@@ -110,6 +130,7 @@ async function workspace() {
     { userId: owner, accountId, accountRole: 'owner' },
     { userId: editor, accountId, accountRole: 'member', isSuperAdmin: false },
     { userId: filer, accountId, accountRole: 'member', isSuperAdmin: false },
+    { userId: agentWriter, accountId, accountRole: 'member', isSuperAdmin: false },
   ]);
   // The editor: every Manager action except project.connector.write and project.config.automerge.
   const role = crypto.randomUUID();
@@ -135,6 +156,17 @@ async function workspace() {
   await db.execute(sql`
     insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
     values (${accountId}, 'user', ${filer}, ${filerRole}, 'project', ${projectId})`);
+  // The agent writer: the editor's actions without project.file.write (it keeps project.agent.write; no project.connector.write).
+  const agentWriterRole = crypto.randomUUID();
+  await db.execute(sql`
+    insert into kortix.roles (role_id, account_id, key, name, scope_type, is_system)
+    values (${agentWriterRole}, ${accountId}, ${`cvap-agents-${agentWriterRole.slice(0, 8)}`}, 'Agents without files', 'project', false)`);
+  await db.execute(sql`
+    insert into kortix.role_permissions (role_id, action)
+    select ${agentWriterRole}::uuid, action from kortix.role_permissions where role_id = ${role}::uuid and action <> 'project.file.write'`);
+  await db.execute(sql`
+    insert into kortix.role_assignments (account_id, principal_type, principal_id, role_id, scope_type, scope_id)
+    values (${accountId}, 'user', ${agentWriter}, ${agentWriterRole}, 'project', ${projectId})`);
   // A governed agent session of `worker`: it holds project.agent.write and project.file.write, no connector, no secret.
   const sessionId = crypto.randomUUID();
   await db.insert(projectSessions).values({ sessionId, accountId, projectId, branchName: `session-${sessionId.slice(0, 8)}`, agentName: 'worker', createdBy: owner });
@@ -153,7 +185,7 @@ async function workspace() {
   const person = (userId: string): Actor => ({ userId, accountId, credential: { kind: 'jwt' }, ctx: {} });
   const agent: Actor = { userId: owner, accountId, credential: await tokenCredential(token.tokenId, accountId, sessionId), ctx: {} };
   const volumeId = cv.volume.name;
-  return { projectId, project, volumeId, owner: person(owner), editor: person(editor), filer: person(filer), agent, sessionId, ownerId: owner };
+  return { projectId, project, volumeId, owner: person(owner), editor: person(editor), filer: person(filer), agentWriter: person(agentWriter), agent, sessionId, ownerId: owner };
 }
 
 type W = Awaited<ReturnType<typeof workspace>>;
@@ -168,7 +200,7 @@ const headOf = (w: W) => [...fake.volumes.get(w.volumeId)!.keys()].at(-1)!;
 const fileAtHead = (w: W, path: string) => fake.volumes.get(w.volumeId)!.get(headOf(w))!.get(path) ?? null;
 const writesSince = (mark: number) => fake.writes.slice(mark);
 const apply = (w: W, actor: Actor, c: ReturnType<typeof change>, authType?: string) =>
-  applyConfigChange(actor, w.project, c, { now: NOW, ...(authType ? { authType } : {}) });
+  applyConfigChange(actor, w.project, c, authType ? { now: NOW, authType, sessionPrincipal: false } : { now: NOW });
 const commitOutcomes = (mark: number) => writesSince(mark).filter((x) => x.op === 'commit').map((x) => x.outcome);
 /** The versions of the workspace that have a stored compile record. */
 const compiledVersions = async (w: W) =>
@@ -422,6 +454,20 @@ describe('write rights per path', () => {
     expect((await apply(w, w.filer, change({ 'skills/tool/SKILL.md': 'Tool, edited.\n' }))).status).toBe('applied');
   });
 
+  test('kortix.yaml takes only its section actions: an agent writer without file write edits the agents section; a connectors section answers 403 naming project.connector.write', async () => {
+    const w = await workspace();
+    expect((await authorize(w.agentWriter, 'project.file.write', { type: 'project', id: w.projectId })).allowed).toBe(false);
+    expect((await authorize(w.agentWriter, 'project.agent.write', { type: 'project', id: w.projectId })).allowed).toBe(true);
+    const edited = MANIFEST.replace('    connectors: []', '    description: Synthetic worker\n    connectors: []');
+    const r = await apply(w, w.agentWriter, change({ 'kortix.yaml': edited }, { message: 'describe worker' }));
+    expect(r).toMatchObject({ status: 'applied' });
+    if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+    const mark = fake.writes.length;
+    const denied = await apply(w, w.agentWriter, change({ 'kortix.yaml': `${edited}connectors: []\n` }, { base: r.version.id }));
+    expect(denied).toMatchObject({ status: 'refused', http_status: 403, action: 'project.connector.write' });
+    expect(writesSince(mark)).toEqual([]);
+  });
+
   test('a path that is no config path, or workspace content: 400 config_path_invalid naming it', async () => {
     const w = await workspace();
     const mark = fake.writes.length;
@@ -442,6 +488,16 @@ describe('file mode', () => {
     if (r.status !== 'applied') throw new Error(JSON.stringify(r));
     expect(fake.modesAt.get(r.version.id)?.get('skills/tool/run.sh')).toBe(0o755);
     expect(fake.modesAt.get(r.version.id)?.get('skills/tool/new.sh')).toBe(0o644);
+  });
+
+  test('a listing that names no mode: the mode comes from the stat at base (0o100755), and the 0o755 bit is kept', async () => {
+    const w = await workspace();
+    fake.listsNoMode = true;
+    const mark = fake.reads.length;
+    const r = await apply(w, w.owner, change({ 'skills/tool/run.sh': '#!/bin/sh\necho two\n' }));
+    if (r.status !== 'applied') throw new Error(JSON.stringify(r));
+    expect(fake.reads.slice(mark).filter((x) => x.route === 'stat')).toEqual([{ route: 'stat', path: '/skills/tool/run.sh', at: V1 }]);
+    expect(fake.modesAt.get(r.version.id)?.get('skills/tool/run.sh')).toBe(0o755);
   });
 
   test('another write changes only the mode of a path the change writes: 409 naming it', async () => {
@@ -466,6 +522,14 @@ describe('secret override parity', () => {
     const r = await applyConfigChange(w.owner, w.project, secret, { now: NOW, authType: 'supabase', sessionPrincipal: true });
     expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'config_secret_override_refused' });
     expect(writesSince(mark)).toEqual([]);
+  });
+
+  test('the type requires sessionPrincipal whenever authType is passed (checked by the typecheck)', () => {
+    const options = (o: Parameters<typeof applyConfigChange>[3]) => o;
+    // @ts-expect-error authType without sessionPrincipal: a caller cannot forget it.
+    expect(options({ authType: 'supabase' })).toEqual({ authType: 'supabase' });
+    expect(options({ authType: 'supabase', sessionPrincipal: false })).toEqual({ authType: 'supabase', sessionPrincipal: false });
+    expect(options({ now: NOW })).toEqual({ now: NOW });
   });
 });
 
@@ -517,9 +581,43 @@ describe('an unknown commit outcome', () => {
     const mark = fake.writes.length;
     await expect(apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }))).rejects.toMatchObject({ status: 503, code: 'config_save_unknown' });
     expect(commitOutcomes(mark)).toEqual(['fault_503', 'fault_503', 'fault_503']);
+    // 0.5 s before the second call, 1 s before the third.
+    expect(sleeps).toEqual([500, 1000]);
     expect(writesSince(mark).filter((x) => x.op === 'plan').length).toBe(1);
     expect(await compiledVersions(w)).toEqual([]);
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+describe('a merge pending on the volume', () => {
+  test('head_moved with merge_pending: wait 250 ms doubling until the head moves (after 1 s), without spending a save; applied on attempt 2', async () => {
+    const w = await workspace();
+    fake.mergePending = true;
+    let merged: string | null = null;
+    onSleep = (total) => {
+      if (total >= 1000 && !merged) {
+        merged = fake.land(w.volumeId, { 'agents/b.md': 'Merged.\n' });
+        fake.mergePending = false;
+      }
+    };
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }));
+    expect(r).toMatchObject({ status: 'applied' });
+    expect(sleeps).toEqual([250, 500, 1000]);
+    expect(writesSince(mark).filter((x) => x.op === 'plan').map((x) => x.base_id)).toEqual([V1, merged!]);
+    expect(versionIds(w).slice(-2)[0]).toBe(merged!);
+    expect(fileAtHead(w, 'agents/b.md')).toBe('Merged.\n');
+  });
+
+  test('a merge that never lands: the waits total 5 s, then the next attempt meets merge_pending and answers 503 config_busy, retryable', async () => {
+    const w = await workspace();
+    fake.mergePending = true;
+    const mark = fake.writes.length;
+    const r = await apply(w, w.owner, change({ 'agents/a.md': 'Edited.\n' }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 503, code: 'config_busy', retryable: true });
+    expect(sleeps).toEqual([250, 500, 1000, 2000, 1250]);
+    expect(writesSince(mark).filter((x) => x.op === 'plan').length).toBe(2);
+    expect(versionIds(w)).toEqual([V1]);
   });
 });
 
@@ -550,5 +648,56 @@ describe('after the save', () => {
     } finally {
       record.mockRestore();
     }
+  });
+
+  test('a reconcile fills the version before the writer records it (Platinum names no author): the writer\'s row replaces the author and the message', async () => {
+    const w = await workspace();
+    const one = await apply(w, w.owner, change({ 'agents/a.md': 'One.\n' }, { message: 'one' }));
+    if (one.status !== 'applied') throw new Error(JSON.stringify(one));
+    fake.dropAttribution = true;
+    const held = fake.holdCommitAnswer();
+    const saving = apply(w, w.owner, change({ 'agents/b.md': 'Two.\n' }, { base: one.version.id, message: 'two' }));
+    const landed = await held.landed;
+    await reconcileConfigHead((await findConfigVolume(w.projectId))!);
+    expect(await pathRows(w, landed)).toEqual([{ path: 'agents/b.md', kind: 'system', label: 'Kortix', message: '' }]);
+    held.release();
+    expect(await saving).toMatchObject({ status: 'applied', version: { id: landed } });
+    expect(await pathRows(w, landed)).toEqual([{ path: 'agents/b.md', kind: 'person', label: 'Synthetic Owner', message: 'two' }]);
+  });
+
+  test('a head that has path rows: the reconcile lists no versions, even when an older version has a later row time', async () => {
+    const w = await workspace();
+    const one = await apply(w, w.owner, change({ 'agents/a.md': 'One.\n' }, { message: 'one' }));
+    if (one.status !== 'applied') throw new Error(JSON.stringify(one));
+    // Another writer: its version time is Platinum's (2026-01-01), older than the API time of `one`'s rows.
+    const other = fake.land(w.volumeId, { 'agents/b.md': 'Other.\n' });
+    const cv = (await findConfigVolume(w.projectId))!;
+    await reconcileConfigHead(cv);
+    expect((await pathRows(w, other)).map((r) => r.path)).toEqual(['agents/b.md']);
+    const listings = spyOn(volumesApi, 'listVolumeCommits');
+    try {
+      await reconcileConfigHead(cv);
+      expect(listings).not.toHaveBeenCalled();
+    } finally {
+      listings.mockRestore();
+    }
+  });
+
+  test('30 versions with no path rows: each reconcile pages back to the newest indexed version and fills the oldest 10 first; three fill all 30', async () => {
+    const w = await workspace();
+    const one = await apply(w, w.owner, change({ 'agents/a.md': 'One.\n' }, { message: 'one' }));
+    if (one.status !== 'applied') throw new Error(JSON.stringify(one));
+    const landed = Array.from({ length: 30 }, (_, i) => fake.land(w.volumeId, { 'agents/b.md': `Version ${i + 1}.\n` }));
+    const cv = (await findConfigVolume(w.projectId))!;
+    const indexed = async () => {
+      const rows = await db.selectDistinct({ versionId: configVersionPaths.versionId }).from(configVersionPaths).where(eq(configVersionPaths.projectId, w.projectId));
+      const ids = new Set(rows.map((r) => r.versionId));
+      return landed.filter((id) => ids.has(id));
+    };
+    await reconcileConfigHead(cv);
+    expect(await indexed()).toEqual(landed.slice(0, 10));
+    await reconcileConfigHead(cv);
+    await reconcileConfigHead(cv);
+    expect(await indexed()).toEqual(landed);
   });
 });
