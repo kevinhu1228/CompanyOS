@@ -52,6 +52,7 @@ import { startSessionModelFallbackWorker, stopSessionModelFallbackWorker } from 
 import { startSpaceWatcher, stopSpaceWatcher } from './space-watcher';
 import { startSpaceMemoryJob, stopSpaceMemoryJob } from './space-memory';
 import { startGoalReconciler, stopGoalReconciler } from './goal-reconciler';
+import { startConfigGitExport, stopConfigGitExport } from './config-git-export';
 import { startEvalRunner, stopEvalRunner } from './eval-runner';
 import { startWorkspaceCacheBuilder, stopWorkspaceCacheBuilder } from './workspace-cache-builder';
 import { startSlackTurnGc, stopSlackTurnGc } from './slack-turn-gc';
@@ -154,6 +155,9 @@ export const JOBS: readonly Job[] = [
   // Goals (flag `goals`): finishes partial creates, repairs heartbeats, flags lost owners and stalled verifications.
   { ticks: { 'goal-reconciler': 10 * MIN }, start: startGoalReconciler, stop: stopGoalReconciler },
   { ticks: { 'eval-runner': 10 * MIN }, start: startEvalRunner, stop: stopEvalRunner },
+  // Config volumes (flag `config_volume`): each version becomes one git commit. Every 20 s, 10 projects × 20 versions per tick.
+  // Stale limit: 20 s between ticks + a tick of up to 10 projects' fetch, reads and push, with margin.
+  { ticks: { 'config-git-export': 15 * MIN }, start: startConfigGitExport, stop: stopConfigGitExport },
   // Workspace cache (flag `platinum_cache`): each project's daily rebuild by its recorded builder.
   { ticks: { 'workspace-cache-builder': 20 * MIN }, start: startWorkspaceCacheBuilder, stop: stopWorkspaceCacheBuilder },
   // Idle sessions off a fallback model once their own model serves again.

@@ -130,7 +130,7 @@ export async function readRemoteBranchTip(
  * order (downstream index construction must stay deterministic).
  */
 export async function hashBlobs(
-  files: Array<{ path: string; content: string }>,
+  files: Array<{ path: string; content: string | Uint8Array }>,
   tempDir: string,
   repoPath: string,
 ): Promise<Array<{ path: string; sha: string }>> {

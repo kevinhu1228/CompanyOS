@@ -10077,6 +10077,34 @@ export const configVersionPaths = kortixSchema.table('config_version_paths', {
   check('config_version_paths_path_bytes_check', sql`octet_length(${table.path}) <= 1024`),
 ]).enableRLS();
 
+/**
+ * The git export of a workspace's config volume (Config Volume Plan P7.1,
+ * apps/api/src/projects/config-git-export/): one row per project the export
+ * job looked at. Each version becomes one commit on the repository (managed:
+ * the default branch; the account's own: branch `kortix`). Git itself says
+ * what was exported (the `Kortix-Config-Version` trailer); this row is the
+ * status and the retry schedule. `last_error_code` is a class
+ * (`push_rejected`), never repository content or a remote's message.
+ */
+export const configGitExports = kortixSchema.table('config_git_exports', {
+  projectId: uuid('project_id').primaryKey().references(() => projects.projectId, { onDelete: 'cascade' }),
+  /** The newest version exported, as its commit's trailer names it. */
+  lastVersionId: text('last_version_id'),
+  /** The commit of {@link lastVersionId}. */
+  lastCommitSha: text('last_commit_sha'),
+  status: text('status').notNull(),
+  /** Failed runs in a row; 0 after a run that exported. */
+  attempts: integer('attempts').default(0).notNull(),
+  /** No run before this time; null: the next tick. */
+  nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+  lastErrorCode: text('last_error_code'),
+  /** The volume head when the row turned `failed`: a new head retries it. */
+  failedHeadVersionId: text('failed_head_version_id'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  check('config_git_exports_status_check', sql`${table.status} IN ('ok', 'retrying', 'failed', 'skipped')`),
+]).enableRLS();
+
 // Session sandboxes whose folder access narrowed but whose mounts could not be
 // brought in line yet (a hot detach the provider refused or never answered).
 // While a row is here the sync routes authorize that sandbox against what it

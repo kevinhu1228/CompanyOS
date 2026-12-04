@@ -197,6 +197,7 @@ export {
   configVolumes,
   configCompiled,
   configVersionPaths,
+  configGitExports,
   driveMountRevocations,
   driveConflicts,
   driveIndexEntries,

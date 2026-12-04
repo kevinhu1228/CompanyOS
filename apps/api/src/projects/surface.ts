@@ -100,6 +100,14 @@ export async function runEvalRunnerTick(now?: Date): Promise<number> {
   return tick(now);
 }
 
+// The config git export's tick (consumed by worker/jobs/config-git-export).
+// Loaded on the first tick, as the eval runner: the export reaches the git
+// writer and the config volume, which no other surface reader needs.
+export async function runConfigGitExportTick(now?: Date): Promise<number> {
+  const { runConfigGitExportTick: tick } = await import('./config-git-export/export');
+  return tick(now);
+}
+
 // A person's pins and archive (consumed by account erasure and offboarding).
 export { deleteMemberSessionStates, deleteUserSessionStates } from './lib/session-user-state';
 

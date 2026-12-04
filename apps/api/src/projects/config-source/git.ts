@@ -106,7 +106,7 @@ function assertChangePaths(write: ConfigWrite): void {
 
 /** Git refuses an author name with no usable character (`' '`, `'.'`): `commit-tree` exits 128. */
 const NAMED = /[\p{L}\p{N}]/u;
-function gitAuthorName(label: string): string {
+export function gitAuthorName(label: string): string {
   return NAMED.test(label) ? label : 'Kortix';
 }
 
