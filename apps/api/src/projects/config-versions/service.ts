@@ -80,7 +80,12 @@
  * path index lacks them) and the detail's files and diff. The detail hashes
  * each file as it reads it and keeps only the hash ({@link READ_CONCURRENCY}
  * files at once); it lists at most `CONFIG_VERSION_FILES_MAX` files
- * (`files_truncated`). It then reads the two sides of each changed path,
+ * (`files_truncated`). It hashes at most `CONFIG_VERSION_HASH_MAX_BYTES` of
+ * files by their listed sizes, in byte order: a file that does not fit in
+ * what is left, or whose size the listing does not name, is not read and is
+ * listed with `sha256: null`, its listed size and its mode; a later file that
+ * fits is still hashed. The diff's reads are not counted in that budget.
+ * It then reads the two sides of each changed path,
  * {@link READ_CONCURRENCY} paths ahead of the one it diffs (at most
  * 2 × (`READ_CONCURRENCY` + 1) files at once). Its text diffs are bounded in
  * event-loop time, diff CPU and patch bytes (`detail-diff.ts`); a detail in
@@ -97,6 +102,7 @@ import {
   CONFIG_FILE_NOT_TEXT_CODE,
   CONFIG_PATH_NOT_FOUND_CODE,
   CONFIG_VERSION_FILES_MAX,
+  CONFIG_VERSION_HASH_MAX_BYTES,
   CONFIG_VERSION_INVALID_CODE,
   CONFIG_VERSION_NO_PARENT_CODE,
   CONFIG_VERSION_NOT_FOUND_CODE,
@@ -276,7 +282,7 @@ const CONTENT_MEMO_MAX_BYTES = 32 * 1024 * 1024;
 /** The weight of a memo entry: the characters it holds, plus a fixed 32 per path for the object around each. */
 const weighPaths = (paths: string[]) => paths.reduce((n, path) => n + path.length + 32, 0);
 const weighContent = (content: VersionContent) =>
-  content.files.reduce((n, f) => n + f.path.length + f.sha256.length + 32, 0) + content.diff.reduce((n, d) => n + d.path.length + (d.patch?.length ?? 0) + 32, 0);
+  content.files.reduce((n, f) => n + f.path.length + (f.sha256?.length ?? 0) + 32, 0) + content.diff.reduce((n, d) => n + d.path.length + (d.patch?.length ?? 0) + 32, 0);
 
 // replica-local: versions never change; each replica keeps what it read of one, bounded by entries and bytes, and a miss reads Platinum again.
 const changedPathsMemo = new VersionMemo<string[]>({ entries: CHANGED_PATHS_MEMO_MAX, bytes: CHANGED_PATHS_MEMO_MAX_BYTES }, weighPaths);
@@ -388,21 +394,47 @@ async function treeAt(cv: ConfigVolume, at: string): Promise<Map<string, ConfigT
 const bytesOf = async (cv: ConfigVolume, at: string, tree: Map<string, ConfigTreeEntry>, path: string, signal?: AbortSignal): Promise<Uint8Array | null> =>
   tree.has(path) ? readConfigFileBytes(cv, path, { at, ...(signal ? { signal } : {}) }) : null;
 
+/** A listed size, or null when the listing names none. */
+const listedSize = (entry: ConfigTreeEntry | undefined) => (entry && entry.size !== null && Number.isFinite(entry.size) ? entry.size : null);
+
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const sameBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) => (a ?? null) === null || (b ?? null) === null ? (a ?? null) === (b ?? null) : Buffer.compare(a!, b!) === 0;
 
 /**
+ * The paths of `listed` (in byte order) whose listed sizes fit in
+ * `CONFIG_VERSION_HASH_MAX_BYTES`, taken in order: a file that does not fit in
+ * what is left is passed over, and a later one that fits is still taken. A
+ * file the listing names no size for is never taken: its read could not be
+ * counted.
+ */
+function filesToHash(listed: string[], tree: Map<string, ConfigTreeEntry>): Set<string> {
+  const taken = new Set<string>();
+  let left = CONFIG_VERSION_HASH_MAX_BYTES;
+  for (const path of listed) {
+    const size = listedSize(tree.get(path));
+    if (size === null || size > left) continue;
+    left -= size;
+    taken.add(path);
+  }
+  return taken;
+}
+
+/**
  * The files of version `id` (the first {@link CONFIG_VERSION_FILES_MAX} in
- * byte order, each hashed as it is read and its bytes dropped) and its diff
- * against `parent` for `changed` (each pair read, diffed and dropped, within
- * the bounds of `detail-diff.ts`).
+ * byte order; the ones {@link filesToHash} takes are hashed as they are read
+ * and their bytes dropped, the others are not read: `sha256` null, the listed
+ * size and mode) and its diff against `parent` for `changed` (each pair read,
+ * diffed and dropped, within the bounds of `detail-diff.ts`).
  */
 async function readVersionContent(cv: ConfigVolume, id: string, parent: string | null, changed: string[]): Promise<VersionContent> {
   const [tree, parentTree] = await Promise.all([treeAt(cv, id), parent ? treeAt(cv, parent) : Promise.resolve(new Map<string, ConfigTreeEntry>())]);
   const listed = [...tree.keys()].slice(0, CONFIG_VERSION_FILES_MAX);
+  const hashed = filesToHash(listed, tree);
   const files = await mapWithConcurrency(listed, READ_CONCURRENCY, async (path): Promise<ConfigVersionFile> => {
+    const mode = tree.get(path)?.mode ?? null;
+    if (!hashed.has(path)) return { path, sha256: null, size: listedSize(tree.get(path)), mode };
     const bytes = (await bytesOf(cv, id, tree, path))!;
-    return { path, sha256: sha256(bytes), size: bytes.byteLength, mode: tree.get(path)?.mode ?? null };
+    return { path, sha256: sha256(bytes), size: bytes.byteLength, mode };
   });
   const { diff, timeBound } = await diffVersionFiles(changed, READ_CONCURRENCY, async (path) => {
     const [before, after] = await Promise.all([parent ? bytesOf(cv, parent, parentTree, path) : Promise.resolve(null), bytesOf(cv, id, tree, path)]);
@@ -543,9 +575,6 @@ async function withinChangeBounds(count: () => Promise<void>): Promise<({ ok: fa
     throw err;
   }
 }
-
-/** A listed size, or null when the listing names none. */
-const listedSize = (entry: ConfigTreeEntry | undefined) => (entry && entry.size !== null && Number.isFinite(entry.size) ? entry.size : null);
 
 /** Whether the listings alone show that two files differ: one side only, or two known sizes that differ. */
 const listingsDiffer = (a: ConfigTreeEntry | undefined, b: ConfigTreeEntry | undefined) =>

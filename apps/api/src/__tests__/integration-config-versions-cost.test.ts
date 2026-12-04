@@ -14,6 +14,9 @@
  * - The detail lists at most `CONFIG_VERSION_FILES_MAX` files
  *   (`files_truncated`), and a detail in which a file hit a time bound of its
  *   diff is read again the next time (the clock is injected).
+ * - The detail hashes at most `CONFIG_VERSION_HASH_MAX_BYTES` of files by
+ *   their listed sizes, in byte order: a file past what is left, or with no
+ *   listed size, has `sha256: null` and is never read.
  * - A restore path that names no config file: 400 `config_path_invalid`.
  *
  * Big files share one buffer in the fake. Synthetic names only.
@@ -30,7 +33,7 @@ const { insertIntoView } = await import('./helpers/compat-views');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { resetConfigVersionMemo } = await import('../projects/config-versions/service');
 const { __setDetailDiffClockForTests } = await import('../projects/config-versions/detail-diff');
-const { CONFIG_CHANGE_MAX_BYTES, CONFIG_VERSION_FILES_MAX } = await import('@kortix/api-contract');
+const { CONFIG_CHANGE_MAX_BYTES, CONFIG_VERSION_FILES_MAX, CONFIG_VERSION_HASH_MAX_BYTES } = await import('@kortix/api-contract');
 
 const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 const MiB = 1024 * 1024;
@@ -106,8 +109,16 @@ async function workspace(versions: Record<string, Files>) {
     reads = fake.reads.length;
     writes = fake.writes.length;
   };
-  /** File reads since `mark()` (every path, or the ones `match` names), with the version each named. */
-  const fileReads = (match: (path: string) => boolean = () => true) => fake.reads.slice(reads).filter((r) => r.route === 'content' && match(r.path));
+  /**
+   * File reads of this workspace's versions since `mark()` (every path, or the
+   * ones `match` names), with the version each named. A read of another
+   * volume's version is not counted: an earlier test's save publishes a config
+   * release in the background, which reads every file at its new version.
+   */
+  const fileReads = (match: (path: string) => boolean = () => true) => {
+    const ours = new Set(fake.volumes.get(volumeId)!.keys());
+    return fake.reads.slice(reads).filter((r) => r.route === 'content' && r.at !== null && ours.has(r.at) && match(r.path));
+  };
   const plans = () => fake.writes.slice(writes).filter((w) => w.op === 'plan');
   return { volumeId, call, head, fileAtHead, mark, fileReads, plans };
 }
@@ -302,6 +313,43 @@ describe('detail: what it keeps', () => {
     expect(r.body.files[0].path).toBe('agents/editor.md');
     expect(r.body.files.at(-1).path).toBe(`many/${String(CONFIG_VERSION_FILES_MAX - 3).padStart(4, '0')}.md`);
     expect(r.body.diff.map((d: { path: string }) => d.path)).toEqual(['zz/last.md']);
+  });
+
+  test(`one detail hashes at most ${CONFIG_VERSION_HASH_MAX_BYTES} bytes of files, in byte order: a file past what is left, or with no listed size, has sha256 null and is never read; a later file that fits is hashed`, async () => {
+    const note = 'A note.\n';
+    // In byte order: agents/editor.md, docs/note.md, docs/unsized.md, then 1 MiB files under hash/ until one does not fit, 7 more past it, then kortix.yaml.
+    const fit = Math.floor((CONFIG_VERSION_HASH_MAX_BYTES - Buffer.byteLength(BASE['agents/editor.md']) - Buffer.byteLength(note)) / MiB);
+    const names = Array.from({ length: fit + 7 }, (_, i) => `hash/${String(i).padStart(3, '0')}.md`);
+    const tree: Files = { ...BASE, ...Object.fromEntries(names.map((path) => [path, A])), 'docs/unsized.md': 'No listed size.\n' };
+    // Only docs/note.md changes: the diff reads no other file.
+    const w = await workspace({ [V(1)]: tree, [V(2)]: { ...tree, 'docs/note.md': note } });
+    const past = names.slice(fit);
+    fake.unsized.add('docs/unsized.md');
+    fake.modes.set(past[1]!, 0o755);
+    try {
+      w.mark();
+      const r = await w.call('GET', `/config/versions/${V(2)}`);
+      expect(r.status).toBe(200);
+      const files = r.body.files as Array<{ path: string; sha256: string | null; size: number | null; mode: number | null }>;
+      const byPath = new Map(files.map((f) => [f.path, f]));
+      expect(files.filter((f) => f.sha256 === null).map((f) => f.path)).toEqual(['docs/unsized.md', ...past]);
+      expect(byPath.get('docs/unsized.md')).toEqual({ path: 'docs/unsized.md', sha256: null, size: null, mode: null });
+      // A file past the budget keeps its listed size and mode.
+      expect(byPath.get(past[0]!)).toEqual({ path: past[0], sha256: null, size: MiB, mode: null });
+      expect(byPath.get(past[1]!)).toEqual({ path: past[1], sha256: null, size: MiB, mode: 0o755 });
+      const hex = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
+      expect(byPath.get('kortix.yaml')!.sha256).toBe(hex(BASE['kortix.yaml']));
+      expect(byPath.get('docs/note.md')!.sha256).toBe(hex(note));
+      expect(byPath.get(names[fit - 1]!)!.sha256).toMatch(/^[0-9a-f]{64}$/);
+      const hashed = files.filter((f) => f.sha256 !== null);
+      expect(hashed.reduce((n, f) => n + f.size!, 0)).toBeLessThanOrEqual(CONFIG_VERSION_HASH_MAX_BYTES);
+      const unread = new Set(['/docs/unsized.md', ...past.map((path) => `/${path}`)]);
+      expect(w.fileReads((path) => unread.has(path))).toEqual([]);
+      expect(w.fileReads((path) => path.startsWith('/hash/'))).toHaveLength(fit);
+    } finally {
+      fake.unsized.delete('docs/unsized.md');
+      fake.modes.delete(past[1]!);
+    }
   });
 
   test('a detail in which a file hit the time budget of its diff is read again next time; one that did not is kept', async () => {

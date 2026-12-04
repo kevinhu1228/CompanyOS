@@ -25,6 +25,7 @@ import { createRoute, z } from '@hono/zod-openapi';
 import {
   CONFIG_VERSION_DIFF_MAX_BYTES,
   CONFIG_VERSION_FILES_MAX,
+  CONFIG_VERSION_HASH_MAX_BYTES,
   CONFIG_VERSIONS_PAGE_DEFAULT,
   CONFIG_VERSIONS_PAGE_MAX,
   CONFIG_VERSIONS_SCOPED_PAGE_MAX,
@@ -261,6 +262,7 @@ export function registerConfigVersionRoutes(): void {
       summary: 'Read one config version: its files and its diff',
       description:
         `The version, its files (sha256, size, mode; the first ${CONFIG_VERSION_FILES_MAX} in byte order, \`files_truncated\` when it holds more), and its diff against its parent: per path \`added\`, \`removed\` or \`changed\`, with a unified text diff for a text file under the bound (\`patch_omitted\` says why there is none). ` +
+        `Files are hashed in byte order while their listed sizes fit in ${CONFIG_VERSION_HASH_MAX_BYTES} bytes: a file that does not fit in what is left, or whose size the listing does not name, is not read and has \`sha256: null\` with its listed size and mode; a later file that fits is still hashed. ` +
         `The patches of one version hold at most ${CONFIG_VERSION_DIFF_MAX_BYTES} bytes in all, and its line diffs run within a time budget; a file past either has \`patch_omitted: "too_large"\`. ` +
         "Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out; when that scope applies and the config at the version or its parent cannot be read, the version lists no files. " +
         '400 `config_version_invalid` for a malformed id; 404 `config_version_not_found` for a version the config does not hold.',

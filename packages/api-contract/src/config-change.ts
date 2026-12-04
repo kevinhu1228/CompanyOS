@@ -201,6 +201,14 @@ export const CONFIG_VERSION_DIFF_TEXT_MAX_BYTES = 1024 * 1024;
  * its patch.
  */
 export const CONFIG_VERSION_DIFF_MAX_BYTES = 2 * 1024 * 1024;
+/**
+ * The most bytes of files one `GET /config/versions/:id` reads to hash, by
+ * their listed sizes. Files are hashed in byte order. A file that does not fit
+ * in what is left, or whose size the listing does not name, is not read: it is
+ * listed with `sha256: null`, its listed size and its mode. A later file that
+ * fits is still hashed. The diff's reads are not counted here.
+ */
+export const CONFIG_VERSION_HASH_MAX_BYTES = 64 * 1024 * 1024;
 
 /** One version in a list: who, why, when, the version before it and the paths it changed. */
 export const ConfigVersionEntrySchema = ConfigVersionSchema.extend({
@@ -220,11 +228,16 @@ export const ConfigVersionListSchema = z.object({
 });
 export type ConfigVersionList = z.infer<typeof ConfigVersionListSchema>;
 
-/** One file of a version: the sha256 of its bytes (hex), its size in bytes, and its permission bits (null when the store names none). */
+/**
+ * One file of a version: the sha256 of its bytes (hex), its size in bytes, and
+ * its permission bits (null when the store names none). `sha256` is null for
+ * a file past {@link CONFIG_VERSION_HASH_MAX_BYTES} or whose size the listing
+ * does not name; `size` is then the listed size, null when there is none.
+ */
 export const ConfigVersionFileSchema = z.object({
   path: z.string(),
-  sha256: z.string(),
-  size: z.number().int(),
+  sha256: z.string().nullable(),
+  size: z.number().int().nullable(),
   mode: z.number().int().nullable(),
 });
 export type ConfigVersionFile = z.infer<typeof ConfigVersionFileSchema>;
