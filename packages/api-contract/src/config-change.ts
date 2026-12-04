@@ -209,6 +209,15 @@ export const CONFIG_VERSION_DIFF_MAX_BYTES = 2 * 1024 * 1024;
  * fits is still hashed. The diff's reads are not counted here.
  */
 export const CONFIG_VERSION_HASH_MAX_BYTES = 64 * 1024 * 1024;
+/**
+ * The most bytes of files one `GET /config/versions/:id` reads to diff, by the
+ * listed sizes of both sides of each changed path, in byte order. A path whose
+ * two sizes together pass {@link CONFIG_VERSION_DIFF_TEXT_MAX_BYTES}, that does
+ * not fit in what is left, or that a listing names no size for, is not read:
+ * `patch_omitted: "too_large"`, its status from the two listings. A later path
+ * that fits is still read. The hash's reads are not counted here.
+ */
+export const CONFIG_VERSION_DIFF_READ_MAX_BYTES = 64 * 1024 * 1024;
 
 /** One version in a list: who, why, when, the version before it and the paths it changed. */
 export const ConfigVersionEntrySchema = ConfigVersionSchema.extend({
@@ -246,9 +255,10 @@ export type ConfigVersionFile = z.infer<typeof ConfigVersionFileSchema>;
  * One path a version changed against its parent. `patch`: the unified diff
  * (git's format, 3 lines of context); null with `patch_omitted`: `binary`, or
  * `too_large` for a file over {@link CONFIG_VERSION_DIFF_TEXT_MAX_BYTES}, a
+ * file the diff does not read ({@link CONFIG_VERSION_DIFF_READ_MAX_BYTES}), a
  * patch that does not fit in what is left of
  * {@link CONFIG_VERSION_DIFF_MAX_BYTES}, or a line diff that did not finish in
- * the detail's time budget.
+ * the detail's time budget. A file the diff does not read is never `binary`.
  */
 export const ConfigVersionDiffFileSchema = z.object({
   path: z.string(),

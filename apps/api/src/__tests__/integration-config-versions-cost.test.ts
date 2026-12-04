@@ -17,6 +17,10 @@
  * - The detail hashes at most `CONFIG_VERSION_HASH_MAX_BYTES` of files by
  *   their listed sizes, in byte order: a file past what is left, or with no
  *   listed size, has `sha256: null` and is never read.
+ * - The diff reads at most `CONFIG_VERSION_DIFF_READ_MAX_BYTES` by the listed
+ *   sizes of both sides, in byte order: a path past what is left, over
+ *   `CONFIG_VERSION_DIFF_TEXT_MAX_BYTES` by itself, or with no listed size, is
+ *   `too_large` and never read; a later path that fits is still read.
  * - A restore path that names no config file: 400 `config_path_invalid`.
  *
  * Big files share one buffer in the fake. Synthetic names only.
@@ -33,7 +37,13 @@ const { insertIntoView } = await import('./helpers/compat-views');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { resetConfigVersionMemo } = await import('../projects/config-versions/service');
 const { __setDetailDiffClockForTests } = await import('../projects/config-versions/detail-diff');
-const { CONFIG_CHANGE_MAX_BYTES, CONFIG_VERSION_FILES_MAX, CONFIG_VERSION_HASH_MAX_BYTES } = await import('@kortix/api-contract');
+const {
+  CONFIG_CHANGE_MAX_BYTES,
+  CONFIG_VERSION_DIFF_READ_MAX_BYTES,
+  CONFIG_VERSION_DIFF_TEXT_MAX_BYTES,
+  CONFIG_VERSION_FILES_MAX,
+  CONFIG_VERSION_HASH_MAX_BYTES,
+} = await import('@kortix/api-contract');
 
 const V = (n: number) => `vc_${String(n).padStart(26, '0')}`;
 const MiB = 1024 * 1024;
@@ -377,5 +387,52 @@ describe('detail: what it keeps', () => {
     w.mark();
     expect((await w.call('GET', `/config/versions/${V(2)}`)).body).toEqual(whole.body);
     expect(w.fileReads()).toEqual([]);
+  });
+});
+
+describe('detail: what its diff reads', () => {
+  test(`the diff reads at most ${CONFIG_VERSION_DIFF_READ_MAX_BYTES} bytes by listed sizes, in byte order: a path past what is left is too_large and never read; a later path that fits is read and has its patch`, async () => {
+    // Zero bytes: under the bound of one path, and binary, so a file the diff reads spends no patch or time budget.
+    const zeros = new Uint8Array(1_000_000);
+    const fit = Math.floor(CONFIG_VERSION_DIFF_READ_MAX_BYTES / zeros.byteLength);
+    const added = Array.from({ length: fit + 3 }, (_, i) => `add/${String(i).padStart(3, '0')}.md`);
+    // In byte order the diff meets every add/ file, then zz/small.md.
+    const w = await workspace({ [V(1)]: BASE, [V(2)]: { ...BASE, ...Object.fromEntries(added.map((path) => [path, zeros])), 'zz/small.md': 'Small.\n' } });
+    w.mark();
+    const r = await w.call('GET', `/config/versions/${V(2)}`);
+    expect(r.status).toBe(200);
+    // The hash reads each file it hashes once (its sha256 is set); every other read of a path is the diff's.
+    const hashed = new Set((r.body.files as Array<{ path: string; sha256: string | null }>).filter((f) => f.sha256 !== null).map((f) => f.path));
+    const diffReads = (path: string) => w.fileReads((p) => p === `/${path}`).length - (hashed.has(path) ? 1 : 0);
+    expect(added.map(diffReads)).toEqual(added.map((_, i) => (i < fit ? 1 : 0)));
+    expect(diffReads('zz/small.md')).toBe(1);
+    expect(r.body.diff).toEqual([
+      ...added.map((path, i) => ({ path, status: 'added', patch: null, patch_omitted: i < fit ? 'binary' : 'too_large' })),
+      { path: 'zz/small.md', status: 'added', patch: expect.stringContaining('+Small.'), patch_omitted: null },
+    ]);
+  });
+
+  test(`a path whose two listed sizes pass ${CONFIG_VERSION_DIFF_TEXT_MAX_BYTES} bytes together, or that a listing names no size for, is too_large with its status from the listings, and the diff never reads it`, async () => {
+    // 600,000 bytes on each side: each side under the bound, both together over it.
+    const w = await workspace({
+      [V(1)]: { ...BASE, 'docs/big.md': new Uint8Array(600_000).fill(0x78), 'docs/gone.md': B_LONGER },
+      [V(2)]: { ...BASE, 'docs/big.md': new Uint8Array(600_000).fill(0x79), 'docs/unsized.md': 'No listed size.\n' },
+    });
+    fake.unsized.add('docs/unsized.md');
+    try {
+      w.mark();
+      const r = await w.call('GET', `/config/versions/${V(2)}`);
+      expect(r.status).toBe(200);
+      // One read under docs/: the hash's, of docs/big.md at the version (its sha256 is set).
+      expect(w.fileReads((path) => path.startsWith('/docs/'))).toEqual([{ route: 'content', path: '/docs/big.md', at: V(2) }]);
+      expect(r.body.files.find((f: { path: string }) => f.path === 'docs/big.md').sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(r.body.diff).toEqual([
+        { path: 'docs/big.md', status: 'changed', patch: null, patch_omitted: 'too_large' },
+        { path: 'docs/gone.md', status: 'removed', patch: null, patch_omitted: 'too_large' },
+        { path: 'docs/unsized.md', status: 'added', patch: null, patch_omitted: 'too_large' },
+      ]);
+    } finally {
+      fake.unsized.delete('docs/unsized.md');
+    }
   });
 });

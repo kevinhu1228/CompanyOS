@@ -85,8 +85,13 @@
  * what is left, or whose size the listing does not name, is not read and is
  * listed with `sha256: null`, its listed size and its mode; a later file that
  * fits is still hashed. The diff's reads are not counted in that budget.
- * It then reads the two sides of each changed path,
- * {@link READ_CONCURRENCY} paths ahead of the one it diffs (at most
+ * The diff reads at most `CONFIG_VERSION_DIFF_READ_MAX_BYTES` by the listed
+ * sizes of both sides of each changed path, in byte order: a path whose two
+ * sizes together pass `CONFIG_VERSION_DIFF_TEXT_MAX_BYTES`, that does not fit
+ * in what is left, or that a listing names no size for, is not read and is
+ * `too_large` with its status from the listings; a later path that fits is
+ * still read ({@link diffReads}). It reads the two sides of each path it
+ * takes, {@link READ_CONCURRENCY} paths ahead of the one it diffs (at most
  * 2 × (`READ_CONCURRENCY` + 1) files at once). Its text diffs are bounded in
  * event-loop time, diff CPU and patch bytes (`detail-diff.ts`); a detail in
  * which a file hit a time bound is never kept. The list and the detail read
@@ -101,6 +106,8 @@ import {
   CONFIG_FILE_HIDDEN_CODE,
   CONFIG_FILE_NOT_TEXT_CODE,
   CONFIG_PATH_NOT_FOUND_CODE,
+  CONFIG_VERSION_DIFF_READ_MAX_BYTES,
+  CONFIG_VERSION_DIFF_TEXT_MAX_BYTES,
   CONFIG_VERSION_FILES_MAX,
   CONFIG_VERSION_HASH_MAX_BYTES,
   CONFIG_VERSION_INVALID_CODE,
@@ -420,11 +427,41 @@ function filesToHash(listed: string[], tree: Map<string, ConfigTreeEntry>): Set<
 }
 
 /**
+ * The paths of `changed` (in byte order) the diff reads, by the listed sizes
+ * of both sides (an absent side is 0 bytes), taken in order while they fit in
+ * `CONFIG_VERSION_DIFF_READ_MAX_BYTES`. A path whose two sizes together pass
+ * `CONFIG_VERSION_DIFF_TEXT_MAX_BYTES` (its entry would be `too_large` once
+ * read), that does not fit in what is left, or that a listing names no size
+ * for (its read could not be counted) is not read: its entry is `too_large`,
+ * its status from the two listings. A later path that fits is still read. A
+ * path neither listing names (a folder entry of the path index) has no entry.
+ */
+function diffReads(changed: readonly string[], parentTree: Map<string, ConfigTreeEntry>, tree: Map<string, ConfigTreeEntry>) {
+  const read: string[] = [];
+  const unread = new Map<string, ConfigVersionDiffFile>();
+  let left = CONFIG_VERSION_DIFF_READ_MAX_BYTES;
+  for (const path of changed) {
+    const [before, after] = [parentTree.get(path), tree.get(path)];
+    if (!before && !after) continue;
+    const [b, a] = [before ? listedSize(before) : 0, after ? listedSize(after) : 0];
+    const bytes = b === null || a === null ? Number.POSITIVE_INFINITY : b + a;
+    if (bytes <= CONFIG_VERSION_DIFF_TEXT_MAX_BYTES && bytes <= left) {
+      left -= bytes;
+      read.push(path);
+      continue;
+    }
+    unread.set(path, { path, status: !before ? 'added' : !after ? 'removed' : 'changed', patch: null, patch_omitted: 'too_large' });
+  }
+  return { read, unread };
+}
+
+/**
  * The files of version `id` (the first {@link CONFIG_VERSION_FILES_MAX} in
  * byte order; the ones {@link filesToHash} takes are hashed as they are read
  * and their bytes dropped, the others are not read: `sha256` null, the listed
- * size and mode) and its diff against `parent` for `changed` (each pair read,
- * diffed and dropped, within the bounds of `detail-diff.ts`).
+ * size and mode) and its diff against `parent` for `changed`: the paths
+ * {@link diffReads} takes are read in pairs, diffed and dropped, within the
+ * bounds of `detail-diff.ts`; the others are `too_large` unread.
  */
 async function readVersionContent(cv: ConfigVolume, id: string, parent: string | null, changed: string[]): Promise<VersionContent> {
   const [tree, parentTree] = await Promise.all([treeAt(cv, id), parent ? treeAt(cv, parent) : Promise.resolve(new Map<string, ConfigTreeEntry>())]);
@@ -436,11 +473,13 @@ async function readVersionContent(cv: ConfigVolume, id: string, parent: string |
     const bytes = (await bytesOf(cv, id, tree, path))!;
     return { path, sha256: sha256(bytes), size: bytes.byteLength, mode };
   });
-  const { diff, timeBound } = await diffVersionFiles(changed, READ_CONCURRENCY, async (path) => {
+  const plan = diffReads(changed, parentTree, tree);
+  const { diff, timeBound } = await diffVersionFiles(plan.read, READ_CONCURRENCY, async (path) => {
     const [before, after] = await Promise.all([parent ? bytesOf(cv, parent, parentTree, path) : Promise.resolve(null), bytesOf(cv, id, tree, path)]);
     return { path, before, after, modes: [parentTree.get(path)?.mode, tree.get(path)?.mode] };
   });
-  return { files, filesTruncated: tree.size > listed.length, diff, complete: !timeBound };
+  const entries = new Map([...plan.unread, ...diff.map((d) => [d.path, d] as const)]);
+  return { files, filesTruncated: tree.size > listed.length, diff: changed.flatMap((path) => entries.get(path) ?? []), complete: !timeBound };
 }
 
 /**
