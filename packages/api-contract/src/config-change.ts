@@ -155,3 +155,95 @@ export const ConfigChangeRefusedSchema = z.object({
   retryable: z.boolean().optional(),
 });
 export type ConfigChangeRefused = z.infer<typeof ConfigChangeRefusedSchema>;
+
+// ─── The config version routes (Config Volume Plan P4.3) ────────────────────
+
+/** `POST /config/changes`, `/config/restore` and `/config/versions/:id/revert` on a workspace whose config is in git: 409. */
+export const CONFIG_VOLUME_OFF_CODE = 'config_volume_off';
+/** An agent session's change that may not land without review (no `change_request_automerge`, or the agent lacks `project.config.automerge`): 409, nothing saved. */
+export const CONFIG_CHANGE_NEEDS_REVIEW_CODE = 'config_change_needs_review';
+/** A version id the config volume does not hold: 404. */
+export const CONFIG_VERSION_NOT_FOUND_CODE = 'config_version_not_found';
+/** A version id that is not one (`vc_` and 26 characters): 400. */
+export const CONFIG_VERSION_INVALID_CODE = 'config_version_invalid';
+
+/** Versions per page of `GET /config/versions` when `limit` is not sent, and the most one page holds. */
+export const CONFIG_VERSIONS_PAGE_DEFAULT = 20;
+export const CONFIG_VERSIONS_PAGE_MAX = 100;
+/**
+ * The most bytes, both sides together, of a file whose change
+ * `GET /config/versions/:id` answers as a unified text diff. Over it, or for a
+ * file with a NUL byte in its first 8,000 bytes, `patch` is null.
+ */
+export const CONFIG_VERSION_DIFF_TEXT_MAX_BYTES = 1024 * 1024;
+
+/** One version in a list: who, why, when, the version before it and the paths it changed. */
+export const ConfigVersionEntrySchema = ConfigVersionSchema.extend({
+  /** The version before it; null for the volume's first version. */
+  parent_id: z.string().nullable(),
+  /** The paths it changed against `parent_id`, in byte order. */
+  paths: z.array(z.string()),
+});
+export type ConfigVersionEntry = z.infer<typeof ConfigVersionEntrySchema>;
+
+/** `GET /config/versions`: newest first; send `next_cursor` as `cursor` for the next page (null on the last). */
+export const ConfigVersionListSchema = z.object({
+  versions: z.array(ConfigVersionEntrySchema),
+  next_cursor: z.string().nullable(),
+});
+export type ConfigVersionList = z.infer<typeof ConfigVersionListSchema>;
+
+/** One file of a version: the sha256 of its bytes (hex), its size in bytes, and its permission bits (null when the store names none). */
+export const ConfigVersionFileSchema = z.object({
+  path: z.string(),
+  sha256: z.string(),
+  size: z.number().int(),
+  mode: z.number().int().nullable(),
+});
+export type ConfigVersionFile = z.infer<typeof ConfigVersionFileSchema>;
+
+/**
+ * One path a version changed against its parent. `patch`: the unified diff
+ * (git's format, 3 lines of context); null with `patch_omitted` for a binary
+ * file or one over {@link CONFIG_VERSION_DIFF_TEXT_MAX_BYTES}.
+ */
+export const ConfigVersionDiffFileSchema = z.object({
+  path: z.string(),
+  status: z.enum(['added', 'removed', 'changed']),
+  patch: z.string().nullable(),
+  patch_omitted: z.enum(['binary', 'too_large']).nullable(),
+});
+export type ConfigVersionDiffFile = z.infer<typeof ConfigVersionDiffFileSchema>;
+
+/** `GET /config/versions/:id`: the version, every file it holds, and its diff against its parent. */
+export const ConfigVersionDetailSchema = z.object({
+  version: ConfigVersionEntrySchema,
+  files: z.array(ConfigVersionFileSchema),
+  diff: z.array(ConfigVersionDiffFileSchema),
+});
+export type ConfigVersionDetail = z.infer<typeof ConfigVersionDetailSchema>;
+
+/** A message a caller adds to a restore or a revert: after the generated first line. */
+const ConfigCallerMessageSchema = z.string().refine((message) => new TextEncoder().encode(message).byteLength <= CONFIG_CHANGE_MAX_MESSAGE_BYTES - 1024, {
+  message: `A caller's message holds at most ${CONFIG_CHANGE_MAX_MESSAGE_BYTES - 1024} bytes.`,
+});
+
+/** `POST /config/restore`: make the head equal to `version` for `paths` (every path when omitted), as one new version. */
+export const ConfigRestoreRequestSchema = z.object({
+  version: ConfigVersionIdSchema,
+  paths: z.array(ConfigChangePathSchema).min(1).max(CONFIG_CHANGE_MAX_PATHS).optional(),
+  message: ConfigCallerMessageSchema.optional(),
+});
+export type ConfigRestoreRequest = z.infer<typeof ConfigRestoreRequestSchema>;
+
+/** `POST /config/versions/:id/revert`: undo version `:id` on the head, as one new version. */
+export const ConfigRevertRequestSchema = z.object({
+  message: ConfigCallerMessageSchema.optional(),
+});
+export type ConfigRevertRequest = z.infer<typeof ConfigRevertRequestSchema>;
+
+/** A write route's 200: the version the head is now; `noop` when the change equals the head and no version was made. */
+export const ConfigChangeResultSchema = ConfigChangeAppliedSchema.extend({
+  noop: z.boolean(),
+});
+export type ConfigChangeResult = z.infer<typeof ConfigChangeResultSchema>;
