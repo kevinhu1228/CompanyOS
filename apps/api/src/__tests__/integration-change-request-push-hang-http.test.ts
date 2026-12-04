@@ -33,8 +33,12 @@ const GIT_TIMEOUT_MS = 30_000;
 
 /** The fake clock: milliseconds the hanging remote and the pauses used. */
 let fakeNow = 0;
-/** `hang`: every push and tip read times out. `took`: the push lands on the remote, then times out. */
-let remote: 'answers' | 'hang' | 'took' = 'answers';
+/**
+ * `hang`: every push and tip read times out. `took`: the push lands on the
+ * remote, then times out. `took-silent`: the push lands, then times out, and
+ * the tip read after it gives no answer either.
+ */
+let remote: 'answers' | 'hang' | 'took' | 'took-silent' = 'answers';
 let pushes = 0;
 
 const timedOut = (args: readonly string[]) =>
@@ -50,12 +54,12 @@ mock.module('../projects/git/commit-writer', () => ({
   authGitPush: async (...args: Parameters<typeof realAuthGitPush>) => {
     if (remote === 'answers') return realAuthGitPush(...args);
     pushes += 1;
-    if (remote === 'took') await realAuthGitPush(...args);
+    if (remote === 'took' || remote === 'took-silent') await realAuthGitPush(...args);
     fakeNow += (args as unknown[])[3] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[3]);
     throw timedOut(args[2]);
   },
   readRemoteBranchTip: async (...args: Parameters<typeof realReadRemoteBranchTip>) => {
-    if (remote !== 'hang') return realReadRemoteBranchTip(...args);
+    if (remote !== 'hang' && remote !== 'took-silent') return realReadRemoteBranchTip(...args);
     fakeNow += (args as unknown[])[4] === undefined ? GIT_TIMEOUT_MS : Number((args as unknown[])[4]);
     return undefined;
   },
@@ -133,7 +137,7 @@ async function openRequest(number: number, file: string): Promise<void> {
 }
 
 /** Runs `request` against a hanging remote; returns the answer and the fake time the move used. */
-async function againstHangingRemote(kind: 'hang' | 'took', request: () => Response | Promise<Response>) {
+async function againstHangingRemote(kind: 'hang' | 'took' | 'took-silent', request: () => Response | Promise<Response>) {
   remote = kind;
   pushes = 0;
   fakeNow = 0;
@@ -205,6 +209,56 @@ describe('a merge whose push reaches a remote that hangs', () => {
     expect(used).toBeLessThanOrEqual(MOVE_BOUND_MS);
     expect(mainTip()).toBe(body.merge!.merge_commit_sha);
     expect((await rowOf(2)).mergeCommitSha).toBe(mainTip());
+  });
+});
+
+describe('a merge that landed on the remote while the route answered 503', () => {
+  /**
+   * The push lands, git times out, and the tip read after it gives no answer:
+   * the route cannot know the move landed and answers 503. The retry finds the
+   * commit the merge stored before its push on the base, records that merge
+   * and answers it: no second merge commit, no 409.
+   */
+  async function landedWhileUnavailable(number: number) {
+    const before = mainTip();
+    const { res } = await againstHangingRemote('took-silent', () => post(`${number}/merge`));
+    const body = (await res.json()) as { code?: string };
+    expect(res.status, JSON.stringify(body)).toBe(503);
+    expect(body.code).toBe('git_mirror_unavailable');
+    const landed = mainTip();
+    expect(landed).not.toBe(before);
+    expect((await rowOf(number)).status).toBe('open');
+
+    const retry = await post(`${number}/merge`);
+    const merged = (await retry.json()) as { merge: { merge_commit_sha: string; fast_forward: boolean; base_sha_before: string } };
+    expect(retry.status, JSON.stringify(merged)).toBe(200);
+    expect(merged.merge.merge_commit_sha).toBe(landed);
+    expect(merged.merge.base_sha_before).toBe(before);
+    // Nothing new on the base: the retry recorded the move that landed.
+    expect(mainTip()).toBe(landed);
+    const row = await rowOf(number);
+    expect(row.status).toBe('merged');
+    expect(row.mergeCommitSha).toBe(landed);
+    expect(row.baseCommitSha).toBe(before);
+    expect(Object.keys(row.metadata ?? {})).not.toContain('merge_pending');
+    return merged.merge;
+  }
+
+  test('a fast-forward: the retry answers 200 with the head that landed', async () => {
+    await openRequest(4, 'feature-4.txt');
+    const head = git(upstream.repoUrl, 'rev-parse', 'cr-4').trim();
+    const merge = await landedWhileUnavailable(4);
+    expect(merge.fast_forward).toBe(true);
+    expect(merge.merge_commit_sha).toBe(head);
+  });
+
+  test('a merge commit: the retry answers 200 with the merge commit that landed, and no second one', async () => {
+    await openRequest(5, 'feature-5.txt');
+    // main moves after the branch was cut: the merge needs a merge commit.
+    pushCommit('main', 'direct-5.txt');
+    const merge = await landedWhileUnavailable(5);
+    expect(merge.fast_forward).toBe(false);
+    expect(git(upstream.repoUrl, 'log', '-1', '--format=%P', 'main').trim().split(' ')).toHaveLength(2);
   });
 });
 

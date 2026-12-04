@@ -666,6 +666,7 @@ export async function mergeBranches(
 
   // Fast-forward: just advance base to head and push.
   if (mergeBase === baseShaBefore) {
+    await options.beforeMove?.({ commitSha: headSha, baseShaBefore, headSha, fastForward: true });
     await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, headSha, { pushBudgetMs: options.pushBudgetMs });
     return {
       merge_commit_sha: headSha,
@@ -709,6 +710,7 @@ export async function mergeBranches(
     throw new Error('commit-tree did not return a valid commit SHA');
   }
 
+  await options.beforeMove?.({ commitSha: mergeCommitSha, baseShaBefore, headSha, fastForward: false });
   await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, mergeCommitSha, { pushBudgetMs: options.pushBudgetMs });
 
   return {
