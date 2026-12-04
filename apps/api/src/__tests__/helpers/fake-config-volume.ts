@@ -13,8 +13,9 @@
  * A route or method this fake does not serve answers `501 fake_route_missing`,
  * never a 400: the reader takes a 400 as Platinum's path rule ("no such path"),
  * and a test could pass for that wrong reason.
- * `inject` answers a matching call instead (a fault); `gate` holds every call,
- * or each call it matches, until the test releases it.
+ * `inject` answers a matching call instead (a fault), at any version or at
+ * the one it names; `gate` holds every call, or each call it matches, until
+ * the test releases it.
  *
  * A request's `signal` acts as on fetch: a request whose signal aborted is
  * never sent (no call is recorded), and a held call fails when its signal
@@ -118,8 +119,8 @@ export interface FakePlatinum {
   /** The most calls in flight at once since `resetInFlight()`. */
   readonly maxInFlight: number;
   resetInFlight(): void;
-  /** Answer the first call that matches, `times` times, with `status` and `code`. */
-  inject(match: RegExp, status: number, code: string, times?: number): void;
+  /** Answer the first call that matches (and names version `at`, when given), `times` times, with `status` and `code`. */
+  inject(match: RegExp, status: number, code: string, times?: number, opts?: { at?: string }): void;
   /** Drop every injected fault. */
   clearFaults(): void;
   /**
@@ -225,7 +226,7 @@ export function fakePlatinum(): FakePlatinum {
   let inFlight = 0;
   let maxInFlight = 0;
   const state = { slow: false };
-  let faults: Array<{ match: RegExp; status: number; code: string; times: number }> = [];
+  let faults: Array<{ match: RegExp; status: number; code: string; times: number; at?: string }> = [];
   let held: { match: RegExp | null; queue: Array<() => void>; ignoreAbort: boolean } | null = null;
   const realFetch = globalThis.fetch;
   const original = { PLATINUM_API_URL: config.PLATINUM_API_URL, PLATINUM_API_KEY: config.PLATINUM_API_KEY };
@@ -388,7 +389,7 @@ export function fakePlatinum(): FakePlatinum {
     calls.push(call);
     reads.push({ route, path, at: url.searchParams.get('at') });
     if (held && (!held.match || held.match.test(call))) await hold(held.queue, held.ignoreAbort ? undefined : signal);
-    const fault = faults.find((f) => f.times > 0 && f.match.test(call));
+    const fault = faults.find((f) => f.times > 0 && f.match.test(call) && (f.at === undefined || f.at === url.searchParams.get('at')));
     if (fault) {
       fault.times--;
       return refuse(fault.status, fault.code);
@@ -521,8 +522,8 @@ export function fakePlatinum(): FakePlatinum {
     resetInFlight() {
       maxInFlight = inFlight;
     },
-    inject(match, status, code, times = 1) {
-      faults.push({ match, status, code, times });
+    inject(match, status, code, times = 1, opts = {}) {
+      faults.push({ match, status, code, times, ...(opts.at !== undefined ? { at: opts.at } : {}) });
     },
     clearFaults() {
       faults = [];

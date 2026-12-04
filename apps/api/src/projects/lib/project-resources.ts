@@ -407,18 +407,20 @@ const VERSION_CONFIG_READS_AT_ONCE = 4;
 
 /**
  * {@link resourceDenierAtRef} for many versions at once (a list of config
- * versions): the head config is read once, and the config at each of `refs`
- * once, at most `max` of them. Null when the scope does not apply to the
- * caller. `at(ref)` answers the denier of a read at that ref (the head
- * config's and the ref's; null when neither denies a path), or `undefined`
- * when the ref's config failed to load or `ref` is past `max`: the caller
- * cannot decide that ref's paths and hides them.
+ * versions), failing closed: the head config is read once, and the config at
+ * each of `refs` once, at most `max` of them. Null when the scope does not
+ * apply to the caller. `head`: the head config's denier (null when it denies
+ * no path, or when the head config fails to load, as
+ * {@link resourceDenierForRequest}). `at(ref)` answers the denier of a read at
+ * that ref (the head config's and the ref's; null when neither denies a
+ * path), or `undefined` when the ref's config failed to load or `ref` is past
+ * `max`: the caller cannot decide that ref's paths and hides them.
  */
 export async function resourceDeniersAtVersions(
   ctx: ScopedRequest,
   refs: string[],
   max: number,
-): Promise<{ at: (ref: string) => ResourceDenier | null | undefined } | null> {
+): Promise<{ head: ResourceDenier | null; at: (ref: string) => ResourceDenier | null | undefined } | null> {
   if (!(await scopeApplies(ctx))) return null;
   const scope = await headScope(ctx);
   const head = scope && buildResourceDenier(scope.config, scope.okAgents, scope.okSkills);
@@ -437,6 +439,7 @@ export async function resourceDeniersAtVersions(
     }));
   }
   return {
+    head,
     at: (ref) => {
       if (ref === ctx.row.defaultBranch) return head;
       const atRef = loaded.get(ref);

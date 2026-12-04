@@ -194,6 +194,13 @@ export const CONFIG_VERSION_FILES_MAX = 1000;
  * file with a NUL byte in its first 8,000 bytes, `patch` is null.
  */
 export const CONFIG_VERSION_DIFF_TEXT_MAX_BYTES = 1024 * 1024;
+/**
+ * The most bytes of patch text one `GET /config/versions/:id` answers in all.
+ * Files are diffed in byte order; a file whose patch does not fit in what is
+ * left has `patch_omitted: "too_large"`, and a later file that fits still has
+ * its patch.
+ */
+export const CONFIG_VERSION_DIFF_MAX_BYTES = 2 * 1024 * 1024;
 
 /** One version in a list: who, why, when, the version before it and the paths it changed. */
 export const ConfigVersionEntrySchema = ConfigVersionSchema.extend({
@@ -224,8 +231,11 @@ export type ConfigVersionFile = z.infer<typeof ConfigVersionFileSchema>;
 
 /**
  * One path a version changed against its parent. `patch`: the unified diff
- * (git's format, 3 lines of context); null with `patch_omitted` for a binary
- * file or one over {@link CONFIG_VERSION_DIFF_TEXT_MAX_BYTES}.
+ * (git's format, 3 lines of context); null with `patch_omitted`: `binary`, or
+ * `too_large` for a file over {@link CONFIG_VERSION_DIFF_TEXT_MAX_BYTES}, a
+ * patch that does not fit in what is left of
+ * {@link CONFIG_VERSION_DIFF_MAX_BYTES}, or a line diff that did not finish in
+ * the detail's time budget.
  */
 export const ConfigVersionDiffFileSchema = z.object({
   path: z.string(),

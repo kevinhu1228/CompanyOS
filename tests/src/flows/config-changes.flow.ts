@@ -494,11 +494,11 @@ flow(
       });
 
       let restoredOne = "";
-      await ctx.step("restore prompts/a.md to the import → 200, message `Restore prompts/a.md to <import>`; only a.md changed: A1, b.md still B2", async () => {
+      await ctx.step("restore prompts/a.md to the import → 200, message `Restore 1 path to <import>` (no path named); only a.md changed: A1, b.md still B2", async () => {
         const r = await w.restore(owner, { version: w.imported, paths: ["prompts/a.md"] });
         r.status(200);
         const result = r.json<Result>();
-        check(result.noop === false && result.version.message === `Restore prompts/a.md to ${w.imported}`, "the restore", result);
+        check(result.noop === false && result.version.message === `Restore 1 path to ${w.imported}`, "the restore", result);
         restoredOne = result.version.id;
         const detail = await w.detail(restoredOne);
         check(detail.version.parent_id === edited, "its parent is the edit", detail.version);

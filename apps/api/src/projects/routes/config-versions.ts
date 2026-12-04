@@ -12,7 +12,9 @@
  *
  * Reads take the read permission of `GET /files` (`project.file.read`) and
  * hide the paths the caller's agent and skill scope hides at the head and at
- * the versions they read (`resourceDenierAtRef`, as `GET /commits/:sha`).
+ * the versions they read (`resourceDeniersAtVersions`), failing closed: a
+ * version whose config cannot be read shows none of its paths to a caller
+ * the scope applies to.
  * Writes load the project for read, take `project.file.read` too (a write
  * reads the files it restores or reverts), keep an agent session inside its
  * workspace, then ask `directApplyRefusal` who may save directly; the service
@@ -21,6 +23,7 @@
  */
 import { createRoute, z } from '@hono/zod-openapi';
 import {
+  CONFIG_VERSION_DIFF_MAX_BYTES,
   CONFIG_VERSION_FILES_MAX,
   CONFIG_VERSIONS_PAGE_DEFAULT,
   CONFIG_VERSIONS_PAGE_MAX,
@@ -60,7 +63,7 @@ import {
 import { projectsApp } from '../lib/app';
 import { servedConfigVolume } from '../lib/config-volume-files';
 import { assertProjectCapability, loadProjectForUser } from '../lib/http-project-access';
-import { resourceDenierAtRef, resourceDeniersAtVersions, resourceScopeApplies } from '../lib/project-resources';
+import { resourceDeniersAtVersions, resourceScopeApplies, type ResourceDenier } from '../lib/project-resources';
 
 type Loaded = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 
@@ -106,11 +109,21 @@ const scopeContext = (c: Context<AppEnv>, loaded: Loaded) => ({
   row: loaded.row,
 });
 
-/** The caller's scope at the head and at `refs` (a version and its parent), as `GET /commits/:sha` builds it. */
+/**
+ * The caller's scope at the head and at `refs` (a version and its parent), as
+ * `GET /commits/:sha` builds it, failing closed: when the config at one of
+ * `refs` cannot be read, every path is hidden (as the list hides that
+ * version's paths). Reads then show none of the version's files; a write
+ * that touches a path answers 404, and a restore of every path restores none.
+ */
 function hiddenAt(c: Context<AppEnv>, loaded: Loaded): ScopeAt {
   return async (refs) => {
-    const denier = await resourceDenierAtRef(scopeContext(c, loaded), async () => refs);
-    return denier ? (path: string) => denier.isDenied(path) : null;
+    const deniers = await resourceDeniersAtVersions(scopeContext(c, loaded), refs, refs.length);
+    if (!deniers) return null;
+    const atRefs = refs.map((ref) => deniers.at(ref));
+    if (atRefs.some((denier) => denier === undefined)) return () => true;
+    const all = [deniers.head, ...atRefs].filter((denier): denier is ResourceDenier => !!denier);
+    return all.length ? (path: string) => all.some((denier) => denier.isDenied(path)) : null;
   };
 }
 
@@ -248,7 +261,8 @@ export function registerConfigVersionRoutes(): void {
       summary: 'Read one config version: its files and its diff',
       description:
         `The version, its files (sha256, size, mode; the first ${CONFIG_VERSION_FILES_MAX} in byte order, \`files_truncated\` when it holds more), and its diff against its parent: per path \`added\`, \`removed\` or \`changed\`, with a unified text diff for a text file under the bound (\`patch_omitted\` says why there is none). ` +
-        "Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out. " +
+        `The patches of one version hold at most ${CONFIG_VERSION_DIFF_MAX_BYTES} bytes in all, and its line diffs run within a time budget; a file past either has \`patch_omitted: "too_large"\`. ` +
+        "Paths the caller's agent and skill scope hides at the head, at the version or at its parent are left out; when that scope applies and the config at the version or its parent cannot be read, the version lists no files. " +
         '400 `config_version_invalid` for a malformed id; 404 `config_version_not_found` for a version the config does not hold.',
       ...auth,
       request: { params: VersionIdParams },
@@ -271,8 +285,8 @@ export function registerConfigVersionRoutes(): void {
       tags: ['config'],
       summary: 'Restore files, or the whole config, to an older version',
       description:
-        'Makes the head equal to `version` for `paths` (every path when omitted) as one new version, with the message `Restore <paths or all> to <version>` and the caller\'s `message` after it. ' +
-        'Every check of a change applies. Paths that already match: 200 with `noop`. More paths than one change names: 400 `config_change_too_large`, nothing saved. ' +
+        'Makes the head equal to `version` for `paths` (every path when omitted) as one new version, with the message `Restore <N paths or all> to <version>` (it names no path) and the caller\'s `message` after it. ' +
+        'Every check of a change applies. Paths that already match: 200 with `noop`. More paths to write or remove, or more bytes to write, than one change holds: 400 `config_change_too_large`, nothing saved. ' +
         "Without `paths`, the paths the caller's agent and skill scope hides are left out. A path that already matched and that another write moves before the save: 409 `config_conflict`, nothing saved. " +
         WRITE_ANSWERS,
       ...auth,
@@ -298,7 +312,7 @@ export function registerConfigVersionRoutes(): void {
       summary: 'Undo one config version',
       description:
         'Undoes the version on the current head as one new version (`Revert <version>`): each path it changed goes back to its parent\'s content, or is removed when the version added it. ' +
-        'A path the head changed since: 409 `config_conflict` naming it, nothing saved. The first version: 400 `config_version_no_parent`. ' +
+        'A path the head changed since: 409 `config_conflict` naming it, nothing saved. The first version: 400 `config_version_no_parent`. More paths or bytes than one change holds: 400 `config_change_too_large`, nothing saved. ' +
         WRITE_ANSWERS,
       ...auth,
       request: {

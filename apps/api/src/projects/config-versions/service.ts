@@ -16,8 +16,13 @@
  * between answers as any change does: saved on the new head when no path of
  * the change moved, else 409 `config_conflict`. A restore also passes the
  * paths it found already equal as `guardPaths`: a write that moves one of
- * them in between answers 409 too, so a 200 always leaves the head equal to
- * the version for every restored path.
+ * them in between answers 409 too. Two cases stay open by design:
+ * - a restore of every path guards only the paths it read: a file another
+ *   write adds between the read and the save is in neither listing, and it
+ *   stays at the head after the 200;
+ * - a guarded path whose mode alone another write changes answers 409
+ *   `config_conflict`, although a restore does not restore modes: the write
+ *   path's conflict check compares bytes and mode.
  *
  * Who may save directly is decided in ONE place, {@link directApplyRefusal}
  * (P4.4 replaces its agent answer with a held change):
@@ -30,41 +35,67 @@
  *   `authorize` alone). Otherwise 409 `config_change_needs_review`, nothing
  *   saved.
  *
- * The agent and skill scope (`resourceDenierAtRef`): a path is hidden from a
- * caller when the head config, or the config at a version the request reads,
- * makes it the file of an agent or a skill outside the caller's scope.
+ * The agent and skill scope: a path is hidden from a caller when the head
+ * config, or the config at a version the request reads, makes it the file of
+ * an agent or a skill outside the caller's scope. A version whose config (or
+ * its parent's) cannot be read hides every path for such a caller (fail
+ * closed).
  * - The detail hides paths by the head and by the version and its parent.
  * - The list hides each version's paths by the head and by that version and
- *   its parent; a version whose config (or its parent's) fails to load shows
- *   no paths. When the scope applies, a page holds at most
+ *   its parent. When the scope applies, a page holds at most
  *   `CONFIG_VERSIONS_SCOPED_PAGE_MAX` versions (one config read each).
  * - A write that touches a hidden path (a change by the head and its `base`,
  *   a restore by the head and the version, a revert by the head and the
  *   version and its parent) answers 404 `config_file_not_found`, which names
  *   no path, and saves nothing. A restore of every path leaves hidden paths
- *   out. No refusal names a hidden path.
+ *   out. No refusal names a hidden path, and a restore's message names how
+ *   many paths it restores, never which.
  *
  * Restore and revert compare files by their bytes. Two limits, both of the
  * write path: a file is written as UTF-8 text (bytes that are not valid UTF-8
  * answer 422 `config_file_not_text`), and a written file keeps the mode it
  * has at the head (a mode change alone is not restored).
  *
- * Cost: versions never change, so what Platinum says about one is kept per
- * process, per (volume, version): the paths a version changed (when the path
- * index lacks them) and the detail's files and diff, each in a bounded LRU.
- * The detail hashes each file as it reads it and keeps only the hash; it
- * lists at most `CONFIG_VERSION_FILES_MAX` files (`files_truncated`). The
- * list and the detail read author and message from the path index each time.
- * No error carries file content.
+ * Restore and revert hold only the bytes they will write, plus a fixed window
+ * of reads:
+ * - a path one side holds, or whose two listed sizes differ, is a write (or a
+ *   remove) for certain: only the side to write is read (a revert first
+ *   checks that the head still holds what the version wrote, by the listings,
+ *   and by the bytes only when the head is not the version and the listed
+ *   sizes are equal);
+ * - a path whose sizes are equal (or not listed) is read on both sides,
+ *   compared, and both copies are dropped unless it is a write;
+ * - the writes are counted as they are found, the certain ones before any
+ *   read: past `CONFIG_CHANGE_MAX_PATHS` paths or `CONFIG_CHANGE_MAX_BYTES`
+ *   bytes, 400 `config_change_too_large` at once, no further read starts (the
+ *   reads in flight are aborted), nothing saved.
+ * At most {@link READ_CONCURRENCY} paths are compared at once, and each holds
+ * at most two files (a revert reads three sides of a path, two at a time).
+ * The peak is the write bound (`CONFIG_CHANGE_MAX_BYTES`, plus the one file
+ * that passes it) + `READ_CONCURRENCY` × 2 × the largest file compared.
+ *
+ * Detail and list cost: versions never change, so what Platinum says about
+ * one is kept per process, per (volume, version), in LRUs bounded by entries
+ * and by bytes ({@link VersionMemo}): the paths a version changed (when the
+ * path index lacks them) and the detail's files and diff. The detail hashes
+ * each file as it reads it and keeps only the hash ({@link READ_CONCURRENCY}
+ * files at once); it lists at most `CONFIG_VERSION_FILES_MAX` files
+ * (`files_truncated`). It then reads the two sides of each changed path,
+ * {@link READ_CONCURRENCY} paths ahead of the one it diffs (at most
+ * 2 × (`READ_CONCURRENCY` + 1) files at once). Its text diffs are bounded in
+ * event-loop time, diff CPU and patch bytes (`detail-diff.ts`); a detail in
+ * which a file hit a time bound is never kept. The list and the detail read
+ * author and message from the path index each time. No error carries file
+ * content.
  */
 import {
+  CONFIG_CHANGE_MAX_BYTES,
   CONFIG_CHANGE_MAX_PATHS,
   CONFIG_CHANGE_NEEDS_REVIEW_CODE,
   CONFIG_CONFLICT_CODE,
   CONFIG_FILE_HIDDEN_CODE,
   CONFIG_FILE_NOT_TEXT_CODE,
   CONFIG_PATH_NOT_FOUND_CODE,
-  CONFIG_VERSION_DIFF_TEXT_MAX_BYTES,
   CONFIG_VERSION_FILES_MAX,
   CONFIG_VERSION_INVALID_CODE,
   CONFIG_VERSION_NO_PARENT_CODE,
@@ -103,9 +134,10 @@ import {
   type ConfigVolume,
 } from '../config-volume';
 import { versionPathLists, versionRecords } from '../config-volume/paths';
-import { fileChangePatch, gitFileMode, looksBinary } from '../git/commits';
 import { normalizeTreePath } from '../git/mirror';
 import type { ProjectRow } from '../lib/serializers';
+import { diffVersionFiles } from './detail-diff';
+import { VersionMemo } from './memo';
 
 /** A refusal a route sends as is: its status and its JSON body, in the write path's shape. */
 export interface ConfigRouteRefusal {
@@ -145,7 +177,7 @@ const hiddenPathRefusal = () => refusal(404, CONFIG_FILE_HIDDEN_CODE, 'File not 
 /** A test for paths the caller's scope hides; null when it hides none. */
 export type HiddenPaths = ((path: string) => boolean) | null;
 
-/** The caller's agent and skill scope at the head and at each of `refs` (at most 2), as one test. */
+/** The caller's agent and skill scope at the head and at each of `refs` (at most 2), as one test; every path when a ref's config cannot be read. */
 export type ScopeAt = (refs: string[]) => Promise<HiddenPaths>;
 
 /**
@@ -225,30 +257,31 @@ export function storageRefusal(err: unknown): ConfigRouteRefusal | null {
 
 // ─── per-process memo of immutable version reads ─────────────────────────────
 
-/** A bounded LRU of promises: a rejected load is dropped, so the next request reads again. */
-function lruGet<T>(map: Map<string, Promise<T>>, max: number, key: string, load: () => Promise<T>): Promise<T> {
-  const hit = map.get(key);
-  if (hit) {
-    map.delete(key);
-    map.set(key, hit);
-    return hit;
-  }
-  const loading = load();
-  map.set(key, loading);
-  loading.catch(() => map.delete(key));
-  while (map.size > max) map.delete(map.keys().next().value!);
-  return loading;
+/** What a detail reads from Platinum for one version, every path included: kept per (volume, version). */
+interface VersionContent {
+  files: ConfigVersionFile[];
+  filesTruncated: boolean;
+  diff: ConfigVersionDiffFile[];
+  /** False when a file hit a time bound of the diff: the content is then never kept. */
+  complete: boolean;
 }
 
-/** Versions whose changed paths (from Platinum's diff) one process keeps. */
+/** Versions whose changed paths (from Platinum's diff) one process keeps, and the characters of their paths in all. */
 const CHANGED_PATHS_MEMO_MAX = 2_000;
-/** Version details (files and diff) one process keeps. */
+const CHANGED_PATHS_MEMO_MAX_BYTES = 8 * 1024 * 1024;
+/** Version details (files and diff) one process keeps, and the characters of their paths, hashes and patches in all. */
 const CONTENT_MEMO_MAX = 32;
+const CONTENT_MEMO_MAX_BYTES = 32 * 1024 * 1024;
 
-// replica-local: versions never change; each replica keeps what it read of one, bounded, and a miss reads Platinum again.
-const changedPathsMemo = new Map<string, Promise<string[]>>();
-// replica-local: versions never change; each replica keeps what it read of one, bounded, and a miss reads Platinum again.
-const contentMemo = new Map<string, Promise<VersionContent>>();
+/** The weight of a memo entry: the characters it holds, plus a fixed 32 per path for the object around each. */
+const weighPaths = (paths: string[]) => paths.reduce((n, path) => n + path.length + 32, 0);
+const weighContent = (content: VersionContent) =>
+  content.files.reduce((n, f) => n + f.path.length + f.sha256.length + 32, 0) + content.diff.reduce((n, d) => n + d.path.length + (d.patch?.length ?? 0) + 32, 0);
+
+// replica-local: versions never change; each replica keeps what it read of one, bounded by entries and bytes, and a miss reads Platinum again.
+const changedPathsMemo = new VersionMemo<string[]>({ entries: CHANGED_PATHS_MEMO_MAX, bytes: CHANGED_PATHS_MEMO_MAX_BYTES }, weighPaths);
+// replica-local: versions never change; each replica keeps what it read of one, bounded by entries and bytes, and a miss reads Platinum again.
+const contentMemo = new VersionMemo<VersionContent>({ entries: CONTENT_MEMO_MAX, bytes: CONTENT_MEMO_MAX_BYTES }, weighContent);
 
 /** Drop every memoized version read (tests). */
 export function resetConfigVersionMemo(): void {
@@ -296,7 +329,7 @@ async function entriesOf(cv: ConfigVolume, projectId: string, versions: Array<{ 
     const author = record?.author ?? (said ? { kind: authorKindOf(said.kind), id: said.id, label: said.label } : { kind: 'system' as const, id: null, label: 'Kortix' });
     const paths =
       lists.get(commit.id) ??
-      (parent ? await lruGet(changedPathsMemo, CHANGED_PATHS_MEMO_MAX, memoKey(cv, commit.id), async () => (await volumeCommitChangedPaths(cv.volume, commit.id)).sort(byteOrder)) : []);
+      (parent ? await changedPathsMemo.get(memoKey(cv, commit.id), async () => (await volumeCommitChangedPaths(cv.volume, commit.id)).sort(byteOrder)) : []);
     return { id: commit.id, parent_id: parent, author, message: record?.message ?? commit.message ?? '', created_at: record?.createdAt ?? commit.created_at, paths };
   });
 }
@@ -344,51 +377,25 @@ export async function listConfigVersionPage(
   };
 }
 
-/** Files one version read fetches at once. */
+/** Files one version read fetches at once; the paths a restore or a revert compares at once. */
 const READ_CONCURRENCY = 8;
-/** The time the text diffs of one version detail may take in all; a file the diff does not finish in it is `too_large`. */
-const DETAIL_DIFF_BUDGET_MS = 2_000;
 
 async function treeAt(cv: ConfigVolume, at: string): Promise<Map<string, ConfigTreeEntry>> {
   return new Map((await readConfigTree(cv, { at })).map((e) => [e.path, e]));
 }
 
 /** The bytes of `path` at `at` when `tree` lists it; null when it does not. */
-const bytesOf = async (cv: ConfigVolume, at: string, tree: Map<string, ConfigTreeEntry>, path: string): Promise<Uint8Array | null> =>
-  tree.has(path) ? readConfigFileBytes(cv, path, { at }) : null;
-
-/** The bytes of each of `paths` at `at` that `tree` lists; a path it does not list is null. */
-async function bytesAt(cv: ConfigVolume, at: string, tree: Map<string, ConfigTreeEntry>, paths: string[]): Promise<Map<string, Uint8Array | null>> {
-  return new Map(await mapWithConcurrency(paths, READ_CONCURRENCY, async (path) => [path, await bytesOf(cv, at, tree, path)] as const));
-}
+const bytesOf = async (cv: ConfigVolume, at: string, tree: Map<string, ConfigTreeEntry>, path: string, signal?: AbortSignal): Promise<Uint8Array | null> =>
+  tree.has(path) ? readConfigFileBytes(cv, path, { at, ...(signal ? { signal } : {}) }) : null;
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const sameBytes = (a: Uint8Array | null | undefined, b: Uint8Array | null | undefined) => (a ?? null) === null || (b ?? null) === null ? (a ?? null) === (b ?? null) : Buffer.compare(a!, b!) === 0;
 
-/** One path's change for the detail: a unified diff, or none for a binary file or one over the bound. */
-function diffFile(path: string, before: Uint8Array | null, after: Uint8Array | null, modes: [number | undefined, number | undefined], deadline: number): ConfigVersionDiffFile {
-  const status = before === null ? 'added' : after === null ? 'removed' : 'changed';
-  const omitted = (why: 'binary' | 'too_large'): ConfigVersionDiffFile => ({ path, status, patch: null, patch_omitted: why });
-  if (looksBinary(before ?? new Uint8Array()) || looksBinary(after ?? new Uint8Array())) return omitted('binary');
-  if ((before?.byteLength ?? 0) + (after?.byteLength ?? 0) > CONFIG_VERSION_DIFF_TEXT_MAX_BYTES) return omitted('too_large');
-  const left = deadline - performance.now();
-  const change = fileChangePatch(path, before, after, { oldMode: gitFileMode(modes[0]), newMode: gitFileMode(modes[1]), maxTextBytes: CONFIG_VERSION_DIFF_TEXT_MAX_BYTES, timeoutMs: left });
-  // The line diff did not finish in the time left: git's binary form.
-  if (/\nBinary files .* differ\n$/.test(change.patch)) return omitted('too_large');
-  return { path, status, patch: change.patch, patch_omitted: null };
-}
-
-/** What a detail reads from Platinum for one version, every path included: kept per (volume, version). */
-interface VersionContent {
-  files: ConfigVersionFile[];
-  filesTruncated: boolean;
-  diff: ConfigVersionDiffFile[];
-}
-
 /**
  * The files of version `id` (the first {@link CONFIG_VERSION_FILES_MAX} in
  * byte order, each hashed as it is read and its bytes dropped) and its diff
- * against `parent` for `changed` (each pair read, diffed and dropped).
+ * against `parent` for `changed` (each pair read, diffed and dropped, within
+ * the bounds of `detail-diff.ts`).
  */
 async function readVersionContent(cv: ConfigVolume, id: string, parent: string | null, changed: string[]): Promise<VersionContent> {
   const [tree, parentTree] = await Promise.all([treeAt(cv, id), parent ? treeAt(cv, parent) : Promise.resolve(new Map<string, ConfigTreeEntry>())]);
@@ -397,20 +404,18 @@ async function readVersionContent(cv: ConfigVolume, id: string, parent: string |
     const bytes = (await bytesOf(cv, id, tree, path))!;
     return { path, sha256: sha256(bytes), size: bytes.byteLength, mode: tree.get(path)?.mode ?? null };
   });
-  const deadline = performance.now() + DETAIL_DIFF_BUDGET_MS;
-  const diffs = await mapWithConcurrency(changed, READ_CONCURRENCY, async (path) => {
-    const [old, cur] = await Promise.all([parent ? bytesOf(cv, parent, parentTree, path) : Promise.resolve(null), bytesOf(cv, id, tree, path)]);
-    const modes: [number | undefined, number | undefined] = [parentTree.get(path)?.mode, tree.get(path)?.mode];
-    if (sameBytes(old, cur) && gitFileMode(modes[0]) === gitFileMode(modes[1])) return null;
-    return diffFile(path, old, cur, modes, deadline);
+  const { diff, timeBound } = await diffVersionFiles(changed, READ_CONCURRENCY, async (path) => {
+    const [before, after] = await Promise.all([parent ? bytesOf(cv, parent, parentTree, path) : Promise.resolve(null), bytesOf(cv, id, tree, path)]);
+    return { path, before, after, modes: [parentTree.get(path)?.mode, tree.get(path)?.mode] };
   });
-  return { files, filesTruncated: tree.size > listed.length, diff: diffs.filter((d): d is ConfigVersionDiffFile => d !== null) };
+  return { files, filesTruncated: tree.size > listed.length, diff, complete: !timeBound };
 }
 
 /**
  * `GET /config/versions/:id`: the version, its files (sha256, size, mode),
  * and its diff against its parent for the paths it changed, without the
- * paths the caller's scope hides at the head, the version or its parent.
+ * paths the caller's scope hides at the head, the version or its parent (all
+ * of them when the config at the version or its parent cannot be read).
  */
 export async function readConfigVersionDetail(cv: ConfigVolume, projectId: string, id: string, hiddenAt: ScopeAt): Promise<ConfigRouteAnswer<ConfigVersionDetail>> {
   const commit = await readVersion(cv, id);
@@ -419,7 +424,7 @@ export async function readConfigVersionDetail(cv: ConfigVolume, projectId: strin
   const [entry] = await entriesOf(cv, projectId, [{ commit, parent }]);
   const [hidden, content] = await Promise.all([
     hiddenAt(parent ? [id, parent] : [id]),
-    lruGet(contentMemo, CONTENT_MEMO_MAX, memoKey(cv, id), () => readVersionContent(cv, id, parent, entry!.paths)),
+    contentMemo.get(memoKey(cv, id), () => readVersionContent(cv, id, parent, entry!.paths), (read) => read.complete),
   ]);
   const show = (path: string) => !hidden?.(path);
   return {
@@ -460,23 +465,91 @@ function textOf(bytes: Uint8Array): string | null {
   }
 }
 
-/** The bytes of a scope label in a generated message, at most: past it the message counts the paths. */
-const SCOPE_LABEL_MAX_BYTES = 512;
-
 const withCallerMessage = (first: string, message: string | undefined) => (message?.trim() ? `${first}\n\n${message.trim()}` : first);
 
-/** The change that writes `writes` (path → bytes) and removes `removes`, or 422 naming each file that is not text. */
+/** The change that writes `writes` (path → bytes) and removes `removes`, in byte order, or 422 naming each file that is not text. */
 function textChange(writes: Map<string, Uint8Array>, removes: string[], base: string, message: string): ConfigChange | ({ ok: false } & ConfigRouteRefusal) {
   const files: ConfigChange['files'] = [];
   const binary: string[] = [];
-  for (const [path, bytes] of writes) {
-    const content = textOf(bytes);
+  for (const path of [...writes.keys()].sort(byteOrder)) {
+    const content = textOf(writes.get(path)!);
     if (content === null) binary.push(path);
     else files.push({ path, content });
   }
   if (binary.length) return refusal(422, CONFIG_FILE_NOT_TEXT_CODE, 'These files are not UTF-8 text; a config change writes text only. Nothing was saved.', { paths: binary });
-  return { files, removes, base, message };
+  return { files, removes: [...removes].sort(byteOrder), base, message };
 }
+
+/** A restore or a revert found more to write than one change holds; the reads stop at once. */
+class ChangeTooLargeError extends Error {}
+
+/**
+ * The writes and removes a restore or a revert finds, counted against the
+ * bounds of one change as they are found: the bytes of a write it knows from
+ * a listing before it reads them (`reserve`), the others as it reads them.
+ * Past a bound: the reads in flight abort, and {@link ChangeTooLargeError}.
+ */
+class ChangeTally {
+  readonly writes = new Map<string, Uint8Array>();
+  readonly removes: string[] = [];
+  private readonly reserved = new Map<string, number>();
+  private bytes = 0;
+  private readonly stop = new AbortController();
+
+  constructor(private readonly what: 'restore' | 'revert') {}
+
+  /** Aborts the reads in flight once a bound passed. */
+  get signal(): AbortSignal {
+    return this.stop.signal;
+  }
+
+  /** A write of `path` whose bytes are not read yet: `listed` of them, by the listing. */
+  reserve(path: string, listed: number): void {
+    this.reserved.set(path, listed);
+    this.bytes += listed;
+    this.check();
+  }
+
+  write(path: string, bytes: Uint8Array): void {
+    this.bytes += bytes.byteLength - (this.reserved.get(path) ?? 0);
+    this.reserved.delete(path);
+    this.writes.set(path, bytes);
+    this.check();
+  }
+
+  remove(path: string): void {
+    this.removes.push(path);
+    this.check();
+  }
+
+  private check(): void {
+    const paths = this.writes.size + this.reserved.size + this.removes.length;
+    if (paths <= CONFIG_CHANGE_MAX_PATHS && this.bytes <= CONFIG_CHANGE_MAX_BYTES) return;
+    this.stop.abort();
+    throw new ChangeTooLargeError(
+      `A change writes or removes at most ${CONFIG_CHANGE_MAX_PATHS} paths and ${CONFIG_CHANGE_MAX_BYTES} bytes of files; this ${this.what} needs more ` +
+        `(${paths} paths and ${this.bytes} bytes when it stopped counting). Nothing was saved.`,
+    );
+  }
+}
+
+/** Run `count`; the 400 a passed bound answers, else null. */
+async function withinChangeBounds(count: () => Promise<void>): Promise<({ ok: false } & ConfigRouteRefusal) | null> {
+  try {
+    await count();
+    return null;
+  } catch (err) {
+    if (err instanceof ChangeTooLargeError) return refusal(400, 'config_change_too_large', err.message);
+    throw err;
+  }
+}
+
+/** A listed size, or null when the listing names none. */
+const listedSize = (entry: ConfigTreeEntry | undefined) => (entry && entry.size !== null && Number.isFinite(entry.size) ? entry.size : null);
+
+/** Whether the listings alone show that two files differ: one side only, or two known sizes that differ. */
+const listingsDiffer = (a: ConfigTreeEntry | undefined, b: ConfigTreeEntry | undefined) =>
+  !a || !b ? a !== b : listedSize(a) !== null && listedSize(b) !== null && listedSize(a) !== listedSize(b);
 
 /** The request's restore paths, normalized; a refusal naming the ones that name no file or name workspace content (`memory/`, `apps/<slug>/`). */
 function restoreScope(paths: string[]): string[] | ({ ok: false } & ConfigRouteRefusal) {
@@ -493,16 +566,19 @@ function restoreScope(paths: string[]): string[] | ({ ok: false } & ConfigRouteR
   return [...new Set(normalized as string[])];
 }
 
+/** The first line of a restore's message: how many paths, never which (a path may be hidden from a reader of the message), and the version. */
+const restoreMessage = (paths: string[] | null, version: string) => `Restore ${paths ? `${paths.length} ${paths.length === 1 ? 'path' : 'paths'}` : 'all'} to ${version}`;
+
 /**
  * `POST /config/restore`: make the head equal to `version` for `paths` (every
  * path of either side the caller's scope shows, when omitted) as ONE new
  * version, `base` = the head this read. A path hidden at the head or the
  * version: 404, nothing saved. A path at neither side: 400
- * `config_path_not_found`. More paths to write or remove than one change
- * names: 400 `config_change_too_large`, counted before any file is read.
- * Every path already equal: 200 `noop`, nothing saved. The paths found equal
- * guard the save (`guardPaths`): one that another write moves before the save
- * answers 409.
+ * `config_path_not_found`. More to write or remove than one change holds:
+ * 400 `config_change_too_large`, counted as the writes are found (see the
+ * header). Every path already equal: 200 `noop`, nothing saved. The paths
+ * found equal guard the save (`guardPaths`): one that another write moves
+ * before the save answers 409.
  */
 export async function restoreConfig(
   writer: ConfigWriter,
@@ -522,24 +598,30 @@ export async function restoreConfig(
   const paths = scope ?? [...new Set([...target.keys(), ...current.keys()])].filter((path) => !hidden?.(path)).sort(byteOrder);
   const missing = paths.filter((path) => !target.has(path) && !current.has(path));
   if (missing.length) return refusal(400, CONFIG_PATH_NOT_FOUND_CODE, `Neither ${request.version} nor the head holds a file at these paths.`, { paths: missing });
-  const removes = paths.filter((path) => !target.has(path));
-  const added = paths.filter((path) => target.has(path) && !current.has(path));
-  const both = paths.filter((path) => target.has(path) && current.has(path));
-  // The bound, before any read: a path only one side holds is written or removed for certain.
-  if (removes.length + added.length > CONFIG_CHANGE_MAX_PATHS) {
-    return refusal(400, 'config_change_too_large', `A change names at most ${CONFIG_CHANGE_MAX_PATHS} paths; this restore names at least ${removes.length + added.length}. Nothing was saved.`);
-  }
-  const [then, nowBytes] = await Promise.all([bytesAt(cv, request.version, target, [...added, ...both]), bytesAt(cv, head, current, both)]);
-  const writes = new Map<string, Uint8Array>();
+  const tally = new ChangeTally('restore');
   const equal: string[] = [];
-  for (const path of [...added, ...both]) {
-    if (sameBytes(then.get(path), nowBytes.get(path))) equal.push(path);
-    else writes.set(path, then.get(path)!);
-  }
-  if (writes.size === 0 && removes.length === 0) return headAnswer(cv, project.projectId, head);
-  const label = scope ? scope.join(', ') : 'all';
-  const first = `Restore ${Buffer.byteLength(label) > SCOPE_LABEL_MAX_BYTES ? `${scope!.length} paths` : label} to ${request.version}`;
-  const change = textChange(writes, removes, head, withCallerMessage(first, request.message));
+  const tooLarge = await withinChangeBounds(async () => {
+    // The listings first: a path only the head holds is removed, and a path whose sizes differ is written, for certain.
+    for (const path of paths) if (!target.has(path)) tally.remove(path);
+    const certain = paths.filter((path) => target.has(path) && listingsDiffer(target.get(path), current.get(path)));
+    for (const path of certain) tally.reserve(path, listedSize(target.get(path)) ?? 0);
+    const sure = new Set(certain);
+    const read = (at: string, tree: Map<string, ConfigTreeEntry>, path: string) => bytesOf(cv, at, tree, path, tally.signal);
+    await mapWithConcurrency(
+      paths.filter((path) => target.has(path)),
+      READ_CONCURRENCY,
+      async (path) => {
+        // A certain write reads the version's side only.
+        if (sure.has(path)) return tally.write(path, (await read(request.version, target, path))!);
+        const [then, now] = await Promise.all([read(request.version, target, path), read(head, current, path)]);
+        if (sameBytes(then, now)) equal.push(path);
+        else tally.write(path, then!);
+      },
+    );
+  });
+  if (tooLarge) return tooLarge;
+  if (tally.writes.size === 0 && tally.removes.length === 0) return headAnswer(cv, project.projectId, head);
+  const change = textChange(tally.writes, tally.removes, head, withCallerMessage(restoreMessage(scope, request.version), request.message));
   if ('ok' in change) return change;
   return answerOutcome(await applyConfigChange(writer.actor, project, change, writeOptions(writer, equal)));
 }
@@ -551,7 +633,10 @@ export async function restoreConfig(
  * what `id` wrote; a path the head changed since: 409 `config_conflict` naming
  * it, nothing saved. A version that changed a path hidden at the head, the
  * version or its parent: 404, nothing saved. A version with no parent: 400
- * `config_version_no_parent`.
+ * `config_version_no_parent`. More to write or remove than one change holds:
+ * 400 `config_change_too_large`, counted as the writes are found (see the
+ * header); it answers before a conflict does, as the scan never stops at a
+ * conflict.
  */
 export async function revertConfigVersion(
   writer: ConfigWriter,
@@ -570,21 +655,60 @@ export async function revertConfigVersion(
   const hidden = await writer.hiddenAt([id, parent]);
   if (hidden && changed.some(hidden)) return hiddenPathRefusal();
   const [atVersion, atParent, atHead] = await Promise.all([treeAt(cv, id), treeAt(cv, parent), treeAt(cv, head)]);
-  const [wrote, was, now] = await Promise.all([bytesAt(cv, id, atVersion, changed), bytesAt(cv, parent, atParent, changed), bytesAt(cv, head, atHead, changed)]);
-  const conflicts = changed.filter((path) => !sameBytes(now.get(path), wrote.get(path)));
+  const tally = new ChangeTally('revert');
+  const conflicts: string[] = [];
+  const read = (at: string, tree: Map<string, ConfigTreeEntry>, path: string) => bytesOf(cv, at, tree, path, tally.signal);
+  /**
+   * Does the head still hold what the version wrote at `path`, by the
+   * listings alone? False when they differ, true when the head is the version
+   * or neither holds the path, null when only the bytes can tell.
+   */
+  const heldByListing = (path: string): boolean | null => {
+    const [wrote, now] = [atVersion.get(path), atHead.get(path)];
+    if (listingsDiffer(wrote, now)) return false;
+    return id === head || !now ? true : null;
+  };
+  /** The head's bytes of `path` when they are what the version wrote; null when the head changed it since. The version's copy is dropped on return. */
+  const stillWritten = async (path: string): Promise<Uint8Array | null> => {
+    const [wrote, now] = await Promise.all([read(id, atVersion, path), read(head, atHead, path)]);
+    return sameBytes(wrote, now) ? now : null;
+  };
+  const tooLarge = await withinChangeBounds(async () => {
+    // The listings first: every conflict, remove and write they settle is counted before any read.
+    const toRead: string[] = [];
+    for (const path of changed) {
+      const held = heldByListing(path);
+      const [now, was] = [atHead.get(path), atParent.get(path)];
+      if (held === false) conflicts.push(path);
+      else if (held && !was) {
+        if (now) tally.remove(path);
+      } else {
+        if (held && listingsDiffer(was, now)) tally.reserve(path, listedSize(was) ?? 0);
+        toRead.push(path);
+      }
+    }
+    await mapWithConcurrency(toRead, READ_CONCURRENCY, async (path) => {
+      const [now, was] = [atHead.get(path), atParent.get(path)];
+      let nowBytes: Uint8Array | null = null;
+      if (heldByListing(path) === null) {
+        nowBytes = await stillWritten(path);
+        if (!nowBytes) return void conflicts.push(path);
+        if (!was) return tally.remove(path);
+        if (listingsDiffer(was, now)) tally.reserve(path, listedSize(was) ?? 0);
+      }
+      // Back to the parent's content: written for certain when the listings differ, else when the bytes do.
+      if (listingsDiffer(was, now)) return tally.write(path, (await read(parent, atParent, path))!);
+      const [back, current] = await Promise.all([read(parent, atParent, path), nowBytes ?? read(head, atHead, path)]);
+      if (!sameBytes(back, current)) tally.write(path, back!);
+    });
+  });
+  if (tooLarge) return tooLarge;
   if (conflicts.length) {
+    conflicts.sort(byteOrder);
     return refusal(409, CONFIG_CONFLICT_CODE, `The head changed ${conflicts.join(', ')} after ${id}; nothing was saved. Edit those files instead.`, { files: conflicts });
   }
-  const writes = new Map<string, Uint8Array>();
-  const removes: string[] = [];
-  for (const path of changed) {
-    const back = was.get(path) ?? null;
-    if (sameBytes(back, now.get(path))) continue;
-    if (back === null) removes.push(path);
-    else writes.set(path, back);
-  }
-  if (writes.size === 0 && removes.length === 0) return headAnswer(cv, project.projectId, head);
-  const change = textChange(writes, removes, head, withCallerMessage(`Revert ${id}`, message));
+  if (tally.writes.size === 0 && tally.removes.length === 0) return headAnswer(cv, project.projectId, head);
+  const change = textChange(tally.writes, tally.removes, head, withCallerMessage(`Revert ${id}`, message));
   if ('ok' in change) return change;
   return answerOutcome(await applyConfigChange(writer.actor, project, change, writeOptions(writer)));
 }

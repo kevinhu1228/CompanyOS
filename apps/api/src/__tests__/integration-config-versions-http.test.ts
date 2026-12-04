@@ -21,6 +21,12 @@
  *   gets 403 `session_repository_access_denied`.
  * - A restore whose already-equal path another write moves before the save:
  *   409 `config_conflict`, nothing saved.
+ * - Fail closed: when the config at a version (or its parent) cannot be read,
+ *   OUT sees none of that version's paths in the list or the detail, and a
+ *   write that touches a path answers 404; OWNER reads as before.
+ * - A session token of another workspace of the same account: 403 on every
+ *   route, from the credential fence (`credential_fence_refused`,
+ *   `cross-workspace`) before IAM runs.
  *
  * Synthetic names and `@example.test` only.
  */
@@ -35,6 +41,7 @@ const { ensureAgentServiceAccount } = await import('../repositories/service-acco
 const { upsertResourceGrant } = await import('../iam/resource-grants');
 const { clearAuthorizeCaches } = await import('../iam/authorize');
 const { insertIntoView } = await import('./helpers/compat-views');
+const { seedProject } = await import('./helpers/integration-fixtures');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { resetConfigVersionMemo } = await import('../projects/config-versions/service');
 
@@ -133,10 +140,10 @@ async function agentSession(accountId: string, projectId: string, ownerId: strin
   return { secret: token.secretKey, serviceAccountId };
 }
 
-/** One workspace served from its config volume (V1, V2, V3), its members, and agent sessions. */
-async function workspace(opts: { automerge?: boolean } = {}) {
+/** One workspace served from its config volume (V1, V2, V3, or `versions`), its members, and agent sessions. */
+async function workspace(opts: { automerge?: boolean; versions?: Record<string, Record<string, string>> } = {}) {
   const label = `cfgv-http-${++labels}-${crypto.randomUUID().slice(0, 6)}`;
-  const { projectId, cv } = await workspaceWithVolume(fake, label, { [V1]: V1_FILES, [V2]: V2_FILES, [V3]: V3_FILES });
+  const { projectId, cv } = await workspaceWithVolume(fake, label, opts.versions ?? { [V1]: V1_FILES, [V2]: V2_FILES, [V3]: V3_FILES });
   created.push(projectId);
   await db
     .update(projects)
@@ -176,21 +183,22 @@ async function workspace(opts: { automerge?: boolean } = {}) {
   secrets.SEALED = (await agentSession(accountId, projectId, users.OWNER, 'sealed', perms.filter((p) => p !== 'project.gitops.read'), { repository_access: false })).secret;
   clearAuthorizeCaches();
   resetConfigVersionMemo();
-  const call = async (who: Who, method: 'GET' | 'POST', path: string, body?: unknown) => {
+  const callWith = async (secret: string, method: 'GET' | 'POST', path: string, body?: unknown) => {
     const res = await app.request(`/v1/projects/${projectId}${path}`, {
       method,
-      headers: { Authorization: `Bearer ${secrets[who]}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { Authorization: `Bearer ${secret}`, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const text = await res.text();
     return { status: res.status, text, body: (text ? JSON.parse(text) : null) as any };
   };
+  const call = (who: Who, method: 'GET' | 'POST', path: string, body?: unknown) => callWith(secrets[who], method, path, body);
   const head = () => [...fake.volumes.get(cv.volume.name)!.keys()].at(-1)!;
   const fileAtHead = (path: string) => {
     const bytes = fake.volumes.get(cv.volume.name)!.get(head())!.get(path);
     return bytes === undefined ? null : typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes);
   };
-  return { projectId, volumeId: cv.volume.name, call, head, fileAtHead };
+  return { projectId, accountId, ownerId: users.OWNER, volumeId: cv.volume.name, call, callWith, head, fileAtHead };
 }
 
 const sha256 = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex');
@@ -332,5 +340,87 @@ describe('the restore race', () => {
     } finally {
       fake.beforeCommit = null;
     }
+  });
+});
+
+describe('fail closed: the config at a version cannot be read', () => {
+  /** Platinum fails every read of the manifest at V2: the config at V2 cannot be read, and so neither can V3's parent. */
+  const breakConfigAtV2 = () => fake.inject(/^content \/kortix\.yaml$/, 500, 'internal_error', 1_000, { at: V2 });
+
+  test('detail: OUT sees no path, file, hash or patch of V2, nor of V3; a restore to V2 answers 404; OWNER reads as before', async () => {
+    const w = await workspace();
+    // OWNER first: the scope does not apply to OWNER, and the detail's files and diff stay in the memo.
+    const before = { [V2]: await w.call('OWNER', 'GET', `/config/versions/${V2}`), [V3]: await w.call('OWNER', 'GET', `/config/versions/${V3}`) };
+    breakConfigAtV2();
+    try {
+      for (const id of [V2, V3]) {
+        const out = await w.call('OUT', 'GET', `/config/versions/${id}`);
+        expect([id, out.status]).toEqual([id, 200]);
+        expect([id, out.body.version.paths, out.body.files, out.body.diff]).toEqual([id, [], [], []]);
+        for (const file of before[id]!.body.files as Array<{ sha256: string }>) expect(out.text).not.toContain(file.sha256);
+        const owner = await w.call('OWNER', 'GET', `/config/versions/${id}`);
+        expect(owner.status).toBe(200);
+        expect(owner.body).toEqual(before[id]!.body);
+      }
+      const restore = await w.call('OUT', 'POST', '/config/restore', { version: V2, paths: ['docs/guide.md'] });
+      expect(restore.status).toBe(404);
+      expect(restore.body).toMatchObject({ status: 'refused', code: 'config_file_not_found' });
+      expect(w.head()).toBe(V3);
+    } finally {
+      fake.clearFaults();
+    }
+  });
+
+  test('list: OUT sees no path of V2, nor of V3; OWNER sees them', async () => {
+    const w = await workspace();
+    breakConfigAtV2();
+    try {
+      const out = await w.call('OUT', 'GET', '/config/versions');
+      expect(out.status).toBe(200);
+      expect(Object.fromEntries(out.body.versions.map((v: { id: string; paths: string[] }) => [v.id, v.paths]))).toEqual({ [V3]: [], [V2]: [], [V1]: [] });
+      const owner = await w.call('OWNER', 'GET', '/config/versions');
+      expect(owner.body.versions.find((v: { id: string }) => v.id === V2).paths).toEqual(expect.arrayContaining(['docs/guide.md', 'kortix.yaml', ...HIDDEN]));
+      expect(owner.body.versions.find((v: { id: string }) => v.id === V3).paths).toEqual(['agents/writer.md', 'docs/guide.md']);
+    } finally {
+      fake.clearFaults();
+    }
+  });
+});
+
+describe('the page size of a scoped list', () => {
+  test('OUT asks for 100 versions of 25 and gets 20 and a cursor; OWNER gets all 25', async () => {
+    const versions = Object.fromEntries(Array.from({ length: 25 }, (_, i) => [V(i + 1), { ...V3_FILES, 'docs/guide.md': `A guide, version ${i + 1}.\n` }]));
+    const w = await workspace({ versions });
+    const out = await w.call('OUT', 'GET', '/config/versions?limit=100');
+    expect(out.status).toBe(200);
+    expect(out.body.versions.map((v: { id: string }) => v.id)).toEqual(Array.from({ length: 20 }, (_, i) => V(25 - i)));
+    expect(out.body.next_cursor).toBe(V(6));
+    const owner = await w.call('OWNER', 'GET', '/config/versions?limit=100');
+    expect(owner.body.versions).toHaveLength(25);
+    expect(owner.body.next_cursor).toBeNull();
+  });
+});
+
+describe('a session token of another workspace', () => {
+  test('a session token of another workspace of the same account: 403 credential_fence_refused (cross-workspace) on all 5 routes, nothing saved', async () => {
+    const w = await workspace({ automerge: true });
+    const other = await seedProject(`cfgv-other-${crypto.randomUUID().slice(0, 6)}`, { accountId: w.accountId });
+    created.push(other.project_id);
+    const perms = ['project.read', 'project.file.read', 'project.file.write', 'project.gitops.read', 'project.gitops.push', 'project.config.automerge'];
+    const { secret } = await agentSession(w.accountId, other.project_id, w.ownerId, 'free', perms);
+    clearAuthorizeCaches();
+    const routes: Array<['GET' | 'POST', string, unknown]> = [
+      ['POST', '/config/changes', { files: [{ path: 'docs/guide.md', content: 'From another workspace.\n' }], removes: [], base: V3, message: 'x' }],
+      ['GET', '/config/versions', undefined],
+      ['GET', `/config/versions/${V2}`, undefined],
+      ['POST', '/config/restore', { version: V2, paths: ['docs/guide.md'] }],
+      ['POST', `/config/versions/${V3}/revert`, {}],
+    ];
+    for (const [method, path, body] of routes) {
+      const r = await w.callWith(secret, method, path, body);
+      expect([method, path, r.status, r.body?.code, r.body?.check]).toEqual([method, path, 403, 'credential_fence_refused', 'cross-workspace']);
+      expect(r.text).not.toContain('A guide');
+    }
+    expect(w.head()).toBe(V3);
   });
 });
