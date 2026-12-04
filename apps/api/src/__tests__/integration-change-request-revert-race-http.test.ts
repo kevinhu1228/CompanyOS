@@ -23,16 +23,16 @@ import { createAccountToken } from '../repositories/account-tokens';
 import { insertIntoView } from './helpers/compat-views';
 import { createLocalGitUpstream, type LocalGitUpstream } from './helpers/local-git-upstream';
 
-const realRevert = { ...(await import('../projects/git/revert')) };
+const realMerge = { ...(await import('../projects/git/merge')) };
 // Captured before mock.module: the module namespace is live and would point
 // at the wrapper itself.
-const realMoveBaseBranch = realRevert.moveBaseBranch;
+const realMoveBaseBranch = realMerge.moveBaseBranch;
 /** How many concurrent pushes to `main` the next moves race against. */
 let racingPushes = 0;
 let moves = 0;
 let pushes = 0;
-mock.module('../projects/git/revert', () => ({
-  ...realRevert,
+mock.module('../projects/git/merge', () => ({
+  ...realMerge,
   moveBaseBranch: async (...args: Parameters<typeof realMoveBaseBranch>) => {
     moves += 1;
     if (racingPushes > 0) {

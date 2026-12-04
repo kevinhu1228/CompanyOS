@@ -5,13 +5,16 @@ import {
   ensureCommitTrees,
   ensureStoreObjects,
   hostFromRepoUrl,
+  invalidateProjectMirror,
+  isRemotePushPolicyRejection,
   refreshMirror,
+  retryTransientGitMirror,
   runGit,
   runGitBuffer,
   runGitCapture,
 } from './mirror';
 import { isObjectFetchTooLargeError } from './object-store';
-import { authGitPush } from './commit-writer';
+import { authGitPush, isExpectedFileRevisionRace, readRemoteBranchTip } from './commit-writer';
 import {
   blobIdsOfChanges,
   DIFF_BLOB_FETCH_MAX_BYTES,
@@ -466,10 +469,62 @@ export async function previewMerge(
 }
 
 /**
+ * Move `baseRef` from `fromSha` to `toSha`, a descendant of it (a merge or a
+ * revert): compare-and-set the mirror's ref, then push with a lease on
+ * `fromSha`. The remote sees a fast-forward, so a protected branch still takes
+ * it. A base that moved meanwhile, in the mirror or on the remote, throws
+ * `HeadMovedError` and nothing lands. A push that failed after the remote took
+ * the commit counts as landed. A remote branch rule rejection rethrows as is.
+ */
+export async function moveBaseBranch(
+  project: GitBackedProject,
+  repoPath: string,
+  baseRef: string,
+  fromSha: string,
+  toSha: string,
+): Promise<void> {
+  validateRef(baseRef);
+  validateSha(fromSha);
+  validateSha(toSha);
+  try {
+    await runGit(['update-ref', `refs/heads/${baseRef}`, toSha, fromSha], repoPath, false);
+  } catch (error) {
+    invalidateProjectMirror(project.projectId);
+    if (isExpectedFileRevisionRace(error)) throw new HeadMovedError(fromSha, 'unknown');
+    throw error;
+  }
+  // `--no-thin`: see commit-writer.ts. A thin pack reads the previous version
+  // of each file the move changes to delta against it.
+  const pushArgs = ['push', '--no-thin', `--force-with-lease=refs/heads/${baseRef}:${fromSha}`, 'origin', `${toSha}:refs/heads/${baseRef}`];
+  try {
+    await retryTransientGitMirror({ run: () => authGitPush(project, repoPath, pushArgs) });
+  } catch (error) {
+    invalidateProjectMirror(project.projectId);
+    if (isRemotePushPolicyRejection(error)) {
+      await restoreRef(repoPath, baseRef, fromSha, toSha);
+      throw error;
+    }
+    const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl)).catch(() => undefined);
+    if (remoteTip === toSha) return;
+    await restoreRef(repoPath, baseRef, fromSha, toSha);
+    if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
+      throw new HeadMovedError(fromSha, remoteTip ?? 'unknown');
+    }
+    throw error;
+  }
+}
+
+/** Put the mirror's ref back on `fromSha` when the push did not land `toSha`. */
+async function restoreRef(repoPath: string, baseRef: string, fromSha: string, toSha: string): Promise<void> {
+  await runGit(['update-ref', `refs/heads/${baseRef}`, fromSha, toSha], repoPath, false).catch(() => {});
+}
+
+/**
  * Merge `headRef` into `baseRef` and push the result. Fast-forwards when the
  * topology allows it; otherwise creates a 3-way merge commit using
  * `git merge-tree --write-tree` + `git commit-tree` (no working tree required,
- * works against a bare mirror).
+ * works against a bare mirror). Both land through `moveBaseBranch`: a base
+ * that moved after it was read throws `HeadMovedError` and nothing lands.
  *
  * Throws if there are conflicts; callers should call `previewMerge` first to
  * surface the conflict list in the UI.
@@ -511,12 +566,7 @@ export async function mergeBranches(
 
   // Fast-forward: just advance base to head and push.
   if (mergeBase === baseShaBefore) {
-    await runGit(
-      ['update-ref', `refs/heads/${baseRef}`, headSha, baseShaBefore],
-      repoPath,
-      false,
-    );
-    await authGitPush(project, repoPath, ['push', 'origin', `${headSha}:refs/heads/${baseRef}`]);
+    await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, headSha);
     return {
       merge_commit_sha: headSha,
       fast_forward: true,
@@ -559,19 +609,7 @@ export async function mergeBranches(
     throw new Error('commit-tree did not return a valid commit SHA');
   }
 
-  await runGit(
-    ['update-ref', `refs/heads/${baseRef}`, mergeCommitSha, baseShaBefore],
-    repoPath,
-    false,
-  );
-  // `--no-thin`: see commit-writer.ts. A thin pack reads the previous version
-  // of each merged file to delta against it.
-  await authGitPush(project, repoPath, [
-    'push',
-    '--no-thin',
-    'origin',
-    `${mergeCommitSha}:refs/heads/${baseRef}`,
-  ]);
+  await moveBaseBranch(project, repoPath, baseRef, baseShaBefore, mergeCommitSha);
 
   return {
     merge_commit_sha: mergeCommitSha,

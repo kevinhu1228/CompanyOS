@@ -28,9 +28,9 @@ import { rethrowDatabaseError } from '../shared/database-errors';
 // Their own modules, not the `./git` barrel: several route suites replace the
 // barrel wholesale with `mock.module`.
 import { classifyCommits, type MergeClassification } from './change-request-governance';
-import { HeadMovedError } from './git/merge';
+import { HeadMovedError, moveBaseBranch } from './git/merge';
 import { invalidateProjectMirror, isRemotePushPolicyRejection, isTransientGitMirrorError, refreshMirror, runGit } from './git/mirror';
-import { buildRevertCommit, commitOnTip, mergeOfOwnHead, moveBaseBranch, revertedPaths, type MergeRecord } from './git/revert';
+import { buildRevertCommit, commitOnTip, mergeOfOwnHead, revertedPaths, type MergeRecord } from './git/revert';
 import {
   afterBaseBranchMoved,
   checkChange,

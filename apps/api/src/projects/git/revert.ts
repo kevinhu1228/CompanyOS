@@ -2,20 +2,13 @@
 // change-request-revert.ts): one new commit whose tree takes back exactly what
 // the merge brought in, applied three-way on the base tip, so later commits
 // stay. No working tree: `git merge-tree --write-tree` and `git commit-tree`
-// in the mirror, then a compare-and-set move of the base ref and a push with
-// a lease, so a base that moved meanwhile loses the race and nothing lands.
+// in the mirror. The caller lands the commit with `moveBaseBranch`
+// (merge.ts), the push a merge uses: a base that moved meanwhile loses the
+// race and nothing lands.
 
-import { validateRef, validateSha } from '../git-ref';
-import { authGitPush, isExpectedFileRevisionRace, readRemoteBranchTip } from './commit-writer';
-import { ensureMergeObjects, HeadMovedError, mergedPaths, parseMergeTreeConflictPaths, runMergeTree } from './merge';
-import {
-  hostFromRepoUrl,
-  invalidateProjectMirror,
-  isRemotePushPolicyRejection,
-  retryTransientGitMirror,
-  runGit,
-  runGitCapture,
-} from './mirror';
+import { validateSha } from '../git-ref';
+import { ensureMergeObjects, mergedPaths, parseMergeTreeConflictPaths, runMergeTree } from './merge';
+import { runGit, runGitCapture } from './mirror';
 import type { GitBackedProject } from './types';
 
 /** What the merge recorded on its change request: the base tip before it, the commit it left, the head it landed. */
@@ -108,54 +101,4 @@ export async function buildRevertCommit(
 /** The paths the revert commit changes over its parent. */
 export function revertedPaths(repoPath: string, tipSha: string, commitSha: string): Promise<string[]> {
   return mergedPaths(repoPath, tipSha, commitSha);
-}
-
-/**
- * Move `baseRef` from `fromSha` to `toSha` (a child of it): compare-and-set
- * the mirror's ref, then push with a lease on `fromSha`. A base that moved
- * meanwhile, in the mirror or on the remote, throws `HeadMovedError` and
- * nothing lands. A push that failed after the remote took the commit counts
- * as landed. A remote branch rule rejection rethrows as is.
- */
-export async function moveBaseBranch(
-  project: GitBackedProject,
-  repoPath: string,
-  baseRef: string,
-  fromSha: string,
-  toSha: string,
-): Promise<void> {
-  validateRef(baseRef);
-  validateSha(fromSha);
-  validateSha(toSha);
-  try {
-    await runGit(['update-ref', `refs/heads/${baseRef}`, toSha, fromSha], repoPath, false);
-  } catch (error) {
-    invalidateProjectMirror(project.projectId);
-    if (isExpectedFileRevisionRace(error)) throw new HeadMovedError(fromSha, 'unknown');
-    throw error;
-  }
-  // `--no-thin`: see commit-writer.ts. A thin pack reads the previous version
-  // of each file the revert restores to delta against it.
-  const pushArgs = ['push', '--no-thin', `--force-with-lease=refs/heads/${baseRef}:${fromSha}`, 'origin', `${toSha}:refs/heads/${baseRef}`];
-  try {
-    await retryTransientGitMirror({ run: () => authGitPush(project, repoPath, pushArgs) });
-  } catch (error) {
-    invalidateProjectMirror(project.projectId);
-    if (isRemotePushPolicyRejection(error)) {
-      await restoreRef(repoPath, baseRef, fromSha, toSha);
-      throw error;
-    }
-    const remoteTip = await readRemoteBranchTip(project, repoPath, baseRef, hostFromRepoUrl(project.repoUrl)).catch(() => undefined);
-    if (remoteTip === toSha) return;
-    await restoreRef(repoPath, baseRef, fromSha, toSha);
-    if ((remoteTip !== undefined && remoteTip !== fromSha) || isExpectedFileRevisionRace(error)) {
-      throw new HeadMovedError(fromSha, remoteTip ?? 'unknown');
-    }
-    throw error;
-  }
-}
-
-/** Put the mirror's ref back on `fromSha` when the push did not land `toSha`. */
-async function restoreRef(repoPath: string, baseRef: string, fromSha: string, toSha: string): Promise<void> {
-  await runGit(['update-ref', `refs/heads/${baseRef}`, fromSha, toSha], repoPath, false).catch(() => {});
 }
