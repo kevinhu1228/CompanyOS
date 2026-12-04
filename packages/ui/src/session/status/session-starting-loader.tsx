@@ -291,7 +291,10 @@ export function SessionConnectingBanner({
       aria-live="polite"
       data-session-connecting-banner=""
       className={cn(
-        'pointer-events-none absolute inset-x-0 top-0 z-30 flex justify-center px-3 pt-3',
+        // Under the session header bar (`SESSION_BAR_CLASS`, h-11; on a phone plus the
+        // notch inset), never over its title and controls.
+        'pointer-events-none absolute inset-x-0 top-11 z-30 flex justify-center px-3 pt-2',
+        'max-md:top-[calc(var(--spacing)*11+env(safe-area-inset-top))]', // audit:allow device safe-area inset, not a spacing step
         className,
       )}
     >

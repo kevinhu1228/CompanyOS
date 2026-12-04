@@ -13,6 +13,7 @@ import {
 
 import { cn } from '@kortix/ui';
 import { InlineMetaTime } from '@kortix/ui/inline-meta';
+import { SETTINGS_ROW_GROUP_CLASS } from '@kortix/ui/settings-row';
 import { formatUsdAsCredits } from '@kortix/shared';
 
 import { useLocale, useTranslations } from '@/i18n/use-translations';
@@ -138,18 +139,19 @@ export function CreditActivityFeed({ rows }: { rows: CreditTransactionRow[] }) {
   const formatTime = entryTimeFormatter(locale, new Date().getFullYear());
 
   return (
-    <div className="bg-popover rounded-md border">
+    <div className={SETTINGS_ROW_GROUP_CLASS}>
       {/* One header names the two figures at the end of every row, from `sm`
           where both show. Each row repeats the names for a screen reader. */}
       <div
         aria-hidden="true"
-        className="border-border text-muted-foreground hidden items-center gap-3 border-b px-4 py-2 text-xs sm:flex"
+        className="text-muted-foreground hidden items-center gap-3 px-4 py-2 text-xs sm:flex"
       >
         <span className="flex-1" />
         <span className="shrink-0 text-right">{amountLabel}</span>
         <span className="w-24 shrink-0 text-right">{balanceLabel}</span>
       </div>
-      <ul className="divide-border divide-y">
+      {/* The header is hidden below `sm`, so the list draws no top rule there. */}
+      <ul className="divide-border/40 divide-y max-sm:before:hidden">
         {rows.map((row) => {
           const kind = creditActivityKind(row.type, row.description);
           const { tile, glyph, Icon } =

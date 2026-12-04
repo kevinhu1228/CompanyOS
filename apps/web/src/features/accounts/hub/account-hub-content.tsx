@@ -53,7 +53,6 @@ import { AuditTab } from '@/components/iam/audit-tab';
 import { AuditWebhooksCard } from '@/components/iam/audit-webhooks-card';
 import { EnterpriseUpsell } from '@/components/iam/enterprise-upsell';
 import { GroupsTab } from '@/components/iam/groups-tab';
-import { IdentityIntro } from '@/components/iam/identity-intro';
 import { KeyRulesCard } from '@/components/iam/key-rules-card';
 import { ManagedGitNotice } from '@kortix/ui/access/iam/managed-git-notice';
 import { MemberAccessPanel } from '@/components/iam/member-access-panel';
@@ -81,7 +80,7 @@ import {
 } from '@kortix/ui/input-group';
 import Loading from '@kortix/ui/loading';
 import { SettingsSubsectionHeader } from '@kortix/ui/settings-subsection-header';
-import { SettingsRowGroup } from '@kortix/ui/settings-row';
+import { SETTINGS_ROW_GROUP_CLASS, SettingsEmpty, SettingsRowGroup } from '@kortix/ui/settings-row';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@kortix/ui/select';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { errorToast, infoToast, successToast, warningToast } from '@kortix/ui/toast';
@@ -90,17 +89,14 @@ import { BillingTab } from '@/features/accounts/settings/billing-tab';
 import { BrandingTab } from '@/features/accounts/settings/branding-tab';
 import { DpaCard } from '@/features/accounts/settings/dpa-card';
 import { TransactionsTab } from '@/features/accounts/settings/transactions-tab';
-import { ALL_PROJECTS } from '@/features/billing/cost-explorer/cost-explorer';
 import { GlobalUpgradeModal } from '@/features/billing/global-upgrade-modal';
 import { useBrandingScope } from '@kortix/ui/internal/branding/branding-provider';
 import { Close } from '@kortix/ui/icons';
 import { Plus } from '@kortix/ui/internal/icons/plus';
-import { EmptyState } from '@kortix/ui/empty-state';
 import { ErrorState } from '@kortix/ui/error-state';
 import { useAuth } from '@/features/providers/auth-provider';
 import { ScimSetupWizard, SsoSetupWizard } from '@/features/sso-setup/setup-wizard';
 import {
-  ACCESS_ROW_CLASS,
   type AccessDialogPrincipal,
   type KebabItem,
   type RoleValue,
@@ -192,8 +188,6 @@ export function AccountHubContent({
   // onto the page it floats over. See `account-hub-location.tsx`.
   const accountId = useAccountPanelId();
   const searchParams = useHubSearchParams();
-  // The cost explorer keeps its level in the page's own `project` param.
-  const explorerProject = useUiSearchParams()?.get('project') ?? null;
   const queryClient = useQueryClient();
   const { user, isLoading: authLoading } = useAuth();
 
@@ -315,7 +309,9 @@ export function AccountHubContent({
   // no `PANE_META` entry at all, for the same reason).
   const paneMeta =
     (activeSection === 'members' && selectedAccessMemberId) ||
-    (activeSection === 'identity' && activeSetup)
+    (activeSection === 'identity' && activeSetup) ||
+    // The audit log draws its own header: Export sits beside its title.
+    (activeSection === 'audit' && canReadAudit && auditEnabled)
       ? undefined
       : activeSection === 'settings'
         ? { title: tSettings('sections.security'), description: tSettings('securityDescription') }
@@ -324,19 +320,7 @@ export function AccountHubContent({
           : activeSection === 'tokens'
             ? { title: tSettings('sections.apiKeys'), description: tSettings('apiKeysDescription') }
           : activeSection === 'transactions'
-            ? {
-                title: localizedAccountPaneMeta(tI18nComplete).transactions?.title ?? '',
-                // Session costs follow the open workspace; credits are one
-                // wallet for all workspaces, so the copy says which is which.
-                // The explorer's own level: its raw `project` page param (not
-                // the hub's aliased `accountProject`) wins, else the open
-                // workspace (`parseExplorerState`'s default).
-                description: (
-                  explorerProject ? explorerProject !== ALL_PROJECTS : !!workspaceId
-                )
-                  ? tCosts('usageDescriptionWorkspace')
-                  : tCosts('usageDescriptionAll'),
-              }
+            ? { title: localizedAccountPaneMeta(tI18nComplete).transactions?.title ?? '', description: undefined }
           : activeSection === 'billing'
             ? {
                 title: localizedAccountPaneMeta(tI18nComplete).billing?.title ?? '',
@@ -458,7 +442,7 @@ export function AccountHubContent({
 
           {activeSection === 'transactions' && sectionVisible.transactions ? (
             <BillingAccountProvider accountId={account.account_id}>
-              <TransactionsTab workspaceId={workspaceId} />
+              <TransactionsTab workspaceId={workspaceId} accountId={account.account_id} />
             </BillingAccountProvider>
           ) : null}
 
@@ -575,7 +559,11 @@ export function AccountHubContent({
               {entitlementsLoading ? (
                 <Skeleton className="h-64 w-full rounded-md" />
               ) : auditEnabled ? (
-                <AuditTab accountId={account.account_id} />
+                <AuditTab
+                  accountId={account.account_id}
+                  title={localizedAccountPaneMeta(tI18nComplete).audit?.title ?? ''}
+                  description={localizedAccountPaneMeta(tI18nComplete).audit?.description}
+                />
               ) : (
                 <EnterpriseUpsell feature="audit" accountId={account.account_id} />
               )}
@@ -641,14 +629,11 @@ export function AccountHubContent({
           ) : null}
 
           {activeSection === 'identity' && canWriteAccount && !activeSetup ? (
-            <div className="space-y-3">
+            <div className="space-y-10">
               {entitlementsLoading ? (
                 <Skeleton className="h-40 w-full rounded-md" />
               ) : enterpriseIdentityEnabled ? (
                 <>
-                  {/* Onboarding copy only — self-hides once either surface
-                      is configured (see IdentityIntro). */}
-                  <IdentityIntro accountId={account.account_id} />
                   <SsoCard accountId={account.account_id} canManage={canWriteAccount} />
                   <ScimCard accountId={account.account_id} canManage={canWriteAccount} />
                 </>
@@ -767,45 +752,44 @@ function GitHubConnectionCard({
   const installUrl = installationsQuery.data?.install_url ?? null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="space-y-0.5">
+    // A heading on the keyline, then one shared card: every connection is a
+    // row of the card, not a card of its own.
+    <section className="space-y-3">
+      <SettingsSubsectionHeader
+        title={
           <span className="flex items-center gap-1">
-            <p className="text-foreground text-sm font-medium">
-              {tI18nComplete.raw('texte95944e1c3c8')}
-            </p>
+            {tI18nComplete.raw('texte95944e1c3c8')}
             <Hint label={tI18nComplete.raw('text01c8d0fbaec6')}>
               <Button
                 type="button"
                 variant="ghost"
-                size="icon"
+                size="icon-xs"
                 aria-label={tI18nComplete.raw('text83ce6bad47b6')}
-                className="text-muted-foreground hover:text-foreground size-5"
+                className="text-muted-foreground hover:text-foreground"
               >
-                <Info className="size-3.5" />
+                <Info />
               </Button>
             </Hint>
           </span>
-          <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text5122d0f1db23')}</p>
-        </div>
-        <Button
-          type="button"
-          size="sm"
-          variant="secondary"
-          className="gap-1.5"
-          disabled={!canManage}
-          onClick={() => setAddOpen(true)}
-          title={canManage ? undefined : tI18nComplete.raw('text89a0e2d1b569')}
-        >
-          <Plus className="size-3.5" />
-          {tI18nComplete.raw('textee7ee5830f09')}
-        </Button>
-      </div>
+        }
+        description={tI18nComplete.raw('text5122d0f1db23')}
+        action={
+          <Button
+            type="button"
+            variant="secondary"
+            className="gap-1.5"
+            disabled={!canManage}
+            onClick={() => setAddOpen(true)}
+            title={canManage ? undefined : tI18nComplete.raw('text89a0e2d1b569')}
+          >
+            <Plus />
+            {tI18nComplete.raw('textee7ee5830f09')}
+          </Button>
+        }
+      />
 
       {installationsQuery.isLoading ? (
-        <div className="space-y-2">
-          <Skeleton className="h-[58px] w-full rounded-md" />
-        </div>
+        <Skeleton className="h-15 w-full rounded-lg" />
       ) : installationsQuery.isError ? (
         <BannerAlert variant="warning" ><BannerAlertMedia><Github /></BannerAlertMedia><BannerAlertTitle>{tI18nComplete.raw('textd3a118da5b46')}</BannerAlertTitle><BannerAlertDescription>
           {(installationsQuery.error as Error).message}
@@ -813,11 +797,11 @@ function GitHubConnectionCard({
       ) : installations.length === 0 ? (
         // Quiet contained empty state — the toolbar above already carries the
         // single "Connect GitHub" CTA.
-        <div className="border-border text-muted-foreground rounded-md border border-dashed px-4 py-8 text-center text-sm">
-          {tI18nComplete.raw('text053689bf661f')}
-        </div>
+        <SettingsRowGroup>
+          <p className="text-muted-foreground px-4 py-3 text-sm">{tI18nComplete.raw('text053689bf661f')}</p>
+        </SettingsRowGroup>
       ) : (
-        <ul className="space-y-2">
+        <ul className={SETTINGS_ROW_GROUP_CLASS}>
           {installations.map((installation) => {
             const contents = installation.permissions?.contents;
             const contentsPermission =
@@ -834,7 +818,7 @@ function GitHubConnectionCard({
             return (
               <li
                 key={installationId || installation.owner_login || 'github'}
-                className={ACCESS_ROW_CLASS}
+                className="flex items-center gap-3 px-4 py-3"
               >
                 <EntityAvatar icon={Github} size="md" />
                 <div className="min-w-0 flex-1">
@@ -922,7 +906,7 @@ function GitHubConnectionCard({
         }}
         isPending={disconnectMutation.isPending}
       />
-    </div>
+    </section>
   );
 }
 
@@ -1405,12 +1389,7 @@ function MembersCard({
           ) : null}
 
           {members.length === 0 ? (
-            <EmptyState
-              icon={Users}
-              size="sm"
-              title={tI18nComplete.raw('text669a52e9230b')}
-              description={tI18nComplete.raw('text9233263288f5')}
-            />
+            <SettingsEmpty>{tI18nComplete.raw('text669a52e9230b')}</SettingsEmpty>
           ) : (
             // `-ml-9`: the select gutter hangs outside the content edge.
             <div role="table" aria-label={tI18nComplete.raw('text1044a4c056d0')} className="-ml-2 sm:-ml-9">

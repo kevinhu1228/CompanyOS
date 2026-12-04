@@ -602,9 +602,10 @@ export function ConnectorsPage({
   const scopeTabs =
     visibleScopes.length > 1 ? (
       <Tabs value={scope} onValueChange={(value) => setScope(value as ConnectorScope)}>
-        <TabsList>
+        {/* The Triggers page's filter tabs: secondary, sm, text-xs triggers. */}
+        <TabsList type="secondary" size="sm" className="justify-start">
           {visibleScopes.map((value) => (
-            <TabsTrigger key={value} value={value}>
+            <TabsTrigger key={value} value={value} className="text-xs">
               {tPages(SCOPE_LABEL[value])}
             </TabsTrigger>
           ))}

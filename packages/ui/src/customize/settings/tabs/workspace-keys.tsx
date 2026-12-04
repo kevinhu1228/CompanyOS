@@ -28,7 +28,7 @@ import {
   type WorkspaceKeyList,
   type WorkspaceKeyPrincipal,
 } from '@kortix/sdk';
-import { KeyIcon, PlusIcon, ProhibitIcon, RobotIcon, TerminalWindowIcon, TrashIcon, UserIcon } from '@phosphor-icons/react';
+import { PlusIcon, ProhibitIcon, TrashIcon } from '@phosphor-icons/react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { defaultKeyExpiryOption, keyExpiresAt, keyExpiryOptions } from '../../../access/iam/api-key-expiry';
@@ -48,7 +48,6 @@ import { MFA_REQUIRED_EVENT } from '../../../internal/auth/mfa-pending-action';
 import { Badge } from '../../../primitives/badge';
 import { Button } from '../../../primitives/button';
 import { ConfirmDialog } from '../../../primitives/confirm-dialog';
-import { EmptyState } from '../../../primitives/empty-state';
 import { ErrorState } from '../../../primitives/error-state';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertActions as BannerAlertActions} from '../../../primitives/alert';
 import { Input } from '../../../primitives/input';
@@ -59,13 +58,14 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { SettingsSubsectionHeader } from '../../../primitives/settings-subsection-header';
 import { Skeleton } from '../../../primitives/skeleton';
 import { errorToast, successToast } from '../../../primitives/toast';
-import { PermissionPicker, formatShortDate, localizedRelativeTime } from './tokens-tab';
+import { PermissionPicker, localizedRelativeTime } from './tokens-tab';
+import { cn } from '../../../internal/lib/utils';
+import { SETTINGS_ROW_GROUP_CLASS } from '../../../primitives/settings-row';
 
 const KEYS_QUERY = (workspaceId: string) => ['workspace-keys', workspaceId];
 
 const STATUS_BADGE = { active: 'success', expired: 'update', revoked: 'muted' } as const;
 
-const ACTS_AS_ICON: Record<WorkspaceKeyPrincipal, typeof KeyIcon> = { me: UserIcon, agent: RobotIcon, bot: TerminalWindowIcon };
 
 type KeyAccess = 'full' | 'read' | 'custom';
 
@@ -149,10 +149,7 @@ export function WorkspaceKeysSection({
   let body: ReactNode;
   if (keysQuery.isLoading) {
     body = (
-      <div className="space-y-2">
-        <Skeleton className="h-14 rounded-md" />
-        <Skeleton className="h-14 rounded-md" />
-      </div>
+      <Skeleton className="h-14 rounded-lg sm:-mx-4" />
     );
   } else if (keysQuery.isError) {
     body = isMfaRequired(keysQuery.error) ? (
@@ -174,17 +171,23 @@ export function WorkspaceKeysSection({
       />
     );
   } else if (keys.length === 0) {
-    body = <EmptyState icon={KeyIcon} size="sm" title={t('emptyTitle')} description={t('emptyDescription')} action={newKeyButton('outline')} />;
+    // One quiet line in the card a filled list draws; New key stays in the
+    // section header above it, so the first key adds a row, not a new layout.
+    body = (
+      <p className={cn(SETTINGS_ROW_GROUP_CLASS, 'text-muted-foreground flex min-h-14 items-center px-4 py-3 text-sm text-pretty')}>
+        {t('emptyDescription')}
+      </p>
+    );
   } else {
     body = (
       // One card of rows, the same card every settings section uses. The
       // count and New key sit above it, in the section header.
-      <div className="bg-popover overflow-hidden rounded-md border">
-        <ul className="divide-border divide-y" aria-label={t('title')}>
+      // The General settings card: rows on the page's text edge (keyline),
+      // hairlines inset to that edge.
+      <ul className={SETTINGS_ROW_GROUP_CLASS} aria-label={t('title')}>
           {keys.map((key) => {
             const status = keyStatus(key, now);
             const action = keyRowAction(key, list?.can_manage_principals === true, now);
-            const Icon = ACTS_AS_ICON[key.acts_as.type];
             const kebab: KebabItem[] = action
               ? [
                   {
@@ -195,28 +198,32 @@ export function WorkspaceKeysSection({
                   },
                 ]
               : [];
+            // Second line: what the key can do and how long it lives. The
+            // status badge already says "Revoked", so the line never repeats it.
             const meta = [
               accessLabel(key),
-              key.last_used_at ? tTokens('lastUsed', { time: relative(key.last_used_at) }) : tTokens('neverUsed'),
               status === 'revoked'
-                ? tTokens('status.revoked')
+                ? null
                 : key.expires_at
                   ? status === 'expired'
                     ? tTokens('expiredAt', { time: relative(key.expires_at) })
                     : tTokens('expiresAt', { time: relative(key.expires_at) })
                   : tTokens('neverExpires'),
+              // Who made it matters only when the key does not act as you.
               key.acts_as.type !== 'me' && key.created_by_email
                 ? t('createdBy', { email: key.created_by_email })
-                : tTokens('createdOn', { date: formatShortDate(key.created_at, locale) }),
-            ];
+                : null,
+            ].filter(Boolean);
+            const lastUsed = key.last_used_at
+              ? tTokens('lastUsed', { time: relative(key.last_used_at) })
+              : tTokens('neverUsed');
             return (
-              <li key={key.key_id} className="flex items-center gap-3 px-4 py-3" data-acts-as={key.acts_as.type}>
-                <span className="bg-muted text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-md">
-                  <Icon className="size-4" />
-                </span>
+              <li key={key.key_id} className="flex min-h-16 items-center gap-4 px-4 py-3" data-acts-as={key.acts_as.type}>
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="text-foreground truncate text-sm font-medium">{key.name}</span>
+                    <span className="text-foreground truncate text-sm font-medium" title={key.public_key}>
+                      {key.name}
+                    </span>
                     <span className="text-muted-foreground shrink-0 text-xs">{actsAsLabel(key.acts_as)}</span>
                     {status !== 'active' ? (
                       <Badge variant={STATUS_BADGE[status]} size="sm">
@@ -224,16 +231,18 @@ export function WorkspaceKeysSection({
                       </Badge>
                     ) : null}
                   </span>
-                  <span className="text-muted-foreground block truncate text-xs">
-                    <span className="font-mono">{key.public_key}</span> · {meta.join(' · ')}
+                  <span className="text-muted-foreground mt-0.5 block truncate text-xs">
+                    {meta.join(' · ')}
                   </span>
+                </span>
+                <span className="text-muted-foreground hidden shrink-0 text-xs tabular-nums sm:block">
+                  {lastUsed}
                 </span>
                 {kebab.length > 0 ? <RowKebab items={kebab} label={tTokens('actionsFor', { name: key.name })} /> : null}
               </li>
             );
           })}
-        </ul>
-      </div>
+      </ul>
     );
   }
 
@@ -241,9 +250,9 @@ export function WorkspaceKeysSection({
     <section className="mx-auto w-full max-w-2xl space-y-3">
       {heading ? (
         <SettingsSubsectionHeader title={t('title')} description={t('description')} action={newKeyButton('secondary')} />
-      ) : keys.length > 0 ? (
+      ) : (
         <SettingsSubsectionHeader title={t('count', { count: keys.length })} action={newKeyButton('secondary')} />
-      ) : null}
+      )}
       {body}
       <CreateWorkspaceKeyDialog
         workspaceId={workspaceId}

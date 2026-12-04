@@ -92,6 +92,8 @@ export const AccountMemberSchema = z
   .object({
     user_id: z.string(),
     email: z.string().nullable(),
+    /** The member's profile photo URL, or null when they have none. */
+    avatar_url: z.string().nullable(),
     /** The one workspace role ladder: owner > admin > manager > member. */
     role: z.enum(['owner', 'admin', 'manager', 'member']),
     /** Deprecated: the stored account-scope role. Read `role`. */

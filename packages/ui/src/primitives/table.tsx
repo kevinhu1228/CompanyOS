@@ -4,11 +4,21 @@ import * as React from 'react';
 
 import { cn } from '../lib/utils';
 
-function Table({ className, ...props }: React.ComponentProps<'table'>) {
+function Table({
+  className,
+  containerClassName,
+  ...props
+}: React.ComponentProps<'table'> & {
+  /** Classes for the bordered wrapper, e.g. to drop its border on a page that draws its own keyline. */
+  containerClassName?: string;
+}) {
   return (
     <div
       data-slot="table-container"
-      className="border-border bg-popover relative w-full overflow-hidden rounded-md border"
+      className={cn(
+        'border-border bg-popover relative w-full overflow-hidden rounded-md border',
+        containerClassName,
+      )}
     >
       <div className="overflow-x-auto">
         <table

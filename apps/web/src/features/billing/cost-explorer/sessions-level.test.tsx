@@ -7,19 +7,15 @@ import {
   type SessionCostsPage,
   type SessionCostSummary,
 } from '@kortix/sdk';
-import {
-  QueryClient,
-  QueryClientProvider,
-  QueryObserver,
-} from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 
-import { TableRow } from '@kortix/ui/table';
-import { TooltipProvider } from '@kortix/ui/tooltip';
 import {
   buildSessionCostsListQuery,
   SESSION_COST_PAGE_SIZE,
 } from '@kortix/ui/internal/billing/use-session-costs';
 import { BillingAccountProvider } from '@kortix/ui/internal/stores/billing-account-context';
+import { TableRow } from '@kortix/ui/table';
+import { TooltipProvider } from '@kortix/ui/tooltip';
 
 import { CostSortHeader } from './cost-sort-header';
 import { collectElementsByType } from './react-element-tree';
@@ -434,7 +430,14 @@ describe('SessionsLevelTable', () => {
       />,
     );
 
-    const markers = ['>Session<', '>Owner<', '>Requests<', '>LLM<', '>Compute<', '>Total (credits)<'];
+    const markers = [
+      '>Session<',
+      '>Owner<',
+      '>Requests<',
+      '>LLM<',
+      '>Compute<',
+      '>Total (credits)<',
+    ];
     const positions = markers.map((marker) => html.indexOf(marker));
     positions.forEach((position, index) => {
       expect(position, `expected to find ${markers[index]}`).toBeGreaterThan(-1);
@@ -958,10 +961,8 @@ describe('SessionsLevel', () => {
     }
   }
 
-  test('offers the CSV export in the control row, beside the owner filter', () => {
-    const html = renderLevel();
-    expect(html).toContain('Export CSV');
-    expect(html).toContain('Filter sessions by owner');
+  test('offers the CSV export in the control row', () => {
+    expect(renderLevel()).toContain('Export CSV');
   });
 
   // The sort `<Select>` ("Highest spend" / "Most recent") is removed. The
@@ -976,15 +977,11 @@ describe('SessionsLevel', () => {
     expect(html).not.toContain('Sort sessions');
   });
 
-  // Counted rather than matched on absent text: a `Select` renders its
-  // items in a portal, so "Highest spend" was never in the static markup even
-  // when the control existed — asserting its absence would have passed before
-  // the removal too. The TRIGGER does render, so counting triggers is what
-  // actually distinguishes one Select from two.
-  test('exactly one Select remains in the control row, and it is the owner filter', () => {
+  // The owner Select moved to the page's Member filter (`UsageFilters`), so
+  // the level's own control row carries no Select at all.
+  test('no Select remains in the control row: the page filters own the owner', () => {
     const html = renderLevel();
-    const triggers = html.match(/role="combobox"/g) ?? [];
-    expect(triggers).toHaveLength(1);
-    expect(html).toContain('aria-label="Filter sessions by owner"');
+    expect(html.match(/role="combobox"/g) ?? []).toHaveLength(0);
+    expect(html).not.toContain('Filter sessions by owner');
   });
 });

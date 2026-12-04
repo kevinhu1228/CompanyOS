@@ -29,6 +29,12 @@ const ports: Ports = { ...computePorts(0), sbDb: PORT };
 const URL = `postgresql://postgres:postgres@127.0.0.1:${PORT}/postgres`;
 const MIGRATION_NAME = '20261008012757000_gateway_logs_account_time_covering.concurrent';
 const INDEX = 'idx_gateway_logs_account_time_covering';
+// The v2 replace that adds actor_user_id: build, drop v1, restore the name.
+const REPLACE_MIGRATIONS = [
+  '20261204190000000_gateway_logs_account_time_covering_v2.concurrent',
+  '20261204190000100_gateway_logs_account_time_covering_drop_v1.concurrent',
+  '20261204190000200_gateway_logs_account_time_covering_restore_name',
+];
 
 // Synthetic rows: one per shape the index carries — null session_id, a
 // billing_mode the coalesce treats as non-Kortix-billed, an ok=false row —
@@ -146,14 +152,21 @@ suite('gateway_request_logs account+time cost covering index (throwaway Postgres
         'output_tokens',
         'cached_tokens',
         'cache_write_tokens',
+        // Added by the v2 replace (20261204190000000..200) for the
+        // per-member cost series; the index keeps the canonical name.
+        'actor_user_id',
       ]),
     );
+    // The replace leaves exactly one index on these keys: no v2 name behind.
+    expect(psql(`select count(*) from pg_indexes where indexname = '${INDEX}_v2'`)).toBe('0');
   });
 
   test('the migration records itself in the ledger', () => {
-    expect(
-      psql(`select count(*) from kortix_migrations.pgmigrations where name = '${MIGRATION_NAME}'`),
-    ).toBe('1');
+    for (const name of [MIGRATION_NAME, ...REPLACE_MIGRATIONS]) {
+      expect(
+        psql(`select count(*) from kortix_migrations.pgmigrations where name = '${name}'`),
+      ).toBe('1');
+    }
   });
 
   test('the CONCURRENTLY build re-runs cleanly on a seeded table', () => {
@@ -169,7 +182,7 @@ suite('gateway_request_logs account+time cost covering index (throwaway Postgres
          on kortix.gateway_request_logs (account_id, created_at) include (
            session_id, project_id, provider, resolved_model, billing_mode, ok,
            final_cost_precise, upstream_cost_precise, input_tokens,
-           output_tokens, cached_tokens, cache_write_tokens
+           output_tokens, cached_tokens, cache_write_tokens, actor_user_id
          )`,
     );
     expect(indexValid()).toBe('t');

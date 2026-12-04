@@ -265,6 +265,8 @@ export type WorkspaceCostPage = ProjectCostPage;
 /** @deprecated Use `ListCostByWorkspaceOptions`. Kept permanently. */
 export interface ListCostByProjectOptions extends CostWindowOptions {
   accountId?: string;
+  /** One member (user id): only LLM and compute spend they started. Storage is left out. */
+  memberId?: string;
   sort?: ProjectCostSort;
   limit?: number;
   offset?: number;
@@ -278,6 +280,7 @@ export async function listCostByWorkspace(
 ): Promise<ProjectCostPage> {
   const query = new URLSearchParams();
   if (options.accountId) query.set('account_id', options.accountId);
+  if (options.memberId) query.set('member_id', options.memberId);
   appendWindow(query, options);
   if (options.sort) query.set('sort', options.sort);
   if (options.limit != null) query.set('limit', String(options.limit));
@@ -336,17 +339,54 @@ export interface CostModelRow {
   request_count: number;
 }
 
+/** One model's LLM spend on one UTC day. Only days with spend are listed. */
+export interface CostModelDayPoint {
+  day: string;
+  provider: string;
+  model: string;
+  cost: number;
+}
+
+/**
+ * One member's LLM and compute spend in the window. `user_id` is null for
+ * spend no person started (a trigger, an API key, a system task).
+ */
+export interface CostMemberRow {
+  user_id: string | null;
+  /** Display name, else email; null for unattributed spend or an unknown user. */
+  name: string | null;
+  cost: number;
+}
+
+/** One member's LLM and compute spend on one UTC day. Only days with spend are listed. */
+export interface CostMemberDayPoint {
+  day: string;
+  user_id: string | null;
+  cost: number;
+}
+
 export interface CostSummary {
   totals: CostSummaryTotals;
   previous: { total_cost: number };
   series: CostSeriesPoint[];
   models: CostModelRow[];
+  /**
+   * Daily spend of each model in `models` (the top ten), for a by-model chart.
+   * Absent from an API older than this field.
+   */
+  model_series?: CostModelDayPoint[];
+  /** The ten members with the most spend, most first. Absent from an older API. */
+  members?: CostMemberRow[];
+  /** Daily spend of each member in `members`. Absent from an older API. */
+  member_series?: CostMemberDayPoint[];
 }
 
 export interface GetCostSummaryOptions extends CostWindowOptions {
   accountId?: string;
   projectId?: string;
   sessionId?: string;
+  /** One member (user id): only LLM and compute spend they started. Storage is left out. */
+  memberId?: string;
 }
 
 export async function getCostSummary(
@@ -355,6 +395,7 @@ export async function getCostSummary(
   const query = new URLSearchParams();
   appendScopeOptions(query, options);
   if (options.sessionId) query.set('session_id', options.sessionId);
+  if (options.memberId) query.set('member_id', options.memberId);
   appendWindow(query, options);
   return unwrap(await backendApi.get<CostSummary>(`/usage/cost-summary${querySuffix(query)}`));
 }

@@ -440,7 +440,7 @@ const catalog = {
         },
         "computer": {
           "label": "My computer",
-          "description": "Let agents use files and apps on your computer."
+          "description": "Let agents use files and applications on your computer."
         },
         "personal-keys": {
           "label": "Personal keys",
@@ -11104,6 +11104,7 @@ const catalog = {
       "setWorkspaceDefault": "Set as workspace default"
     },
     "roles": {
+      "count": "{count, plural, one {# role} other {# roles}}",
       "owner": {
         "label": "Owner",
         "blurb": "Full control: billing, people, and deleting the workspace."
@@ -11811,6 +11812,7 @@ const catalog = {
     "factSubject": "Subject",
     "factSource": "Source",
     "factActor": "Actor",
+    "customRange": "Custom range",
     "factTime": "Time",
     "factSession": "Session",
     "factId": "Event ID",
@@ -12253,7 +12255,14 @@ const catalog = {
     "namespaceBitbucket": "Bitbucket workspace",
     "namespaceBitbucketHint": "The workspace slug from bitbucket.org/<workspace>.",
     "namespaceGitlab": "GitLab group ID",
-    "namespaceGitlabHint": "Optional. Leave it empty to create the repository under your own GitLab user."
+    "namespaceGitlabHint": "Optional. Leave it empty to create the repository under your own GitLab user.",
+    "changeTitle": "Change repository",
+    "changeDescription": "Run this workspace from a repository you own.",
+    "migrateRowTitle": "Migrate to your own Git host",
+    "migrateRowDescription": "Copies every branch and commit to an empty GitHub, GitLab or Bitbucket repository, then runs from it.",
+    "connectRowTitle": "Connect an existing repository",
+    "connectRowDescription": "Point this workspace at a GitHub repository you already have. It needs a manifest file at its root.",
+    "connectAction": "Connect"
   }
 };
 

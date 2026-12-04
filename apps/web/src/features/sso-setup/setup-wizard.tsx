@@ -38,6 +38,12 @@ import { Checkbox } from '@kortix/ui/checkbox';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription, AlertActions as BannerAlertActions} from '@kortix/ui/alert';
 import { Input } from '@kortix/ui/input';
+import {
+  InputGroupSearch,
+  InputGroupSearchClear,
+  InputGroupSearchIcon,
+  InputGroupSearchInput,
+} from '@kortix/ui/input-group';
 import { Label } from '@kortix/ui/label';
 import Loading from '@kortix/ui/loading';
 import { Skeleton } from '@kortix/ui/skeleton';
@@ -70,21 +76,37 @@ import {
   getScimGuide,
 } from './guides';
 
-// Monochrome brand marks (same currentColor + dark:invert technique as the
-// LLM provider pickers — see packages/ui/src/internal/lib/provider-branding.tsx). The
-// dedicated google-workspace mark exists because provider-icons/google.svg is
-// the Gemini star, not the Workspace G.
+// Each provider's own mark in its own colors (`public/sso-logos/`). OneLogin,
+// JumpCloud and PingOne have no color mark yet, so they keep the black
+// monochrome one; `custom` is a generic glyph.
 const PROVIDER_ICONS: Record<ProviderGuide['id'], string> = {
-  entra: '/provider-icons/azure.svg',
-  okta: '/provider-icons/okta.svg',
-  google: '/provider-icons/google-workspace.svg',
-  cloudflare: '/provider-icons/cloudflare.svg',
+  entra: '/sso-logos/entra.svg',
+  okta: '/sso-logos/okta.svg',
+  google: '/sso-logos/google.svg',
+  cloudflare: '/sso-logos/cloudflare.svg',
   onelogin: '/provider-icons/onelogin.svg',
   jumpcloud: '/provider-icons/jumpcloud.svg',
   pingone: '/provider-icons/pingone.svg',
-  auth0: '/provider-icons/auth0.svg',
+  auth0: '/sso-logos/auth0.svg',
   custom: '/provider-icons/generic-provider.svg',
 };
+
+/** Brand colors are drawn for a light ground, so the tile stays white in
+ *  both themes (the same rule as every other brand-logo tile). */
+const LOGO_TILE_CLASS = 'bg-white border-black/10';
+
+function ProviderLogo({ id }: { id: ProviderGuide['id'] }) {
+  return (
+    <span
+      className={cn(
+        'flex size-8 shrink-0 items-center justify-center rounded-md border',
+        LOGO_TILE_CLASS,
+      )}
+    >
+      <Image src={PROVIDER_ICONS[id]} alt="" width={18} height={18} className="size-4.5 object-contain" />
+    </span>
+  );
+}
 
 type Flow = 'sso' | 'scim';
 
@@ -173,6 +195,9 @@ async function copyValue(value: string, successMessage: string, failureMessage: 
  * Configuration", "Create your own application") rendered as code chips —
  * the admin scans for exactly those strings in the other tab.
  */
+/** No space and a `.`, `/`, `:`, `_`, `@` or `=`: a value to type, not a label. */
+const LITERAL_VALUE = /^[^\s]*[./:_@=][^\s]*$/;
+
 function InstructionText({ text }: { text: string }) {
   const parts = text.split(/"([^"]+)"/g);
   // Key each segment by its character offset in the source text — stable and
@@ -183,12 +208,21 @@ function InstructionText({ text }: { text: string }) {
     const quoted = i % 2 === 1;
     nodes.push(
       quoted ? (
-        <code
-          key={`q${offset}`}
-          className="bg-muted/60 text-foreground rounded px-1 py-0.5 font-mono text-xs"
-        >
-          {part}
-        </code>
+        // A literal value (a claim like `user.mail`, a URL, a token) is
+        // code. A console label ("Enterprise apps", "New application") is
+        // a word on a screen: medium weight, the body's own font.
+        LITERAL_VALUE.test(part) ? (
+          <code
+            key={`q${offset}`}
+            className="bg-muted/60 text-foreground rounded-sm px-1 py-0.5 font-mono text-xs"
+          >
+            {part}
+          </code>
+        ) : (
+          <span key={`q${offset}`} className="text-foreground font-medium">
+            {part}
+          </span>
+        )
       ) : (
         <span key={`t${offset}`}>{part}</span>
       ),
@@ -220,7 +254,7 @@ function SchematicPanel({ schematic }: { schematic: StepSchematic }) {
           >
             <span className="text-muted-foreground min-w-0 truncate text-xs">{row.label}</span>
             {row.as === 'button' ? (
-              <span className="border-border bg-secondary text-foreground shrink-0 rounded px-2 py-0.5 text-xs font-medium">
+              <span className="border-border bg-secondary text-foreground shrink-0 rounded-sm px-2 py-0.5 text-xs font-medium">
                 {row.value ?? row.label}
               </span>
             ) : row.as === 'badge' ? (
@@ -228,7 +262,7 @@ function SchematicPanel({ schematic }: { schematic: StepSchematic }) {
                 {row.value ?? row.label}
               </Badge>
             ) : row.value ? (
-              <code className="bg-muted/50 max-w-[60%] min-w-0 truncate rounded px-1.5 py-0.5 font-mono text-xs">
+              <code className="bg-muted/50 max-w-[60%] min-w-0 truncate rounded-sm px-1.5 py-0.5 font-mono text-xs">
                 {row.value}
               </code>
             ) : null}
@@ -288,7 +322,7 @@ function CopyRow({ label, value }: { label: string; value: string }) {
     <div className="space-y-1.5">
       <Label className="text-xs">{label}</Label>
       <div className="flex items-center gap-2">
-        <code className="border-border bg-muted/30 min-w-0 flex-1 truncate rounded border px-3 py-2 font-mono text-xs">
+        <code className="border-border bg-muted/30 min-w-0 flex-1 truncate rounded-md border px-3 py-2 font-mono text-xs">
           {value}
         </code>
         <Button
@@ -447,10 +481,10 @@ function ProviderSelect({
 
   return (
     <div className="mx-auto w-full max-w-xl">
-      <h1 className="text-foreground text-center text-2xl font-semibold">
+      <h1 className="text-foreground text-center text-xl font-semibold text-balance">
         {flowConfig[flow].heading}
       </h1>
-      <p className="text-muted-foreground mt-2 text-center text-sm">
+      <p className="text-muted-foreground mt-1.5 text-center text-sm text-pretty">
         {flowConfig[flow].subheading}
       </p>
       {flow === 'scim' && !ssoConnected && (
@@ -464,43 +498,53 @@ function ProviderSelect({
               </Button>}</BannerAlertActions></BannerAlert>
         </div>
       )}
-      <div className="border-border bg-card mt-8 overflow-hidden rounded-md border">
-        <div className="border-border relative border-b">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-4 size-4 -translate-y-1/2" />
-          <Input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={tI18nComplete.raw('texta39dcc7acc78')}
-            className="h-12 rounded-none border-0 pl-11 shadow-none focus-visible:ring-0"
-          />
-        </div>
-        {guides.map((g) => (
-          <button
-            key={g.id}
-            type="button"
-            onClick={() => onPick(g.id)}
-            className="group border-border hover:bg-muted/40 flex w-full items-center gap-3.5 border-b px-4 py-3.5 text-left transition-colors last:border-b-0"
-          >
-            <span className="border-border bg-background flex size-10 shrink-0 items-center justify-center rounded-md border">
-              <Image
-                src={PROVIDER_ICONS[g.id]}
-                alt=""
-                width={20}
-                height={20}
-                className="object-contain dark:invert"
-              />
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="text-foreground block text-sm font-medium">{g.name}</span>
-              <span className="text-muted-foreground block truncate text-xs">{g.blurb}</span>
-            </span>
-            <ChevronRight className="text-muted-foreground size-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
-          </button>
-        ))}
-        {guides.length === 0 && (
-          <p className="text-muted-foreground px-5 py-6 text-sm">
+      {/* Search above the list, the list in one card: the same shape as
+          every other searchable settings list. */}
+      <InputGroupSearch className="mt-8">
+        <InputGroupSearchIcon>
+          <Search />
+        </InputGroupSearchIcon>
+        <InputGroupSearchInput
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={tI18nComplete.raw('texta39dcc7acc78')}
+          aria-label={tI18nComplete.raw('texta39dcc7acc78')}
+          variant="popover"
+        />
+        {query ? <InputGroupSearchClear onClick={() => setQuery('')} /> : null}
+      </InputGroupSearch>
+      <div className="bg-popover border-border/60 mt-3 overflow-hidden rounded-lg border">
+        {guides.length === 0 ? (
+          <p className="text-muted-foreground px-4 py-6 text-center text-sm">
             {tI18nComplete.raw('text1f97b1d85d84')}
           </p>
+        ) : (
+          <ul className="divide-border/40 divide-y">
+            {guides.map((g) => (
+              <li key={g.id}>
+                <button
+                  type="button"
+                  onClick={() => onPick(g.id)}
+                  className="group hover:bg-muted/50 focus-visible:bg-muted/50 flex min-h-14 w-full items-center gap-3 px-4 py-2.5 text-left transition-colors focus-visible:outline-none"
+                >
+                  <ProviderLogo id={g.id} />
+                  <span className="min-w-0 flex-1">
+                    <span className="text-foreground block truncate text-sm font-medium">
+                      {g.name}
+                    </span>
+                    {/* Every named provider is told apart by its name; only
+                        the catch-all needs a line saying what it covers. */}
+                    {g.id === 'custom' ? (
+                      <span className="text-muted-foreground block truncate text-xs">
+                        {g.blurb}
+                      </span>
+                    ) : null}
+                  </span>
+                  <ChevronRight className="text-muted-foreground group-hover:text-foreground size-4 shrink-0 transition-colors" />
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </div>
@@ -1175,7 +1219,7 @@ function SsoTestStatusPanel({
       {membersQuery.isLoading ? (
         <Skeleton className="h-10 w-full rounded-md" />
       ) : arrived.length > 0 ? (
-        <div className="border-kortix-green/30 bg-kortix-green/10 flex items-start gap-2.5 rounded-md border p-3">
+        <div className="border-kortix-green/15 bg-kortix-green/15 flex items-start gap-2.5 rounded-md border p-3">
           <Check className="text-kortix-green mt-0.5 size-4 shrink-0" />
           <div className="min-w-0 text-sm">
             <p className="text-foreground font-medium">
@@ -1372,21 +1416,20 @@ function StepBody({
       {showScimValuesPanel && <ScimValuesPanel tenantUrl={scimTenantUrl} minted={scimMinted} />}
 
       {(step.where || step.menuPath) && (
-        <div className="border-border bg-muted/20 flex flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border px-3 py-2">
+        // Where the admin works this step: the console, then the path in it.
+        <div className="bg-muted/40 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-md px-3 py-2 text-sm">
           {step.where && (
-            <Badge variant="outline" size="xs" className="shrink-0 gap-1 font-medium">
+            <span className="text-foreground flex shrink-0 items-center gap-1.5 font-medium">
               {step.where === 'idp' ? (
-                <ExternalLink className="size-3" />
+                <ExternalLink className="text-muted-foreground size-3.5" />
               ) : (
-                <ShieldCheck className="size-3" />
+                <ShieldCheck className="text-muted-foreground size-3.5" />
               )}
               {step.where === 'idp' ? providerName : tI18nComplete.raw('text7144535c8be1')}
-            </Badge>
+            </span>
           )}
           {step.menuPath && (
-            <span className="text-muted-foreground min-w-0 flex-1 font-mono text-xs">
-              {step.menuPath}
-            </span>
+            <span className="text-muted-foreground min-w-0 flex-1">{step.menuPath}</span>
           )}
         </div>
       )}
@@ -1677,37 +1720,35 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
 
   return (
     <div className="mx-auto w-full max-w-5xl">
+      {/* Back sits above the provider, where a person looks to leave. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2 mb-3 gap-1.5"
+        onClick={() => (hasProgress ? setConfirmAction('change') : goChangeProvider())}
+      >
+        <ArrowLeft className="size-3.5 shrink-0" />
+        {tI18nComplete.raw('textc8d2a9446813')}
+      </Button>
       <div className="mb-8 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <ShieldCheck className="text-muted-foreground size-4" />
-          <span className="text-foreground text-sm font-medium">{guide.name}</span>
-          <span className="text-muted-foreground text-xs">
-            ·{' '}
+        <div className="flex min-w-0 items-center gap-2.5">
+          <ProviderLogo id={guide.id} />
+          <span className="text-foreground truncate text-base font-medium">{guide.name}</span>
+          <span className="text-muted-foreground shrink-0 text-sm">
             {flow === 'sso'
               ? tI18nComplete.raw('text405e739d53d2')
               : tI18nComplete.raw('textea18bba8cbdb')}
           </span>
         </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => (hasProgress ? setConfirmAction('reset') : startOver())}
-            className="gap-1.5"
-          >
-            <RotateCcw className="size-3.5 shrink-0" />
-            {tI18nComplete.raw('text5eed7e9fc8f3')}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => (hasProgress ? setConfirmAction('change') : goChangeProvider())}
-            className="gap-1.5"
-          >
-            <ArrowLeft className="mr-1.5 size-3.5 shrink-0" />
-            {tI18nComplete.raw('textc8d2a9446813')}
-          </Button>
-        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => (hasProgress ? setConfirmAction('reset') : startOver())}
+          className="gap-1.5"
+        >
+          <RotateCcw className="size-3.5 shrink-0" />
+          {tI18nComplete.raw('text5eed7e9fc8f3')}
+        </Button>
       </div>
 
       <div className="grid gap-10 md:grid-cols-[240px_minmax(0,1fr)]">
@@ -1723,11 +1764,11 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
                 type="button"
                 onClick={() => setActiveStep(i)}
                 aria-current={isActive ? 'step' : undefined}
-                className="group hover:bg-muted/40 flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors"
+                className="group hover:bg-muted/50 flex w-full items-start gap-3 rounded-md px-2 py-2 text-left transition-colors"
               >
                 <span
                   className={cn(
-                    'flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums transition-colors',
+                    'flex size-5 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums transition-colors',
                     isDone
                       ? 'bg-kortix-green/15 text-kortix-green'
                       : isActive
@@ -1735,11 +1776,13 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
                         : 'bg-muted text-muted-foreground',
                   )}
                 >
-                  {isDone ? <Check className="size-3.5" /> : i + 1}
+                  {isDone ? <Check className="size-3" /> : i + 1}
                 </span>
                 <span
                   className={cn(
-                    'min-w-0 truncate text-sm transition-colors',
+                    // Wraps instead of truncating: a step title is the
+                    // only thing that says what the step is.
+                    'min-w-0 text-sm leading-5 text-pretty transition-colors',
                     isActive
                       ? 'text-foreground font-medium'
                       : 'text-muted-foreground group-hover:text-foreground',
@@ -1753,11 +1796,7 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
         </nav>
 
         <div className="min-w-0">
-          <p className="text-muted-foreground text-xs font-medium">
-            {tI18nComplete.raw('text8e6a6cca7aae')} {activeStep + 1}{' '}
-            {tI18nComplete.raw('text28391d3bc64e')} {guide.steps.length}
-          </p>
-          <h2 className="text-foreground mt-1 text-xl font-semibold">{step.title}</h2>
+          <h2 className="text-foreground text-xl font-semibold text-balance">{step.title}</h2>
           <div className="mt-4">
             <StepBody
               flow={flow}
@@ -1776,7 +1815,7 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
               onFinish={finish}
             />
           </div>
-          <div className="border-border mt-8 flex items-center justify-between gap-3 border-t pt-4">
+          <div className="border-border/60 mt-8 flex items-center justify-between gap-3 border-t pt-4">
             {activeStep > 0 ? (
               <Button
                 variant="ghost"
@@ -1790,11 +1829,20 @@ function WizardCore({ accountId, flow }: { accountId: string; flow: Flow }) {
             ) : (
               <span />
             )}
-            <span className="text-muted-foreground text-xs">
-              {activeStep < guide.steps.length - 1
-                ? `Next: ${guide.steps[activeStep + 1]?.title}`
-                : tI18nComplete.raw('text7c8f89daffea')}
-            </span>
+            {activeStep < guide.steps.length - 1 ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="max-w-[70%] min-w-0"
+                onClick={() => setActiveStep(activeStep + 1)}
+              >
+                <span className="truncate">{`Next: ${guide.steps[activeStep + 1]?.title}`}</span>
+              </Button>
+            ) : (
+              <span className="text-muted-foreground text-xs">
+                {tI18nComplete.raw('text7c8f89daffea')}
+              </span>
+            )}
           </div>
         </div>
       </div>

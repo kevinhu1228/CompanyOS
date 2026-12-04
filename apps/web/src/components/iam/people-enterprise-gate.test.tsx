@@ -53,9 +53,9 @@ describe('a member with no groups', () => {
     expect(html).toMatch(/<a [^>]*>Open Groups<\/a>/);
   });
 
-  test('with Enterprise: asks to add them to a group and links to the Groups pane', () => {
+  test('with Enterprise: says they are in no group and links to the Groups pane', () => {
     const html = render(<MemberGroupsSection {...props} rbacEnabled />);
-    expect(html).toContain('Add them to a group to inherit its access.');
+    expect(html).toContain('Not in any groups');
     expect(html).toMatch(/<a [^>]*>Open Groups<\/a>/);
   });
 });

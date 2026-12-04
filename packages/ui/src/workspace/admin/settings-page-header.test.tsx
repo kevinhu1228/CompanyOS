@@ -19,9 +19,12 @@ function inSettings(label: string, node: ReactNode): string {
   return renderToStaticMarkup(<SettingsPageTitleProvider value={label}>{node}</SettingsPageTitleProvider>);
 }
 
-/** Every h1 in the markup: its class and its text. */
+/** Every h1 in the markup: its class and its text, whatever the attribute order. */
 function h1s(html: string): Array<{ className: string; text: string }> {
-  return [...html.matchAll(/<h1 class="([^"]*)">([^<]*)<\/h1>/g)].map((m) => ({ className: m[1]!, text: m[2]! }));
+  return [...html.matchAll(/<h1\b([^>]*)>([^<]*)<\/h1>/g)].map((m) => ({
+    className: m[1]!.match(/\bclass="([^"]*)"/)?.[1] ?? '',
+    text: m[2]!,
+  }));
 }
 
 describe('Workspace settings page header', () => {

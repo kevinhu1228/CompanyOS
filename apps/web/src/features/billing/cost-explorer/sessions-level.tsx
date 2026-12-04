@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from '@/i18n/use-translations';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type {
   SessionCostReconciliation,
@@ -14,15 +14,7 @@ import { ReceiptIcon as ReceiptText } from '@phosphor-icons/react';
 import { Badge } from '@kortix/ui/badge';
 import { Button } from '@kortix/ui/button';
 import type { CostRange } from '@kortix/ui/date-range-picker';
-import Hint from '@kortix/ui/hint';
 import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription} from '@kortix/ui/alert';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@kortix/ui/select';
 import { Skeleton } from '@kortix/ui/skeleton';
 import {
   Table,
@@ -39,7 +31,7 @@ import { SESSION_COST_PAGE_SIZE, useSessionCosts } from '@kortix/ui/internal/bil
 
 import { formatSessionCostCredits } from '@kortix/ui/internal/billing/session-cost-format';
 import { CostExportButton, type SessionCostExportFilters } from './cost-export-button';
-import { CostLevelShell } from './cost-level-shell';
+import { COST_TABLE_CLASS, CostLevelShell } from './cost-level-shell';
 import { CostSortHeader } from './cost-sort-header';
 
 export interface SessionOwnerOption {
@@ -364,7 +356,10 @@ export function SessionsLevelTable({
 
   return (
     <div className="space-y-3">
-      <Table>
+      {/* Hangs out by its cell padding: the first column's text starts on
+          the edge of the section heading above it (the keyline). */}
+      <div className="sm:-mx-4">
+      <Table className={COST_TABLE_CLASS}>
         <TableHeader>
           <TableRow>
             {/* Only Session and Total are sortable — those are the two the
@@ -394,11 +389,13 @@ export function SessionsLevelTable({
             return (
               <TableRow
                 key={session.session_id}
-                className="hover:bg-accent cursor-pointer"
+                className="cursor-pointer"
                 onClick={() => onSelectSession(session.session_id)}
               >
                 <TableCell className="max-w-[200px]">
-                  <p className="truncate font-mono text-xs">{session.session_id}</p>
+                  <p className="text-foreground truncate text-sm" title={session.session_id}>
+                    {session.session_id.slice(0, 8)}
+                  </p>
                   <p className="text-muted-foreground mt-0.5 text-xs">
                     {formatActivity(session.last_activity_at)}
                   </p>
@@ -413,16 +410,16 @@ export function SessionsLevelTable({
                     ) : null}
                   </div>
                 </TableCell>
-                <TableCell className="text-right font-mono tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {session.request_count.toLocaleString('en-US')}
                 </TableCell>
-                <TableCell className="text-right font-mono tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {formatSessionCostCredits(session.llm_cost)}
                 </TableCell>
-                <TableCell className="text-right font-mono tabular-nums">
+                <TableCell className="text-right tabular-nums">
                   {formatSessionCostCredits(session.compute_cost)}
                 </TableCell>
-                <TableCell className="text-right font-mono font-medium tabular-nums">
+                <TableCell className="text-right font-medium tabular-nums">
                   {formatSessionCostCredits(session.total_cost)}
                 </TableCell>
               </TableRow>
@@ -433,16 +430,16 @@ export function SessionsLevelTable({
               <TableCell colSpan={2} className="text-muted-foreground text-sm">
                 {tI18nComplete.raw('textbe57ff2d7907')}
               </TableCell>
-              <TableCell className="text-right font-mono tabular-nums">
+              <TableCell className="text-right tabular-nums">
                 {unattributed.request_count.toLocaleString('en-US')}
               </TableCell>
-              <TableCell className="text-right font-mono tabular-nums">
+              <TableCell className="text-right tabular-nums">
                 {formatSessionCostCredits(unattributed.llm_cost)}
               </TableCell>
-              <TableCell className="text-right font-mono tabular-nums">
+              <TableCell className="text-right tabular-nums">
                 {formatSessionCostCredits(unattributed.compute_cost)}
               </TableCell>
-              <TableCell className="text-right font-mono font-medium tabular-nums">
+              <TableCell className="text-right font-medium tabular-nums">
                 {formatSessionCostCredits(unattributed.total_cost)}
               </TableCell>
             </TableRow>
@@ -463,21 +460,22 @@ export function SessionsLevelTable({
             <TableCell colSpan={2} className="font-medium">
               {tI18nComplete.raw('text420aaa63cba7')}
             </TableCell>
-            <TableCell className="text-right font-mono tabular-nums">
+            <TableCell className="text-right tabular-nums">
               {sumBy(rows, (row) => row.request_count).toLocaleString('en-US')}
             </TableCell>
-            <TableCell className="text-right font-mono tabular-nums">
+            <TableCell className="text-right tabular-nums">
               {formatSessionCostCredits(sumBy(rows, (row) => row.llm_cost))}
             </TableCell>
-            <TableCell className="text-right font-mono tabular-nums">
+            <TableCell className="text-right tabular-nums">
               {formatSessionCostCredits(sumBy(rows, (row) => row.compute_cost))}
             </TableCell>
-            <TableCell className="text-right font-mono font-medium tabular-nums">
+            <TableCell className="text-right font-medium tabular-nums">
               {formatSessionCostCredits(sumBy(rows, (row) => row.total_cost))}
             </TableCell>
           </TableRow>
         </TableFooter>
       </Table>
+      </div>
 
       {total > 0 ? (
         <div className="flex items-center justify-between gap-3">
@@ -516,6 +514,10 @@ export interface SessionsLevelProps {
   range: CostRange;
   onRangeChange: (next: CostRange) => void;
   onSelectSession: (sessionId: string) => void;
+  /** The page's Member filter (user id; null = everyone): the sessions they own, and their spend. */
+  memberId?: string | null;
+  /** The page's filters, beside the period tabs. */
+  filters?: ReactNode;
 }
 
 /**
@@ -529,24 +531,24 @@ export function SessionsLevel({
   range,
   onRangeChange,
   onSelectSession,
+  memberId = null,
+  filters: pageFilters,
 }: SessionsLevelProps) {
   const tI18nComplete = useTranslations('hardcodedUi.i18nComplete');
-  const [filters, setFilters] = useState<SessionsLevelFilters>(DEFAULT_FILTERS);
+  const [localFilters, setFilters] = useState<SessionsLevelFilters>(DEFAULT_FILTERS);
+  // The page's Member filter is the owner filter: one control for the page.
+  const filters: SessionsLevelFilters = { ...localFilters, ownerId: memberId };
 
-  // A stale offset would page past the end of a different project's (usually
-  // shorter) result set. The other three dimensions reset their own offset on
-  // their own paths — owner inline in the Select's handler, sort in
-  // `applySessionSort`, range in `handleRangeChange` below — so this covers
-  // only the project switch, which none of them sees.
+  // A stale offset would page past the end of a different project's or
+  // member's (usually shorter) result set. Sort resets its own offset in
+  // `applySessionSort` and range in `handleRangeChange` below; this covers the
+  // project and member switches, which neither sees.
   useEffect(() => {
     setFilters((current) => (current.offset === 0 ? current : { ...current, offset: 0 }));
-  }, [projectId]);
+  }, [projectId, memberId]);
 
-  const summaryQuery = useCostSummary({ projectId, from: range.from, to: range.to });
-  const ownerCatalogQuery = useSessionCosts(buildSessionsLevelOwnerCatalogInput(projectId, range));
+  const summaryQuery = useCostSummary({ projectId, memberId, from: range.from, to: range.to });
   const sessionsQuery = useSessionCosts(buildSessionsLevelListInput(projectId, range, filters));
-
-  const ownerOptions = collectOwnerOptions(ownerCatalogQuery.data?.sessions ?? []);
 
   const handleRangeChange = (next: CostRange) => {
     setFilters((current) => ({ ...current, offset: 0 }));
@@ -555,34 +557,6 @@ export function SessionsLevel({
 
   const controls = (
     <>
-      <Select
-        value={filters.ownerId ?? 'all'}
-        onValueChange={(value) =>
-          setFilters((current) => ({
-            ...current,
-            ownerId: value === 'all' ? null : value,
-            offset: 0,
-          }))
-        }
-      >
-        <Hint label={tI18nComplete.raw('text2831b9b51f86')} side="bottom">
-          <SelectTrigger
-            className="h-8 w-[180px]"
-            aria-label={tI18nComplete.raw('text71655137ac4e')}
-          >
-            <SelectValue placeholder={tI18nComplete.raw('text5f198db25a77')} />
-          </SelectTrigger>
-        </Hint>
-        <SelectContent>
-          <SelectItem value="all">{tI18nComplete.raw('text5f198db25a77')}</SelectItem>
-          {ownerOptions.map((option) => (
-            <SelectItem key={option.id} value={option.id}>
-              {option.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
       {/* The sort `<Select>` that used to sit here is gone. It offered
           "Highest spend" and "Most recent" — `total_desc` and `recent` — both
           of which the Total and Session column headers now select directly,
@@ -607,6 +581,8 @@ export function SessionsLevel({
       isSummaryLoading={summaryQuery.isLoading}
       summaryError={summaryQuery.error instanceof Error ? summaryQuery.error : null}
       controls={controls}
+      filters={pageFilters}
+      listTitle={tI18nComplete.raw('text6fa3cbf451b2')}
     >
       <SessionsLevelTable
         data={sessionsQuery.data}

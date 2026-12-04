@@ -32,6 +32,8 @@ export function useAccountMembers(
   /** user_id → email. Members without an email are absent: the caller
    *  renders the raw user id (the fallback the IAM tables show). */
   emailByUserId: Map<string, string>;
+  /** user_id → profile photo URL. Members without a photo are absent. */
+  avatarByUserId: Map<string, string>;
   /** user_id → account-level standing (email, role, super-admin flag). */
   accountMetaByUserId: Map<string, AccountMemberMeta>;
 } {
@@ -54,6 +56,14 @@ export function useAccountMembers(
     return map;
   }, [query.data]);
 
+  const avatarByUserId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of query.data ?? []) {
+      if (m.avatar_url) map.set(m.user_id, m.avatar_url);
+    }
+    return map;
+  }, [query.data]);
+
   const accountMetaByUserId = useMemo(() => {
     const map = new Map<string, AccountMemberMeta>();
     for (const m of query.data ?? []) {
@@ -66,7 +76,7 @@ export function useAccountMembers(
     return map;
   }, [query.data]);
 
-  return { ...query, emailByUserId, accountMetaByUserId };
+  return { ...query, emailByUserId, avatarByUserId, accountMetaByUserId };
 }
 
 /** The viewer is an owner or admin of the account: the account-level gate of

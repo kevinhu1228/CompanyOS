@@ -104,7 +104,10 @@ export function SettingsPageHeader({
       )}
     >
       <div className="min-w-0 space-y-1">
-        <div className="flex min-w-0 items-center gap-1">
+        {/* `min-h-9`: the title row is as tall as the default controls on the
+            right, so the title, its info icon and the actions share one
+            centre line instead of the title riding high. */}
+        <div className="flex min-h-9 min-w-0 items-center gap-1.5">
           <h1 className={SETTINGS_PAGE_TITLE_CLASS}>{navTitle ?? title}</h1>
           {titleAccessory}
         </div>

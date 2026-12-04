@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '../../primitives/select';
 import { Skeleton } from '../../primitives/skeleton';
+import { cn } from '../../lib/utils';
 import { usePermissions } from '../../internal/lib/use-permission';
 import { listProjectsForAccount, type KortixProject } from '@kortix/sdk';
 import { contract, qk } from '@kortix/sdk/react';
@@ -68,6 +69,8 @@ export interface ProjectSelectProps {
   enabled?: boolean;
   id?: string;
   className?: string;
+  /** Trigger height: `md` matches the dialog's other md fields. */
+  size?: 'sm' | 'md';
 }
 
 export function ProjectSelect({
@@ -84,6 +87,7 @@ export function ProjectSelect({
   requireAction,
   id,
   className,
+  size,
 }: ProjectSelectProps) {
   const projectsQuery = useQuery({
     queryKey: qk.projects.list(accountId),
@@ -127,7 +131,7 @@ export function ProjectSelect({
   );
 
   if (projectsQuery.isLoading) {
-    return <Skeleton className={className ?? 'h-9 w-full rounded-lg'} />;
+    return <Skeleton className={cn(size === 'md' ? 'h-10' : 'h-9', 'w-full rounded-md', className)} />;
   }
 
   if (candidates.length === 0 && !allOptionLabel) {
@@ -143,7 +147,7 @@ export function ProjectSelect({
 
   return (
     <Select value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger id={id} className={className}>
+      <SelectTrigger id={id} size={size} className={className}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent>

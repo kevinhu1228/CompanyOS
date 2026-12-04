@@ -648,7 +648,7 @@
         },
         "computer": {
           "label": "Mi ordenador",
-          "description": "Deja que los agentes usen archivos y apps de tu equipo."
+          "description": "Deja que los agentes usen archivos y aplicaciones de tu equipo."
         },
         "personal-keys": {
           "label": "Claves personales",
@@ -931,7 +931,7 @@
       "enableDescriptionPush": "Muestra notificaciones en este navegador, incluso con todas las pestañas de Kortix cerradas.",
       "enableDescriptionDesktop": "Muestra notificaciones de la app de escritorio mientras su ventana esté abierta.",
       "enableDescriptionBrowser": "Muestra notificaciones en este navegador mientras haya una pestaña de Kortix abierta.",
-      "notificationTypesDescription": "Se aplica en cada teléfono y navegador.",
+      "notificationTypesDescription": "Estas opciones se aplican en cada teléfono y en cada navegador. Un teléfono también tiene su propio interruptor para Turno terminado, Turno fallido, Pregunta y Solicitud de permiso. Solo los recibe mientras ambos están activados. La bandeja de entrada muestra todas las notificaciones, sean cuales sean estas opciones. El correo está desactivado para la mayoría de los tipos hasta que lo actives.",
       "push": "Push",
       "email": "Correo",
       "channelSwitch": "{kind}: {channel}",
@@ -2608,6 +2608,13 @@
     "queuedDisconnected": "Esta sesión perdió la conexión con Kortix. Inicia una sesión nueva para continuar."
   },
   "billing": {
+    "ledger": {
+      "offTitle": "La facturación está desactivada",
+      "emptyTitle": "Aún no hay transacciones",
+      "emptyDescription": "Aquí aparecen los créditos que recibes o gastas.",
+      "filterEmptyTitle": "No hay transacciones que coincidan",
+      "filterEmptyDescription": "Elige otro tipo para ver más."
+    },
     "plan": {
       "members": "Miembros",
       "unlimitedMembers": "Miembros ilimitados",
@@ -3154,7 +3161,10 @@
       "allWorkspaces": "Todos los workspaces",
       "usageDescriptionWorkspace": "Cargos de Kortix de este workspace. Los créditos son un saldo para todos los workspaces.",
       "usageDescriptionAll": "Cargos de Kortix y registro de créditos de todos los workspaces.",
-      "planDescriptionAll": "Plan, créditos y gasto de todos los workspaces."
+      "planDescriptionAll": "Plan, créditos y gasto de todos los workspaces.",
+      "breakdown": "Desglose",
+      "chartView": "Vista del gráfico",
+      "unattributed": "Sin asignar"
     }
   },
   "ssoRequired": {
@@ -10975,6 +10985,7 @@
       "text04b204d5535c": "Reconocido: clave {value0}",
       "text04b8dcba096f": "Nebula",
       "text04d35c3117b5": "Aplicaciones que inician sesión de usuarios con Kortix.",
+      "text6a0f3c2e91b4": "No hay apps registradas.",
       "text04dba7c76354": "Aún no hay condiciones; cada entrega inicia una ejecución.",
       "text04dfac3671b4": "Desconectado",
       "text04e2a9728af7": "Espacios de trabajo",
@@ -11659,7 +11670,7 @@
       "text1996ba994792": "Configuración SAML de PingOne con la opción Import from URL",
       "text1999ea7700a7": "Compañeros seleccionados",
       "text19a4be984642": "Impide que este espacio de trabajo ejecute activadores por su cuenta. Aún puedes iniciar uno manualmente. Es útil cuando otro entorno debe encargarse del trabajo.",
-      "text19a79f3e7ac6": "Subconjunto personalizado: las capacidades exactas están en Avanzado.",
+      "text19a79f3e7ac6": "Concedido en parte. Las capacidades exactas están en Avanzado.",
       "text19af3c59fefa": "«Infórmame sobre Northwind antes de las once»",
       "text19c9c39fa297": "Alta, cambio y baja",
       "text19e30fb401fa": "cualquier directorio, cualquier máquina",
@@ -14740,7 +14751,7 @@
       "text747e9e0e8e92": "Preparando una sesión",
       "text7482f09d1b13": "Siempre apunta a la versión más reciente de este modelo",
       "text7484ed6d3897": "El recorrido detallado de la plataforma — toda la superficie de Kortix, desde espacios de trabajo y sesiones hasta conectores, canales y solicitudes de cambio.",
-      "text749f923c962d": "Qué puede hacer {value0}: se conceden las capacidades marcadas, todo lo demás se desactiva para cualquiera que se le asigne.",
+      "text749f923c962d": "Lo que puede hacer {value0}. Lo que no esté marcado queda desactivado para quien tenga este rol.",
       "text74a1a0f65906": "Ruta heredada",
       "text74a3978d1004": "Tamaños",
       "text74a883a037bc": "Configuración",
@@ -14994,7 +15005,7 @@
       "text7c1885c365d9": "Tráfico diario del gateway durante el periodo",
       "text7c2771ec55be": "branch/36cd42b7",
       "text7c2e0b8b96cb": "\"{value0}\" se ha subido correctamente",
-      "text7c30649a46d8": "Elige las capacidades que concede este rol. Todo lo que no marques queda desactivado para las entidades asignadas a este rol.",
+      "text7c30649a46d8": "Marca lo que este rol puede ver y editar. Todo lo demás queda desactivado para quien tenga este rol.",
       "text7c425d3c0f37": "El repositorio también contiene los conectores. Conecta Slack, documentos, tickets, CRM, facturación y código una vez; después define qué agente puede tocar cada uno.",
       "text7c4a3e7e2251": "No se registró nada sobre lo que haría esta llamada, por lo que no se puede revisar aquí; solo denegar.",
       "text7c4e5224f9d4": "Copiar dirección",
@@ -27871,6 +27882,7 @@
       "invitePeople": "Invitar personas"
     },
     "roles": {
+      "count": "{count, plural, one {# rol} other {# roles}}",
       "owner": {
         "label": "Propietario",
         "blurb": "Control total: facturación, personas y eliminación del espacio de trabajo."
@@ -28752,6 +28764,7 @@
     "factSubject": "Asunto",
     "factSource": "Origen",
     "factActor": "Autor",
+    "customRange": "Rango personalizado",
     "factTime": "Hora",
     "factSession": "Sesión",
     "factId": "ID del evento",
@@ -29194,6 +29207,13 @@
     "namespaceBitbucket": "Workspace de Bitbucket",
     "namespaceBitbucketHint": "El slug del workspace de bitbucket.org/<workspace>.",
     "namespaceGitlab": "ID de grupo de GitLab",
-    "namespaceGitlabHint": "Opcional. Déjalo vacío para crear el repositorio en tu propio usuario de GitLab."
+    "namespaceGitlabHint": "Opcional. Déjalo vacío para crear el repositorio en tu propio usuario de GitLab.",
+    "changeTitle": "Cambiar repositorio",
+    "changeDescription": "Ejecuta este espacio de trabajo desde un repositorio tuyo.",
+    "migrateRowTitle": "Migrar a tu propio host de Git",
+    "migrateRowDescription": "Copia cada rama y commit a un repositorio vacío de GitHub, GitLab o Bitbucket y luego se ejecuta desde él.",
+    "connectRowTitle": "Conectar un repositorio existente",
+    "connectRowDescription": "Apunta este espacio de trabajo a un repositorio de GitHub que ya tienes. Necesita un archivo de manifiesto en la raíz.",
+    "connectAction": "Conectar"
   }
 }

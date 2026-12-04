@@ -303,8 +303,10 @@ export function ProjectSidebar({
   return (
     // The New agent modal mounts beside <Sidebar>, outside the mobile sheet.
     <NewAgentModalProvider projectId={projectId}>
-    {/* With the icon rail, the Customize list is drawn on any page (its hover): the sidebar fills it itself. */}
-    {railed && settingsHost ? <WorkspaceSettingsRailPublisher projectId={projectId} host={settingsHost} /> : null}
+    {/* The sidebar fills the Customize list itself, on every page and in every
+        sidebar mode, so opening Customize draws its rows at once instead of a
+        skeleton that only the settings page could end. */}
+    {settingsHost ? <WorkspaceSettingsRailPublisher projectId={projectId} host={settingsHost} /> : null}
     <Sidebar
       collapsible="offcanvas"
       variant="inset"
