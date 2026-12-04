@@ -26,6 +26,7 @@
 import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { accountTokens, projectSessions } from '@kortix/db';
 import { config } from '../../config';
+import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { membershipExistsSql, membershipRow } from '../../iam/membership-read';
 import { errorMessage } from '../../shared/error-message';
@@ -246,7 +247,8 @@ export async function clearSessionOnBehalfOfForPrompt(input: {
  * data-modifying CTE, so they land together and the prompt waits for one
  * round trip, not two. It writes nothing when the token already acts as the
  * prompter, which is every turn but the first after a change of hands.
- * Returns true when it changed a token.
+ * A token whose user changed also re-plans the session's box before this
+ * returns (`followTurnIdentity`). Returns true when it changed a token.
  */
 export async function bindSessionTurnIdentity(input: {
   accountId: string;
@@ -266,19 +268,35 @@ export async function bindSessionTurnIdentity(input: {
       from kortix.project_sessions s
      where s.session_id = ${input.sessionId}
   )`;
-  const changed = await db.execute<{ token_id: string }>(sql`
+  // `locked` locks the tokens this turn rewrites and reads them as they are
+  // when the lock is held: a bind of another turn that committed after this
+  // statement began is in that read, so `user_changed` compares the user this
+  // update replaces, not an older one. A turn that rewrites nothing locks
+  // nothing.
+  const changed = await db.execute<{ token_id: string; user_changed: boolean; project_id: string | null }>(sql`
     with target as (select ${onBehalfOf} as on_behalf_of),
-    changed as (
-      update kortix.account_tokens t
-         set user_id = case when ${member} then ${prompter} else t.user_id end,
-             on_behalf_of_user_id = (select on_behalf_of from target)
+    locked as (
+      select t.token_id, t.user_id from kortix.account_tokens t
        where t.session_id = ${input.sessionId}
          and t.account_id = ${input.accountId}
          and t.status = 'active'
          and t.revoked_at is null
          and ((${member} and t.user_id is distinct from ${prompter})
               or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
-      returning t.token_id
+       order by t.token_id
+         for update of t
+    ),
+    changed as (
+      update kortix.account_tokens t
+         set user_id = case when ${member} then ${prompter} else t.user_id end,
+             on_behalf_of_user_id = (select on_behalf_of from target)
+        from locked l
+       where t.token_id = l.token_id
+         and t.status = 'active'
+         and t.revoked_at is null
+         and ((${member} and t.user_id is distinct from ${prompter})
+              or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
+      returning t.token_id, t.user_id, l.user_id as old_user_id
     ), stamped as (
       update kortix.project_sessions s
          set metadata = case when (select on_behalf_of from target) is not null
@@ -287,7 +305,40 @@ export async function bindSessionTurnIdentity(input: {
        where s.session_id = ${input.sessionId}
          and exists (select 1 from changed)
     )
-    select token_id from changed
+    select c.token_id, c.user_id is distinct from c.old_user_id as user_changed,
+           (select project_id from kortix.project_sessions where session_id = ${input.sessionId}) as project_id
+      from changed c
   `);
+  // Only the token's user is an input of the box's level: a change of
+  // `on_behalf_of` alone re-plans nothing.
+  const moved = changed.find((row) => row.user_changed);
+  if (moved) await followTurnIdentity(input.sessionId, moved.project_id);
   return changed.length > 0;
+}
+
+/**
+ * The session's box follows the person its tokens act as now, both ways
+ * (`followRepositoryAccess`, drives/service.ts). The token's user decides the
+ * level at which the box mounts the project folder `/Project`
+ * (drives/project-folder.ts): a turn handed to a person who may land less
+ * finds `/Project` read-only or gone, and a turn handed back finds it as a new
+ * box would mount it. Both callers wait for the bind, so no turn starts while
+ * the box holds `/Project` above the new person's level. With `config_volume`
+ * off or no project folder made: one read of the project row. Never throws: a
+ * box that is not brought in line is recorded for the drive worker to retry
+ * (`enforceDriveMounts`); a failed read is logged.
+ */
+async function followTurnIdentity(sessionId: string, projectId: string | null): Promise<void> {
+  if (!projectId) return;
+  try {
+    // Loaded here: the drive service must not load with the session lifecycle modules.
+    const { followRepositoryAccess } = await import('../../drives/service');
+    await followRepositoryAccess(sessionId, projectId);
+  } catch (error) {
+    logger.error('[on-behalf-of] the session box did not follow the turn identity; its next mount pass brings it in line', {
+      session_id: sessionId,
+      project_id: projectId,
+      error: errorMessage(error),
+    });
+  }
 }

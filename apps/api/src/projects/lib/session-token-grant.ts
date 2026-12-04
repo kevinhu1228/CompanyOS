@@ -38,11 +38,20 @@
  * session, including the Slack channel the agent answers on, until an
  * unrelated prompt re-minted the row. The project had 59 such denials in the
  * week before the incident.
+ *
+ * ── The session's box follows every written grant (Config Volume Plan P6.1) ──
+ *
+ * The stored grant also decides the level at which the session's box mounts
+ * the project folder `/Project` (drives/project-folder.ts). Each write re-plans
+ * the box before the prompt is forwarded or the gateway call goes on
+ * (`remintSessionAgentGrant`). A `skip` or a `keep` writes nothing and
+ * re-plans nothing.
  */
 
 import { type AgentGrant, accountTokens, readStoredAgentGrant, projectSessions } from '@kortix/db';
 import { isMyKortixAgentName } from '@kortix/shared';
 import { and, eq, isNull } from 'drizzle-orm';
+import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { loadGitProjectRow } from './project-git-row';
 import { DEFAULT_AGENT_SENTINEL, grantFromLoadedAgents, isLaunchableAgentName, loadProjectAgents, type LoadedAgents } from '../agents';
@@ -78,7 +87,9 @@ export class SessionGrantRemintError extends Error {
 }
 
 /**
- * Rewrite the grant on every LIVE token belonging to this session.
+ * Rewrite the grant on every LIVE token belonging to this session, then bring
+ * the session's box in line with it. The only write of `agent_grant` on a
+ * session's tokens: the prompt path and the gateway reconcile both end here.
  *
  * Scoped to active, unrevoked rows: a revoked token must stay dead, and
  * rewriting its grant would quietly resurrect a credential the operator killed.
@@ -88,26 +99,67 @@ export class SessionGrantRemintError extends Error {
  * decided the grant changed. Returns how many rows were rewritten; zero is not
  * an error (a session whose token already expired has nothing to re-scope, and
  * its next call 401s anyway).
+ *
+ * The stored grant decides the level at which the session's box mounts the
+ * project folder `/Project` (drives/project-folder.ts, rule 1), so a written
+ * grant re-plans the box before this returns (`followWrittenGrant`): the
+ * caller forwards no prompt and runs no gateway call while the box holds
+ * `/Project` above the level the new grant gives.
  */
 export async function remintSessionAgentGrant(
-  sessionId: string,
+  input: { projectId: string; sessionId: string },
   grant: AgentGrant | null,
 ): Promise<number> {
+  let rows: Array<{ tokenId: string }>;
   try {
-    const rows = await db
+    rows = await db
       .update(accountTokens)
       .set({ agentGrant: grant })
       .where(
         and(
-          eq(accountTokens.sessionId, sessionId),
+          eq(accountTokens.sessionId, input.sessionId),
           eq(accountTokens.status, 'active'),
           isNull(accountTokens.revokedAt),
         ),
       )
       .returning({ tokenId: accountTokens.tokenId });
-    return rows.length;
   } catch (err) {
-    throw new SessionGrantRemintError(sessionId, err);
+    throw new SessionGrantRemintError(input.sessionId, err);
+  }
+  if (rows.length) await followWrittenGrant(input, rows.map((row) => row.tokenId));
+  return rows.length;
+}
+
+/**
+ * The session's box follows a grant {@link remintSessionAgentGrant} just
+ * wrote, both ways (`followRepositoryAccess`, drives/service.ts): `/Project`
+ * turns read-only or goes when the new grant lands no change on the default
+ * branch, and turns read-write again when it does, as a new box would mount
+ * it. The caller waits for it.
+ *
+ * The rewritten tokens' cached bindings go first. The level's authorization
+ * checks read the grant through them (`loadTokenBinding`, iam/actor.ts), so a
+ * binding cached before the write would plan the box from the old grant. This
+ * replica only: the box is planned here.
+ *
+ * With `config_volume` off or no project folder made: one read of the project
+ * row, and no box read, mount plan or provider call. Never throws: a box that
+ * is not brought in line is recorded as a pending revocation, which the API
+ * fences and the drive worker retries (`enforceDriveMounts`); a failed read
+ * is logged.
+ */
+async function followWrittenGrant(input: { projectId: string; sessionId: string }, tokenIds: readonly string[]): Promise<void> {
+  try {
+    // Loaded here: the IAM actor and the drive service must not load with this module.
+    const [{ loadTokenBinding }, { followRepositoryAccess }] = await Promise.all([import('../../iam/actor'), import('../../drives/service')]);
+    for (const tokenId of tokenIds) loadTokenBinding.invalidate(tokenId);
+    await followRepositoryAccess(input.sessionId, input.projectId);
+  } catch (error) {
+    logger.error('[session-token-grant] the session box did not follow the written grant; its next mount pass brings it in line', {
+      session_id: input.sessionId,
+      project_id: input.projectId,
+      error: errorMessage(error),
+    });
   }
 }
 
@@ -392,7 +444,7 @@ async function applyResolvedGrant(
     });
   }
   if (decision.action === 'write') {
-    await remintSessionAgentGrant(input.sessionId, decision.grant);
+    await remintSessionAgentGrant(input, decision.grant);
   }
   return decision;
 }

@@ -57,12 +57,13 @@ import type { ForwardRequest, ForwardState } from './context';
 // under its own `mock.module` stubs, so binding the five modules here is what
 // keeps those stubs effective. Binding them in the extracted module instead
 // would cache the real ones for the whole process the first time any test
-// touched it.
+// touched it. Each one is read when it is called, not when this module loads:
+// a suite whose own imports load this module before its stubs still reaches them.
 const REAL_PRE_PROMPT_DEPS: PrePromptEnvSyncDeps = {
-  syncEnv: syncSandboxEnvForPrompt,
-  remintGrant: remintGrantForAgentSwitch,
-  bindTurnIdentity: bindSessionTurnIdentity,
-  generateTitle: generateSessionTitleFromFirstPrompt,
+  syncEnv: (input) => syncSandboxEnvForPrompt(input),
+  remintGrant: (input) => remintGrantForAgentSwitch(input),
+  bindTurnIdentity: (input) => bindSessionTurnIdentity(input),
+  generateTitle: (input) => generateSessionTitleFromFirstPrompt(input),
   claudeSubscriptionMissing: async (input) =>
     missingClaudeSubscription({
       accountId: input.accountId,
@@ -306,14 +307,14 @@ export async function syncEnvBeforeTurnStart(
   providerHeaders: Record<string, string>,
 ): Promise<Response | null> {
   const { record, sandboxId, port, userId, origin, serviceKey, access, incomingHeaders, promptDedupeKey } = req;
-  const requestedAgent = requestedPromptAgent(state.requestBody, incomingHeaders);
+  const requestedAgent = requestedPromptAgent(state.requestBody);
   // Authorization runs before the dedupe claim. Drop only the legacy
   // 'default' sentinel so the runtime resolves the manifest's `default_agent` (the
   // real default the session booted with). A *concrete* requested agent
   // stays on the authorized switch path: the caller's grant decides, and
   // the pre-prompt env sync re-scopes box and token to that agent.
   if (requestedAgent === DEFAULT_AGENT_SENTINEL) {
-    state.requestBody = bodyWithoutPromptAgent(state.requestBody, incomingHeaders);
+    state.requestBody = bodyWithoutPromptAgent(state.requestBody);
   }
   const refusal = await runPrePromptEnvSync(
     {

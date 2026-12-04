@@ -170,22 +170,25 @@ describe('isTurnStartEnvSync', () => {
 
 describe('the /command body sub-steps', () => {
   test('the requested agent is read from a command body just like a prompt body', () => {
-    expect(requestedPromptAgent(COMMAND_BODY, jsonHeaders())).toBe('writer');
-    expect(requestedPromptAgent(encode({ command: 'webapp', arguments: 'x' }), jsonHeaders())).toBe(
-      null,
-    );
+    expect(requestedPromptAgent(COMMAND_BODY)).toBe('writer');
+    expect(requestedPromptAgent(encode({ command: 'webapp', arguments: 'x' }))).toBe(null);
   });
 
   test("the legacy 'default' sentinel is stripped and the rest of the command survives", () => {
-    const rewritten = bodyWithoutPromptAgent(
-      encode({ command: 'webapp', arguments: 'go', agent: 'default', variant: 'v2' }),
-      jsonHeaders(),
-    );
+    const rewritten = bodyWithoutPromptAgent(encode({ command: 'webapp', arguments: 'go', agent: 'default', variant: 'v2' }));
     const parsed = JSON.parse(new TextDecoder().decode(rewritten));
     expect('agent' in parsed).toBe(false);
     expect(parsed).toEqual({ command: 'webapp', arguments: 'go', variant: 'v2' });
   });
 
+  // The readers take no content type: the runtime parses the body as JSON
+  // whatever the header says (integration-preview-agent-authz.test.ts sends one
+  // as text/plain through the gate).
+  test('a body that is not JSON names no agent and goes on unchanged', () => {
+    const notJson = new TextEncoder().encode('agent=writer').buffer as ArrayBuffer;
+    expect(requestedPromptAgent(notJson)).toBeNull();
+    expect(bodyWithoutPromptAgent(notJson)).toBe(notJson);
+  });
 });
 
 describe('runPrePromptEnvSync — a /command body', () => {

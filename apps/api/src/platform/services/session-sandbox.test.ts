@@ -420,6 +420,38 @@ mock.module('./workspace-volume', () => ({
   resolveWorkspaceVolume: async () => workspaceVolumeForTest,
 }));
 
+// The drive service: a test sets the mounts the create plans (else the real
+// plan, which mounts nothing here). The row write that ends a create
+// (`recordBootedBox`: the activation, or the stop of a session stopped
+// meanwhile) is recorded with the number of row writes around it; a test sets
+// the mounts the box keeps, or a refusal.
+const realDriveService = await import('../../drives/service');
+// Held before the mock: the mock rewrites the module's live exports.
+const realSessionVolumeMounts = realDriveService.sessionVolumeMounts;
+type BootedMount = { subdir: string };
+let drivePlanForTest: Awaited<ReturnType<typeof realSessionVolumeMounts>> | null = null;
+let bootRecords: Array<{ sessionId: string; externalId: string; subdirs: string[]; writesBefore: number; writesAfter: number }> = [];
+let keptOnRecord: ((booted: readonly BootedMount[]) => readonly BootedMount[]) | null = null;
+let recordRefusal: Error | null = null;
+mock.module('../../drives/service', () => ({
+  ...realDriveService,
+  sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => drivePlanForTest ?? realSessionVolumeMounts(input),
+  recordBootedBox: async <T,>(
+    sessionId: string,
+    box: { externalId: string },
+    booted: readonly BootedMount[],
+    write: (kept: readonly BootedMount[]) => Promise<T | null>,
+  ): Promise<T | null> => {
+    const entry = { sessionId, externalId: box.externalId, subdirs: booted.map((m) => m.subdir), writesBefore: updateCalls.length, writesAfter: -1 };
+    bootRecords.push(entry);
+    if (recordRefusal) throw recordRefusal;
+    const written = await write(keptOnRecord ? keptOnRecord(booted) : booted);
+    entry.writesAfter = updateCalls.length;
+    return written;
+  },
+  refreshDriveNotes: async () => {},
+}));
+
 const { provisionSessionSandbox } = await import('./session-sandbox');
 const { SecretGrantResolutionError } = await import('../../projects/lib/secret-grant');
 
@@ -469,6 +501,10 @@ beforeEach(() => {
   agentGrantError = null;
   accountBoundary = null;
   workspaceVolumeForTest = null;
+  drivePlanForTest = null;
+  bootRecords = [];
+  keptOnRecord = null;
+  recordRefusal = null;
 });
 
 function baseOpts() {
@@ -1184,5 +1220,110 @@ describe('provisionSessionSandbox — mid-provision delete race', () => {
     );
     expect(preserved?.updates.externalId).toBe(EXTERNAL_ID);
     expect(mergedMetadata(preserved?.updates)).toMatchObject({ stoppedDuringProvisioning: true });
+  });
+});
+
+// A change while the box is created finds no record in the row: a lowered
+// /Project level, or a share that takes the person's folders away. The row
+// write that ends the create (the activation, or the stop of a session
+// stopped meanwhile) runs through drives/service.ts recordBootedBox, which
+// keeps only what the session may use now.
+describe("provisionSessionSandbox — a new box's row records only what its session may use now", () => {
+  const projectFolderPlan = {
+    volumes: { '/drives/project': { volume: 'kd-synthetic', read_only: false, subdir: '/Project', share: 'node' as const } },
+    mounts: [{ driveId: 'drive-synthetic', kind: 'project' as const, mountPath: '/drives/project', readOnly: false, subdir: '/Project' }],
+    slots: 8,
+    skipped: [],
+    region: null,
+  };
+  const refusal = 'The personal folders could not be removed from the new sandbox.';
+  const activationWrite = () => updateCalls.findIndex((c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates);
+  const stopWrite = () => updateCalls.findIndex((c) => c.table === sessionSandboxes && c.updates.status === 'stopped');
+  const runningFlip = () => updateCalls.findIndex((c) => c.table === projectSessions && c.updates.status === 'running');
+  const sessionFailure = () => updateCalls.find((c) => c.table === projectSessions && c.updates.status === 'failed')?.updates.error;
+
+  test('activation: the activation write runs inside recordBootedBox, before the session reads as running', async () => {
+    drivePlanForTest = projectFolderPlan;
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(mergedMetadata(updateCalls[activationWrite()]?.updates)).toMatchObject({ driveMounts: projectFolderPlan.mounts });
+    expect(bootRecords).toHaveLength(1);
+    expect(bootRecords[0]).toMatchObject({ sessionId: SANDBOX_ID, externalId: 'ext-platinum-1', subdirs: ['/Project'] });
+    expect(activationWrite()).toBeGreaterThanOrEqual(bootRecords[0]!.writesBefore);
+    expect(activationWrite()).toBeLessThan(bootRecords[0]!.writesAfter);
+    expect(runningFlip()).toBeGreaterThanOrEqual(bootRecords[0]!.writesAfter);
+  });
+
+  test('the activation write records the mounts the box keeps', async () => {
+    drivePlanForTest = projectFolderPlan;
+    keptOnRecord = () => [];
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(mergedMetadata(updateCalls[activationWrite()]?.updates)).toMatchObject({ driveMounts: [] });
+  });
+
+  test('a box that may not go live with its mounts: no activation write, the create removes the box, and the session fails', async () => {
+    drivePlanForTest = projectFolderPlan;
+    recordRefusal = new realDriveService.DriveMountError(refusal, []);
+    const failed = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await failed;
+    expect(activationWrite()).toBe(-1);
+    expect(removedIds).toEqual(['ext-platinum-1']);
+    expect(runningFlip()).toBe(-1);
+    expect(sessionFailure()).toBe(refusal);
+    expect(computeSessionsOpened).toEqual([]);
+  });
+
+  test('a session stopped during the create: the stop write runs inside recordBootedBox and records the mounts the box keeps', async () => {
+    drivePlanForTest = projectFolderPlan;
+    scenario.projectSessionStatusAtCheck = 'stopped';
+    keptOnRecord = () => [];
+    const eventRecorded = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await eventRecorded;
+    expect(stoppedIds).toEqual(['ext-platinum-1']);
+    expect(bootRecords).toHaveLength(1);
+    expect(bootRecords[0]).toMatchObject({ sessionId: SANDBOX_ID, externalId: 'ext-platinum-1', subdirs: ['/Project'] });
+    expect(stopWrite()).toBeGreaterThanOrEqual(bootRecords[0]!.writesBefore);
+    expect(stopWrite()).toBeLessThan(bootRecords[0]!.writesAfter);
+    expect(updateCalls[stopWrite()]?.updates.externalId).toBe('ext-platinum-1');
+    expect(mergedMetadata(updateCalls[stopWrite()]?.updates)).toMatchObject({ driveMounts: [], stoppedDuringProvisioning: true });
+    expect(activationWrite()).toBe(-1);
+    expect(removedIds).toEqual([]);
+  });
+
+  test('a session stopped during the create whose box may not keep its mounts: no stop write, the create removes the box, and the session fails', async () => {
+    drivePlanForTest = projectFolderPlan;
+    scenario.projectSessionStatusAtCheck = 'stopped';
+    recordRefusal = new realDriveService.DriveMountError(refusal, []);
+    const failed = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await failed;
+    expect(stopWrite()).toBe(-1);
+    expect(removedIds).toEqual(['ext-platinum-1']);
+    expect(sessionFailure()).toBe(refusal);
+  });
+
+  test('a box that mounted no drive goes live through recordBootedBox with none', async () => {
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(activationWrite()).toBeGreaterThanOrEqual(0);
+    expect(bootRecords).toMatchObject([{ subdirs: [] }]);
   });
 });

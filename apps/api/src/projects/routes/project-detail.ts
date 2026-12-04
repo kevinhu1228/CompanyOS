@@ -1,6 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { type SQL, eq, sql } from 'drizzle-orm';
+import { queueProjectFolderRecheck } from '../../drives/service';
 /** One project: read, detail, and update. */
 import { PROJECT_ACTIONS } from '../../iam';
 import { auth, errors, json, lenientBody } from '../../openapi';
@@ -301,6 +302,11 @@ export async function patchProjectRecord(c: Context<AppEnv>): Promise<Response> 
   const [row] = await updateProjectRowsReturning(eq(projectsView.projectId, projectId), updates);
 
   if (!row || row.status === 'archived') return c.json({ error: 'Not found' }, 404);
+  // The default branch decides whether a session's change lands without a
+  // person, so it is an input of the level at which the session's box mounts
+  // the project folder `/Project` (drives/project-folder.ts). Every box that
+  // holds it writable is queued for the drive worker before this answers.
+  if (updates.defaultBranch && updates.defaultBranch !== loaded.row.defaultBranch) await queueProjectFolderRecheck(projectId);
   // Workspace name = account name = project name: the account's only
   // project renames the account with it.
   if (name && name !== loaded.row.name) await renameAccountOfSoleProject(row, name);

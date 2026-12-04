@@ -182,9 +182,9 @@ export async function forwardToSandbox(
   // INC-2026-09-15. Before ANY gate reads the body's agent — authorization, the
   // connector gate, the env sync, the token re-mint — an agent this session's
   // project does not declare is removed from the body. Every consumer below
-  // then sees the session's own agent. Sandbox-authored turns included: they
-  // skip the authorization gate, which is exactly why the name must be gone
-  // before the re-mint reads it. See `undeclared-prompt-agent.ts`.
+  // then sees the session's own agent. Sandbox-authored turns included: the
+  // name must be gone before the authorization gate and the re-mint read it.
+  // See `undeclared-prompt-agent.ts`.
   // A client asking the runtime to abort is a stop somebody REQUESTED. Record it on
   // the open turn before the abort is forwarded: the end frame that follows is
   // the same "Aborted" as an abort nobody asked for. A sandbox-authored call is
@@ -224,7 +224,6 @@ export async function forwardToSandbox(
     const guardProjectId = record.projectId;
     const checked = await dropUndeclaredPromptAgent({
       body: requestBody,
-      headers: incomingHeaders,
       projectId: record.projectId,
       sessionId: record.sessionId,
       sandboxId,
@@ -242,8 +241,12 @@ export async function forwardToSandbox(
   // Was `isConnectorGatedTurn`, a byte-identical second copy of the predicate
   // below. One definition: "a USER turn", i.e. `isTurnStartRequest` minus
   // `/summarize`.
-  if (!sandboxAuthored && turnStartEnvSync) {
-    const promptAgent = requestedPromptAgent(requestBody, incomingHeaders);
+  //
+  // Every caller, the box's own credential included: the env sync, the grant
+  // re-mint and the box's mount plan all follow the agent the body names, so a
+  // box runs only an agent the person its token acts for may run.
+  if (turnStartEnvSync) {
+    const promptAgent = requestedPromptAgent(requestBody);
     // Authorization FIRST. The connector gate below reads this agent's manifest,
     // and its refusal names the connectors that agent requires — not something a
     // caller who may not run it should be able to enumerate by asking.

@@ -4,7 +4,9 @@
  *
  * This suite owns the authorization decision, with nothing about it mocked: a
  * member scoped OUT of an agent is refused before the re-mint, an authorized
- * switch re-mints, and an account owner keeps the implicit-Manager bypass.
+ * switch re-mints, and an account owner keeps the implicit-Manager bypass. A
+ * turn the box starts with its session token is decided for the person the
+ * token acts for, like a person's own turn.
  * The sibling unit test
  * (sandbox-proxy/routes/preview-agent-authz.test.ts) keeps only the no-gate paths
  * and the undeclared-agent drop, with a stubbed `authorize`.
@@ -128,7 +130,8 @@ const ORIGINAL_FETCH = globalThis.fetch;
 
 let promptSeq = 0;
 
-function promptAs(userId: string, agent: string): Promise<Response> {
+/** A turn of `userId` naming `agent`; `fromBox`: the box starts it with its session token, which acts for `userId`. */
+function promptAs(userId: string, agent: string, fromBox = false, contentType = 'application/json'): Promise<Response> {
   promptSeq += 1;
   const payload = JSON.stringify({ agent, parts: [{ type: 'text', text: `p${promptSeq}` }] });
   return forwardToSandbox(
@@ -137,14 +140,14 @@ function promptAs(userId: string, agent: string): Promise<Response> {
     {
       kind: 'principal',
       userId,
-      callerSessionId: null,
-      boundCredentialSessionId: null,
-      sandboxAuthored: false,
+      callerSessionId: fromBox ? SESSION : null,
+      boundCredentialSessionId: fromBox ? SESSION : null,
+      sandboxAuthored: fromBox,
     },
     'POST',
     '/session/ses_1/prompt_async',
     '',
-    new Headers({ 'content-type': 'application/json' }),
+    new Headers({ 'content-type': contentType }),
     new TextEncoder().encode(payload).buffer as ArrayBuffer,
     'http://localhost:3000',
   );
@@ -316,5 +319,58 @@ test('the scoped-out member can still run the session own agent, though it is sc
   const response = await promptAs(scopedOut, SESSION_AGENT);
 
   expect(response.status).toBe(200);
+  expect(upstreamCalls).toBe(1);
+});
+
+// The box's own credential names the agent: the grant re-mint and the box's
+// mount plan follow that name, so the gate decides it for the person the
+// session token acts for.
+test('a turn the box starts for a member with no grant on the named agent is refused with 403 before any grant work', async () => {
+  const response = await promptAs(scopedIn, OTHER_SCOPED_AGENT, true);
+
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ code: 'AGENT_NOT_AUTHORIZED' });
+  expect(remintCalls).toEqual([]);
+  expect(envSyncCalls).toBe(0);
+  expect(upstreamCalls).toBe(0);
+});
+
+// The runtime parses a turn-start body as JSON whatever its content type says.
+test.each([
+  ['a member', false],
+  ['the box for a member', true],
+])('%s with no grant on the agent a text/plain JSON body names is refused with 403 before any grant work', async (_label, fromBox) => {
+  const response = await promptAs(scopedIn, OTHER_SCOPED_AGENT, fromBox, 'text/plain');
+
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ code: 'AGENT_NOT_AUTHORIZED' });
+  expect(remintCalls).toEqual([]);
+  expect(envSyncCalls).toBe(0);
+  expect(upstreamCalls).toBe(0);
+});
+
+test('the member the agent a text/plain JSON body names IS scoped to switches the session and re-mints for that agent', async () => {
+  const response = await promptAs(scopedOut, OTHER_SCOPED_AGENT, false, 'text/plain');
+
+  expect(response.status).toBe(200);
+  expect(remintCalls).toEqual([OTHER_SCOPED_AGENT]);
+  expect(upstreamCalls).toBe(1);
+});
+
+test('a turn the box starts for the member the named agent IS scoped to switches the session and re-mints', async () => {
+  const response = await promptAs(scopedOut, OTHER_SCOPED_AGENT, true);
+
+  expect(response.status).toBe(200);
+  expect(remintCalls).toEqual([OTHER_SCOPED_AGENT]);
+  expect(upstreamCalls).toBe(1);
+});
+
+// No switch, no authorization: the session agent is scoped away from this
+// member, and the box still runs it for them.
+test("a turn the box starts naming the session's own agent is not gated", async () => {
+  const response = await promptAs(scopedOut, SESSION_AGENT, true);
+
+  expect(response.status).toBe(200);
+  expect(remintCalls).toEqual([SESSION_AGENT]);
   expect(upstreamCalls).toBe(1);
 });

@@ -210,14 +210,19 @@ export async function deleteSessionGroup(projectId: string, groupId: string): Pr
 /**
  * File a top-level session of the project into one of the project's groups, or
  * into no group (`null`). `updated_at` is left as it is. The caller has already
- * checked that the person may see the session.
+ * checked that the person may see the session. A group shares the session and
+ * the sessions it started with everyone who sees the group: a box among them
+ * that holds its person's folders loses them before the filing is written
+ * (drives/service.ts `widenSessionReach`); `personal_drive_detach_failed` when
+ * one stays, and the session stays where it was.
  */
 export async function setSessionGroup(
   projectId: string,
   sessionId: string,
   groupId: string | null,
 ): Promise<
-  { ok: true; groupId: string | null } | { ok: false; code: 'group_not_found' | 'session_not_found' | 'child_session' }
+  | { ok: true; groupId: string | null }
+  | { ok: false; code: 'group_not_found' | 'session_not_found' | 'child_session' | 'personal_drive_detach_failed' }
 > {
   const [session] = await db
     .select({ parent: projectSessions.parentSessionId, metadata: projectSessions.metadata })
@@ -234,15 +239,20 @@ export async function setSessionGroup(
       .where(and(eq(projectSessionGroups.projectId, projectId), eq(projectSessionGroups.groupId, groupId)));
     if (!group) return { ok: false, code: 'group_not_found' };
   }
+  const { widenSessionReach } = await import('../../drives/service');
   try {
-    const [row] = await db
-      .update(projectSessions)
-      .set({ groupId })
-      .where(and(eq(projectSessions.projectId, projectId), eq(projectSessions.sessionId, sessionId)))
-      .returning({ groupId: projectSessions.groupId });
-    if (!row) return { ok: false, code: 'session_not_found' };
+    const reached = await widenSessionReach({ sessionAndChildren: sessionId, projectId }, async () => {
+      const [row] = await db
+        .update(projectSessions)
+        .set({ groupId })
+        .where(and(eq(projectSessions.projectId, projectId), eq(projectSessions.sessionId, sessionId)))
+        .returning({ groupId: projectSessions.groupId });
+      return row ?? null;
+    });
+    if (!reached) return { ok: false, code: 'personal_drive_detach_failed' };
+    if (!reached.value) return { ok: false, code: 'session_not_found' };
     forgetSessionListPollEtags(projectId);
-    return { ok: true, groupId: row.groupId };
+    return { ok: true, groupId: reached.value.groupId };
   } catch (error) {
     // The group was deleted between the read above and this write: the FK
     // refuses the stale id (23503).
@@ -264,7 +274,11 @@ export async function findSessionGroup(projectId: string, groupId: string): Prom
  * Who sees a group: `private` with `memberIds` (none: only its creator) or
  * `project` (members cleared). Every id must be a member of the project's
  * account (`not_a_member` otherwise, nothing changes); the creator is never
- * listed. One transaction.
+ * listed. One transaction. Whoever sees the group sees its sessions and the
+ * sessions they started: a box among them that holds its person's folders
+ * loses them before the sharing is written (drives/service.ts
+ * `widenSessionReach`); `personal_drive_detach_failed` when one stays, and
+ * nothing changes.
  */
 export async function setSessionGroupSharing(input: {
   projectId: string;
@@ -273,8 +287,33 @@ export async function setSessionGroupSharing(input: {
   visibility: 'private' | 'project';
   memberIds: readonly string[];
   addedBy: string;
-}): Promise<{ ok: true; group: SessionGroupRow; memberIds: string[] } | { ok: false; code: 'group_not_found' | 'not_a_member' }> {
-  const result = await db.transaction(async (tx) => {
+}): Promise<
+  { ok: true; group: SessionGroupRow; memberIds: string[] } | { ok: false; code: 'group_not_found' | 'not_a_member' | 'personal_drive_detach_failed' }
+> {
+  const { enforceDriveMounts, widenSessionReach } = await import('../../drives/service');
+  const reached = await widenSessionReach({ groupId: input.groupId, projectId: input.projectId }, () => writeSessionGroupSharing(input));
+  if (!reached) return { ok: false, code: 'personal_drive_detach_failed' };
+  const result = reached.value;
+  if (result.ok) {
+    // Who sees the group's sessions changed: no list page may answer from before.
+    forgetSessionListPollEtags(input.projectId);
+    // A running sandbox keeps the Space folder mounted until its mounts are
+    // enforced again: re-check the project's now, so a person removed from the
+    // Space loses its Files and memory folder at once, not at the next resume.
+    // Off the request's path; a failure leaves the next resume to do it.
+    void enforceDriveMounts({ projectId: input.projectId }).catch((error: unknown) =>
+      logger.warn('[session-groups] mounts not re-checked after a sharing change', {
+        project_id: input.projectId,
+        error: error instanceof Error ? error.message : String(error),
+      }),
+    );
+  }
+  return result;
+}
+
+/** The write of `setSessionGroupSharing`, in one transaction. */
+function writeSessionGroupSharing(input: Parameters<typeof setSessionGroupSharing>[0]) {
+  return db.transaction(async (tx) => {
     const [group] = await tx
       .select()
       .from(projectSessionGroups)
@@ -300,25 +339,8 @@ export async function setSessionGroupSharing(input: {
         .insert(projectSessionGroupMembers)
         .values(wanted.map((userId) => ({ groupId: input.groupId, userId, addedBy: input.addedBy })));
     }
-    // Who sees the group's sessions changed: no list page may answer from before.
-    forgetSessionListPollEtags(input.projectId);
     return { ok: true as const, group: updated!, memberIds: wanted };
   });
-  if (result.ok) {
-    // A running sandbox keeps the Space folder mounted until its mounts are
-    // enforced again: re-check the project's now, so a person removed from the
-    // Space loses its Files and memory folder at once, not at the next resume.
-    // Off the request's path; a failure leaves the next resume to do it.
-    void import('../../drives/service')
-      .then(({ enforceDriveMounts }) => enforceDriveMounts({ projectId: input.projectId }))
-      .catch((error: unknown) =>
-        logger.warn('[session-groups] mounts not re-checked after a sharing change', {
-          project_id: input.projectId,
-          error: error instanceof Error ? error.message : String(error),
-        }),
-      );
-  }
-  return result;
 }
 
 /**

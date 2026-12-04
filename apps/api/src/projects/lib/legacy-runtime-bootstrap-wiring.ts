@@ -113,7 +113,7 @@ async function mintReplacementServiceKey(row: LegacyBootstrapRow): Promise<strin
     .where(eq(projectsView.projectId, session.projectId))
     .limit(1);
   if (!project) return null;
-  return mintSessionToken({
+  const secret = await mintSessionToken({
     accountId: session.accountId,
     userId: session.createdBy,
     projectId: session.projectId,
@@ -121,6 +121,15 @@ async function mintReplacementServiceKey(row: LegacyBootstrapRow): Promise<strin
     agentName: session.agentName ?? 'default',
     gitProject: { ...project, gitAuthToken: null },
   });
+  // The new token is live from here, whether the box takes it or not, and
+  // counts for the level at which the box mounts the project folder
+  // `/Project`: the lowest level of the session's live tokens
+  // (drives/project-folder.ts). A box above it is brought in line now.
+  // Loaded here, as session-sandbox.ts loads it: the drive service must not
+  // load with the session modules. `followAccessChange` never throws.
+  const { followAccessChange } = await import('../../drives/service');
+  await followAccessChange({ sessionId: row.sessionId });
+  return secret;
 }
 
 async function commitReplacementServiceKey(

@@ -3,15 +3,17 @@ import { PgClient } from './pg-client';
 /**
  * Run `write` on a second connection inside an open transaction, start
  * `contender`, wait until a statement that mentions `waitsOn` blocks on a lock
- * (or the contender finishes without blocking), then commit `write` and return
- * what the contender returns. A mocked `db` cannot reproduce this interleaving:
- * the defect lives between two statements, in what Postgres does to a blocked
- * statement when the lock holder commits.
+ * (or the contender finishes without blocking), run `whileBlocked` if given,
+ * then commit `write` and return what the contender returns. A mocked `db`
+ * cannot reproduce this interleaving: the defect lives between two
+ * statements, in what Postgres does to a blocked statement when the lock
+ * holder commits.
  */
 export async function interleave<T>(
   write: (tx: PgClient) => Promise<unknown>,
   contender: () => Promise<T>,
   waitsOn: string,
+  whileBlocked?: () => Promise<void>,
 ): Promise<T> {
   const tx = new PgClient({ connectionString: process.env.TEST_DATABASE_URL });
   // Poll from outside `tx`: a transaction reads pg_stat_activity only once.
@@ -35,6 +37,7 @@ export async function interleave<T>(
       if (Date.now() > deadline) throw new Error(`contender never blocked on a lock (${waitsOn})`);
       await Bun.sleep(20);
     }
+    await whileBlocked?.();
     await tx.query('COMMIT');
     return await running;
   } finally {

@@ -1195,24 +1195,33 @@ async function settleSandboxStoppedDuringCreate(
       );
     });
     const snapshot = sandbox.metadata as Record<string, unknown> | null;
-    await transitionSandbox('stop', sandbox.sandboxId, {
-      columns: { externalId: result.externalId, baseUrl: result.baseUrl || null },
-      metadata: sandboxInitMetadataPatch(snapshot, {
-        ...buildSandboxInitSuccessMetadata(
-          snapshot,
-          {
-            ...result.metadata,
-            provisionTimeline: timeline,
-            providerExternalId: result.externalId,
-            ...boot.box,
-          },
-          attempts,
-          state.lastProvisionMaxAttempts,
-        ),
-        stoppedDuringProvisioning: true,
-        stoppedAt: new Date().toISOString(),
+    const stopMetadata = {
+      ...buildSandboxInitSuccessMetadata(
+        snapshot,
+        {
+          ...result.metadata,
+          provisionTimeline: timeline,
+          providerExternalId: result.externalId,
+          ...boot.box,
+        },
+        attempts,
+        state.lastProvisionMaxAttempts,
+      ),
+      stoppedDuringProvisioning: true,
+      stoppedAt: new Date().toISOString(),
+    };
+    // The stopped box keeps only what its session may use now, as a box that
+    // goes live does (drives/service.ts `recordBootedBox`): a share during the
+    // create takes the person's folders out before this write, and a lowered
+    // `/Project` level is followed after it. A folder that does not leave the
+    // box throws, and the failure path removes the box.
+    const { recordBootedBox } = await import('../../drives/service');
+    await recordBootedBox(sandbox.sandboxId, { provider: providerName, externalId: result.externalId }, boot.mountedDrives, (kept) =>
+      transitionSandbox('stop', sandbox.sandboxId, {
+        columns: { externalId: result.externalId, baseUrl: result.baseUrl || null },
+        metadata: sandboxInitMetadataPatch(snapshot, kept === boot.mountedDrives ? stopMetadata : { ...stopMetadata, driveMounts: kept }),
       }),
-    });
+    );
     tl.mark('row-stopped-during-provision');
     tl.log({ provider: providerName, attempts, stoppedDuringProvisioning: true });
     const stoppedTl = tl.summary();
@@ -1287,16 +1296,29 @@ async function activateProvisionedSandbox(
   // provisioning status does not gate this table, and the frontend's own
   // readiness poller validates port 8000. `activate` never leaves
   // `archived`.
-  const finished = await transitionSandbox('activate', sandbox.sandboxId, {
-    columns: {
-      externalId: result.externalId,
-      baseUrl: result.baseUrl || null,
-      // On a quick-tunnel dev stack, the tunnel this box calls back to (platform/dev-tunnel-stamp.ts).
-      config: { serviceKey: sessionToken, ...devTunnelStamp() },
-      lastUsedAt: new Date(),
-    },
-    metadata: sandboxInitMetadataPatch(snapshot, finishMetadata),
-  });
+  //
+  // The box goes live with what its session may use now, and the session
+  // reads as running only after it (drives/service.ts `recordBootedBox`): a
+  // share during the create takes the person's folders out first, and a
+  // lowered `/Project` level is followed. A folder that does not leave the box
+  // throws, and the failure path removes the box.
+  const { recordBootedBox } = await import('../../drives/service');
+  const finished = await recordBootedBox(
+    sandbox.sandboxId,
+    { provider: providerName, externalId: result.externalId },
+    boot.mountedDrives,
+    (kept) =>
+      transitionSandbox('activate', sandbox.sandboxId, {
+        columns: {
+          externalId: result.externalId,
+          baseUrl: result.baseUrl || null,
+          // On a quick-tunnel dev stack, the tunnel this box calls back to (platform/dev-tunnel-stamp.ts).
+          config: { serviceKey: sessionToken, ...devTunnelStamp() },
+          lastUsedAt: new Date(),
+        },
+        metadata: sandboxInitMetadataPatch(snapshot, kept === boot.mountedDrives ? finishMetadata : { ...finishMetadata, driveMounts: kept }),
+      }),
+  );
 
   if (!finished) {
     console.warn(

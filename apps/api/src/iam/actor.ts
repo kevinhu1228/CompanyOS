@@ -234,8 +234,10 @@ export type { TokenBinding } from '../types';
  * NOTE the pre-existing hazard this inherits: `project_id` is immutable after
  * mint, but `agent_grant` on the same row IS rewritten by
  * `remintSessionAgentGrant`, so a re-mint can lag one TTL window on a replica
- * that did not perform the write (engines.md §23). Unchanged here on purpose —
- * fixing it is a separate decision with its own latency cost.
+ * that did not perform the write (engines.md §23). The writing replica drops
+ * the rewritten tokens' entries before it re-plans the session's box from the
+ * new grant. The other replicas are unchanged here on purpose — fixing them
+ * is a separate decision with its own latency cost.
  */
 const loadTokenBinding = ttlMemo({
   ttlMs: TTL_MS,

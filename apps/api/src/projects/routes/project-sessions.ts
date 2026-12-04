@@ -890,10 +890,15 @@ export function registerProjectSessionsRoutes(): void {
     }
 
     // Others prompt a shared session, and a personal drive is its owner's alone:
-    // it leaves the running sandbox first, or the session stays private.
-    if (intent.mode !== 'private') {
+    // it leaves the running sandbox first, or the session stays private. A box
+    // being created reads the share before its row records the mounts
+    // (drives/service.ts `widenSessionReach`, `recordBootedBox`).
+    const share = () => setSessionSharing(sessionId, intent);
+    if (intent.mode === 'private') {
+      await share();
+    } else {
       const { detachPersonalDrives } = await import('../../drives/service');
-      if (!(await detachPersonalDrives(sessionId))) {
+      if (!(await detachPersonalDrives(sessionId, share))) {
         return c.json(
           {
             error: 'Your personal drive could not be removed from this session. Try again in a moment.',
@@ -903,8 +908,6 @@ export function registerProjectSessionsRoutes(): void {
         );
       }
     }
-
-    await setSessionSharing(sessionId, intent);
     // "Shared with you" for the people this change newly names (KRTX-1742).
     // `visible.grants` and `visible.row.visibility` were read BEFORE the change.
     // Fire-and-forget: it never throws and never delays or fails the share.
