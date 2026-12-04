@@ -9,13 +9,20 @@
  * session": `loadVisibleSession`). Change requests, the review inbox, gateway
  * logs, gateway spend and git refs of sessions all ask this one question.
  *
+ * A session-bound credential (`callerKortixSessionId`: a sandbox token, a
+ * session-bound PAT) reads a row that names a session only through that
+ * session: "I created it" counts only for a row with no session. Its person
+ * created every row of its sibling sessions, and the session rules refuse
+ * those siblings to it (another end user's backend session, a private channel
+ * its thread is not in).
+ *
  * Neither view reads a session of a private channel the caller is not in
  * (`hiddenSpaceIds`): a manager outside the channel does not read its threads'
  * work. Spend totals that name no session keep every row.
  */
 import type { Context } from 'hono';
 import { projectSessions } from '@kortix/db';
-import { type AnyColumn, type SQL, and, eq, exists, inArray, notExists, or, sql } from 'drizzle-orm';
+import { type AnyColumn, type SQL, and, eq, exists, inArray, isNull, notExists, or, sql } from 'drizzle-orm';
 import { PROJECT_ACTIONS } from '../../iam/actions';
 import { isAgentPrincipalActor } from '../../iam/actor';
 import { callerKortixSessionId } from '../../middleware/caller-session';
@@ -33,7 +40,8 @@ export interface ProjectReadView {
   full: boolean;
   /**
    * SQL twin of `allows`: rows whose session the caller may open, or that the
-   * caller created. Undefined in the full view (no filter).
+   * caller created (a session-bound caller: created and naming no session).
+   * Undefined in the full view (no filter).
    */
   where(sessionColumn: AnyColumn | SQL, createdByColumn?: AnyColumn): SQL | undefined;
   /** May the caller read a row with this session and creator? */
@@ -184,6 +192,8 @@ export async function projectReadView(c: Context, loaded: LoadedProject): Promis
       if (sessionColumn === projectSessions.sessionId) {
         throw new Error('projectReadView.where needs the outer table\'s session column, not project_sessions.session_id');
       }
+      // A session-bound caller's own rows count only when they name no session.
+      const mine = createdByColumn ? eq(createdByColumn, loaded.userId) : undefined;
       return or(
         exists(
           db
@@ -191,12 +201,14 @@ export async function projectReadView(c: Context, loaded: LoadedProject): Promis
             .from(projectSessions)
             .where(and(eq(projectSessions.sessionId, sessionColumn), visibleSql)),
         ),
-        createdByColumn ? eq(createdByColumn, loaded.userId) : undefined,
+        mine && bound !== null ? and(isNull(sessionColumn), mine) : mine,
       );
     },
     allows: async (row) => {
-      if (row.createdBy && row.createdBy === loaded.userId) return true;
-      if (!row.sessionId) return false;
+      const mine = Boolean(row.createdBy) && row.createdBy === loaded.userId;
+      if (!row.sessionId) return mine;
+      // A session-bound caller reads a session's row only through the session.
+      if (mine && bound === null) return true;
       return (await loadVisibleSession(loaded, row.sessionId, c.get('sessionId') ?? null, bound)) !== null;
     },
   };
