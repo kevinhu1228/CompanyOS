@@ -7,10 +7,13 @@
  * moment. It is set once, here, and never cleared; no route and no client
  * writes it.
  *
- * Set where reach widens (`widenSessionReach` in ./service.ts, the session's
- * own sharing in connectors/share.ts `setSessionSharing`) and when a session is
- * created reachable (`markSessionReachedAtCreate`). Read by
- * `REACHED_BY_OTHERS`, and so by `isPersonalSession`.
+ * Set where reach widens (`widenSessionReach` in ./service.ts), where a
+ * sharing is written in either direction (connectors/share.ts
+ * `setSessionSharing`, projects/trigger-session-access.ts), before a Space
+ * narrows (projects/lib/session-groups.ts), on a turn for a person other than
+ * the creator (projects/lib/on-behalf-of.ts), and when a session is created
+ * reachable (`markSessionReachedAtCreate`). Read by `REACHED_BY_OTHERS`, and so
+ * by `isPersonalSession`.
  */
 import { type SQL, sql } from 'drizzle-orm';
 
@@ -93,18 +96,78 @@ export async function markReachedSessions(executor: Executor, sessionIds: SQL, p
 }
 
 /**
- * In the create's transaction, after the insert and before any box boots: a
- * session born reachable is marked (created shared, created in a Space
- * another person sees, or started by a session that is reached or marked).
- * First one statement waits until no write that widens the project's reach is
- * open (`SESSION_REACH_LOCK`), so a starter shared at the same moment is read
- * as shared. Returns the mark, or null.
+ * The sessions a write lets more people reach: a session and the sessions it
+ * started, at any depth (its sharing, its filing into a Space); every session
+ * of a Space and the sessions those started, at any depth (the Space's
+ * sharing). A started session is reached through its starter's agent and its
+ * starter's Space (`REACHED_BY_OTHERS`).
  */
-export async function markSessionReachedAtCreate(tx: Executor, projectId: string, sessionId: string): Promise<Date | null> {
+export type ReachScope = { sessionAndStarted: string; projectId: string } | { groupId: string; projectId: string };
+
+/**
+ * The sessions of `scope` as a `with recursive reached(session_id, depth)`
+ * clause: its roots at depth 0, the sessions each one started below, down to
+ * `STARTER_DEPTH`.
+ */
+export function reachScopeCte(scope: ReachScope): SQL {
+  const roots = 'sessionAndStarted' in scope ? sql`r.session_id = ${scope.sessionAndStarted}` : sql`r.group_id = ${scope.groupId}::uuid`;
+  return sql`
+    with recursive reached(session_id, depth) as (
+      select r.session_id, 0 from kortix.project_sessions r where r.project_id = ${scope.projectId}::uuid and ${roots}
+      union all
+      select c.session_id, t.depth + 1
+        from reached t
+        join kortix.project_sessions c on c.project_id = ${scope.projectId}::uuid and ${sql.raw(STARTER_OF('c'))} = t.session_id
+       where t.depth < ${STARTER_DEPTH})`;
+}
+
+/**
+ * After a write of session `sessionId`'s sharing (connectors/share.ts
+ * `setSessionSharing`), in either direction: the session and every session it
+ * started, at any depth, that another person reaches now or reached until now
+ * carry the mark. A Bot chat's sharing is written so (projects/lib/bots), and
+ * so are the sessions it started.
+ */
+export async function markSessionAndStarted(executor: Executor, sessionId: string): Promise<void> {
+  await markReachedSessions(
+    executor,
+    sql`select session_id from reached`,
+    sql`
+    with recursive reached(session_id, project_id, depth) as (
+      select r.session_id, r.project_id, 0 from kortix.project_sessions r where r.session_id = ${sessionId}
+      union all
+      select c.session_id, c.project_id, t.depth + 1
+        from reached t
+        join kortix.project_sessions c on c.project_id = t.project_id and ${sql.raw(STARTER_OF('c'))} = t.session_id
+       where t.depth < ${STARTER_DEPTH})`,
+  );
+}
+
+/**
+ * The create's last statements, in its transaction, before any box boots: the
+ * new session is marked when it is born reachable (created shared, created in
+ * a Space another person sees, started by a session that is reached or
+ * marked: `REACHED_BY_OTHERS`), or when it is a fork (`forkSourceId`) of a
+ * session that is marked, not private, reached, or another person's: the
+ * fork's log holds that session's turns, other people's instructions. First
+ * one statement waits until no write that widens the project's reach is open
+ * (`SESSION_REACH_LOCK`), so a starter shared at the same moment is read as
+ * shared.
+ */
+export async function markSessionReachedAtCreate(tx: Executor, projectId: string, sessionId: string, forkSourceId: string | null): Promise<void> {
   await tx.execute(sql`select pg_advisory_xact_lock_shared(${sessionReachLockKey(sql`${projectId}::uuid::text`)})`);
-  await markReachedSessions(tx, sql`${sessionId}`);
-  const rows = (await tx.execute(sql`
-    select reached_by_others_at as "at" from kortix.project_sessions where session_id = ${sessionId}`)) as unknown as Array<{ at: Date | string | null }>;
-  const at = rows[0]?.at ?? null;
-  return at === null ? null : new Date(at);
+  await tx.execute(sql`
+    update kortix.project_sessions n
+       set reached_by_others_at = now()
+     where n.session_id = ${sessionId}
+       and n.reached_by_others_at is null
+       and (exists (select 1 from kortix.project_sessions s
+                     where s.session_id = n.session_id
+                       and (s.visibility <> 'private' or ${REACHED_BY_OTHERS}))
+            or exists (select 1 from kortix.project_sessions s
+                        where s.session_id = ${forkSourceId}
+                          and (s.reached_by_others_at is not null
+                               or s.visibility <> 'private'
+                               or s.created_by is distinct from n.created_by
+                               or ${REACHED_BY_OTHERS})))`);
 }

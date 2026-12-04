@@ -20,9 +20,11 @@
 // from current data: nothing records a past share. It stays unmarked.
 //
 // Only reached_by_others_at is written. updated_at is not (it is the session
-// list's sort key). The only row trigger on project_sessions fires on UPDATE OF
-// status. Row locks only; the house 5s lock budget keeps writers from queueing
-// behind a batch.
+// list's sort key). The UPDATE triggers on project_sessions fire on UPDATE OF
+// status (project_sessions_project_audit) and BEFORE UPDATE OF metadata
+// (refuse_moving_outside_data_boundary); this pass writes neither column, so
+// neither fires. Row locks only; the house 5s lock budget keeps writers from
+// queueing behind a batch.
 
 export const shorthands = undefined;
 

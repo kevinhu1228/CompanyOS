@@ -15,10 +15,11 @@
  *   the box although the raise took the folder out of the box's record, waits,
  *   and the box ends without the folder.
  * - The share of the session during the raise (`detachPersonalDrives`): the
- *   share finds the raise's pass, waits for it, takes the person's folder out
- *   of the box and the record, then writes the sharing; the record keeps the
- *   folder the raise attached. A share that finds a pass that may record the
- *   person's folder does the same. A share not committed yet holds its
+ *   share finds the raise's pass, waits for it, then writes the sharing; the
+ *   record keeps the folder the raise attached. The reader's turn marked the
+ *   session, so the person's folder left the box before it. A share that finds
+ *   a pass that may record the person's folder waits for it, and takes the
+ *   folder out of the box and the record before it writes the sharing. A share not committed yet holds its
  *   project's reach lock (`SESSION_REACH_LOCK`): a box created meanwhile
  *   waits on that lock before its row records the mounts (`recordBootedBox`),
  *   reads the share, and goes live, or stays stopped, without the person's
@@ -169,9 +170,11 @@ async function recordedMounts(box: Box) {
 const isPersonal = (m: RecordedDriveMount) => m.role === 'me' || !!m.viaPerson;
 
 describe('a private session is shared during the raise (detachPersonalDrives)', () => {
-  test("the share finds the raise's pass, waits for it, takes the person's folder out of the box and the record, then writes the sharing", async () => {
+  test("the share finds the raise's pass, waits for it, then writes the sharing; the reader's turn already took the person's folder out", async () => {
     const { w, launcher, box, turn } = await readOnlyBox('share');
-    expect(await recordedMounts(box)).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    // Another person's turn marked the session (on-behalf-of.ts): the folder left before that turn.
+    expect((await recordedMounts(box)).filter(isPersonal)).toEqual([]);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
     const attach = holdAttach(box);
     const raising = turn(launcher);
     await attach.reached;
@@ -181,7 +184,7 @@ describe('a private session is shared during the raise (detachPersonalDrives)', 
     expect(await visibilityOf(box.sessionId)).toBe('private');
     attach.release();
     expect(await raising).toBe(true);
-    expect(await detaching).toBe(true);
+    expect(await detaching).toBeNull();
     expect(await visibilityOf(box.sessionId)).toBe('project');
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });

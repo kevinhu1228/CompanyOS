@@ -1705,10 +1705,6 @@ async function insertSessionAndBindings(
     })
     .returning();
   if (!row) throw new Error('Session insert returned no row');
-  // Same transaction as the insert, before any box boots: a session another
-  // person can reach from birth (shared, in a Space another person sees,
-  // started by a reached session) never mounts its creator's personal folders.
-  row.reachedByOthersAt = await markSessionReachedAtCreate(tx, projectId, sessionId);
   if (typeof body.fork_from_session_id === 'string') {
     await copySessionLog(tx, { sourceId: body.fork_from_session_id, sessionId, projectId, accountId });
   }
@@ -1805,6 +1801,13 @@ async function insertSessionAndBindings(
         });
       }
     }
+    // The create's last statements, before it commits and before any box
+    // boots: a session another person can reach from birth (shared, in a Space
+    // another person sees, started by a reached session, a fork of a reached
+    // session or of another person's) never mounts its creator's personal
+    // folders. Last, so the project's shared reach lock is held only from here
+    // to the commit; nothing runs between the mark and the commit.
+    await markSessionReachedAtCreate(tx, projectId, sessionId, typeof body.fork_from_session_id === 'string' ? body.fork_from_session_id : null);
     return row;
   });
   // In the workspace event log when a trigger listens to it, caused by the event that started it.

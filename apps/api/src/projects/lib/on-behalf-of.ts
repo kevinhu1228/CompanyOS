@@ -23,13 +23,14 @@
  * Readers: `getRequestOnBehalfOf(c)` (fresh, per request, from the auth
  * middleware) or the token row itself. No memo carries it: it changes per turn.
  */
-import { and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { type SQL, and, eq, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { accountTokens, projectSessions } from '@kortix/db';
 import { config } from '../../config';
 import { logger } from '../../lib/logger';
 import { db } from '../../shared/db';
 import { membershipExistsSql, membershipRow } from '../../iam/membership-read';
 import { errorMessage } from '../../shared/error-message';
+import { REACHED_BY_OTHERS } from '../../drives/session-reach';
 
 // The request reader `getRequestOnBehalfOf` lives in `middleware/on-behalf-of.ts`.
 // Re-exported here so every importer and mock keeps working.
@@ -243,12 +244,19 @@ export async function clearSessionOnBehalfOfForPrompt(input: {
  *     cleared and stamped, `user_id` is kept — the same result as
  *     `clearSessionOnBehalfOfForPrompt`.
  *
- * One statement: the token UPDATE and the session stamp run in one
- * data-modifying CTE, so they land together and the prompt waits for one
- * round trip, not two. It writes nothing when the token already acts as the
+ * A prompter who is not the session's `created_by` (another member, an admin
+ * through oversight, a Slack thread participant, a service account or an
+ * API-key caller) sets the session's reach mark (drives/session-reach.ts): the
+ * session never mounts its creator's personal folders again, and its box
+ * loses them before this returns. The creator's own turn marks nothing.
+ *
+ * One statement: the token UPDATE, then one UPDATE of the session row that
+ * writes the stamp and the mark, so they land together and the prompt waits
+ * for one round trip, not two. It writes nothing when the token already acts as the
  * prompter, which is every turn but the first after a change of hands.
- * A token whose user changed also re-plans the session's box before this
- * returns (`followTurnIdentity`). Returns true when it changed a token.
+ * A token whose user changed, or a session this turn marked, also re-plans the
+ * session's box before this returns (`followTurnIdentity`). Returns true when
+ * it changed a token.
  */
 export async function bindSessionTurnIdentity(input: {
   accountId: string;
@@ -273,7 +281,7 @@ export async function bindSessionTurnIdentity(input: {
   // statement began is in that read, so `user_changed` compares the user this
   // update replaces, not an older one. A turn that rewrites nothing locks
   // nothing.
-  const changed = await db.execute<{ token_id: string; user_changed: boolean; project_id: string | null }>(sql`
+  const rows = await db.execute<{ token_id: string | null; user_changed: boolean; reached: boolean; project_id: string | null }>(sql`
     with target as (select ${onBehalfOf} as on_behalf_of),
     locked as (
       select t.token_id, t.user_id from kortix.account_tokens t
@@ -297,28 +305,101 @@ export async function bindSessionTurnIdentity(input: {
          and ((${member} and t.user_id is distinct from ${prompter})
               or t.on_behalf_of_user_id is distinct from (select on_behalf_of from target))
       returning t.token_id, t.user_id, l.user_id as old_user_id
-    ), stamped as (
-      update kortix.project_sessions s
-         set metadata = case when (select on_behalf_of from target) is not null
-               then coalesce(s.metadata, '{}'::jsonb) - ${ON_BEHALF_OF_CLEARED_KEY}::text
-               else coalesce(s.metadata, '{}'::jsonb) || jsonb_build_object(${ON_BEHALF_OF_CLEARED_KEY}::text, now()::text) end
+    ),
+    -- Before any update of this statement: whether this turn sets the mark.
+    marks as (
+      select ${turnMarksSql('s', prompter)} as marks
+        from kortix.project_sessions s
        where s.session_id = ${input.sessionId}
-         and exists (select 1 from changed)
+    ),
+    -- One UPDATE of the session row: the on_behalf_of stamp and the reach
+    -- mark. Two data-modifying CTEs on one row would apply only one of them.
+    session as (
+      update kortix.project_sessions s
+         set metadata = case
+               when not exists (select 1 from changed) then s.metadata
+               when (select on_behalf_of from target) is not null
+               then coalesce(s.metadata, '{}'::jsonb) - ${ON_BEHALF_OF_CLEARED_KEY}::text
+               else coalesce(s.metadata, '{}'::jsonb) || jsonb_build_object(${ON_BEHALF_OF_CLEARED_KEY}::text, now()::text) end,
+             reached_by_others_at = case when (select marks from marks) then coalesce(s.reached_by_others_at, now()) else s.reached_by_others_at end
+       where s.session_id = ${input.sessionId}
+         and (exists (select 1 from changed) or (select marks from marks))
+      returning s.project_id, (select marks from marks) as reached
     )
-    select c.token_id, c.user_id is distinct from c.old_user_id as user_changed,
+    select c.token_id, c.user_id is distinct from c.old_user_id as user_changed, false as reached,
            (select project_id from kortix.project_sessions where session_id = ${input.sessionId}) as project_id
       from changed c
+    union all
+    select null, false, true, r.project_id from session r where r.reached
   `);
+  const tokens = rows.filter((row) => !row.reached);
   // Only the token's user is an input of the box's level: a change of
-  // `on_behalf_of` alone re-plans nothing.
-  const moved = changed.find((row) => row.user_changed);
-  if (moved) await followTurnIdentity(input.sessionId, moved.project_id);
-  return changed.length > 0;
+  // `on_behalf_of` alone re-plans nothing. A session this turn marks loses its
+  // creator's personal folders before the turn reaches its box.
+  const follow = tokens.find((row) => row.user_changed) ?? rows.find((row) => row.reached);
+  if (follow) await followTurnIdentity(input.sessionId, follow.project_id);
+  return tokens.length > 0;
 }
 
 /**
- * The session's box follows the person its tokens act as now, both ways
- * (`followRepositoryAccess`, drives/service.ts). The token's user decides the
+ * The reach mark of a turn (drives/session-reach.ts): an UPDATE that marks
+ * session `sessionId` when the turn's author is not its creator, and returns
+ * its project id when it set the mark now. `author`: the person the turn runs
+ * for, or null for a sender that is no person (a trigger fire, an email,
+ * Telegram, Discord or phone sender, an unlinked Slack or Teams sender).
+ * `viaSessionId`: the session whose agent wrote the turn (a peer message); a
+ * session another person reached, or reaches now, marks the session it writes
+ * to whoever the author is.
+ */
+function markReachedByTurnSql(sessionId: string, author: SQL | null, viaSessionId: string | null = null): SQL {
+  const via = viaSessionId === null
+    ? sql`false`
+    : sql`exists (select 1 from kortix.project_sessions s
+                   where s.session_id = ${viaSessionId}
+                     and (s.reached_by_others_at is not null or s.visibility <> 'private' or ${REACHED_BY_OTHERS}))`;
+  return sql`
+    update kortix.project_sessions n
+       set reached_by_others_at = now()
+     where n.session_id = ${sessionId}
+       and (${turnMarksSql('n', author)} or (n.reached_by_others_at is null and ${via}))
+    returning n.project_id`;
+}
+
+/**
+ * SQL over a session row aliased `alias`: a turn for `author` (null: no
+ * person) sets the reach mark now. The row has none yet, and `author` is not
+ * its creator.
+ */
+function turnMarksSql(alias: 'n' | 's', author: SQL | null): SQL {
+  const row = sql.raw(alias);
+  return sql`(${row}.reached_by_others_at is null and ${author === null ? sql`true` : sql`${row}.created_by is distinct from ${author}`})`;
+}
+
+/**
+ * A turn that no person starts reaches session `sessionId` (`author` null: a
+ * trigger fire other than the session agent's own reminder, an email,
+ * Telegram, Discord or phone sender, an unlinked Slack or Teams sender), or
+ * another session (`viaSessionId`) writes to it for `author` (a peer message).
+ * When `author` is not the session's creator, or the writing session is
+ * reached by another person, the session carries the reach mark from now on
+ * and its box loses the creator's personal folders before the turn. The
+ * person turns of the prompt routes mark in `bindSessionTurnIdentity`.
+ * Returns true when it set the mark now.
+ */
+export async function markSessionReachedByTurn(input: { sessionId: string; author: string | null; viaSessionId?: string | null }): Promise<boolean> {
+  const rows = await db.execute<{ project_id: string | null }>(
+    markReachedByTurnSql(input.sessionId, input.author === null ? null : sql`${input.author}::uuid`, input.viaSessionId ?? null),
+  );
+  const marked = rows[0];
+  if (marked) await followTurnIdentity(input.sessionId, marked.project_id);
+  return !!marked;
+}
+
+/**
+ * The session's box follows the person its tokens act as now, both ways. A
+ * session the turn marked loses its creator's personal folders first
+ * (`dropPersonalFoldersOfReachedSession`), then the box follows the token's
+ * user (`followRepositoryAccess`, drives/service.ts). The token's user decides the
  * level at which the box mounts the project folder `/Project`
  * (drives/project-folder.ts): a turn handed to a person who may land less
  * finds `/Project` read-only or gone, and a turn handed back finds it as a new
@@ -332,7 +413,8 @@ async function followTurnIdentity(sessionId: string, projectId: string | null): 
   if (!projectId) return;
   try {
     // Loaded here: the drive service must not load with the session lifecycle modules.
-    const { followRepositoryAccess } = await import('../../drives/service');
+    const { dropPersonalFoldersOfReachedSession, followRepositoryAccess } = await import('../../drives/service');
+    await dropPersonalFoldersOfReachedSession(sessionId);
     await followRepositoryAccess(sessionId, projectId);
   } catch (error) {
     logger.error('[on-behalf-of] the session box did not follow the turn identity; its next mount pass brings it in line', {

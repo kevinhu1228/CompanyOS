@@ -748,6 +748,8 @@ export function registerProjectSessionsRoutes(): void {
       path: '/{workspaceId}/sessions/{sessionId}/sharing',
       tags: ['sessions'],
       summary: 'Set who can see a session',
+      description:
+        'A personal drive leaves the sandbox of the session, and of each session it started, before a share is written: 409 `PERSONAL_DRIVE_DETACH_FAILED` when one stays, and the session stays private. A session that started a chain of more than 32 sessions: 409 `SESSION_CHAIN_TOO_DEEP`, and the session stays private. Once another person could reach a session, it never mounts its creator\'s personal folders again, even after it is made private.',
       ...auth,
         request: {
           params: z.object({ workspaceId: z.string(), sessionId: z.string() }),
@@ -900,7 +902,14 @@ export function registerProjectSessionsRoutes(): void {
       await share();
     } else {
       const { detachPersonalDrives } = await import('../../drives/service');
-      if (!(await detachPersonalDrives(projectId, sessionId, share))) {
+      const refused = await detachPersonalDrives(projectId, sessionId, share);
+      if (refused === 'session_chain_too_deep') {
+        return c.json(
+          { error: 'This session started a chain of more than 32 sessions, so it was not shared.', code: 'SESSION_CHAIN_TOO_DEEP' },
+          409,
+        );
+      }
+      if (refused) {
         return c.json(
           {
             error: 'Your personal drive could not be removed from this session. Try again in a moment.',

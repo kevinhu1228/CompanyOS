@@ -201,14 +201,17 @@ describe('bindSessionTurnIdentity', () => {
 // land in a transcript the creator owns, nor the creator's, which they would
 // then drive.
 describe('bindSessionTurnIdentity on a private session', () => {
-  test('a member who did not create it: user_id is theirs, on_behalf_of is cleared, the session is stamped', async () => {
+  test('a member who did not create it: user_id is theirs, on_behalf_of is cleared, the session is stamped and carries the reach mark', async () => {
     const sessionId = await seedSession('private');
     const token = await seedToken(sessionId);
 
     expect(await bindSessionTurnIdentity({ accountId: ACCOUNT, sessionId, prompterUserId: TAKER })).toBe(true);
 
     expect(await identityOf(token)).toEqual({ userId: TAKER, onBehalfOf: null });
+    // One statement writes both to the session row: neither may be lost (drives/session-reach.ts).
     expect(typeof (await clearedStampOf(sessionId))).toBe('string');
+    const [row] = await db.select({ at: projectSessions.reachedByOthersAt }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
+    expect(row?.at).toBeInstanceOf(Date);
   });
 
   test('the creator prompts next: on_behalf_of is the creator again and the stamp is removed', async () => {

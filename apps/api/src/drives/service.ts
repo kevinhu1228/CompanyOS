@@ -77,7 +77,7 @@ import {
   type VolumeInfo,
 } from './volumes';
 import { isDriveSyncBox } from './sync';
-import { REACHED_BY_OTHERS, STARTER_DEPTH, STARTER_OF, markReachedSessions, sessionReachLockKey } from './session-reach';
+import { type ReachScope, REACHED_BY_OTHERS, STARTER_DEPTH, STARTER_OF, markReachedSessions, reachScopeCte, sessionReachLockKey } from './session-reach';
 
 export { SESSION_REACH_LOCK } from './session-reach';
 import { moveFolderGrants } from './queries';
@@ -2660,19 +2660,19 @@ async function detachPersonalMounts(sessionId: string, sandboxId: string, box: L
   return true;
 }
 
-/**
- * The sessions a write lets more people reach: a session and the sessions it
- * started, at any depth (its sharing, its filing into a Space); every session
- * of a Space and the sessions those started, at any depth (the Space's
- * sharing). A started session is reached through its starter's agent and its
- * starter's Space (`REACHED_BY_OTHERS`).
- */
-export type ReachScope = { sessionAndStarted: string; projectId: string } | { groupId: string; projectId: string };
+export type { ReachScope } from './session-reach';
 
 /** Rolls back a write that left a box with a person's folders in a session that is no longer that person's own. */
 const KEEPS_PERSONAL_FOLDERS = Symbol('keeps-personal-folders');
 /** Rolls back a write whose sessions go on past `STARTER_DEPTH` down: not all of them can be marked and looked at. */
 const SCOPE_TOO_DEEP = Symbol('scope-too-deep');
+
+/**
+ * Why `widenSessionReach` wrote nothing: a person's folder stayed in a box
+ * (`personal_drive_detach_failed`), or the sessions of the write go on past
+ * `STARTER_DEPTH` starters down (`session_chain_too_deep`).
+ */
+export type WidenReachRefusal = 'personal_drive_detach_failed' | 'session_chain_too_deep';
 
 /**
  * A write that lets more people reach sessions: a session's sharing, its
@@ -2684,20 +2684,20 @@ const SCOPE_TOO_DEEP = Symbol('scope-too-deep');
  * person's own has a box that records one of those folders, or that a mount
  * pass changes at this moment, the transaction rolls back: each such box loses
  * the folders under its mount lease (`detachPersonalMounts`), and the write
- * runs again. Each session in `scope` that another person now reaches carries
- * the mark (`markReachedSessions`) from this write on, even after the reach
- * ends. A write whose sessions go on past `STARTER_DEPTH` down is not made:
- * null. A pass that adds a folder to a box reads its session after that
+ * runs again. Each session in `scope` that another person reaches before or
+ * after the write carries the mark (`markReachedSessions`) from this write on,
+ * even after the reach ends. A write whose sessions go on past
+ * `STARTER_DEPTH` down is not made: `session_chain_too_deep`. A pass that adds a folder to a box reads its session after that
  * lock (`sessionFacts`): a pass that took its box after the look reads the
  * write. Two such writes in one project run one after the other, so each one
  * reads the other's result (a Space shared while a session is filed into it).
  * Each try waits for the passes it found, and it tries again for up to
- * `WIDEN_REACH_TRY_MS`. Null when a folder stays in a box, or when a box is
- * still under a pass then: nothing is written. With no such box: the lock,
+ * `WIDEN_REACH_TRY_MS`. `personal_drive_detach_failed` when a folder stays in
+ * a box, or when a box is still under a pass then: nothing is written. With no such box: the lock,
  * the write and one read, no provider call. Call it outside a transaction: it
  * waits for leases between its tries.
  */
-export async function widenSessionReach<T>(scope: ReachScope, write: () => Promise<T>): Promise<{ value: T } | null> {
+export async function widenSessionReach<T>(scope: ReachScope, write: () => Promise<T>): Promise<{ value: T } | { refused: WidenReachRefusal }> {
   const projectId = sql`${scope.projectId}::uuid::text`;
   const deadline = Date.now() + WIDEN_REACH_TRY_MS;
   do {
@@ -2705,6 +2705,10 @@ export async function widenSessionReach<T>(scope: ReachScope, write: () => Promi
     try {
       return await withDbTransaction(async () => {
         await db.execute(sql`select pg_advisory_xact_lock(${sessionReachLockKey(projectId)})`);
+        // Before the write too: a write that narrows the reach (a session moved
+        // out of a Space, a Space made private or losing a member) leaves the
+        // mark on every session another person reached until now.
+        await markReachedSessions(db, sql`select session_id from reached`, reachScopeCte(scope));
         const value = await write();
         if (await scopeGoesTooDeep(scope)) throw SCOPE_TOO_DEEP;
         // Every session the write lets another person reach carries the mark from now on, after the write too.
@@ -2714,7 +2718,7 @@ export async function widenSessionReach<T>(scope: ReachScope, write: () => Promi
         return { value };
       });
     } catch (err) {
-      if (err === SCOPE_TOO_DEEP) return null;
+      if (err === SCOPE_TOO_DEEP) return { refused: 'session_chain_too_deep' };
       if (err !== KEEPS_PERSONAL_FOLDERS) throw err;
     }
     for (const box of keeping) {
@@ -2722,33 +2726,16 @@ export async function widenSessionReach<T>(scope: ReachScope, write: () => Promi
       await withMountLease(box.sandboxId, async (leased) => {
         detached = await detachPersonalMounts(box.sessionId, box.sandboxId, leased);
       });
-      if (!detached) return null;
+      if (!detached) return { refused: 'personal_drive_detach_failed' };
     }
   } while (Date.now() < deadline);
-  return null;
+  return { refused: 'personal_drive_detach_failed' };
 }
 
 /** How long `widenSessionReach` tries again while a box it reaches is under a mount pass: longer than a lease that is not renewed (`MOUNT_LEASE_TTL_MS`). */
 const WIDEN_REACH_TRY_MS = 30_000;
 
 type ReachBox = { sandboxId: string; sessionId: string };
-
-/**
- * The sessions of `scope` as a `with recursive reached(session_id, depth)`
- * clause: its roots at depth 0, the sessions each one started below, down to
- * `STARTER_DEPTH`.
- */
-function reachScopeCte(scope: ReachScope): SQL {
-  const roots = 'sessionAndStarted' in scope ? sql`r.session_id = ${scope.sessionAndStarted}` : sql`r.group_id = ${scope.groupId}::uuid`;
-  return sql`
-    with recursive reached(session_id, depth) as (
-      select r.session_id, 0 from kortix.project_sessions r where r.project_id = ${scope.projectId}::uuid and ${roots}
-      union all
-      select c.session_id, t.depth + 1
-        from reached t
-        join kortix.project_sessions c on c.project_id = ${scope.projectId}::uuid and ${sql.raw(STARTER_OF('c'))} = t.session_id
-       where t.depth < ${STARTER_DEPTH})`;
-}
 
 /** A session of `scope` at `STARTER_DEPTH` started another session: the walk down did not reach the end. */
 async function scopeGoesTooDeep(scope: ReachScope): Promise<boolean> {
@@ -2784,15 +2771,43 @@ async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[
  * Before a private session is shared: every folder that reached its box, or
  * the box of a session it started at any depth, through that session's person
  * (their own folder, shares with them) leaves the box, then `share` writes the
- * sharing (`widenSessionReach`). False when one is still attached: the share
- * is not written, and the session stays private. Once shared, the session and
+ * sharing (`widenSessionReach`). The refusal when one is still attached or the
+ * chain is too deep: the share is not written, and the session stays private.
+ * Null when the share is written. Once shared, the session and
  * the sessions it started are no longer personal (`REACHED_BY_OTHERS`: whoever
  * prompts the session prompts its agent, which prompts the sessions it
  * started), and their next boxes mount none of them, even after the share is
  * withdrawn: each of them carries the mark (./session-reach.ts).
  */
-export async function detachPersonalDrives(projectId: string, sessionId: string, share: () => Promise<void>): Promise<boolean> {
-  return (await widenSessionReach({ sessionAndStarted: sessionId, projectId }, share)) !== null;
+export async function detachPersonalDrives(projectId: string, sessionId: string, share: () => Promise<void>): Promise<WidenReachRefusal | null> {
+  const reached = await widenSessionReach({ sessionAndStarted: sessionId, projectId }, share);
+  return 'refused' in reached ? reached.refused : null;
+}
+
+/**
+ * A turn marked the session (projects/lib/on-behalf-of.ts
+ * `bindSessionTurnIdentity`, `markSessionReachedByTurn`): when its box
+ * records a folder of its creator and the session is no longer the creator's
+ * own, the folder leaves the box under its mount lease before the turn. A box
+ * with no such folder costs one read. False when a folder stays (a synced box,
+ * a detach the provider refused): the drive worker's passes plan none for it
+ * from now on. Never throws.
+ */
+export async function dropPersonalFoldersOfReachedSession(sessionId: string): Promise<boolean> {
+  try {
+    const box = await sessionSandboxRow(sessionId);
+    if (!box || !recordedDriveMounts(box.metadata).some(isPersonalMount)) return true;
+    const session = await sessionFacts(sessionId, true);
+    if (isPersonalSession(session, session?.createdBy ?? null)) return true;
+    let detached = true;
+    await withMountLease(box.sandboxId, async (leased) => {
+      detached = await detachPersonalMounts(sessionId, box.sandboxId, leased);
+    });
+    return detached;
+  } catch (err) {
+    logger.warn(`[drives] the personal folders of session ${sessionId} did not leave its box before the turn:`, { error: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
 }
 
 /**

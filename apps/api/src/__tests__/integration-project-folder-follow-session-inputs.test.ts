@@ -32,7 +32,9 @@
  *   them. A folder that does not detach keeps the row from being written, at
  *   the activation or at the stop: the create fails.
  * - The session stops while its box is created: the stopped box's row is
- *   written the same way, and the stopped box follows a lowered level.
+ *   written the same way. A private session's stopped box keeps its person's
+ *   folder; after another person's turn during the create (a lowered level,
+ *   and the reach mark) it keeps neither the writable `/Project` nor that folder.
  * - A private session is shared: with no box, the sharing is written and no
  *   provider call goes out; when the person's folder does not detach from the
  *   box, the share answers 409 and the session stays private. A synced box
@@ -290,7 +292,17 @@ describe('the level drops while the box is created (recordBootedBox)', () => {
 });
 
 describe('the session stops while its box is created (recordBootedBox)', () => {
-  test("a private session's stopped box keeps its person's folder; a level that dropped during the create takes the writable folder out", async () => {
+  test("a private session's stopped box keeps its person's folder", async () => {
+    const w = await world('stop-keep');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, stop } = await creatingBox(w, launcher);
+    await stop();
+    expect(await statusOf(box.sessionId)).toBe('stopped');
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+    expect(await recordedPersonal(box)).toEqual([expect.objectContaining({ mountPath: '/drives/me', role: 'me' })]);
+  });
+
+  test("another person's turn during the create (the level drops, the session is marked): the stopped box keeps neither the writable folder nor the person's folder", async () => {
     const w = await world('stop-drop');
     const launcher = await person(w, 'launcher', { projectRole: 'manager' });
     const reader = await person(w, 'reader');
@@ -299,8 +311,8 @@ describe('the session stops while its box is created (recordBootedBox)', () => {
     expect(await turnOf(w, box, reader)).toBe(true);
     await stop();
     expect(await statusOf(box.sessionId)).toBe('stopped');
-    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
-    expect(await recordedPersonal(box)).toEqual([expect.objectContaining({ mountPath: '/drives/me', role: 'me' })]);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect(await recordedPersonal(box)).toEqual([]);
     expect(mountOf(box)).toBeNull();
     const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
     expect(recordedDriveMounts(row?.metadata).find((m) => m.subdir === '/Project')).toBeUndefined();

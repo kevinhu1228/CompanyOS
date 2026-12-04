@@ -16,11 +16,13 @@ import { resolveAgentRunAttribution } from './session-lifecycle/actor';
 import { triggerSessionAccessToVisibility } from './trigger-session-access-policy';
 
 /**
- * A shared trigger session carries the reach mark (drives/session-reach.ts):
- * set once, kept when it is made private again.
+ * The reach mark (drives/session-reach.ts) of a trigger session whose sharing
+ * this writes, set once: shared before the write (the SET reads the old row,
+ * so a share an API replica from before the mark wrote counts) or by it.
+ * Making it private keeps the mark.
  */
 function markWhenShared(visibility: string) {
-  return visibility === 'private' ? undefined : sql`coalesce(${projectSessions.reachedByOthersAt}, now())`;
+  return sql`coalesce(${projectSessions.reachedByOthersAt}, case when ${projectSessions.visibility} <> 'private' or ${visibility !== 'private'} then now() end)`;
 }
 
 export {

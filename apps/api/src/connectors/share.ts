@@ -23,6 +23,7 @@ import {
   projectSessions,
   type Database,
 } from '@kortix/db';
+import { markSessionAndStarted } from '../drives/session-reach';
 import { requestMemo } from '../lib/request-context';
 import { db } from '../shared/db';
 import { groupIdsOfUser } from '../iam/group-read';
@@ -426,14 +427,15 @@ export async function loadSessionGrants(sessionIds: string[]): Promise<Map<strin
 }
 
 /** A database handle or an open transaction: `setSessionSharing` inside a caller's transaction. */
-export type SessionSharingExecutor = Pick<Database, 'update' | 'delete' | 'insert'>;
+export type SessionSharingExecutor = Pick<Database, 'update' | 'delete' | 'insert' | 'execute'>;
 
-/** Persist a session's sharing: set visibility + replace its grants. `executor`: default `db`. */
+/** Persist a session's sharing: set visibility + replace its grants, and the reach mark (drives/session-reach.ts). `executor`: default `db`. */
 export async function setSessionSharing(sessionId: string, intent: SharingIntent, executor: SessionSharingExecutor = db): Promise<void> {
   const { visibility, grants } = sessionIntentToVisibility(intent);
-  // Shared: another person can reach the session from now on, so it carries the
-  // mark (drives/session-reach.ts). Set once; making it private again keeps it.
-  const reachedByOthersAt = visibility === 'private' ? undefined : sql`coalesce(${projectSessions.reachedByOthersAt}, now())`;
+  // The reach mark (drives/session-reach.ts), set once: a session shared before
+  // this write (the SET reads the old row, so a share an API replica from
+  // before the mark wrote counts) or by it. Making it private keeps the mark.
+  const reachedByOthersAt = sql`coalesce(${projectSessions.reachedByOthersAt}, case when ${projectSessions.visibility} <> 'private' or ${visibility !== 'private'} then now() end)`;
   await executor.update(projectSessions).set({ visibility, reachedByOthersAt, metadata: sql`${projectSessions.metadata} - 'trigger_session_readers'`, updatedAt: new Date() }).where(eq(projectSessions.sessionId, sessionId));
   await executor.delete(projectSessionGrants).where(eq(projectSessionGrants.sessionId, sessionId));
   if (grants.length > 0) {
@@ -441,6 +443,9 @@ export async function setSessionSharing(sessionId: string, intent: SharingIntent
       grants.map((g) => ({ sessionId, principalType: g.principalType, principalId: g.principalId })),
     );
   }
+  // The sessions it started, at any depth, carry the mark too: a Bot chat's
+  // sharing is written here, outside `widenSessionReach`.
+  await markSessionAndStarted(executor, sessionId);
 }
 
 /**
