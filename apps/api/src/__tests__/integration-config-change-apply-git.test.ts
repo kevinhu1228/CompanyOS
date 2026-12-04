@@ -1,0 +1,152 @@
+/**
+ * Integration test (real Postgres, a real local git upstream): the one config
+ * write path, `applyConfigChange` (Config Volume Plan P4.1), on a workspace
+ * git serves (the flag `config_volume` off). The checks are the volume
+ * store's, read through git at `base`: one change by one actor has the same
+ * outcome on both stores; only the save differs.
+ *
+ * - A missing path right (403 naming it), a missing section action (403), a
+ *   grant escalation (403 `agent_grant_escalation`), a provider key (422), a
+ *   base that is no commit of the repo (400 `config_base_unknown`) or no
+ *   commit sha (400 `config_base_invalid`): nothing is pushed.
+ * - A valid change: applied, with the volume store's response shape; the
+ *   commit is the one the git writer makes; a moved head answers the git
+ *   writer's `head_moved`.
+ *
+ * The volume store is covered by integration-config-change-apply.test.ts.
+ */
+import { beforeAll, describe, expect, test } from 'bun:test';
+
+const { seedProject } = await import('./helpers/integration-fixtures');
+const { seedConfigWriters } = await import('./helpers/config-change-writers');
+const { useGitStoreFixtures, upstreamTip, upstreamFile, commitObject } = await import('../projects/config-source/__tests__/git-store-fixture');
+const { applyConfigChange } = await import('../projects/config-source/apply-change');
+const { configWriterFor } = await import('../projects/config-source');
+type Actor = import('../iam/actor').Actor;
+
+beforeAll(() => {
+  if (!process.env.TEST_DATABASE_URL) throw new Error('Run through pnpm test -- --db-only integration-config-change-apply-git');
+});
+
+const { fixture } = useGitStoreFixtures();
+
+const MANIFEST = [
+  'default_agent: worker',
+  'agents:',
+  '  worker:',
+  '    tools: "*"',
+  '    kortix_permissions: [project.agent.write, project.file.write]',
+  '    connectors: []',
+  '    secrets: []',
+  '',
+].join('\n');
+const SEED = { 'kortix.yaml': MANIFEST, 'agents/worker.md': 'You are the worker.\n', 'skills/notes/SKILL.md': '# Notes\n' };
+/** Synthetic, assembled at runtime: an Anthropic-shaped key no scanner flags in this file. */
+const FAKE_PROVIDER_KEY = ['sk', 'ant', `api03-${'aB3dE5gH7jK9mN2pQ4sT6vW8yZ'.repeat(2)}`].join('-');
+
+let labels = 0;
+
+/** A git-served workspace (flag off) seeded with {@link SEED}, with the writers of `seedConfigWriters`. */
+async function workspace() {
+  const { project_id: projectId, account_id: accountId } = await seedProject(`cvag-${++labels}`);
+  const f = await fixture({ seed: SEED, projectId });
+  // `metadata` with the flag off: the store choice reads no database. No `accountId`: the store uses the fixture's local credential as is.
+  const project = { ...f.project, metadata: {} };
+  const writers = await seedConfigWriters(projectId, accountId, 'cvag');
+  return { f, project, projectId, base: await upstreamTip(f), ...writers };
+}
+
+type W = Awaited<ReturnType<typeof workspace>>;
+const change = (w: W, files: Record<string, string>, extra: { removes?: string[]; base?: string; message?: string } = {}) => ({
+  files: Object.entries(files).map(([path, content]) => ({ path, content })),
+  removes: extra.removes ?? [],
+  base: extra.base ?? w.base,
+  message: extra.message ?? 'synthetic change',
+});
+const apply = (w: W, actor: Actor, c: ReturnType<typeof change>) => applyConfigChange(actor, w.project, c);
+/** Nothing was pushed: the upstream tip is still `base`. */
+const pushedNothing = async (w: W) => expect(await upstreamTip(w.f)).toBe(w.base);
+
+describe('the checks run on a git-served workspace', () => {
+  test('a missing path right: 403 naming project.agent.write, nothing pushed', async () => {
+    const w = await workspace();
+    expect(await apply(w, w.filer, change(w, { 'agents/worker.md': 'Edited.\n' }))).toMatchObject({ status: 'refused', http_status: 403, action: 'project.agent.write' });
+    await pushedNothing(w);
+  });
+
+  test('a missing section action: 403 naming project.connector.write, nothing pushed', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.editor, change(w, { 'kortix.yaml': `${MANIFEST}connectors:\n  - slug: side-conn\n    provider: mcp\n    url: http://127.0.0.1:9/mcp\n` }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, action: 'project.connector.write' });
+    await pushedNothing(w);
+  });
+
+  test('a governed agent grants what it does not hold: 403 agent_grant_escalation, nothing pushed', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.agent, change(w, { 'kortix.yaml': MANIFEST.replace('secrets: []', 'secrets: [OTHER_KEY]') }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 403, code: 'agent_grant_escalation' });
+    await pushedNothing(w);
+  });
+
+  test('a provider key in an added line: 422 config_secret_detected naming the file and line, nothing pushed', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.agent, change(w, { 'agents/worker.md': `You are the worker.\nkey: ${FAKE_PROVIDER_KEY}\n` }));
+    expect(r).toMatchObject({ status: 'refused', http_status: 422, code: 'config_secret_detected', findings_total: 1 });
+    expect(r.status === 'refused' ? r.findings : null).toEqual([{ file: 'agents/worker.md', line: 2, rule: 'anthropic_api_key', label: 'Anthropic API key' }]);
+    expect(JSON.stringify(r)).not.toContain(FAKE_PROVIDER_KEY);
+    await pushedNothing(w);
+  });
+
+  test('a base that is no commit of the repo: 400 config_base_unknown; no commit sha: 400 config_base_invalid; nothing pushed', async () => {
+    const w = await workspace();
+    const unknown = 'f'.repeat(40);
+    expect(await apply(w, w.owner, change(w, { 'agents/worker.md': 'x\n' }, { base: unknown }))).toMatchObject({ http_status: 400, code: 'config_base_unknown', base: unknown });
+    expect(await apply(w, w.owner, change(w, { 'agents/worker.md': 'x\n' }, { base: 'main' }))).toMatchObject({ http_status: 400, code: 'config_base_invalid', base: 'main' });
+    await pushedNothing(w);
+  });
+});
+
+describe('a valid change on a git-served workspace', () => {
+  test('applied, with the volume store\'s response shape; the file reads back at the new tip', async () => {
+    const w = await workspace();
+    const r = await apply(w, w.owner, change(w, { 'agents/worker.md': 'You are the worker, v2.\n' }, { message: 'edit worker' }));
+    expect(r.status).toBe('applied');
+    if (r.status !== 'applied') return;
+    expect(Object.keys(r).sort()).toEqual(['status', 'version']);
+    expect(Object.keys(r.version).sort()).toEqual(['author', 'created_at', 'id', 'message']);
+    expect(r.version.id).toMatch(/^[0-9a-f]{40}$/);
+    expect(r.version).toMatchObject({ author: { kind: 'person', id: w.ownerId, label: 'Kortix' }, message: 'edit worker' });
+    expect(await upstreamTip(w.f)).toBe(r.version.id);
+    expect(await upstreamFile(w.f, 'agents/worker.md')).toBe('You are the worker, v2.\n');
+  });
+
+  test('the commit equals the one the git writer makes today', async () => {
+    const viaChange = await workspace();
+    const viaWriter = await fixture({ seed: SEED });
+    expect(await upstreamTip(viaWriter)).toBe(viaChange.base);
+    const files = { 'agents/worker.md': 'You are the worker, v3.\n', 'agents/new.md': 'New.\n' };
+    const result = await apply(viaChange, viaChange.owner, change(viaChange, files, { removes: ['skills/notes/SKILL.md'], message: 'edit worker' }));
+    const written = await configWriterFor(viaWriter.project).applyChange({
+      files: Object.entries(files).map(([path, content]) => ({ path, content })),
+      removes: ['skills/notes/SKILL.md'],
+      base: viaChange.base,
+      author: { kind: 'person', id: viaChange.ownerId, label: 'Kortix' },
+      message: 'edit worker',
+    });
+    expect(result.status).toBe('applied');
+    expect(written.status).toBe('applied');
+    if (result.status !== 'applied' || written.status !== 'applied') return;
+    expect(result.version.id).toBe(written.version.id);
+    expect(await commitObject(viaChange.f, result.version.id)).toBe(await commitObject(viaWriter, written.version.id));
+  });
+
+  test('a moved head answers the git writer\'s head_moved and pushes nothing', async () => {
+    const w = await workspace();
+    await w.f.push({ 'agents/worker.md': 'Pushed from a laptop.\n' }, 'laptop edit');
+    const moved = await upstreamTip(w.f);
+    const r = await apply(w, w.owner, change(w, { 'kortix.yaml': MANIFEST.replace('default_agent: worker', 'default_agent: worker # edited') }));
+    expect(r).toEqual({ status: 'head_moved' });
+    expect(await upstreamTip(w.f)).toBe(moved);
+    expect(await upstreamFile(w.f, 'kortix.yaml')).toBe(MANIFEST);
+  });
+});

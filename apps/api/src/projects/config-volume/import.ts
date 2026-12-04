@@ -50,6 +50,7 @@
  * beyond what `ensureConfigVolume` and `saveConfigVersionBytes` write, and it
  * never changes the `config_volume` flag.
  */
+import { CONFIG_CHANGE_MAX_BYTES, CONFIG_CHANGE_MAX_PATHS } from '@kortix/api-contract';
 import { createHash } from 'node:crypto';
 import { DriveStorageError, getVolumeCommit, listVolumeFilesPage, type VolumeEntry } from '../../drives/volumes';
 import { explicitOverride, resolveFeatureFlag } from '../../feature-flags/registry';
@@ -103,8 +104,10 @@ export interface ConfigImportLimits {
  * one web server (every file is held twice: git's bytes and the upload's).
  * On a synthetic test volume a first import of 300 new files took about 12 s
  * and of 600 files about 23 s. A larger tree goes through the batch script.
+ * The same bounds cap one config change (`ConfigChangeRequestSchema`): a
+ * change never holds more than an import may.
  */
-export const CONFIG_IMPORT_ROUTE_LIMITS: ConfigImportLimits = { files: 500, bytes: 25 * 1024 * 1024 };
+export const CONFIG_IMPORT_ROUTE_LIMITS: ConfigImportLimits = { files: CONFIG_CHANGE_MAX_PATHS, bytes: CONFIG_CHANGE_MAX_BYTES };
 
 /** Volume reads in flight per import. */
 const READ_CONCURRENCY = 8;

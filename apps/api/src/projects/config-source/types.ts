@@ -36,6 +36,9 @@ export interface ConfigTreeEntry extends ProjectFileEntry {
  */
 export const VOLUME_VERSION_ID = /^vc_[0-9A-HJKMNP-TV-Z]{26}$/;
 
+/** A git store version id: a full commit sha, 40 lowercase hex. Never a branch name, and never empty (which would read the head). */
+export const GIT_VERSION_ID = /^[0-9a-f]{40}$/;
+
 /**
  * The head a config volume row (`config_volumes.head_version_id`) serves:
  * the head when it is a volume version id ({@link VOLUME_VERSION_ID}), else

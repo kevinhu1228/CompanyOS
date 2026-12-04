@@ -14,8 +14,15 @@
  * the write: a route through `assertNoGrantEscalation`
  * (`middleware/agent-grant-ceiling.ts`), the change request merge service
  * through `assertNoGrantEscalationBy` here. Only ADDED items are checked:
- * narrowing or removing an agent is always allowed. Humans and sessions that
- * borrow a human's authority are not affected.
+ * narrowing or removing an agent is allowed while the `agents:` map still
+ * names one. With the map gone, every agent runs with no grant (unrestricted
+ * up to the launcher's role, `grantFromLoadedAgents`): a write that leaves no
+ * agent where there was one is a widening, allowed only to a writer that
+ * holds every grant (`holdsEveryGrant`). The grant maps read the same for
+ * every agent disabled and for a manifest that does not read, so those writes
+ * need it too. An agent dropped from a map that still names others resolves
+ * to an empty grant: a narrowing. Humans and sessions that borrow a human's
+ * authority are not affected.
  */
 import { canonicalizeGrantActions } from './agent-scope';
 import type { AgentGrant } from '@kortix/db';
@@ -40,8 +47,11 @@ import type { Actor } from './actor';
  * `subagents` (an explicit list) lets a session with no person behind it start
  * those agents (KRTX-5366). A writer may name only agents it may start that way
  * itself: its own agent or one its own list names.
+ *
+ * `governance`: the write leaves no agent where there was one, so no agent is
+ * governed any more (see the header); `item` is `agents`.
  */
-export type GrantDimension = 'permissions' | 'connectors' | 'secrets' | 'apps' | 'policy_sets' | 'subagents';
+export type GrantDimension = 'permissions' | 'connectors' | 'secrets' | 'apps' | 'policy_sets' | 'subagents' | 'governance';
 export interface GrantEscalation {
   target: string;
   dimension: GrantDimension;
@@ -49,7 +59,7 @@ export interface GrantEscalation {
 }
 type Items = string[] | 'all';
 
-type ListDimension = Exclude<GrantDimension, 'policy_sets' | 'subagents'>;
+type ListDimension = Exclude<GrantDimension, 'policy_sets' | 'subagents' | 'governance'>;
 const DIMENSIONS: ListDimension[] = ['permissions', 'connectors', 'secrets', 'apps'];
 /** The IAM permission that may change `policy_sets` (see `GrantDimension`). Not an audit action. */
 export const POLICY_SET_WRITE_PERMISSION = 'project.connector.write';
@@ -131,6 +141,10 @@ export async function findGrantEscalation(input: {
       return { target, dimension: 'policy_sets', item: slug };
     }
   }
+  // No agent left where there was one: every agent runs with no grant (a widening).
+  if (input.before.size > 0 && input.after.size === 0 && !(await holdsEveryGrant(input.writer, input.writerMayPerform))) {
+    return { target: [...input.before.keys()].sort()[0]!, dimension: 'governance', item: 'agents' };
+  }
   return null;
 }
 
@@ -210,6 +224,13 @@ export async function assertNoGrantEscalationBy(
     after,
   });
   if (!escalation) return;
+  if (escalation.dimension === 'governance') {
+    throw buildDenialError(
+      'project.agent.write',
+      'agent_grant_escalation',
+      `Agent "${writer.agent}" cannot leave the workspace with no agent in its agents map: every agent would then run with no grant. Only a writer that holds every grant may.`,
+    );
+  }
   if (escalation.dimension === 'policy_sets') {
     throw buildDenialError(
       POLICY_SET_WRITE_PERMISSION,

@@ -35,8 +35,8 @@ const ISOLATED_ENV = {
 };
 
 export interface GitStoreFixtures {
-  /** A new upstream seeded with {@link SEED} and a project for it. */
-  fixture(): Promise<PartialStoreFixture>;
+  /** A new upstream seeded with `seed` (default {@link SEED}) and a project for it, with `projectId` when given (a row of a database suite). */
+  fixture(options?: { seed?: Record<string, string>; projectId?: string }): Promise<PartialStoreFixture>;
   /**
    * Make the next push from the API's store lose a race: a `pre-push` hook
    * (git runs it after the writer's refresh and checks, before the transfer)
@@ -68,8 +68,8 @@ export function useGitStoreFixtures(): GitStoreFixtures {
   });
 
   return {
-    async fixture() {
-      const created = await createPartialStoreFixture(SEED);
+    async fixture(options = {}) {
+      const created = await createPartialStoreFixture(options.seed ?? SEED, options.projectId ? { projectId: options.projectId } : {});
       fixtures.push(created);
       return created;
     },

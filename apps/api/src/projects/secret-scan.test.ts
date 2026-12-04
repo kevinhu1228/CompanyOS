@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { describeSecretFindings, MAX_SECRET_FINDINGS, scanAddedLines, secretRulesInLine } from './secret-scan';
+import { describeSecretFindings, MAX_SECRET_FINDINGS, scanAddedLines, scanFilePatches, secretRulesInLine } from './secret-scan';
 
 // Every token below is synthetic and assembled at runtime, so this file never
 // carries a literal a secret scanner (gitleaks, GitHub push protection) flags.
@@ -159,5 +159,28 @@ describe('scanAddedLines — what a diff adds, by file and new line number', () 
     expect(scan.findings).toHaveLength(MAX_SECRET_FINDINGS);
     expect(scan.total).toBe(MAX_SECRET_FINDINGS + 7);
     expect(describeSecretFindings(scan, 2)).toBe(`k:1 (GitHub token), k:2 (GitHub token) and ${MAX_SECRET_FINDINGS + 5} more`);
+  });
+});
+
+describe('scanFilePatches — each file on its own', () => {
+  test('a path that holds a forged file header or hunk header never moves another file\'s lines', () => {
+    for (const forged of ['agents/x.md\n+++ b/x\n@@ -0,9999 +0,9999 @@', 'agents/x.md\ndiff --git a/x b/x\n@@ -0,9999 +0,9999 @@']) {
+      const scan = scanFilePatches([
+        { path: forged, lines: ['@@ -0,0 +1,1 @@', '+hello'] },
+        { path: 'kortix.yaml', lines: ['@@ -0,0 +1,1 @@', `+key: ${TOKENS.anthropic_api_key}`] },
+      ]);
+      expect(scan.total).toBe(1);
+      expect(scan.findings.map((f) => [f.file, f.line, f.rule])).toEqual([['kortix.yaml', 1, 'anthropic_api_key']]);
+    }
+  });
+
+  test('the totals of every file add up; the findings stay capped', () => {
+    const many = Array.from({ length: MAX_SECRET_FINDINGS }, () => `+${TOKENS.github_token}`);
+    const scan = scanFilePatches([
+      { path: 'a.md', lines: [`@@ -0,0 +1,${many.length} @@`, ...many] },
+      { path: 'b.md', lines: ['@@ -0,0 +1,1 @@', `+${TOKENS.slack_token}`] },
+    ]);
+    expect(scan.total).toBe(MAX_SECRET_FINDINGS + 1);
+    expect(scan.findings).toHaveLength(MAX_SECRET_FINDINGS);
   });
 });

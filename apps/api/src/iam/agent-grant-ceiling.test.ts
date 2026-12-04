@@ -95,10 +95,29 @@ describe('findGrantEscalation', () => {
     });
   });
 
-  test('narrowing or removing an agent never escalates', async () => {
+  test('narrowing or removing an agent while others stay never escalates', async () => {
     const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
     expect(await escalation([writer, wide], [writer, grant('w', { permissions: ['project.read'] })])).toBeNull();
     expect(await escalation([writer, wide], [writer])).toBeNull();
+  });
+
+  test('removing every agent un-governs them all: refused for a writer that does not hold every grant', async () => {
+    const wide = grant('w', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+    expect(await escalation([writer, wide], [])).toEqual({ target: 'merger', dimension: 'governance', item: 'agents' });
+    // No agent before: nothing was governed, nothing widens.
+    expect(await escalation([], [])).toBeNull();
+  });
+
+  test('a writer that holds every grant may remove every agent', async () => {
+    const full = grant('root', { permissions: 'all', connectors: 'all', env: 'all', apps: 'all' });
+    const result = await findGrantEscalation({
+      writer: full,
+      writerMayPerform: async () => true,
+      allPermissions: ALL,
+      before: new Map([['root', full], ['w', grant('w')]]),
+      after: new Map(),
+    });
+    expect(result).toBeNull();
   });
 
   test('naming a subagent it cannot start unattended itself is refused (KRTX-5366)', async () => {

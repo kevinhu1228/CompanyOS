@@ -16,17 +16,28 @@
  * for a change-request merge, `project.config.automerge` for an automerge.
  * An automerge caller never passes `allowSecrets`.
  *
- * Git: `configWriterFor(project).applyChange` and nothing else. The commit,
- * the answers (`applied`, `head_moved`) and the SQL are today's. The commit
- * author is `Kortix`, as today's server-side config writes commit.
+ * Both stores run the same checks, in the same order, on what they read
+ * through the store that will be written; only the save differs. One change
+ * by one actor has the same outcome on both stores: a flag flip never changes
+ * who may write what.
  *
- * Volume. First, once: the paths and `base` (a path that names no file, a
- * duplicate, a remove of a path `base` does not hold, a file over the size
- * bound, a `base` that is no version id or that the volume does not know:
- * 400). Then, on every save attempt, against the head that attempt saves on
- * (attempt 1: `base`; before = the config at that head, after = that head
- * plus the change), in this order (the merge's checks,
- * `change-request-merge.ts`):
+ * First, once, before any storage call: the change itself (a path that names
+ * no file, holds a control character (C0, DEL, C1) or is named twice, a file
+ * over the size bound: 400; more than `CONFIG_CHANGE_MAX_PATHS` paths or
+ * `CONFIG_CHANGE_MAX_BYTES` bytes of files, the bounds of one config import:
+ * 400 `config_change_too_large`). Then `base`: no version id of the store
+ * (`config_base_invalid`), or one the store does not know
+ * (`config_base_unknown`): 400; a remove of a path `base` does not hold: 400.
+ *
+ * Git: the checks below run once, on the repo at `base`. Then the git writer
+ * commits on `base` as today (`configWriterFor(project).applyChange`): the
+ * commit, the answers (`applied`, `head_moved`) and the SQL are today's. The
+ * commit author is `Kortix`, as today's server-side config writes commit.
+ *
+ * Volume: the checks run on every save attempt, against the head that
+ * attempt saves on (attempt 1: `base`). Both stores: before = the config at
+ * that version, after = that version plus the change. In this order (the
+ * merge's checks, `change-request-merge.ts`):
  * 1. Config paths: a path that is workspace content (`memory/`,
  *    `apps/<slug>/`), or that is new and no config path (`isConfigPath`, with
  *    the manifest names and the references of before and after): 400
@@ -35,20 +46,21 @@
  *    `project.agent.write` (the agent config route); `skills/` needs
  *    `project.skill.write`, and a remove there also `project.agent.write`
  *    (the skills route); every other path `project.file.write` (the files
- *    route). The manifest and the files it imports (at the head or after the
- *    change) need no path right: they take only the section actions of
+ *    route). The manifest (at either side) and the files it imports after
+ *    the change need no path right: they take only the section actions of
  *    check 3, as the agent config route edits `kortix.yaml` with
- *    `project.agent.write` alone. 403 naming the action, with the route's
- *    code.
+ *    `project.agent.write` alone. A file the change drops from the import set
+ *    takes its path right. 403 naming the action, with the route's code.
  * 3. Section permissions: each `kortix.yaml` section the change moves needs
  *    the action its direct route asserts (`requiredManifestActions`); a change
  *    after which an agent newly holds `project.config.automerge` needs a
  *    writer who holds it. 403 naming the action.
- * 4. Grant ceiling: a governed agent grants only what it holds
- *    (`assertNoGrantEscalationBy`). 403 `agent_grant_escalation`.
- * 5. Secret scan of the lines each file adds over its text at `base`, once
- *    (the per-file check below proves the changed paths hold the same bytes
- *    and mode at every head a retry saves on). 422 `config_secret_detected`;
+ * 4. Grant ceiling: a governed agent grants only what it holds, and leaves
+ *    no agent ungoverned (`assertNoGrantEscalationBy`). 403
+ *    `agent_grant_escalation`.
+ * 5. Secret scan of the lines each file adds over its text at `base`, once,
+ *    each file on its own (the per-file check below proves the changed paths
+ *    hold the same bytes and mode at every head a retry saves on). 422 `config_secret_detected`;
  *    only a person with their full identity, no session principal, and
  *    `allowSecrets` saves past it (any other caller that asks: 403
  *    `config_secret_override_refused`). The diff of all files shares one
@@ -59,8 +71,9 @@
  * (from the listing, or from Platinum's stat when the listing names none;
  * any execute bit keeps 0o755), 0o644 for a new file. On `head_moved`: read
  * the new head; when no path of the change differs between `base` and it
- * (bytes, mode, or presence), run checks 1 to 4 and 6 again on it and save on
- * it; else 409 `config_conflict` naming the paths. At most {@link MAX_SAVES}
+ * (bytes, mode, or presence; a mode a listing does not name on either side
+ * is read from the stat of both sides), run checks 1 to 4 and 6 again on it
+ * and save on it; else 409 `config_conflict` naming the paths. At most {@link MAX_SAVES}
  * saves, then 503 `config_busy`. A `head_moved` with `merge_pending` (a merge
  * job is about to move the head) first waits for the head to change,
  * without spending a save: a head read after 250 ms, doubling, all the waits
@@ -85,14 +98,29 @@
  * - each retry after `head_moved`: one head read, then per distinct folder one
  *   listing and per present changed path one file read at the new head, plus
  *   what the new head's compile needs beyond its stored record (none when a
- *   write through here saved it).
+ *   write through here saved it); per changed path with the same bytes whose
+ *   mode a listing does not name, one stat at the new head (and one at `base`
+ *   when the first attempt did not stat it).
+ *
+ * Git reads: one fetch when the mirror does not hold `base` yet, one
+ * `ls-tree` of `base`, one read per changed file present at `base`, and the
+ * files the compile of `base` reads; then the git writer's own.
  *
  * A save that throws a `CONFIG_SAVE_MAY_HAVE_LANDED` code is never sent
  * again here: it throws to the caller, which answers it as the volume client
  * does (503 or 409 with that code). The caller learns the outcome from the
  * head: the next read of the versions (or the next write, which reconciles).
  */
-import type { ConfigAuthor, ConfigChangeApplied, ConfigChangeFile, ConfigChangeRefused, ConfigVersionId } from '@kortix/api-contract';
+import {
+  CONFIG_CHANGE_MAX_BYTES,
+  CONFIG_CHANGE_MAX_PATHS,
+  CONFIG_PATH_CONTROL_CHARACTER,
+  type ConfigAuthor,
+  type ConfigChangeApplied,
+  type ConfigChangeFile,
+  type ConfigChangeRefused,
+  type ConfigVersionId,
+} from '@kortix/api-contract';
 import { parseManifestText, validateManifest, type ManifestIssue } from '@kortix/manifest-schema';
 import { structuredPatch } from 'diff';
 import { createHash } from 'node:crypto';
@@ -124,12 +152,15 @@ import { storeCompiledVersion, versionReaderOf } from '../config-volume/compiled
 import { CONFIG_PATH_MAX_BYTES, recordVersionPaths } from '../config-volume/paths';
 import { compileFromReader, emptyRecord, listKey, recordedFile, type CompileRecord, type CompiledVersion, type VersionReader } from '../config-volume/record';
 import { normalizeTreePath } from '../git/mirror';
+import type { GitBackedProject } from '../git/types';
+import { withProjectGitAuth } from '../lib/git';
 import { notifyConfigVersionSaved } from '../lib/config-convergence-triggers';
 import { resolveUserIdentities } from '../lib/user-identity';
-import { scanAddedLines, type SecretScan } from '../secret-scan';
+import { scanFilePatches, type SecretScan } from '../secret-scan';
 import { configReferences, isConfigPath, isContentPath } from './config-paths';
+import { gitCommitFiles, gitRefReader, lazyGitProject } from './git';
 import { configVolumeFlag, configWriterFor, type ConfigStoreProject } from './index';
-import { ConfigVersionInvalidError, VOLUME_VERSION_ID, servableVolumeHead, type ConfigWriteResult } from './types';
+import { ConfigVersionInvalidError, GIT_VERSION_ID, VOLUME_VERSION_ID, servableVolumeHead, type ConfigWriteResult } from './types';
 
 /** The most saves one change sends: the first, and two after a `head_moved` with no conflict. */
 export const MAX_SAVES = 3;
@@ -195,13 +226,6 @@ interface PlannedChange {
   removes: string[];
 }
 
-/** One head a save attempt checks against and saves on. */
-interface Landing {
-  id: string;
-  reader: VersionReader;
-  record: CompileRecord;
-}
-
 /**
  * Save `change` as one version of `project`'s config, for `actor`. See the
  * header for the store rule, what the caller owns, the checks and their order.
@@ -212,20 +236,12 @@ export async function applyConfigChange(
   change: ConfigChange,
   opts: ApplyConfigChangeOptions = {},
 ): Promise<ConfigChangeOutcome> {
-  const cv = await servingVolume(project);
-  if (!cv) {
-    return configWriterFor(project).applyChange({
-      files: change.files,
-      removes: change.removes,
-      base: change.base,
-      author: { ...gitAuthorKind(actor, opts), label: 'Kortix' },
-      message: change.message,
-    });
-  }
   const planned = planChange(change);
   if ('status' in planned) return planned;
-  if (!VOLUME_VERSION_ID.test(change.base)) return refused(400, 'config_base_invalid', `"${change.base}" is not a config version id.`, { base: change.base });
+  const cv = await servingVolume(project);
   try {
+    if (!cv) return await applyToGit(actor, project, change, planned, opts);
+    if (!VOLUME_VERSION_ID.test(change.base)) return refused(400, 'config_base_invalid', `"${change.base}" is not a config version id.`, { base: change.base });
     return await applyToVolume(actor, project, cv, change, planned, opts);
   } catch (err) {
     if (err instanceof ConfigVersionInvalidError && err.version === change.base) {
@@ -242,7 +258,12 @@ async function servingVolume(project: ConfigStoreProject): Promise<ConfigVolume 
   return cv && servableVolumeHead(cv.head) ? cv : null;
 }
 
-/** Paths normalized and checked; a refusal names every bad path. */
+/**
+ * Paths normalized and checked, before any storage call; a refusal names
+ * every bad path. A change names at most {@link CONFIG_CHANGE_MAX_PATHS} paths
+ * and {@link CONFIG_CHANGE_MAX_BYTES} bytes of files (the bounds of one config
+ * import request), and no path holds a control character.
+ */
 function planChange(change: ConfigChange): PlannedChange | ConfigChangeRefused {
   const normalize = (path: string): string | null => {
     try {
@@ -254,6 +275,11 @@ function planChange(change: ConfigChange): PlannedChange | ConfigChangeRefused {
   };
   const all = [...change.files.map((f) => f.path), ...change.removes];
   if (all.length === 0) return refused(400, 'config_change_empty', 'A change writes or removes at least one file.');
+  if (all.length > CONFIG_CHANGE_MAX_PATHS) {
+    return refused(400, 'config_change_too_large', `A change names at most ${CONFIG_CHANGE_MAX_PATHS} paths; this one names ${all.length}.`);
+  }
+  const control = all.filter((path) => CONFIG_PATH_CONTROL_CHARACTER.test(path));
+  if (control.length) return refused(400, 'config_path_invalid', 'A change path holds no control character.', { paths: control });
   const bad = all.filter((path) => normalize(path) === null);
   if (bad.length) return refused(400, 'config_path_invalid', 'A change path names one file, relative to the config root.', { paths: bad });
   const seen = new Set<string>();
@@ -264,9 +290,131 @@ function planChange(change: ConfigChange): PlannedChange | ConfigChangeRefused {
     const bytes = encoder.encode(f.content);
     return { path: normalize(f.path)!, content: f.content, bytes, sha: createHash('sha256').update(bytes).digest('hex') };
   });
+  const total = files.reduce((sum, f) => sum + f.bytes.byteLength, 0);
+  if (total > CONFIG_CHANGE_MAX_BYTES) {
+    return refused(400, 'config_change_too_large', `The files of a change hold at most ${CONFIG_CHANGE_MAX_BYTES} bytes in all; these hold ${total}.`);
+  }
   const large = files.filter((f) => f.bytes.byteLength > CONFIG_FILE_MAX_BYTES).map((f) => f.path);
   if (large.length) return refused(400, 'config_file_too_large', `A config file holds at most ${CONFIG_FILE_MAX_BYTES} bytes.`, { paths: large });
   return { files, removes: change.removes.map((path) => normalize(path)!) };
+}
+
+/**
+ * One version of the store the change is written to, as the checks read it:
+ * the compile reader (with the record it fills), and the files of one folder
+ * with their modes.
+ */
+interface VersionView {
+  id: string;
+  reader: VersionReader;
+  record: CompileRecord;
+  /** The files directly in `folder` (`''` = root), each with its mode (null when the store names none). */
+  folder(folder: string): Promise<Map<string, number | null>>;
+}
+
+/**
+ * Checks 1 to 6 of the header against version `on` (the base, or the head a
+ * retry saves on): null when the change may be saved there, with the compile
+ * record of the tree the save makes. The secret scan runs only when `scan`.
+ */
+async function checkAt(
+  actor: Actor,
+  project: ConfigStoreProject,
+  change: ConfigChange,
+  planned: PlannedChange,
+  atBase: Map<string, FileState | null>,
+  on: VersionView,
+  opts: ApplyConfigChangeOptions,
+  scan: boolean,
+): Promise<{ denied: ConfigChangeRefused | null; record: CompileRecord }> {
+  const manifestPath = project.manifestPath ?? null;
+  const before = await compileFromReader(on.reader, on.id, manifestPath);
+  const after = overlay(on.reader, on.record, planned);
+  const compiled = await compileFromReader(after.reader, on.id, manifestPath);
+  const denied =
+    configPathRefusal(planned, atBase, before, compiled, manifestPath) ??
+    (await checkChange(actor, project.projectId, before, compiled, planned)) ??
+    (scan ? secretRefusal(scanChange(planned, atBase), !opts.sessionPrincipal && actsAsFullIdentity(opts.authType, actor), change.allowSecrets === true) : null) ??
+    validationRefusal(compiled);
+  return { denied, record: after.record };
+}
+
+/** 400 `config_path_not_found` naming each removed path `base` does not hold, or null. */
+function missingRemoves(planned: PlannedChange, atBase: Map<string, FileState | null>, base: string): ConfigChangeRefused | null {
+  const missing = planned.removes.filter((path) => atBase.get(path) === null);
+  return missing.length ? refused(400, 'config_path_not_found', `The config at ${base} holds no file at these paths.`, { paths: missing }) : null;
+}
+
+/**
+ * The git store: the checks read the repo at `base` (the commit the git
+ * writer saves on, or answers `head_moved`), then the git writer commits the
+ * change as today. A `base` that is no commit sha: 400 `config_base_invalid`;
+ * one that is no commit of the repo: 400 `config_base_unknown`.
+ */
+async function applyToGit(
+  actor: Actor,
+  project: ConfigStoreProject,
+  change: ConfigChange,
+  planned: PlannedChange,
+  opts: ApplyConfigChangeOptions,
+): Promise<ConfigChangeOutcome> {
+  if (!GIT_VERSION_ID.test(change.base)) return refused(400, 'config_base_invalid', `"${change.base}" is not a commit sha.`, { base: change.base });
+  const git = await lazyGitProject(project, withProjectGitAuth)();
+  const base = await gitVersionView(git, change.base);
+  if (!base) return refused(400, 'config_base_unknown', `The config has no version "${change.base}".`, { base: change.base });
+  const atBase = await statesAt(base, changedPaths(planned));
+  const denied = missingRemoves(planned, atBase, change.base) ?? (await checkAt(actor, project, change, planned, atBase, base, opts, true)).denied;
+  if (denied) return denied;
+  return configWriterFor(git).applyChange({
+    files: planned.files.map(({ path, content }) => ({ path, content })),
+    removes: planned.removes,
+    base: change.base,
+    author: { ...gitAuthorKind(actor, opts), label: 'Kortix' },
+    message: change.message,
+  });
+}
+
+/**
+ * Commit `at` of the repo as a {@link VersionView}, or null when `at` is no
+ * commit of it: one `ls-tree` of the commit, then one read per file the
+ * checks read. Git names no mode here (the git writer keeps each file's mode
+ * itself) and no size (the read is bounded by the git read's own limit).
+ */
+async function gitVersionView(project: GitBackedProject, at: string): Promise<VersionView | null> {
+  const paths = await gitCommitFiles(project, at);
+  if (!paths) return null;
+  paths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const files = gitRefReader(project, at);
+  const reader: VersionReader = {
+    async list(folder, recursive) {
+      const under = folder ? `${folder}/` : '';
+      return paths.filter((path) => path.startsWith(under) && (recursive || !path.slice(under.length).includes('/'))).map((path): [string, number] => [path, 0]);
+    },
+    async read(path) {
+      const bytes = await files.readFileBytes(path);
+      return [new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes), createHash('sha256').update(bytes).digest('hex')];
+    },
+  };
+  return { id: at, reader, record: emptyRecord(), folder: async (folder) => new Map(paths.filter((path) => parentOf(path) === folder).map((path) => [path, null])) };
+}
+
+/** A listing of a name that is a file (`409 not_a_directory`): the folder holds nothing. */
+const isNotADirectory = (err: unknown) => err instanceof DriveStorageError && err.status === 409 && err.code === 'not_a_directory';
+
+/** Version `at` of the config volume as a {@link VersionView}: its stored compile record first, then Platinum; one listing per folder. */
+async function volumeVersionView(cv: ConfigVolume, at: string): Promise<VersionView> {
+  return {
+    id: at,
+    ...(await versionReaderOf(cv, at)),
+    async folder(folder) {
+      const entries = await readConfigTree(cv, { at, ...(folder ? { prefix: folder } : {}), recursive: false }).catch((err: unknown) => {
+        if (isNotADirectory(err)) return [];
+        throw err;
+      });
+      // A listing may name the file type bits too (0o100755): only the permission bits are compared and sent.
+      return new Map(entries.map((e) => [e.path, e.mode == null ? null : e.mode & 0o7777]));
+    },
+  };
 }
 
 /** The volume path: the checks on each attempt's head, the save loop, the after-save steps. */
@@ -279,31 +427,29 @@ async function applyToVolume(
   opts: ApplyConfigChangeOptions,
 ): Promise<ConfigChangeOutcome> {
   const manifestPath = project.manifestPath ?? null;
-  const base = await versionReaderOf(cv, change.base);
-  const atBase = await statesAt(cv, base.reader, change.base, changedPaths(planned));
-  const missing = planned.removes.filter((path) => atBase.get(path) === null);
-  if (missing.length) return refused(400, 'config_path_not_found', `The config at ${change.base} holds no file at these paths.`, { paths: missing });
+  const base = await volumeVersionView(cv, change.base);
+  const atBase = await statesAt(base, changedPaths(planned));
+  const missing = missingRemoves(planned, atBase, change.base);
+  if (missing) return missing;
+  // A mode the listing at `base` does not name is read once, from Platinum's stat.
+  const statAtBase = new Map<string, Promise<number | null>>();
+  const baseMode = (path: string) => {
+    if (!statAtBase.has(path)) statAtBase.set(path, statConfigFileMode(cv, path, change.base));
+    return statAtBase.get(path)!;
+  };
   // The mode each written file keeps: its mode at `base` (the stat's when the listing names none), 0o644 for a new file (Platinum's default, and git's).
   const modes = new Map<string, ConfigFileMode | undefined>();
   for (const f of planned.files) {
     const state = atBase.get(f.path) ?? null;
-    const mode = state !== null && state[2] === null ? await statConfigFileMode(cv, f.path, change.base) : null;
-    modes.set(f.path, modeToSend(state, mode));
+    modes.set(f.path, modeToSend(state, state !== null && state[2] === null ? await baseMode(f.path) : null));
   }
 
   const author = await authorOf(actor, opts);
-  let on: Landing = { id: change.base, ...base };
+  let on: VersionView = base;
   let mergeWaitLeft = MERGE_WAIT_MS;
   for (let save = 1; ; save++) {
-    const before = await compileFromReader(on.reader, on.id, manifestPath);
-    const after = overlay(on.reader, on.record, planned);
-    const compiled = await compileFromReader(after.reader, on.id, manifestPath);
-    const denied =
-      configPathRefusal(planned, atBase, before, compiled, manifestPath) ??
-      (await checkChange(actor, project.projectId, before, compiled, planned)) ??
-      // The secret scan reads only the changed files, which hold the same bytes at every head a retry saves on.
-      (save === 1 ? secretRefusal(scanChange(planned, atBase), !opts.sessionPrincipal && actsAsFullIdentity(opts.authType, actor), change.allowSecrets === true) : null) ??
-      validationRefusal(compiled);
+    // The secret scan reads only the changed files, which hold the same bytes at every head a retry saves on.
+    const { denied, record } = await checkAt(actor, project, change, planned, atBase, on, opts, save === 1);
     if (denied) return denied;
     const result = await saveConfigVersionBytes(cv, {
       files: planned.files.map((f) => {
@@ -317,7 +463,7 @@ async function applyToVolume(
     });
     if (result.status === 'applied') {
       // `noop`: Platinum kept the head, which equals the change; nothing new to record.
-      if (result.version.id !== on.id) await afterSave(cv, result, after.record, planned, manifestPath, opts);
+      if (result.version.id !== on.id) await afterSave(cv, result, record, planned, manifestPath, opts);
       return result;
     }
     if (save >= MAX_SAVES) {
@@ -332,16 +478,25 @@ async function applyToVolume(
     }
     const head = await reconcileConfigHead(cv);
     if (!head) throw new Error(`The config volume ${cv.volume.name} has no head after a head_moved answer`);
-    const next = await versionReaderOf(cv, head);
-    const atHead = await statesAt(cv, next.reader, head, changedPaths(planned));
-    const changed = changedPaths(planned).filter((path) => !sameState(atBase.get(path) ?? null, atHead.get(path) ?? null));
+    const next = await volumeVersionView(cv, head);
+    const atHead = await statesAt(next, changedPaths(planned));
+    const changed: string[] = [];
+    for (const path of changedPaths(planned)) {
+      let [was, now] = [atBase.get(path) ?? null, atHead.get(path) ?? null];
+      // A listing that names no mode on either side cannot show a mode change: the stat of both sides does.
+      if (was !== null && now !== null && was[1] === now[1] && (was[2] === null || now[2] === null)) {
+        was = [was[0], was[1], await baseMode(path)];
+        now = [now[0], now[1], await statConfigFileMode(cv, path, head)];
+      }
+      if (!sameState(was, now)) changed.push(path);
+    }
     if (changed.length) {
       return refused(409, 'config_conflict', `Another write changed ${changed.join(', ')} since ${change.base}; nothing was saved. Read the config again and redo the change.`, {
         files: changed,
       });
     }
     // No path of the change moved: the change is checked again and saves on the new head.
-    on = { id: head, ...next };
+    on = next;
   }
 }
 
@@ -377,23 +532,15 @@ async function waitForHeadChange(cv: ConfigVolume, from: string, budgetMs: numbe
   return waited;
 }
 
-/** A listing of a name that is a file (`409 not_a_directory`): the folder holds nothing. */
-const isNotADirectory = (err: unknown) => err instanceof DriveStorageError && err.status === 409 && err.code === 'not_a_directory';
-
 /**
- * Each path's text, sha and mode at version `at`; null when absent. One
- * listing per folder (it names the mode), one read per present file (through
- * `reader`, which a stored compile record may serve).
+ * Each path's text, sha and mode at version `view`; null when absent. One
+ * folder listing per distinct parent folder (it names the mode), one read per
+ * present file (through the view's reader, which a stored compile record may
+ * serve).
  */
-async function statesAt(cv: ConfigVolume, reader: VersionReader, at: string, paths: string[]): Promise<Map<string, FileState | null>> {
+async function statesAt(view: VersionView, paths: string[]): Promise<Map<string, FileState | null>> {
   const listed = new Map<string, Map<string, number | null>>();
-  for (const folder of new Set(paths.map(parentOf))) {
-    const entries = await readConfigTree(cv, { at, ...(folder ? { prefix: folder } : {}), recursive: false }).catch((err: unknown) => {
-      if (isNotADirectory(err)) return [];
-      throw err;
-    });
-    listed.set(folder, new Map(entries.map((e) => [e.path, e.mode ?? null])));
-  }
+  for (const folder of new Set(paths.map(parentOf))) listed.set(folder, await view.folder(folder));
   const states = new Map<string, FileState | null>();
   for (const path of paths) {
     const inFolder = listed.get(parentOf(path))!;
@@ -401,7 +548,7 @@ async function statesAt(cv: ConfigVolume, reader: VersionReader, at: string, pat
       states.set(path, null);
       continue;
     }
-    const [text, sha] = await reader.read(path);
+    const [text, sha] = await view.reader.read(path);
     states.set(path, [text, sha, inFolder.get(path)!]);
   }
   return states;
@@ -476,14 +623,17 @@ function configPathRefusal(
   return refused(400, 'config_path_invalid', 'A config change writes config paths only: the manifest, the config folders, and the files the manifest names.', { paths: bad });
 }
 
-/** The manifest and the files it imports, at either side of the change: they take only the section actions (check 3). */
-function manifestFiles(...compiled: CompiledVersion[]): Set<string> {
+/**
+ * The files that take only the section actions (check 3): the manifest root
+ * at either side, and the files the manifest imports after the change. A
+ * file the change drops from the import set (directly, or as a nested import
+ * of a file it edits) is not in the merged document after the change, so it
+ * takes its path right.
+ */
+function manifestFiles(before: CompiledVersion, after: CompiledVersion): Set<string> {
   const files = new Set<string>();
-  for (const c of compiled) {
-    if (!c.manifest) continue;
-    files.add(c.manifest.path);
-    for (const f of c.manifest.imports?.files ?? []) files.add(f.path);
-  }
+  for (const c of [before, after]) if (c.manifest) files.add(c.manifest.path);
+  for (const f of after.manifest?.imports?.files ?? []) files.add(f.path);
   return files;
 }
 
@@ -527,19 +677,22 @@ async function checkChange(actor: Actor, projectId: string, before: CompiledVers
   return null;
 }
 
-/** The lines each written file adds over its text at `base`, scanned. A remove adds nothing. The diffs share one time budget. */
+/**
+ * The lines each written file adds over its text at `base`, each file
+ * scanned on its own (`scanFilePatches`: no path is written into a patch). A
+ * remove adds nothing. The diffs share one time budget.
+ */
 function scanChange(planned: PlannedChange, atBase: Map<string, FileState | null>): SecretScan {
   const deadline = performance.now() + SCAN_DIFF_BUDGET_MS;
-  const patches = planned.files.map((f) => addedLinesPatch(f.path, atBase.get(f.path)?.[0] ?? '', f.content, deadline - performance.now()));
-  return scanAddedLines(patches.join('\n'));
+  return scanFilePatches(planned.files.map((f) => ({ path: f.path, lines: addedLines(atBase.get(f.path)?.[0] ?? '', f.content, deadline - performance.now()) })));
 }
 
-/** A `-U0` patch of one file as `scanAddedLines` reads it. With no time left, or a diff over it, every line of the new text counts as added. */
-function addedLinesPatch(path: string, before: string, after: string, timeoutMs: number): string {
-  const diff = timeoutMs >= 1 ? structuredPatch(`a/${path}`, `b/${path}`, before, after, '', '', { context: 0, timeout: Math.floor(timeoutMs) }) : undefined;
+/** The `-U0` hunks of one file (each `@@` header and its lines), as `scanFilePatches` reads them. With no time left, or a diff over it, every line of the new text counts as added. */
+function addedLines(before: string, after: string, timeoutMs: number): string[] {
+  const diff = timeoutMs >= 1 ? structuredPatch('a', 'b', before, after, '', '', { context: 0, timeout: Math.floor(timeoutMs) }) : undefined;
   const lines = after.split('\n');
   const hunks = diff?.hunks ?? [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: lines.map((line) => `+${line}`) }];
-  return [`+++ b/${path}`, ...hunks.flatMap((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines])].join('\n');
+  return hunks.flatMap((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines]);
 }
 
 function secretRefusal(scan: SecretScan, actorIsPerson: boolean, allowSecrets: boolean): ConfigChangeRefused | null {

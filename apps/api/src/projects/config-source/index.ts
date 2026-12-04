@@ -44,7 +44,8 @@
  *
  * The writer: `configWriterFor` is the git writer for every project. The one
  * write path is `applyConfigChange` (./apply-change.ts): it picks the store by
- * the read rule above and saves a volume version after the merge's checks.
+ * the read rule above, runs the merge's checks on either store, and saves a
+ * volume version or a git commit.
  * Until plan task P4.2 moves the writers onto it, a workspace served from its
  * config volume that is written through `configWriterFor` diverges: the write
  * lands in git, and reads keep serving the volume.

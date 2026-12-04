@@ -38,9 +38,26 @@ export const ConfigVersionSchema = z.object({
 });
 export type ConfigVersion = z.infer<typeof ConfigVersionSchema>;
 
+/**
+ * The most paths one change names (files plus removes) and the most bytes
+ * its files hold in all (UTF-8): the bounds of one config import request, so
+ * a change never holds more than an import may.
+ */
+export const CONFIG_CHANGE_MAX_PATHS = 500;
+export const CONFIG_CHANGE_MAX_BYTES = 25 * 1024 * 1024;
+
+/** A C0 control character (U+0000–U+001F), DEL (U+007F) or a C1 control character (U+0080–U+009F): never part of a config path. */
+export const CONFIG_PATH_CONTROL_CHARACTER = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** A repo-relative config path: not empty, no control character. */
+const ConfigChangePathSchema = z
+  .string()
+  .min(1)
+  .refine((path) => !CONFIG_PATH_CONTROL_CHARACTER.test(path), { message: 'A config path holds no control character.' });
+
 /** One file a change writes: its repo-relative path and its whole new text. */
 export const ConfigChangeFileSchema = z.object({
-  path: z.string().min(1),
+  path: ConfigChangePathSchema,
   content: z.string(),
 });
 export type ConfigChangeFile = z.infer<typeof ConfigChangeFileSchema>;
@@ -57,17 +74,32 @@ export type ConfigChangeApplied = z.infer<typeof ConfigChangeAppliedSchema>;
  * writes, whole, and the paths it removes. A change carries only the files it
  * changed, so it never writes back an old copy of another file.
  */
-export const ConfigChangeRequestSchema = z.object({
-  files: z.array(ConfigChangeFileSchema),
-  /** Repo-relative paths to remove; a rename is one remove plus one file. */
-  removes: z.array(z.string().min(1)),
-  /** The version the writer read. */
-  base: ConfigVersionIdSchema,
-  message: z.string(),
-  /** A person who checked a secret finding saves anyway. Ignored for anything but a person's full identity. */
-  allow_secrets: z.boolean().optional(),
-});
+export const ConfigChangeRequestSchema = z
+  .object({
+    files: z.array(ConfigChangeFileSchema),
+    /** Repo-relative paths to remove; a rename is one remove plus one file. */
+    removes: z.array(ConfigChangePathSchema),
+    /** The version the writer read. */
+    base: ConfigVersionIdSchema,
+    message: z.string(),
+    /** A person who checked a secret finding saves anyway. Ignored for anything but a person's full identity. */
+    allow_secrets: z.boolean().optional(),
+  })
+  .refine((change) => change.files.length + change.removes.length <= CONFIG_CHANGE_MAX_PATHS, {
+    message: `A change names at most ${CONFIG_CHANGE_MAX_PATHS} paths.`,
+  })
+  .refine((change) => configChangeBytes(change.files) <= CONFIG_CHANGE_MAX_BYTES, {
+    message: `The files of a change hold at most ${CONFIG_CHANGE_MAX_BYTES} bytes in all.`,
+  });
 export type ConfigChangeRequest = z.infer<typeof ConfigChangeRequestSchema>;
+
+/** The UTF-8 bytes the files of a change hold in all. */
+export function configChangeBytes(files: ReadonlyArray<{ content: string }>): number {
+  const encoder = new TextEncoder();
+  let total = 0;
+  for (const file of files) total += encoder.encode(file.content).byteLength;
+  return total;
+}
 
 /** One secret a change adds: the file, the line and the rule, never the value. */
 export const ConfigSecretFindingSchema = z.object({
@@ -91,6 +123,7 @@ export const ConfigChangeIssueSchema = z.object({
  * refusal; the other fields carry its detail:
  * - 400 `config_path_invalid`, `config_path_not_found`, `config_change_empty`,
  *   `config_file_too_large`, `config_base_invalid`, `config_base_unknown`: `paths` or `base`;
+ *   `config_change_too_large`: over {@link CONFIG_CHANGE_MAX_PATHS} or {@link CONFIG_CHANGE_MAX_BYTES};
  * - 403 a denial reason (`role`, `agent_scope_insufficient`, …) with `action`,
  *   or `agent_grant_escalation`, or `config_secret_override_refused`;
  * - 409 `config_conflict`: `files`, the paths that changed since `base`;
