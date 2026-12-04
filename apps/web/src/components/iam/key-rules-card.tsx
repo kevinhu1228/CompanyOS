@@ -77,7 +77,7 @@ export function KeyRulesCard({ accountId, canManage }: KeyRulesCardProps) {
   });
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-3">
       <SettingsSubsectionHeader
         title={tI18nComplete.raw('texte281baa165a7')}
         description={tI18nComplete.raw('text24d906bf39fc')}

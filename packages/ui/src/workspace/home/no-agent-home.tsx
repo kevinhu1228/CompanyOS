@@ -1,6 +1,7 @@
 'use client';
 
-import { ArrowSquareOutIcon, CheckIcon, CopyIcon, FileCodeIcon, LockSimpleIcon, RobotIcon } from '@phosphor-icons/react';
+import { ArrowSquareOutIcon, CheckIcon, FileCodeIcon, LockSimpleIcon, RobotIcon } from '@phosphor-icons/react';
+import { Copy } from '../../icons/copy';
 import { useEffect, useState } from 'react';
 
 import { useTranslations } from '../../i18n';
@@ -70,7 +71,7 @@ export function NoAgentHome({
           description={t.rich('setup.body', { branch: branch || t('defaultBranch'), code })}
           action={
             <Button variant="outline" size="sm" className="gap-1.5" onClick={copyPrompt}>
-              {copied ? <CheckIcon className="size-3.5 shrink-0" aria-hidden /> : <CopyIcon className="size-3.5 shrink-0" aria-hidden />}
+              {copied ? <CheckIcon className="size-3.5 shrink-0" aria-hidden /> : <Copy className="size-3.5 shrink-0" aria-hidden />}
               {copied ? t('copied') : t('copy')}
             </Button>
           }

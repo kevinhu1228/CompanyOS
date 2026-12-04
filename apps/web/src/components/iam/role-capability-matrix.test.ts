@@ -504,7 +504,7 @@ describe('applyCell — a push rewrites Files, Customize and Triggers', () => {
   test('the Git row carries the note that explains it', () => {
     const git = buildAreaTable('project', CATALOG).find((a) => a.key === 'git')!;
     expect(git.note).toBe(
-      'Push access also grants Files, Customize and Triggers edit — a push rewrites those.',
+      'Push also grants Files, Customize and Triggers edit, because a push rewrites them.',
     );
   });
 });

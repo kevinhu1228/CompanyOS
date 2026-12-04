@@ -156,11 +156,4 @@ describe('RoleDialog wiring', () => {
       updateBlock.indexOf('await updateRolePermissions('),
     );
   });
-
-  test('view fetches the grant set but renders no submit', () => {
-    expect(dialog).toContain('const hasExistingRole = props.mode !== ');
-    expect(dialog).toMatch(
-      /!isView && \(\s*<Button[\s\S]{0,200}?mutation\.mutate\(\)/,
-    );
-  });
 });

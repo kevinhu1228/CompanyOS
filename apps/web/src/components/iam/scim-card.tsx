@@ -34,7 +34,6 @@ import { Disclosure, DisclosureContent, DisclosureTrigger } from '@kortix/ui/dis
 import { Badge } from '@kortix/ui/badge';
 import { Button } from '@kortix/ui/button';
 import { ConfirmDialog } from '@kortix/ui/confirm-dialog';
-import { Alert as BannerAlert, AlertTitle as BannerAlertTitle, AlertDescription as BannerAlertDescription} from '@kortix/ui/alert';
 import { Input } from '@kortix/ui/input';
 import { Label } from '@kortix/ui/label';
 import Loading from '@kortix/ui/loading';
@@ -49,6 +48,7 @@ import {
 } from '@kortix/ui/modal';
 import { Skeleton } from '@kortix/ui/skeleton';
 import { EmptyState } from '@kortix/ui/empty-state';
+import { SETTINGS_ROW_GROUP_CLASS } from '@kortix/ui/settings-row';
 import { ErrorState } from '@kortix/ui/error-state';
 import { SCIM_PROVIDER_GUIDES } from '@/features/sso-setup/guides';
 import { CopyRow, formatRelative } from '@kortix/ui/access/access/index';
@@ -244,7 +244,6 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
                 </Badge>
               ))}
           </p>
-          <p className="text-muted-foreground text-xs">{tI18nComplete.raw('text1e54b8e6af96')}</p>
         </div>
         {canManage && (
           // Step-by-step Directory Sync setup per IdP (mirrors the SSO
@@ -257,16 +256,11 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
         )}
       </div>
 
-      {!providerQuery.isLoading && !providerQuery.data && (
-        <BannerAlert variant="default" ><BannerAlertTitle>{tI18nComplete.raw('text74be9df9fd88')}</BannerAlertTitle><BannerAlertDescription>
-          {tI18nComplete.raw('text711cf5ef692d')}
-        </BannerAlertDescription></BannerAlert>
-      )}
 
-      <div className="bg-popover rounded-md border">
+      <div className={SETTINGS_ROW_GROUP_CLASS}>
         {/* State first: the live health line is the card's headline content —
             reference values live in the collapsed sections below. */}
-        <div className="px-4 py-4">
+        <div className="px-4 py-3">
           {tokensQuery.isLoading ? (
             <Skeleton className="h-12 w-full rounded-md" />
           ) : tokensQuery.isError ? (
@@ -285,12 +279,13 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
           ) : tokens.length > 0 ? (
             <ProvisioningHealthPanel accountId={accountId} lastSyncAt={lastSyncAt} />
           ) : (
-            <EmptyState
-              icon={KeyRound}
-              size="sm"
-              title={tI18nComplete.raw('text898569356612')}
-              description={tI18nComplete.raw('text6fc62e5b11d6')}
-            />
+            // Not connected: one quiet line. Without SSO it says what comes
+            // first, since provisioned users could not sign in yet.
+            <p className="text-muted-foreground text-sm">
+              {providerQuery.data || providerQuery.isLoading
+                ? tI18nComplete.raw('text898569356612')
+                : tI18nComplete.raw('text365642325b8f')}
+            </p>
           )}
         </div>
 
@@ -298,7 +293,7 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
             minted token is still waiting for its first IdP call, because that
             is exactly when the admin is pasting these values into the IdP. It
             tucks itself away automatically on the first successful sync. */}
-        <div className="border-border border-t">
+        <div>
           {/* `defaultOpen` + `key`, not `open`: this wants a derived STARTING
               value the admin can then override, which a controlled `open` with
               no `onOpenChange` cannot express — it would now freeze the trigger.
@@ -316,14 +311,11 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
                   <p className="text-foreground text-sm font-medium">
                     {tI18nComplete.raw('text59a5ff1b6b64')}
                   </p>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {tI18nComplete.raw('text1ee88a995467')}
-                  </p>
                 </div>
                 <ChevronDown className="text-muted-foreground size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
               </div>
             </DisclosureTrigger>
-            <DisclosureContent contentClassName="border-border border-t">
+            <DisclosureContent contentClassName="border-border/60 border-t">
               <div className="space-y-4 px-4 py-4">
                 {/* Endpoint URL */}
                 <div className="space-y-1.5">
@@ -406,7 +398,7 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
           </Disclosure>
         </div>
 
-        <div className="border-border border-t">
+        <div>
           <Disclosure className="group">
             <DisclosureTrigger>
               <div className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3">
@@ -419,14 +411,11 @@ export function ScimCard({ accountId, canManage }: ScimCardProps) {
                       </Badge>
                     )}
                   </p>
-                  <p className="text-muted-foreground mt-0.5 text-xs">
-                    {tI18nComplete.raw('text86a9a827d7f4')}
-                  </p>
                 </div>
                 <ChevronDown className="text-muted-foreground size-4 shrink-0 transition-transform group-data-[state=open]:rotate-180" />
               </div>
             </DisclosureTrigger>
-            <DisclosureContent contentClassName="border-border border-t">
+            <DisclosureContent contentClassName="border-border/60 border-t">
               {canManage && (
                 <div className="flex justify-end px-4 pt-3">
                   <Button

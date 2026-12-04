@@ -53,12 +53,16 @@ export interface CostSummaryQueryInput {
   accountId?: string;
   projectId?: string | null;
   sessionId?: string | null;
+  /** One member's spend (user id); null = everyone. */
+  memberId?: string | null;
   from?: string;
   to?: string;
 }
 
 export interface CostByProjectQueryInput {
   accountId?: string;
+  /** One member's spend (user id); null = everyone. */
+  memberId?: string | null;
   from?: string;
   to?: string;
   sort?: ProjectCostSort;
@@ -81,6 +85,7 @@ export function buildCostSummaryQuery(
     accountId: input.accountId ?? null,
     projectId: input.projectId ?? null,
     sessionId: input.sessionId ?? null,
+    memberId: input.memberId ?? null,
     from: input.from,
     to: input.to,
   };
@@ -88,6 +93,7 @@ export function buildCostSummaryQuery(
     accountId: input.accountId,
     projectId: input.projectId ?? undefined,
     sessionId: input.sessionId ?? undefined,
+    memberId: input.memberId ?? undefined,
     from: input.from,
     to: input.to,
   };
@@ -113,6 +119,7 @@ export function buildCostByProjectQuery(
 ) {
   const keyInput = {
     accountId: input.accountId ?? null,
+    memberId: input.memberId ?? null,
     from: input.from,
     to: input.to,
     sort: input.sort,
@@ -120,6 +127,7 @@ export function buildCostByProjectQuery(
   };
   const options: ListCostByProjectOptions = {
     accountId: input.accountId,
+    memberId: input.memberId ?? undefined,
     from: input.from,
     to: input.to,
     sort: input.sort,
@@ -140,6 +148,7 @@ export function buildCostByProjectQuery(
 export function useCostSummary(input: {
   projectId?: string | null;
   sessionId?: string | null;
+  memberId?: string | null;
   from?: string;
   to?: string;
 }) {
@@ -149,6 +158,7 @@ export function useCostSummary(input: {
       accountId,
       projectId: input.projectId ?? null,
       sessionId: input.sessionId ?? null,
+      memberId: input.memberId ?? null,
       from: input.from,
       to: input.to,
     }),
@@ -156,6 +166,7 @@ export function useCostSummary(input: {
 }
 
 export function useCostByProject(input: {
+  memberId?: string | null;
   from?: string;
   to?: string;
   sort?: ProjectCostSort;
@@ -165,6 +176,7 @@ export function useCostByProject(input: {
   return useQuery(
     buildCostByProjectQuery({
       accountId,
+      memberId: input.memberId ?? null,
       from: input.from,
       to: input.to,
       sort: input.sort,
@@ -188,13 +200,21 @@ export function useCostByProject(input: {
  */
 export function useWorkspaceDailySeries(input: {
   projectIds: readonly string[];
+  memberId?: string | null;
   from?: string;
   to?: string;
 }): Record<string, CostSeriesPoint[] | null | undefined> {
   const accountId = useBillingAccountId();
   return useQueries({
     queries: input.projectIds.map((projectId) =>
-      buildCostSummaryQuery({ accountId, projectId, sessionId: null, from: input.from, to: input.to }),
+      buildCostSummaryQuery({
+        accountId,
+        projectId,
+        sessionId: null,
+        memberId: input.memberId ?? null,
+        from: input.from,
+        to: input.to,
+      }),
     ),
     combine: (results) => {
       const byProject: Record<string, CostSeriesPoint[] | null | undefined> = {};

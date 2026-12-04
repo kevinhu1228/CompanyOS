@@ -1,6 +1,6 @@
 'use client';
 
-import { CopyIcon } from '@phosphor-icons/react';
+import { Copy } from '../../../icons/copy';
 import type * as React from 'react';
 
 import {
@@ -34,7 +34,7 @@ export function ViewerCopyMenu({
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-40">
         <ContextMenuItem onSelect={onCopy}>
-          <CopyIcon className="size-4" />
+          <Copy className="size-4" />
           {tI18nComplete.raw('texte21f935f11d7')}
           <ContextMenuShortcut>{COPY_SHORTCUT}</ContextMenuShortcut>
         </ContextMenuItem>

@@ -6,7 +6,8 @@
  * More menu (copy as text or as Markdown). Every icon is 16px in a 28px
  * (`icon-sm`) button, the toolbar's one size.
  */
-import { CopyIcon, DotsThreeIcon, LinkSimpleIcon, MarkdownLogoIcon } from '@phosphor-icons/react';
+import { DotsThreeIcon, LinkSimpleIcon, MarkdownLogoIcon } from '@phosphor-icons/react';
+import { Copy } from '../../icons/copy';
 import type { ReactNode } from 'react';
 
 import { useTranslations } from '../../i18n';
@@ -70,7 +71,7 @@ export function MessageCopyMenu({ text, children }: { text: string; children?: R
       </Hint>
       <DropdownMenuContent align="end" className="min-w-48">
         <DropdownMenuItem onSelect={() => void copyText(markdownToPlainText(text))}>
-          <CopyIcon />
+          <Copy />
           {t('copyMessage')}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void copyText(text)}>

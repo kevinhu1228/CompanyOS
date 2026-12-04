@@ -146,10 +146,7 @@ export const PANE_META: Partial<Record<AccountSection, { title: string; descript
     description: 'How access works in this workspace.',
   },
   settings: { title: 'Settings', description: 'Name and security for this workspace.' },
-  branding: {
-    title: 'Branding',
-    description: 'Your logo, icon, favicon, and product name for everyone in this workspace.',
-  },
+  branding: { title: 'Branding', description: '' },
 };
 
 const ACCOUNT_SECTION_TRANSLATION_KEYS = {

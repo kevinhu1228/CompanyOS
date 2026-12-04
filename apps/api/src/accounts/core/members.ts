@@ -39,6 +39,7 @@ import {
 import { readJsonObject } from '../../shared/http-body';
 import { accountIdParam } from '../../shared/route-params';
 import { projectsView } from '../../workspaces/rows';
+import { resolveUserIdentities } from '../../projects/surface';
 
 
 /**
@@ -256,7 +257,12 @@ export function registerMemberRoutes(): void {
 
       // The one read that genuinely depends on another (`rows`'s user ids), so
       // it cannot join the batch above.
-      const emails = await lookupEmailsByUserIds(visibleRows.map((r) => r.userId));
+      const visibleIds = visibleRows.map((r) => r.userId);
+      const [emails, identities] = await Promise.all([
+        lookupEmailsByUserIds(visibleIds),
+        // The profile photo, from the same auth row the project routes read.
+        resolveUserIdentities(visibleIds),
+      ]);
 
       const projectNameById = new Map(activeProjects.map((p) => [p.projectId, p.name] as const));
       const projectGrantRows = assignedGrants
@@ -305,6 +311,7 @@ export function registerMemberRoutes(): void {
             return {
               user_id: r.userId,
               email: emails.get(r.userId) ?? null,
+              avatar_url: identities.get(r.userId)?.avatarUrl ?? null,
               role: workspaceRoleFromRows(r.accountRole, projectRoleOnWorkspace.get(r.userId) ?? null) ?? 'member',
               account_role: r.accountRole,
               is_super_admin: r.isSuperAdmin,

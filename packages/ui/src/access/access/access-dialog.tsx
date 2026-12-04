@@ -1232,7 +1232,9 @@ function PrincipalAccessDialog({
             {/* 1. Who */}
             {mode.kind === 'grant' ? (
               <Field className="gap-1.5">
-                <FieldLabel>
+                {/* The field's chips and placeholder say what it is (the Spaces
+                    invite field's shape); the label stays for screen readers. */}
+                <FieldLabel className="sr-only">
                   {scope.kind === 'group' ? 'Add' : tI18nComplete.raw('texte5455bdd5b85')}
                 </FieldLabel>
                 <PrincipalPicker
@@ -1300,6 +1302,8 @@ function PrincipalAccessDialog({
                 </FieldLabel>
                 <ProjectSelect
                   id="access-attach-project"
+                  size="md"
+                  className="w-full"
                   accountId={accountId}
                   value={attachProjectId}
                   onChange={setAttachProjectId}
@@ -1858,10 +1862,16 @@ export const MODAL_CHROME: AccessChrome = {
   Title: ModalTitle,
   Description: ModalDescription,
   Body: ({ children }: { children?: ReactNode }) => (
-    <ModalBody className="max-h-[60vh] space-y-4 overflow-y-auto">{children}</ModalBody>
+    // The modal already spaces body and footer (`space-y-4`), so the body
+    // keeps no 20px bottom padding of its own. The 4px it keeps at top and
+    // bottom is room for a field's 3px focus ring: the scroll box clips
+    // anything past its padding edge.
+    <ModalBody className="max-h-[60vh] space-y-4 overflow-y-auto pt-1 pb-1">{children}</ModalBody>
   ),
+  // Cancel and the action sit together at the right, the same pair every
+  // other dialog ends with.
   Footer: ({ children }: { children?: ReactNode }) => (
-    <ModalFooter className="pb-5 sm:justify-between">{children}</ModalFooter>
+    <ModalFooter className="gap-2 sm:justify-end sm:space-x-0">{children}</ModalFooter>
   ),
 };
 

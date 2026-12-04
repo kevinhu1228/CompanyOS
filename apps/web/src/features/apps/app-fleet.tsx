@@ -20,7 +20,8 @@ import { cn } from '@kortix/ui';
 
 import { type App, type AppMachine, type AppVolume } from '@kortix/sdk';
 import { useAppMachines, useAppVolumeSnapshots, useAppVolumes } from '@kortix/sdk/react';
-import { CameraIcon, CopyIcon } from '@phosphor-icons/react';
+import { CameraIcon } from '@phosphor-icons/react';
+import { Copy } from '@kortix/ui/icons';
 
 import { useState } from 'react';
 
@@ -339,7 +340,7 @@ function VolumeSnapshots({
               }
             }}
           >
-            <CopyIcon className="size-3.5 shrink-0" />
+            <Copy className="size-3.5 shrink-0" />
             {tI18nComplete.raw('text8e5b1a73152c')}
           </Button>
         </div>

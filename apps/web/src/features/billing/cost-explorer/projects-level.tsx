@@ -31,7 +31,7 @@ import {
 import { formatSessionCostCredits } from '@kortix/ui/internal/billing/session-cost-format';
 import { CostDayStrip, CostDayStripLegend, maxDailyCost } from './cost-day-strip';
 import { CostExportButton } from './cost-export-button';
-import { CostLevelShell } from './cost-level-shell';
+import { COST_TABLE_CLASS, CostLevelShell } from './cost-level-shell';
 import { CostSortHeader } from './cost-sort-header';
 
 /** The whole explorer's default landing preset (`parseExplorerState` in the
@@ -280,6 +280,8 @@ export interface ProjectsLevelContentProps {
   sort: ProjectCostSort;
   onSort: (column: ProjectSortColumn) => void;
   onSelectProject: (projectId: string) => void;
+  /** The page's filters, beside the period tabs. */
+  filters?: ReactNode;
   onPreviousPage: () => void;
   onNextPage: () => void;
   /** Each visible workspace's daily series, by project id, for the heatmap
@@ -330,6 +332,7 @@ export function ProjectsLevelContent({
   sort,
   onSort,
   onSelectProject,
+  filters,
   onPreviousPage,
   onNextPage,
   dailySeries = NO_DAILY_SERIES,
@@ -415,7 +418,10 @@ export function ProjectsLevelContent({
     );
   } else {
     tableSlot = (
-      <Table>
+      // Hangs out by its cell padding: the first column's text starts on the
+      // edge of the section heading above it (the keyline).
+      <div className="sm:-mx-4">
+      <Table className={COST_TABLE_CLASS}>
         <TableHeader>
           <TableRow>
             {/* Only Workspace and Total are sortable, the two the route can order
@@ -504,6 +510,7 @@ export function ProjectsLevelContent({
           </TableRow>
         </TableFooter>
       </Table>
+      </div>
     );
   }
 
@@ -514,6 +521,8 @@ export function ProjectsLevelContent({
       summary={summary}
       isSummaryLoading={isSummaryLoading}
       summaryError={summaryError}
+      listTitle={tI18nComplete.raw('text2730183d6b77')}
+      filters={filters}
       controls={
         <CostExportButton
           kind="projects"
@@ -669,6 +678,10 @@ export interface ProjectsLevelProps {
   range: CostRange;
   onRangeChange: (next: CostRange) => void;
   onSelectProject: (projectId: string) => void;
+  /** One member's spend (user id); null = everyone. */
+  memberId?: string | null;
+  /** The page's filters, beside the period tabs. */
+  filters?: ReactNode;
 }
 
 /**
@@ -683,15 +696,22 @@ export interface ProjectsLevelProps {
  * `applyProjectSort` the single place the "reset to page 1" rule lives, instead
  * of a rule each call site has to remember.
  */
-export function ProjectsLevel({ range, onRangeChange, onSelectProject }: ProjectsLevelProps) {
+export function ProjectsLevel({
+  range,
+  onRangeChange,
+  onSelectProject,
+  memberId = null,
+  filters,
+}: ProjectsLevelProps) {
   const [showIdle, setShowIdle] = useState(false);
   const [query, setQuery] = useState<ProjectsLevelQueryState>({
     sort: DEFAULT_PROJECTS_SORT,
     offset: 0,
   });
 
-  const summaryQuery = useCostSummary({ from: range.from, to: range.to });
+  const summaryQuery = useCostSummary({ memberId, from: range.from, to: range.to });
   const projectsQuery = useCostByProject({
+    memberId,
     from: range.from,
     to: range.to,
     sort: query.sort,
@@ -700,6 +720,7 @@ export function ProjectsLevel({ range, onRangeChange, onSelectProject }: Project
 
   const dailySeries = useWorkspaceDailySeries({
     projectIds: workspacesNeedingSeries(projectsQuery.data),
+    memberId,
     from: range.from,
     to: range.to,
   });
@@ -728,6 +749,7 @@ export function ProjectsLevel({ range, onRangeChange, onSelectProject }: Project
       sort={query.sort}
       onSort={(column) => setQuery((current) => applyProjectSort(current, column))}
       onSelectProject={onSelectProject}
+      filters={filters}
       dailySeries={dailySeries}
       showIdle={showIdle}
       onToggleIdle={() => setShowIdle((current) => !current)}

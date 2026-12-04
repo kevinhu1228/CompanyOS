@@ -37,23 +37,68 @@ import { Field, FieldContent, FieldDescription, FieldTitle } from './field';
 import { cn } from '../lib/utils';
 
 /**
- * The bordered container. Consecutive rows share one border and are separated
- * by hairlines rather than gaps — `divide-y` rather than `space-y`, which is
- * the whole visual difference between "a grouped form" and "a stack of cards".
+ * The grouped container. Consecutive rows share one muted surface and are
+ * separated by hairlines rather than gaps, which is the whole visual
+ * difference between "a grouped form" and "a stack of cards".
  *
- * Flat with a border and no shadow, per the design system: elevation belongs
- * to overlays, and this sits in the page flow.
+ * Flat, no shadow: elevation belongs to overlays, and this sits in the page
+ * flow.
  */
+/*
+ * One text edge for the whole page. The rows pad their text `px-4` in from
+ * the card's edge, so the card hangs `-mx-4` out into the page gutter: the
+ * page title, the section headings and every row's label start on the same
+ * vertical line, and the card's border and fill sit outside that line instead
+ * of pushing the text off it. The hairlines between rows are inset to the
+ * same edge (`before:inset-x-4`), so they run text edge to text edge.
+ *
+ * From `sm` only: a phone pane is `px-4`, so the hang would reach the screen
+ * edge. There the card stays inside the column.
+ */
+export const SETTINGS_ROW_GROUP_CLASS = cn(
+  // The panel fill (white in light, surface-1 in dark) with a border at
+  // 60% of the hairline token: it outlines the card without a dark rule.
+  'bg-popover border-border/60 overflow-hidden rounded-lg border sm:-mx-4',
+  // Row separators at 40% of the hairline: lighter than the card's own edge,
+  // so the rows read as one group and the lines never compete with the text.
+  '*:not-first:relative *:not-first:before:bg-border/40 *:not-first:before:absolute *:not-first:before:inset-x-4 *:not-first:before:top-0 *:not-first:before:h-px',
+);
+
 export function SettingsRowGroup({ className, ...props }: React.ComponentProps<'div'>) {
   return (
     <div
       data-slot="settings-row-group"
+      className={cn(SETTINGS_ROW_GROUP_CLASS, className)}
+      {...props}
+    />
+  );
+}
+
+/**
+ * A settings list with nothing in it: one muted line in the card a filled
+ * list would draw (same fill, border, radius and keyline hang), centered.
+ * The line says what is missing; a way out (create, invite, clear filters)
+ * goes in `action`, under it. No icon and no second paragraph: the section
+ * heading above already says what the list is.
+ */
+export function SettingsEmpty({
+  children,
+  action,
+  className,
+  ...props
+}: React.ComponentProps<'div'> & { action?: React.ReactNode }) {
+  return (
+    <div
+      data-slot="settings-empty"
       className={cn(
-        'bg-popover divide-border divide-y overflow-hidden rounded-md border',
+        'bg-popover border-border/60 flex min-h-24 flex-col items-center justify-center gap-3 rounded-lg border px-4 py-8 text-center sm:-mx-4',
         className,
       )}
       {...props}
-    />
+    >
+      <p className="text-muted-foreground text-sm text-pretty">{children}</p>
+      {action}
+    </div>
   );
 }
 

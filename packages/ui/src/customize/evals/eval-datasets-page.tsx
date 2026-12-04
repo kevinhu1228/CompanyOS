@@ -153,9 +153,9 @@ export function EvalDatasetsPage({ projectId }: { projectId: string }) {
       ) : (
         <div className="flex flex-col gap-3">
           <Tabs value={filter} onValueChange={(value) => setFilter(value as Filter)}>
-            <TabsList variant="segmented" className="w-fit" aria-label={t('datasetFilter')}>
+            <TabsList type="secondary" size="sm" className="w-fit justify-start" aria-label={t('datasetFilter')}>
               {FILTERS.map((value) => (
-                <TabsTrigger key={value} value={value} data-testid={`evals-datasets-filter-${value}`}>
+                <TabsTrigger key={value} value={value} className="text-xs" data-testid={`evals-datasets-filter-${value}`}>
                   {t(`origin.${value}`)}
                   <span className="text-muted-foreground ml-1 tabular-nums">{counts(value)}</span>
                 </TabsTrigger>

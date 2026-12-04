@@ -22,7 +22,8 @@ import {
 import { errorToast, successToast } from '../../../primitives/toast';
 import { cn } from '../../../internal/lib/utils';
 import { copyToClipboard } from '../../../internal/lib/utils/clipboard';
-import { CheckIcon, CopyIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
+import { CheckIcon, PlusIcon, TrashIcon } from '@phosphor-icons/react';
+import { Copy } from '../../../icons/copy';
 import { AnimatedCopyIcon } from '../../../animated-copy-icon';
 import { type ReactNode, useState } from 'react';
 
@@ -141,7 +142,7 @@ export function CopyBlock({
             {copied ? (
               <CheckIcon className="text-kortix-green size-3.5" />
             ) : (
-              <CopyIcon className="size-3.5" />
+              <Copy className="size-3.5" />
             )}
           </AnimatedCopyIcon>
         </span>
