@@ -49,6 +49,18 @@ export class DriveStorageError extends Error {
 }
 
 /**
+ * Platinum's `409 head_moved`: the volume head is not the write's `base_id`,
+ * and nothing changed. `mergePending`: Platinum's body says a merge job is
+ * about to move the head (`merge_pending: true`, Platinum #4027).
+ */
+export class DriveHeadMovedError extends DriveStorageError {
+  constructor(readonly mergePending: boolean) {
+    super(409, mergePending ? 'The volume head is about to move: a merge is pending' : 'The volume head moved', 'head_moved');
+    this.name = 'DriveHeadMovedError';
+  }
+}
+
+/**
  * The status a route that predates the limit refusals answers (artifacts,
  * memory): the statuses it always had. A limit refusal reads as it did before
  * them: storage full 409, too large 413, busy 503.
@@ -86,6 +98,8 @@ export function formatBytes(bytes: number): string {
 interface PlatinumRefusal {
   error?: string;
   code?: string;
+  /** On `409 head_moved`: a merge job is about to move the head. */
+  merge_pending?: unknown;
   limit?: string;
   max?: number;
   used?: number;
@@ -375,6 +389,7 @@ async function call(volume: DriveVolume | null, path: string, init: RequestInit 
       throw new DriveStorageError(503, 'Drive storage is unavailable, try again shortly', code);
     case 409:
       if (code === 'volume_busy') throw new DriveStorageError(409, 'The drive is attached to a running session', code);
+      if (code === 'head_moved') throw new DriveHeadMovedError(refusal.merge_pending === true);
       if (code === 'not_a_directory') throw new DriveStorageError(409, 'That path is a file, not a folder', code);
       // A version older than storage keeps (or one that never existed): not a name clash.
       if (code === 'read_point_gone') throw new DriveStorageError(404, 'That version is no longer available', code);
@@ -828,10 +843,12 @@ export async function putVolumeUploadBlock(volume: DriveVolume, uploadId: string
   });
 }
 
-export async function commitVolumeUpload(volume: DriveVolume, uploadId: string): Promise<unknown> {
+/** Commit a block upload. `body` rides as JSON when given (the config save's `base_id`); a shared-volume upload ignores it. */
+export async function commitVolumeUpload(volume: DriveVolume, uploadId: string, body?: Record<string, unknown>): Promise<unknown> {
   if (isSharedUploadId(uploadId)) return commitSharedUpload(volume, uploadId);
   return callJson<unknown>(volume, `${v(volume)}/files/upload/${encodeURIComponent(uploadId)}/commit`, {
     method: 'POST',
+    ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(FILE_TIMEOUT_MS),
   });
 }
@@ -1162,6 +1179,29 @@ export async function listVolumeCommits(volume: DriveVolume, limit = 100, opts: 
  * its own only every 10 minutes when something changed, so a caller whose
  * writes are versions (Memory pages) commits after each one.
  */
+/**
+ * The paths commit `to` changed against its parent, from Platinum's `GET
+ * /diff` (compared from the two commits' indexes; no file data is read), as
+ * volume paths with no leading `/`: each change's path, and the old path of a
+ * rename. Follows the cursor up to `maxPages` pages of 1,000 changes.
+ */
+export async function volumeCommitChangedPaths(volume: DriveVolume, to: string, maxPages = 10): Promise<string[]> {
+  const paths = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < maxPages; page++) {
+    const q = new URLSearchParams({ to, limit: '1000', ...(cursor ? { cursor } : {}) });
+    const r = await callJson<{ changes?: Array<{ path: string; old_path?: string | null }>; next_cursor?: string | null }>(volume, `${v(volume)}/diff?${q}`, {
+      signal: AbortSignal.timeout(30_000),
+    });
+    for (const change of r.changes ?? []) {
+      for (const path of [change.path, change.old_path]) if (path) paths.add(path.replace(/^\/+/, ''));
+    }
+    cursor = r.next_cursor ?? null;
+    if (!cursor) return [...paths];
+  }
+  throw new DriveStorageError(503, `The changes of commit ${to} span more than ${maxPages} pages`, 'diff_too_large');
+}
+
 export async function commitVolume(volume: DriveVolume): Promise<void> {
   await call(volume, `${v(volume)}/commit`, { method: 'POST', body: '{}' });
 }

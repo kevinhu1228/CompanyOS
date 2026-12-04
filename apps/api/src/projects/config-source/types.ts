@@ -2,9 +2,9 @@
  * The seams between the API and the store that holds a workspace's config
  * (`kortix.yaml`, `agents/`, `skills/`, prompts, `workflows/`, `tools/` …).
  *
- * Two stores implement them: git, and the config volume (reads only, for a
- * project with the `config_volume` flag and a volume head: the rule is in
- * ./index.ts; the volume writer is plan task P4.1). Code above the seam
+ * Two stores implement them: git, and the config volume (for a project with
+ * the `config_volume` flag and a volume head: the rule is in ./index.ts; the
+ * volume save is `applyConfigChange`, ./apply-change.ts). Code above the seam
  * reads and writes config without knowing which store is behind it. Get one
  * with `configSourceFor` / `configWriterFor` (./index.ts).
  *
@@ -35,6 +35,9 @@ export interface ConfigTreeEntry extends ProjectFileEntry {
  * it before any read.
  */
 export const VOLUME_VERSION_ID = /^vc_[0-9A-HJKMNP-TV-Z]{26}$/;
+
+/** A git store version id: a full commit sha, 40 lowercase hex. Never a branch name, and never empty (which would read the head). */
+export const GIT_VERSION_ID = /^[0-9a-f]{40}$/;
 
 /**
  * The head a config volume row (`config_volumes.head_version_id`) serves:
@@ -301,8 +304,10 @@ export interface ConfigWrite {
  * `head_moved` for a write with a `base`, and for a write without one on a
  * project whose manifest declares `config_validator` (see `ConfigWrite.base`).
  * The known exceptions are on {@link ConfigWriter.applyChange}.
+ * `merge_pending` (the volume store only): Platinum said a merge job is about
+ * to move the head.
  */
-export type ConfigWriteResult = ConfigChangeApplied | { status: 'head_moved' };
+export type ConfigWriteResult = ConfigChangeApplied | { status: 'head_moved'; merge_pending?: true };
 
 /** Saves config. */
 export interface ConfigWriter {

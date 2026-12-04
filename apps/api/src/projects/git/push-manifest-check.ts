@@ -13,7 +13,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { logger } from '../../lib/logger';
-import { ensureCommitTrees, ensureStoreObjects, refreshMirror } from './mirror';
+import { ensureCommitTrees, ensureStoreObjects, lsTreeBlobs, refreshMirror } from './mirror';
 import { missingObjectIdsFromGitError } from './object-store';
 import { refDeltaBases } from './pack-ref-deltas';
 import type { GitBackedProject } from './types';
@@ -82,13 +82,10 @@ async function manifestBlob(
   commit: string,
   candidates: string[],
 ): Promise<{ path: string; blob: string } | null | 'unknown'> {
-  const listed = await quarantineGit(quarantine, ['ls-tree', commit, '--', ...candidates]);
+  // `-z` and literal: the workspace's `manifest_path` is read as named, never quoted, never a pathspec.
+  const listed = await quarantineGit(quarantine, ['--literal-pathspecs', 'ls-tree', '-z', commit, '--', ...candidates]);
   if (listed.exitCode !== 0) return 'unknown';
-  const blobs = new Map<string, string>();
-  for (const line of listed.stdout.split('\n')) {
-    const match = /^\d+ blob ([0-9a-f]{40,64})\t(.+)$/.exec(line);
-    if (match) blobs.set(match[2]!, match[1]!);
-  }
+  const blobs = new Map(lsTreeBlobs(listed.stdout).map((entry) => [entry.path, entry.revision]));
   const path = candidates.find((candidate) => blobs.has(candidate));
   return path ? { path, blob: blobs.get(path)! } : null;
 }

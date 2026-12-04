@@ -62,8 +62,11 @@ function indexPath(path: string): string {
  * no lone surrogate, Platinum's length limits. The id is null when nothing
  * visible is left of it (a `system` author, an empty id): the save sends the
  * kind in its place because Platinum needs one, the index keeps no invented
- * id. Idempotent: a path already recorded for the version is kept as it is.
- * A version that changed no path stores no row. Throws
+ * id. Idempotent: a path already recorded for the version keeps its row; with
+ * `replaceAttribution` (the writer of the version records it) the row takes
+ * this author and message, over what a path-index fill recorded from
+ * Platinum first (production Platinum names neither yet). A version that
+ * changed no path stores no row. Throws
  * `ConfigPathInvalidError` before any write for a path that names no file or
  * is over 1,024 bytes. A failed write throws an error that carries the
  * SQLSTATE and none of the values: a database error's message holds every
@@ -76,6 +79,7 @@ export async function recordVersionPaths(
   author: ConfigAuthor,
   message: string,
   createdAt: Date,
+  opts: { replaceAttribution?: boolean } = {},
 ): Promise<void> {
   const unique = [...new Set(paths.map(indexPath))];
   if (unique.length === 0) return;
@@ -90,12 +94,16 @@ export async function recordVersionPaths(
     createdAt,
   };
   try {
+    const target = [configVersionPaths.projectId, configVersionPaths.versionId, configVersionPaths.path];
     await db.transaction(async (tx) => {
       for (let i = 0; i < unique.length; i += INSERT_CHUNK) {
-        await tx
-          .insert(configVersionPaths)
-          .values(unique.slice(i, i + INSERT_CHUNK).map((path) => ({ ...values, path })))
-          .onConflictDoNothing({ target: [configVersionPaths.projectId, configVersionPaths.versionId, configVersionPaths.path] });
+        const insert = tx.insert(configVersionPaths).values(unique.slice(i, i + INSERT_CHUNK).map((path) => ({ ...values, path })));
+        await (opts.replaceAttribution
+          ? insert.onConflictDoUpdate({
+              target,
+              set: { authorKind: values.authorKind, authorId: values.authorId, authorLabel: values.authorLabel, message: values.message },
+            })
+          : insert.onConflictDoNothing({ target }));
       }
     });
   } catch (err) {
@@ -184,6 +192,13 @@ export async function versionRecords(projectId: string, versionIds: readonly str
     .where(and(eq(t.projectId, projectId), inArray(t.versionId, [...new Set(versionIds)])))
     .orderBy(t.versionId, t.path);
   return new Map(rows.map((row) => [row.versionId, changeOf(row)]));
+}
+
+/** True when the index holds a row for the project. One query. */
+export async function hasVersionPaths(projectId: string): Promise<boolean> {
+  const t = configVersionPaths;
+  const [row] = await db.select({ versionId: t.versionId }).from(t).where(eq(t.projectId, projectId)).limit(1);
+  return row !== undefined;
 }
 
 /**

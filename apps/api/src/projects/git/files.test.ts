@@ -10,6 +10,7 @@ import {
   encodeDirectoryCursor,
   isRepoFileNotFoundError,
   listRepoDirectory,
+  listRepoFiles,
   readRepoFileBytes,
   RepoFileNotFoundError,
 } from './files';
@@ -316,6 +317,13 @@ describe('listRepoDirectory', () => {
       commit: await headSha(),
       nextKey: null,
     });
+  });
+
+  test('a folder named like a pathspec (`:(top)team`) lists that folder, never the one git reads the pathspec as', async () => {
+    await initRealRepo();
+    await commitFiles({ ':(top)team/a.yaml': 'a\n', 'team/b.yaml': 'b\n' });
+    expect((await listRepoDirectory(project, 'main', ':(top)team')).entries).toEqual([{ path: ':(top)team/a.yaml', type: 'file', size: 2 }]);
+    expect((await listRepoFiles(project, 'main', ':(top)team')).map((file) => file.path)).toEqual([':(top)team/a.yaml']);
   });
 
   test('lists one level of a folder, complete past 1,000 entries', async () => {

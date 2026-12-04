@@ -3,13 +3,15 @@
  * store checks its format (40 lowercase hex) and nothing more, so it does not
  * check that the commit is on the default branch. Every method delegates to
  * the existing git function, unchanged. Apart from resolving git auth lazily
- * (the same `withProjectGitAuth` a call site runs today), this file adds no
+ * (the same `withProjectGitAuth` a call site runs today) and
+ * `gitCommitFiles` (the write path's read of its base), this file adds no
  * git call and no SQL.
  */
 import { manifestCandidatePaths } from '@kortix/manifest-schema';
 import { listRepoDirectory, listRepoFiles, prefetchRepoFiles, readManifestFromRepo, readRepoFile, readRepoFileBytes, resolveCommitSha } from '../git';
+import { resolveCommitShaAt } from '../git/commits';
 import { GitFileRevisionConflictError, commitMultipleFilesToBranch } from '../git/commit-writer';
-import { normalizeTreePath } from '../git/mirror';
+import { normalizeTreePath, refreshMirror } from '../git/mirror';
 import type { GitBackedProject } from '../git/types';
 import { withProjectGitAuth } from '../lib/git';
 import type { ProjectRow } from '../lib/serializers';
@@ -17,6 +19,7 @@ import { readManifest } from '../manifest-io';
 import {
   ConfigPathInvalidError,
   ConfigVersionInvalidError,
+  GIT_VERSION_ID,
   type ConfigRefReader,
   type ConfigSource,
   type ConfigWrite,
@@ -71,12 +74,10 @@ export function lazyGitProject(project: ConfigStoreProject, resolveAuth: AuthRes
   };
 }
 
-const FULL_SHA = /^[0-9a-f]{40}$/;
-
-/** A git version id is a full commit sha: never a branch name, and never empty (which would read the head). */
+/** A git version id is a full commit sha ({@link GIT_VERSION_ID}). */
 function versionAt(at: string | undefined): string | undefined {
   if (at === undefined) return undefined;
-  if (!FULL_SHA.test(at)) throw new ConfigVersionInvalidError(at, 'a git store version is a full 40-hex commit sha');
+  if (!GIT_VERSION_ID.test(at)) throw new ConfigVersionInvalidError(at, 'a git store version is a full 40-hex commit sha');
   return at;
 }
 
@@ -169,6 +170,18 @@ export function gitRefReader(
     readServedManifest: async (opts) => readManifest(await git(), opts),
     gitProject: git,
   };
+}
+
+/**
+ * The file paths of commit `at` of the repo (one `ls-tree`), or null when
+ * `at` names no commit of it. A commit the mirror does not hold yet is looked
+ * for again after one forced fetch. A fetch that fails throws.
+ */
+export async function gitCommitFiles(project: GitBackedProject, at: string): Promise<string[] | null> {
+  const sha = versionAt(at)!;
+  const isCommit = async (force: boolean) => (await resolveCommitShaAt(await refreshMirror(project, force), sha).catch(() => null)) === sha;
+  if (!(await isCommit(false)) && !(await isCommit(true))) return null;
+  return (await listRepoFiles(project, sha)).map((entry) => entry.path);
 }
 
 export function gitConfigWriter(project: ConfigStoreProject, resolveAuth: AuthResolver = withProjectGitAuth): ConfigWriter {

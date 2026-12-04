@@ -42,6 +42,7 @@ src/snapshots/providers/platinum-prepare.test.ts
 src/runtime-assets/__tests__/manifest.test.ts
 src/platform/providers/platinum-stop-confirm.test.ts
 src/projects/git/read-cache.test.ts
+src/projects/git/push-manifest-check.test.ts
 src/__tests__/unit-jwt-hs256-local.test.ts
 src/apps/build-log.test.ts
 src/projects/git/branches-list-cache.test.ts

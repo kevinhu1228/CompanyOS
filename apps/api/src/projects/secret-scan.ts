@@ -201,6 +201,26 @@ export function scanAddedLines(patch: string): SecretScan {
   return { findings, total };
 }
 
+/**
+ * Scan the lines several files add, each file on its own: `lines` are one
+ * file's `-U0` hunks (each `@@` header and its lines), with no file header.
+ * Each file is scanned under a fixed header and its findings then name its
+ * path, so no path text can move a line of a patch (a path is never written
+ * into one), and no file's lines can move another's.
+ */
+export function scanFilePatches(files: ReadonlyArray<{ path: string; lines: readonly string[] }>): SecretScan {
+  const findings: SecretFinding[] = [];
+  let total = 0;
+  for (const { path, lines } of files) {
+    const scan = scanAddedLines(['+++ b/file', ...lines].join('\n'));
+    total += scan.total;
+    for (const finding of scan.findings) {
+      if (findings.length < MAX_SECRET_FINDINGS) findings.push({ ...finding, file: printablePath(path) });
+    }
+  }
+  return { findings, total };
+}
+
 /** `src/config.ts:3 (GitHub token, commit 1a2b3c4d5e6f)`, one per finding, for a message a person reads. */
 export function describeSecretFindings(scan: SecretScan, limit = 5): string {
   const shown = scan.findings

@@ -18,8 +18,16 @@ interface Commit {
   created_at: string;
 }
 interface Volume { id: string; name: string; commits: Commit[] }
-interface Upload { volume: Volume; files: Array<{ path: string; blocks: string[] }>; said: Pick<Commit, 'on_behalf_of' | 'message'>; done: boolean }
-type Plan = { files: Array<{ path: string; blocks: string[] }>; on_behalf_of?: Commit['on_behalf_of']; message?: string; base?: string };
+interface Upload {
+  volume: Volume;
+  files: Array<{ path: string; blocks: string[] }>;
+  removes: string[];
+  said: Pick<Commit, 'on_behalf_of' | 'message'>;
+  done: boolean;
+  /** What a repeated commit call answers once the upload ended (Platinum answers the first call's outcome). */
+  answer?: { status: number; body: unknown };
+}
+type Plan = { files: Array<{ path: string; blocks: string[] }>; removes?: string[]; on_behalf_of?: Commit['on_behalf_of']; message?: string; base?: string; base_id?: string };
 
 let volumes = new Map<string, Volume>();
 let uploads = new Map<string, Upload>();
@@ -54,6 +62,28 @@ function commit(vol: Volume, kind: string, files: Map<string, Uint8Array>, said:
   return c;
 }
 
+/** One commit call on a staged upload: Platinum's answer, as status and body. */
+function commitUpload(vol: Volume, upload: Upload, body: string): { status: number; body: unknown } {
+  const ok = (answer: unknown) => ({ status: 200, body: answer });
+  const baseId = body ? (JSON.parse(body) as { base_id?: string }).base_id : undefined;
+  if (baseId !== undefined && baseId !== headOf(vol).id) return { status: 409, body: { error: 'head_moved', code: 'head_moved' } };
+  const files = new Map(headOf(vol).files);
+  for (const path of upload.removes) files.delete(path);
+  for (const f of upload.files) files.set(f.path, Buffer.concat(f.blocks.map((b) => blocks.get(b)!)));
+  const unchanged = files.size === headOf(vol).files.size && [...files].every(([p, b]) => Buffer.compare(Buffer.from(b), Buffer.from(headOf(vol).files.get(p) ?? [])) === 0);
+  if (unchanged && !equalBytesCommit) return ok({ commit_id: headOf(vol).id, outcome: 'noop', head_commit_id: headOf(vol).id });
+  const outcome = nextOutcome;
+  nextOutcome = null;
+  if (outcome === 'queued') return ok({ commit_id: commitId(), outcome: 'queued' });
+  const c = commit(vol, 'write', files, upload.said);
+  if (outcome === 'merged') {
+    const merge = commit(vol, 'merge', new Map([...files, ['/other.md', new Uint8Array([1])]]), { on_behalf_of: null, message: null });
+    return ok({ commit_id: c.id, outcome: 'merged', head_commit_id: merge.id });
+  }
+  afterCommit?.();
+  return ok({ commit_id: c.id, outcome: 'fast', head_commit_id: c.id });
+}
+
 function handle(method: string, url: URL, body: string): Response {
   const parts = url.pathname.split('/').slice(3).map(decodeURIComponent); // after /v1/volumes
   const vol = parts[0] ? find(parts[0]) : undefined;
@@ -79,9 +109,17 @@ function handle(method: string, url: URL, body: string): Response {
     const plan = JSON.parse(body) as Plan;
     plans.push(plan);
     expect(plan.base).toBeUndefined();
+    // Platinum's P2.3 contract: base_id is checked against the head and echoed; removes are counted.
+    if (plan.base_id !== undefined && plan.base_id !== headOf(vol).id) return refuse(409, 'head_moved');
+    if ((plan.removes ?? []).some((p) => !headOf(vol).files.has(p))) return refuse(409, 'path_not_found');
     const id = `up_${++seq}`;
-    uploads.set(id, { volume: vol, files: plan.files, said: { on_behalf_of: plan.on_behalf_of ?? null, message: plan.message ?? null }, done: false });
-    return json({ upload_id: id, missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)) });
+    uploads.set(id, { volume: vol, files: plan.files, removes: plan.removes ?? [], said: { on_behalf_of: plan.on_behalf_of ?? null, message: plan.message ?? null }, done: false });
+    return json({
+      upload_id: id,
+      missing: [...new Set(plan.files.flatMap((f) => f.blocks))].filter((b) => !blocks.has(b)),
+      ...(plan.base_id !== undefined ? { base_id: plan.base_id } : {}),
+      removes: (plan.removes ?? []).length,
+    });
   }
   const upload = parts[3] ? uploads.get(parts[3]) : undefined;
   if (method === 'PUT' && rest.startsWith('files/upload/') && rest.includes('/blocks/')) {
@@ -94,22 +132,12 @@ function handle(method: string, url: URL, body: string): Response {
     return json({ upload_id: parts[3] });
   }
   if (method === 'POST' && rest.endsWith('/commit')) {
-    if (!upload || upload.done) return refuse(404, 'not_found');
+    if (!upload) return refuse(404, 'not_found');
+    if (upload.done) return upload.answer ? json(upload.answer.body, upload.answer.status) : refuse(404, 'not_found');
+    const answered = commitUpload(vol, upload, body);
     upload.done = true;
-    const files = new Map(headOf(vol).files);
-    for (const f of upload.files) files.set(f.path, Buffer.concat(f.blocks.map((b) => blocks.get(b)!)));
-    const unchanged = files.size === headOf(vol).files.size && [...files].every(([p, b]) => Buffer.compare(Buffer.from(b), Buffer.from(headOf(vol).files.get(p) ?? [])) === 0);
-    if (unchanged && !equalBytesCommit) return json({ commit_id: headOf(vol).id, outcome: 'noop', head_commit_id: headOf(vol).id });
-    const outcome = nextOutcome;
-    nextOutcome = null;
-    if (outcome === 'queued') return json({ commit_id: commitId(), outcome: 'queued' });
-    const c = commit(vol, 'write', files, upload.said);
-    if (outcome === 'merged') {
-      const merge = commit(vol, 'merge', new Map([...files, ['/other.md', new Uint8Array([1])]]), { on_behalf_of: null, message: null });
-      return json({ commit_id: c.id, outcome: 'merged', head_commit_id: merge.id });
-    }
-    afterCommit?.();
-    return json({ commit_id: c.id, outcome: 'fast', head_commit_id: c.id });
+    upload.answer = answered;
+    return json(answered.body, answered.status);
   }
   if (method === 'GET' && rest === 'files/content') {
     const c = version(at);
@@ -367,12 +395,15 @@ describe('config volume: a save is one commit', () => {
     expect([count(PLAN), count(COMMIT)]).toEqual([1, 1]);
   });
 
-  test('a save with removes throws ConfigRemovesUnsupportedError with zero Platinum calls', async () => {
+  test('a save with removes is one commit: the plan names them, the version lacks them', async () => {
     const volume = await cv.ensureConfigVolume(PROJECT);
+    await cv.saveConfigVersion(volume, { files: [{ path: 'a.md', content: 'a' }], removes: [], author: person, message: 'Add' });
     requests = [];
-    const removing = cv.saveConfigVersion(volume, { files: [{ path: 'b.md', content: 'b' }], removes: ['a.md'], author: person, message: 'Swap' });
-    await expect(removing).rejects.toBeInstanceOf(cv.ConfigRemovesUnsupportedError);
-    expect(requests).toEqual([]);
+    const swapped = await cv.saveConfigVersion(volume, { files: [{ path: 'b.md', content: 'b' }], removes: ['a.md'], author: person, message: 'Swap' });
+    expect(swapped.status).toBe('applied');
+    expect([count(PLAN), count(COMMIT)]).toEqual([1, 1]);
+    expect(plans.at(-1)!.removes).toEqual(['/a.md']);
+    expect([...headOf(volOf()).files.keys()].sort()).toEqual(['/b.md']);
   });
 
   test('a bad path saves nothing', async () => {
@@ -442,6 +473,15 @@ describe('config volume: a save is one commit', () => {
     expect(headOf(vol).id).not.toBe(mine.id);
   });
 
+  test('a save with a base sends base_id on the plan and the commit; a merged answer to it throws config_save_merged', async () => {
+    const volume = await cv.ensureConfigVolume(PROJECT);
+    const base = volume.head!;
+    nextOutcome = 'merged';
+    const failure = await save(volume, 'mine', { base }).then(() => null, (err: unknown) => err as { code?: string });
+    expect(failure?.code).toBe(cv.CONFIG_SAVE_MAY_HAVE_LANDED.merged);
+    expect(plans.at(-1)!.base_id).toBe(base);
+  });
+
   test('another writer recorded first ("not moved"): reconcile, and applied names this save\'s commit', async () => {
     const volume = await cv.ensureConfigVolume(PROJECT);
     let mine = '';
@@ -468,38 +508,51 @@ describe('config volume: a save is one commit', () => {
     expect(fileAt(headOf(volOf()).id, '/kortix.yaml')).toBe('two');
   });
 
-  test('a commit that landed but answered 503 (then 404 on the client replay) is not uploaded again', async () => {
+  // `storage_unavailable`, not Platinum's `unavailable`: the transport replays that one itself (a call Platinum never ran).
+  test('a commit that landed while its answer was lost, then another write: the repeated commit call on the same upload answers this save\'s commit; no head read decides, no cancel, no second plan', async () => {
     const volume = await cv.ensureConfigVolume(PROJECT);
-    faults = [{ match: COMMIT, status: 503, code: 'unavailable', land: true }];
+    let mine = '';
+    afterCommit = () => {
+      mine = headOf(volOf()).id;
+      // Another writer lands on top, carrying this save's bytes: a head read would take its commit for this save's.
+      commit(volOf(), 'write', new Map([...headOf(volOf()).files, ['/other.md', new Uint8Array([1])]]), { on_behalf_of: null, message: null });
+    };
+    faults = [{ match: COMMIT, status: 503, code: 'storage_unavailable', land: true }];
     const result = await save(volume, 'landed');
-    const vol = volOf();
-    expect(count(PLAN)).toBe(1);
-    expect(vol.commits.length).toBe(2);
-    expect(result).toMatchObject({ status: 'applied', version: { id: headOf(vol).id } });
-    expect(rows.get(PROJECT)!.headVersionId).toBe(headOf(vol).id);
-    expect(fileAt(headOf(vol).id, '/kortix.yaml')).toBe('landed');
+    expect(result).toMatchObject({ status: 'applied', version: { id: mine } });
+    expect([count(PLAN), count(COMMIT)]).toEqual([1, 2]);
+    expect(requests.some((r) => r.startsWith('DELETE '))).toBe(false);
+    expect(fileAt(mine, '/kortix.yaml')).toBe('landed');
   });
 
-  test('a commit that did not land and answered 503 is sent exactly once more', async () => {
+  test('a commit that did not land and answered 503 is sent again on the same upload; three 503s throw config_save_unknown', async () => {
     const volume = await cv.ensureConfigVolume(PROJECT);
     faults = [{ match: COMMIT, status: 503, code: 'storage_unavailable' }];
     const result = await save(volume, 'second try');
-    expect([count(PLAN), count(COMMIT)]).toEqual([2, 2]);
-    // The first upload is cancelled before the resend: it would hold an upload slot.
-    const firstCommit = requests.findIndex((r) => COMMIT.test(r));
-    const cancel = requests.indexOf(`DELETE /v1/volumes/${volume.volume.name}/files/upload/${requests[firstCommit]!.split('/').at(-2)}`);
-    const secondPlan = requests.map((r) => PLAN.test(r)).lastIndexOf(true);
-    expect(firstCommit < cancel && cancel < secondPlan).toBe(true);
+    expect([count(PLAN), count(COMMIT)]).toEqual([1, 2]);
+    expect(requests.some((r) => r.startsWith('DELETE '))).toBe(false);
     expect(volOf().commits.length).toBe(2);
     expect(result).toMatchObject({ status: 'applied', version: { id: headOf(volOf()).id } });
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([500]);
 
     requests = [];
-    faults = [
-      { match: COMMIT, status: 503, code: 'storage_unavailable' },
-      { match: COMMIT, status: 503, code: 'storage_unavailable' },
-    ];
-    await expect(save(volume, 'third')).rejects.toMatchObject({ status: 503 });
-    expect([count(PLAN), count(COMMIT)]).toEqual([2, 2]);
+    sleep.mockClear();
+    faults = [0, 1, 2].map(() => ({ match: COMMIT, status: 503, code: 'storage_unavailable' }));
+    await expect(save(volume, 'third', { base: headOf(volOf()).id })).rejects.toMatchObject({ status: 503, code: cv.CONFIG_SAVE_MAY_HAVE_LANDED.unknown });
+    expect([count(PLAN), count(COMMIT)]).toEqual([1, 3]);
+    // 0.5 s before the second call, 1 s before the third.
+    expect(sleep.mock.calls.map((c) => c[0])).toEqual([500, 1000]);
+    expect(volOf().commits.length).toBe(2);
+  });
+
+  test('a plan Platinum answers 404 commit_not_found for its base_id throws ConfigVersionInvalidError naming the base', async () => {
+    const volume = await cv.ensureConfigVolume(PROJECT);
+    const base = volume.head!;
+    faults = [{ match: PLAN, status: 404, code: 'commit_not_found' }];
+    const failure = await save(volume, 'x', { base }).then(() => null, (err: unknown) => err);
+    expect(failure).toBeInstanceOf(ConfigVersionInvalidError);
+    expect((failure as InstanceType<typeof ConfigVersionInvalidError>).version).toBe(base);
+    expect(count(COMMIT)).toBe(0);
   });
 
   test('a failed block upload cancels the upload and stores nothing', async () => {
