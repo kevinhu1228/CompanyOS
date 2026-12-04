@@ -41,6 +41,7 @@ import {
   refsVisibleTo,
   serializeChangeRequest,
   type ChangeRequestRef,
+  type LandedChangeRequest,
 } from './change-requests';
 import { ConfigServedFromVolumeError } from './manifest-io';
 import { resolveManifestPiPackageLists } from './lib/compile-agent-config';
@@ -558,7 +559,7 @@ function afterMerge(
   input: MergeChangeRequestInput,
   projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>>,
   result: MergeResult,
-  alsoMerged: ChangeRequestRef[],
+  alsoMerged: LandedChangeRequest[],
 ): void {
   const { project, cr } = input;
   const projectId = project.projectId;
@@ -569,15 +570,30 @@ function afterMerge(
     logger.warn('[cr-merge] goal wake failed', { projectId, error: error instanceof Error ? error.message : String(error) }),
   );
   // Each merged request is a `change_request.merged` event: every trigger it
-  // matches runs, and the CR's origin session gets its one merge notice
-  // (lib/change-request-triggers.ts). Not awaited: the merge is durable.
+  // matches runs, and the origin session of each request gets its one merge
+  // notice (lib/change-request-triggers.ts). The rows held here give every
+  // origin: the notices need no read. Not awaited: the merge is durable.
   void import('./lib/change-request-triggers')
     .then(({ emitChangeRequestsMerged }) =>
       emitChangeRequestsMerged(
         project,
         [
-          { cr_id: cr.crId, number: cr.number, title: cr.title, base_ref: cr.baseRef, head_ref: cr.headRef, merge_commit_sha: result.merge_commit_sha },
-          ...alsoMerged.map((other) => ({ cr_id: other.cr_id, number: other.number, base_ref: cr.baseRef, merge_commit_sha: result.merge_commit_sha })),
+          {
+            cr_id: cr.crId,
+            number: cr.number,
+            title: cr.title,
+            base_ref: cr.baseRef,
+            head_ref: cr.headRef,
+            merge_commit_sha: result.merge_commit_sha,
+            origin: { session_id: cr.originSessionId, created_by: cr.createdBy },
+          },
+          ...alsoMerged.map((other) => ({
+            cr_id: other.ref.cr_id,
+            number: other.ref.number,
+            base_ref: cr.baseRef,
+            merge_commit_sha: result.merge_commit_sha,
+            origin: { session_id: other.originSessionId, created_by: other.createdBy },
+          })),
         ],
         (input.notifyOriginSession?.() ?? true) ? cr.originSessionId : null,
         { mayNotify: input.mayNotifySession },
@@ -703,14 +719,14 @@ export async function mergeChangeRequest(input: MergeChangeRequestInput): Promis
       projectId,
       error: error instanceof Error ? error.message : String(error),
     });
-    return [] as ChangeRequestRef[];
+    return [] as LandedChangeRequest[];
   });
 
   invalidateProjectMirror(projectId);
   // Every carried request's origin hears of the merge (each notice passes its own tests).
   afterMerge(input, projectForGit, result, alsoMerged);
   // The answer names only what the caller may read. A failed read names none: the merge is durable.
-  const served = await refsVisibleTo(projectId, alsoMerged, input.visibleTo).catch((error: unknown) => {
+  const served = await refsVisibleTo(projectId, alsoMerged.map((landed) => landed.ref), input.visibleTo).catch((error: unknown) => {
     logger.warn('[cr-merge] could not filter the carried requests by the caller\'s read view', {
       projectId,
       error: error instanceof Error ? error.name : typeof error,

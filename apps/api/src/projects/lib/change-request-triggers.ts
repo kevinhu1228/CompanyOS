@@ -2,14 +2,19 @@
  * A merged change request is an event (`change_request.merged`, one per
  * request however often the merge hook is retried). The router matches it to
  * every enabled `type: change_request` trigger, runtime rows and kortix.yaml
- * entries alike (projects/events/match.ts). The merge route calls this after
- * the merge is durable; it never fails the merge.
+ * entries alike (projects/events/match.ts). The merge (`afterMerge`,
+ * change-request-merge.ts) calls this after the merge is durable; it never
+ * fails the merge.
  *
  * The session that opened a merged request hears of the merge once, armed
  * or not (KRTX-5211): a platform notice, unless one of the merge's handler
  * runs already queued it into that session. That holds for each request the
  * merge carried too: its own origin session is told, not only the merged
- * request's.
+ * request's. Every merge that notifies sends it: a person's, an agent's or a
+ * self-merge, a push auto-merge, and a create auto-merge that answers after
+ * its budget. A create auto-merge inside its budget sends none for the merged
+ * request: the create answer says `merged` (`originSessionId` null). The
+ * requests it carried still get theirs.
  *
  * A notice is a steer into the session, so it goes only where it may: the
  * request's creator may prompt that session now (`mayPromptSessions`; a
@@ -47,25 +52,48 @@ const NOTICE_WAITS_FOR_RUNS_MS = 5_000;
  */
 const GITOPS_READERS = ['perm:project.gitops.read'];
 
-async function originAudiences(projectId: string, crIds: readonly string[]): Promise<Map<string, string[]>> {
-  const rows = await db
-    .select({ crId: changeRequests.crId, sessionId: projectSessions.sessionId, visibility: projectSessions.visibility, spaceId: projectSessions.spaceId })
-    .from(changeRequests)
-    .innerJoin(projectSessions, eq(projectSessions.sessionId, changeRequests.originSessionId))
-    .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, [...crIds])));
-  const audiences = new Map(rows.map((row) => [row.crId, sessionAudience(row) ?? GITOPS_READERS]));
-  for (const crId of crIds) if (!audiences.has(crId)) audiences.set(crId, GITOPS_READERS);
-  return audiences;
+/** The session that opened a request and the person who opened it. */
+interface Origin {
+  sessionId: string | null;
+  createdBy: string | null;
 }
 
-/** The session that opened each request and the person who opened it. */
-async function originsOf(projectId: string, crIds: readonly string[]): Promise<Map<string, { sessionId: string | null; createdBy: string | null }>> {
-  if (crIds.length === 0) return new Map();
+/**
+ * A merged request, with its origin when the caller holds its row (the merge
+ * holds every row it merged and carried). Its event never carries `origin`.
+ */
+export type MergedChangeRequestNotice = MergedChangeRequest & {
+  origin?: { session_id: string | null; created_by: string | null };
+};
+
+/**
+ * One read of every request: its event audience and its origin. Both come
+ * from the same rows, so they are read once.
+ */
+async function originsAndAudiences(
+  projectId: string,
+  crIds: readonly string[],
+): Promise<{ audiences: Map<string, string[]>; origins: Map<string, Origin> }> {
   const rows = await db
-    .select({ crId: changeRequests.crId, sessionId: changeRequests.originSessionId, createdBy: changeRequests.createdBy })
+    .select({
+      crId: changeRequests.crId,
+      originSessionId: changeRequests.originSessionId,
+      createdBy: changeRequests.createdBy,
+      sessionId: projectSessions.sessionId,
+      visibility: projectSessions.visibility,
+      spaceId: projectSessions.spaceId,
+    })
     .from(changeRequests)
+    .leftJoin(projectSessions, eq(projectSessions.sessionId, changeRequests.originSessionId))
     .where(and(eq(changeRequests.projectId, projectId), inArray(changeRequests.crId, [...crIds])));
-  return new Map(rows.map((row) => [row.crId, { sessionId: row.sessionId, createdBy: row.createdBy }]));
+  const audiences = new Map<string, string[]>();
+  const origins = new Map<string, Origin>();
+  for (const row of rows) {
+    audiences.set(row.crId, (row.sessionId ? sessionAudience({ sessionId: row.sessionId, visibility: row.visibility, spaceId: row.spaceId }) : null) ?? GITOPS_READERS);
+    origins.set(row.crId, { sessionId: row.originSessionId, createdBy: row.createdBy });
+  }
+  for (const crId of crIds) if (!audiences.has(crId)) audiences.set(crId, GITOPS_READERS);
+  return { audiences, origins };
 }
 
 type Notice = { cr: MergedChangeRequest; sessionId: string; createdBy: string | null };
@@ -121,32 +149,52 @@ async function allowedNotices(
  * prompted it. `merged[0]` is the request that was merged and
  * `originSessionId` its origin session (null: no notice for it, the create
  * answer already said `merged`). The other entries are the requests the
- * merge carried: their origin sessions are read from the rows, and the null
- * never suppresses them. `mayNotify`: the caller filter of a merge by a
- * session token. Returns the runs queued. Never throws.
+ * merge carried, each told at its own origin session; the null never
+ * suppresses them. An entry's `origin` (the caller's row) serves its notice;
+ * an entry without one is read with the audiences. When that one read fails,
+ * the events are not written, a warning names the project and the count, and
+ * every notice whose origin the caller gave still goes out. `mayNotify`: the
+ * caller filter of a merge by a session token. Returns the runs queued. Never
+ * throws.
  */
 export async function emitChangeRequestsMerged(
   project: ProjectRow,
-  merged: readonly MergedChangeRequest[],
+  merged: readonly MergedChangeRequestNotice[],
   originSessionId: string | null = null,
   options: { mayNotify?: (sessionId: string) => Promise<boolean> } = {},
 ): Promise<number> {
   if (merged.length === 0) return 0;
+  const projectId = project.projectId;
   try {
-    const audiences = await originAudiences(project.projectId, merged.map((cr) => cr.cr_id));
-    const emitted = await emit(project.projectId, merged.map((cr) => ({ event: changeRequestMergedEvent(cr, audiences.get(cr.cr_id)!) })));
-    const queued = emitted.flatMap((item) => (item.event.deduped ? [] : item.runs.filter((run) => run.status === 'queued')));
+    const read = await originsAndAudiences(projectId, merged.map((cr) => cr.cr_id)).catch((error: unknown) => {
+      // Counts only: never a session, a request or a title.
+      logger.warn('[cr-merge] could not read the origins of the merged change requests', {
+        projectId,
+        count: merged.length,
+        error: error instanceof Error ? error.name : typeof error,
+      });
+      return null;
+    });
+    // The event carries only the request's own fields, never `origin`.
+    const events = merged.map(({ origin: _origin, ...cr }) => cr);
+    let queued: Awaited<ReturnType<typeof emit>>[number]['runs'] = [];
+    if (read) {
+      const emitted = await emit(projectId, events.map((cr) => ({ event: changeRequestMergedEvent(cr, read.audiences.get(cr.cr_id)!) })));
+      queued = emitted.flatMap((item) => (item.event.deduped ? [] : item.runs.filter((run) => run.status === 'queued')));
+    }
     // Run them here (the drain is the backstop): the notice below must see a run that reached the origin.
     const runs = runHandlersNow(queued).catch((error: unknown) => {
-      logger.warn('[triggers] change request runs failed', { projectId: project.projectId, error: errorMessage(error) });
+      logger.warn('[triggers] change request runs failed', { projectId, error: errorMessage(error) });
       return [];
     });
-    const origins = await originsOf(project.projectId, merged.map((cr) => cr.cr_id));
+    const originOf = (cr: MergedChangeRequestNotice): Origin | undefined =>
+      cr.origin ? { sessionId: cr.origin.session_id, createdBy: cr.origin.created_by } : read?.origins.get(cr.cr_id);
     const notices = await allowedNotices(
       project,
       merged.flatMap((cr, index) => {
-        const sessionId = index === 0 ? originSessionId : origins.get(cr.cr_id)?.sessionId;
-        return sessionId ? [{ cr, sessionId, createdBy: origins.get(cr.cr_id)?.createdBy ?? null }] : [];
+        const origin = originOf(cr);
+        const sessionId = index === 0 ? originSessionId : origin?.sessionId;
+        return sessionId ? [{ cr: events[index]!, sessionId, createdBy: origin?.createdBy ?? null }] : [];
       }),
       options.mayNotify,
     );
@@ -154,14 +202,14 @@ export async function emitChangeRequestsMerged(
       await Promise.race([runs, sleep(NOTICE_WAITS_FOR_RUNS_MS)]);
       for (const { cr, sessionId } of notices) {
         await notifyOriginSession(project, cr, sessionId).catch((error: unknown) =>
-          logger.warn('[cr-merge] origin session notice failed', { projectId: project.projectId, error: errorMessage(error) }),
+          logger.warn('[cr-merge] origin session notice failed', { projectId, error: errorMessage(error) }),
         );
       }
     }
     await runs;
     return queued.length;
   } catch (error) {
-    logger.warn('[triggers] change request event failed', { projectId: project.projectId, error: errorMessage(error) });
+    logger.warn('[triggers] change request event failed', { projectId, error: errorMessage(error) });
     return 0;
   }
 }

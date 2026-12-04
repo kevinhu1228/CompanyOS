@@ -584,6 +584,13 @@ export function reopenChangeRequest(crId: string): Promise<TransitionResult<Chan
   });
 }
 
+/** A request a merge carried, with what its merge notice needs (`emitChangeRequestsMerged`). Never served. */
+export interface LandedChangeRequest {
+  ref: ChangeRequestRef;
+  originSessionId: string | null;
+  createdBy: string;
+}
+
 /** The most open requests on one base a merge checks for carried work. */
 const LANDED_CHECK_LIMIT = 200;
 
@@ -607,7 +614,7 @@ export async function markChangeRequestsLanded(input: {
   mergedBy: string;
   merge: { merge_commit_sha: string; base_sha_before: string };
   resolveLanded: (headRefs: string[]) => Promise<Map<string, string>>;
-}): Promise<ChangeRequestRef[]> {
+}): Promise<LandedChangeRequest[]> {
   const open = await db
     .select({ crId: changeRequests.crId, number: changeRequests.number, headRef: changeRequests.headRef })
     .from(changeRequests)
@@ -623,7 +630,7 @@ export async function markChangeRequestsLanded(input: {
     .limit(LANDED_CHECK_LIMIT);
   if (open.length === 0) return [];
   const landed = await input.resolveLanded([...new Set(open.map((row) => row.headRef))]);
-  const marked: ChangeRequestRef[] = [];
+  const marked: LandedChangeRequest[] = [];
   for (const row of open) {
     const tip = landed.get(row.headRef);
     if (!tip) continue;
@@ -640,8 +647,15 @@ export async function markChangeRequestsLanded(input: {
         updatedAt: new Date(),
       })
       .where(and(eq(changeRequests.crId, row.crId), eq(changeRequests.status, 'open')))
-      .returning({ crId: changeRequests.crId, number: changeRequests.number });
-    if (updated) marked.push({ cr_id: updated.crId, number: updated.number });
+      .returning({
+        crId: changeRequests.crId,
+        number: changeRequests.number,
+        originSessionId: changeRequests.originSessionId,
+        createdBy: changeRequests.createdBy,
+      });
+    if (updated) {
+      marked.push({ ref: { cr_id: updated.crId, number: updated.number }, originSessionId: updated.originSessionId, createdBy: updated.createdBy });
+    }
   }
   return marked;
 }
