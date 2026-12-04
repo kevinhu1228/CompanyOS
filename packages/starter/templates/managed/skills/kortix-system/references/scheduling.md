@@ -15,8 +15,11 @@ wake-up is a promise nobody keeps: the session sleeps until someone types.
 1. **Pick the signal.** An event that wakes this session, when one exists.
    Every wait is a handler on an event (`kortix-events`):
    - a CR you opened is not a wait: read its outcome line (`SKILL.md`,
-     `<change-requests>`). Only when a later step of the same task cannot
-     start before the merge: `kortix triggers add "<text>" --on cr-merged
+     `<change-requests>`). A CR you opened that merges after `kortix cr open`
+     answered wakes this session with a `cr-merged` message: report the
+     merge, or start the step that needs it, then. Add no trigger and no loop
+     for your own CR. For a CR
+     another session opened: `kortix triggers add "<text>" --on cr-merged
      --cr <number>` (an Event trigger on `change_request.merged`, subject
      `cr:<number>`);
    - a new email or message, when that app is connected and the workspace has
