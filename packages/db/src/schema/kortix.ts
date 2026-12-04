@@ -7454,6 +7454,11 @@ export const changeRequests = kortixSchema.table(
     mergedAt: timestamp('merged_at', { withTimezone: true }),
     mergedBy: uuid('merged_by'),
     mergeCommitSha: text('merge_commit_sha'),
+    /** The commit on `base_ref` that undid this request's merge
+     *  (POST .../change-requests/:crId/revert). The status stays `merged`. */
+    revertedAt: timestamp('reverted_at', { withTimezone: true }),
+    revertedBy: uuid('reverted_by'),
+    revertCommitSha: text('revert_commit_sha'),
     closedAt: timestamp('closed_at', { withTimezone: true }),
     closedBy: uuid('closed_by'),
     metadata: jsonb('metadata').default({}).$type<Record<string, unknown>>(),

@@ -301,20 +301,35 @@ export function secretMergeRefusal(input: {
   /** The person's full identity (iam/person-credential.ts), not a session or automation. */
   actorIsPerson: boolean;
   allowSecrets: boolean;
+  /**
+   * `revert`: the change is the revert of a merged request
+   * (change-request-revert.ts), which can bring back a key its merge removed.
+   * The same rules; only the words differ. Default `merge`.
+   */
+  operation?: 'merge' | 'revert';
 }): { status: 403 | 409; body: SecretMergeRefusalBody } | null {
   const found = input.scan.total > 0;
   if (!found && !input.scan.unscanned) return null;
   if (input.actorIsPerson && (input.allowSecrets || !found)) return null;
+  const revert = input.operation === 'revert';
   const override = `\`kortix cr merge ${input.crNumber} --allow-secrets\``;
+  const subject = revert ? `Reverting change request #${input.crNumber}` : `Change request #${input.crNumber}`;
+  const nothing = revert ? 'Nothing was reverted.' : 'Nothing was merged.';
   const what = found
     ? `adds what looks like a secret: ${describeSecretFindings(input.scan)}`
     : `is too large to check for secrets (${input.scan.unscanned})`;
-  const remediation = found
-    ? 'Store the value as a Kortix secret (`kortix secrets request <NAME>`) and read it from the environment. ' +
-      `Then remove it from every commit of the branch: \`git reset --soft $(git merge-base origin/${input.baseRef} HEAD)\`, ` +
-      'commit again, `git push --force-with-lease origin HEAD`. ' +
-      `A person who checked the finding may merge anyway: ${override}.`
-    : 'Split it into smaller change requests, or ask a person to merge it: their merge records the skipped check.';
+  const stored = 'Store the value as a Kortix secret (`kortix secrets request <NAME>`) and read it from the environment. ';
+  const remediation = revert
+    ? found
+      ? `${stored}Then undo the change with a new change request that leaves the value out. ` +
+        'A person who checked the finding may revert anyway: send `allow_secrets: true` with the revert.'
+      : 'Ask a person to revert it: their revert records the skipped check.'
+    : found
+      ? stored +
+        `Then remove it from every commit of the branch: \`git reset --soft $(git merge-base origin/${input.baseRef} HEAD)\`, ` +
+        'commit again, `git push --force-with-lease origin HEAD`. ' +
+        `A person who checked the finding may merge anyway: ${override}.`
+      : 'Split it into smaller change requests, or ask a person to merge it: their merge records the skipped check.';
   const common = {
     findings: input.scan.findings,
     findings_total: input.scan.total,
@@ -322,15 +337,17 @@ export function secretMergeRefusal(input: {
     remediation,
   };
   if (input.allowSecrets) {
+    const onlyPerson = revert
+      ? found
+        ? 'Only a person reverts past the secret check: ask one to review it and revert with `allow_secrets: true`.'
+        : 'Only a person reverts a change the secret check could not read: ask one to revert it.'
+      : found
+        ? `Only a person merges past the secret check: ask one to review it and run ${override}.`
+        : 'Only a person merges a change the secret check could not read: ask one to merge it.';
     return {
       status: 403,
       body: {
-        error:
-          `Change request #${input.crNumber} ${what}. ` +
-          (found
-            ? `Only a person merges past the secret check: ask one to review it and run ${override}.`
-            : 'Only a person merges a change the secret check could not read: ask one to merge it.') +
-          ' Nothing was merged.',
+        error: `${subject} ${what}. ${onlyPerson} ${nothing}`,
         code: 'CR_SECRET_OVERRIDE_REFUSED',
         ...common,
       },
@@ -339,7 +356,7 @@ export function secretMergeRefusal(input: {
   return {
     status: 409,
     body: {
-      error: `Change request #${input.crNumber} ${what}. Nothing was merged.`,
+      error: `${subject} ${what}. ${nothing}`,
       code: found ? 'CR_SECRET_DETECTED' : 'CR_SECRET_SCAN_INCOMPLETE',
       ...common,
     },

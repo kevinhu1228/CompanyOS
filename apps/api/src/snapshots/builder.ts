@@ -65,6 +65,7 @@ export type SnapshotBuildSource =
   | 'project-create'
   | 'project-repository-replacement'
   | 'cr-merge'
+  | 'cr-revert'
   | 'manual'
   | 'background'
   | 'startup';

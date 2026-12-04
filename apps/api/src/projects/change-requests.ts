@@ -13,7 +13,7 @@
  * what.
  */
 
-import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, lt, ne, sql } from 'drizzle-orm';
+import { type SQL, and, asc, desc, eq, getTableColumns, gt, inArray, isNull, lt, ne, sql } from 'drizzle-orm';
 import type { ChangeRequest } from '@kortix/api-contract';
 import { changeRequests } from '@kortix/db';
 import { db } from '../shared/db';
@@ -155,6 +155,10 @@ export function serializeChangeRequest(
       : autoMerge && (autoMerge.status === 'merged' || row.status === 'open')
         ? { auto_merge: autoMerge }
         : {}),
+    // Optional: a request that was never reverted answers what it answered before.
+    ...(row.revertCommitSha && row.revertedBy && row.revertedAt
+      ? { revert: { commit_sha: row.revertCommitSha, reverted_by: row.revertedBy, reverted_at: row.revertedAt.toISOString() } }
+      : {}),
   };
 }
 
@@ -563,6 +567,49 @@ export async function markChangeRequestsLanded(input: {
     if (updated) marked.push({ cr_id: updated.crId, number: updated.number });
   }
   return marked;
+}
+
+/** One merge, as every request it landed records it: same base, merge commit and base before it. */
+export interface MergeKey {
+  projectId: string;
+  baseRef: string;
+  mergeCommitSha: string;
+  baseCommitSha: string;
+}
+
+function sameMerge(key: MergeKey): SQL | undefined {
+  return and(
+    eq(changeRequests.projectId, key.projectId),
+    eq(changeRequests.baseRef, key.baseRef),
+    eq(changeRequests.mergeCommitSha, key.mergeCommitSha),
+    eq(changeRequests.baseCommitSha, key.baseCommitSha),
+    eq(changeRequests.status, 'merged'),
+  );
+}
+
+/** The merged requests of one merge, lowest number first (at most 200: the most a merge marks). */
+export function changeRequestsOfMerge(key: MergeKey): Promise<ChangeRequestRow[]> {
+  return db.select().from(changeRequests).where(sameMerge(key)).orderBy(asc(changeRequests.number)).limit(LANDED_CHECK_LIMIT + 1);
+}
+
+/**
+ * Record a revert that landed (`change-request-revert.ts`) on every merged
+ * request of that one merge: the request reverted, and the requests its merge
+ * carried (`markChangeRequestsLanded` gave them the same merge commit and
+ * base). One UPDATE; `status` stays `merged`. A row a revert already recorded
+ * keeps its record. Empty when another revert recorded the merge first.
+ */
+export async function recordChangeRequestRevert(
+  merge: MergeKey,
+  revert: { revertCommitSha: string; revertedBy: string },
+): Promise<ChangeRequestRow[]> {
+  const now = new Date();
+  const rows = await db
+    .update(changeRequests)
+    .set({ revertCommitSha: revert.revertCommitSha, revertedBy: revert.revertedBy, revertedAt: now, updatedAt: now })
+    .where(and(sameMerge(merge), isNull(changeRequests.revertCommitSha)))
+    .returning();
+  return rows.sort((a, b) => a.number - b.number);
 }
 
 /**

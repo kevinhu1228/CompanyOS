@@ -347,7 +347,7 @@ async function changesFromBase(repoPath: string, mergeBase: string, tip: string)
 }
 
 /** The paths a merge of `headSha` changes: its changes since the merge base, or every path when there is none. */
-async function mergedPaths(repoPath: string, mergeBase: string | null, headSha: string): Promise<string[]> {
+export async function mergedPaths(repoPath: string, mergeBase: string | null, headSha: string): Promise<string[]> {
   await ensureCommitTrees(repoPath, mergeBase ? [mergeBase, headSha] : [headSha]);
   if (mergeBase) return [...(await changesFromBase(repoPath, mergeBase, headSha)).keys()];
   const listed = await runGit(['ls-tree', '-r', '-z', '--name-only', headSha], repoPath, false);
@@ -363,7 +363,7 @@ async function mergedPaths(repoPath: string, mergeBase: string | null, headSha: 
  * reads arrives through the store's per-object fetch. Over
  * DIFF_BLOB_FETCH_MAX_BYTES nothing is prefetched.
  */
-async function ensureMergeObjects(repoPath: string, mergeBase: string | null, baseSha: string, headSha: string): Promise<void> {
+export async function ensureMergeObjects(repoPath: string, mergeBase: string | null, baseSha: string, headSha: string): Promise<void> {
   if (!mergeBase) return;
   await ensureCommitTrees(repoPath, [mergeBase, baseSha, headSha]);
   const [ours, theirs] = await Promise.all([
@@ -394,10 +394,17 @@ async function ensureMergeObjects(repoPath: string, mergeBase: string | null, ba
  * Run `git merge-tree --write-tree`. Exit 0 is a clean merge and exit 1 is a
  * conflict. Any other exit is a failure (an object the store could not
  * fetch, a bad ref) and must not read as "conflicts" with an empty list.
+ * `mergeBase` replaces the computed merge base (the revert, git/revert.ts).
  */
-async function runMergeTree(project: GitBackedProject, repoPath: string, baseRev: string, headRev: string) {
+export async function runMergeTree(
+  project: GitBackedProject,
+  repoPath: string,
+  baseRev: string,
+  headRev: string,
+  mergeBase?: string,
+) {
   const result = await runGitCapture(
-    ['merge-tree', '--write-tree', '--name-only', baseRev, headRev],
+    ['merge-tree', '--write-tree', '--name-only', ...(mergeBase ? [`--merge-base=${mergeBase}`] : []), baseRev, headRev],
     repoPath,
     project.gitAuthToken,
     undefined,

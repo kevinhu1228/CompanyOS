@@ -3,6 +3,7 @@ export type RuntimeSnapshotBuildSource =
   | 'project-create'
   | 'project-repository-replacement'
   | 'cr-merge'
+  | 'cr-revert'
   | 'manual'
   | 'background'
   | 'startup';

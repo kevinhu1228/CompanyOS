@@ -81,7 +81,8 @@ export function authGitPush(project: GitBackedProject, repoPath: string, args: s
   );
 }
 
-async function readRemoteBranchTip(
+/** The remote's tip of `branch`: null when it has none, undefined when the remote did not answer. */
+export async function readRemoteBranchTip(
   project: GitBackedProject,
   repoPath: string,
   branch: string,

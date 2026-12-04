@@ -85,7 +85,9 @@ async function refreshCrTips(input: {
         baseCommitSha: baseSha,
         updatedAt: new Date(),
       })
-      .where(eq(changeRequests.crId, cr.crId));
+      // Open only: a merge that lands between the read above and this write
+      // has recorded the base before the merge, which a revert reads.
+      .where(and(eq(changeRequests.crId, cr.crId), eq(changeRequests.status, 'open')));
   } catch (error) {
     // Repo unreachable or branch missing — leave the CR alone so the UI can
     // still render the metadata it has.

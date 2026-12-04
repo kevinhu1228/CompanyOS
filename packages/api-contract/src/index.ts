@@ -2875,6 +2875,18 @@ export const ChangeRequestSchema = z.object({
       retryable: z.boolean().optional(),
     })
     .optional(),
+  /** The commit that undid this request's merge on `base_ref`
+   *  (`POST .../change-requests/:crId/revert`). The request keeps
+   *  `status: 'merged'`. Absent when it was not reverted. A revert of one
+   *  merge records itself on every request that merge carried. */
+  revert: z
+    .object({
+      commit_sha: z.string(),
+      /** The user who reverted it. */
+      reverted_by: z.string(),
+      reverted_at: z.string(),
+    })
+    .optional(),
 });
 export type ChangeRequest = z.infer<typeof ChangeRequestSchema>;
 
