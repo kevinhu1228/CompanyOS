@@ -905,6 +905,10 @@ const catalog = {
           "name": "Change request auto-merge",
           "description": "A change request from an agent that holds the permission `project.config.automerge` merges by itself instead of waiting for a review. Kortix turns it on, one workspace at a time."
         },
+        "change_request_lifecycle": {
+          "name": "Change request lifecycle",
+          "description": "An agent cannot open a change request whose kortix.yaml does not validate or that conflicts with the base branch. The agent fixes its branch and opens it again. Kortix turns it on, one workspace at a time."
+        },
         "agent_rail": {
           "name": "Agent rail",
           "description": "On desktop, the rail lists the workspace, My Kortix and the primary agents, the shared pages (Review, All sessions, Drive, Apps, Goals) and Customize. An agent opens its own sidebar: New session, its settings right under it (Instructions, Triggers, Connectors, Skills, More) and its sessions."

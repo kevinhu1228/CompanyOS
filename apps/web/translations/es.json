@@ -1405,6 +1405,10 @@
           "name": "Fusión automática de solicitudes de cambio",
           "description": "Una solicitud de cambio de un agente con el permiso `project.config.automerge` se fusiona sola en lugar de esperar una revisión. Kortix lo activa, un espacio de trabajo a la vez."
         },
+        "change_request_lifecycle": {
+          "name": "Ciclo de vida de las solicitudes de cambio",
+          "description": "Un agente no puede abrir una solicitud de cambio cuyo kortix.yaml no es válido o que entra en conflicto con la rama base. El agente corrige su rama y la abre de nuevo. Kortix lo activa, un espacio de trabajo a la vez."
+        },
         "agent_rail": {
           "name": "Barra de agentes",
           "description": "En el escritorio, la barra muestra el espacio de trabajo, My Kortix y los agentes principales, las páginas compartidas (Revisar, Todas las sesiones, Drive, Apps, Objetivos) y Personalizar. Un agente abre su propia barra lateral: Nueva sesión, justo debajo su configuración (Instrucciones, Disparadores, Conectores, Habilidades, Más) y sus sesiones."

@@ -1405,6 +1405,10 @@
           "name": "Fusion automatique des demandes de modification",
           "description": "Une demande de modification d'un agent qui détient la permission `project.config.automerge` fusionne d'elle-même au lieu d'attendre une revue. Kortix l'active, un espace de travail à la fois."
         },
+        "change_request_lifecycle": {
+          "name": "Cycle de vie des demandes de modification",
+          "description": "Un agent ne peut pas ouvrir une demande de modification dont le kortix.yaml n'est pas valide ou qui entre en conflit avec la branche de base. L'agent corrige sa branche et l'ouvre à nouveau. Kortix l'active, un espace de travail à la fois."
+        },
         "agent_rail": {
           "name": "Barre des agents",
           "description": "Sur ordinateur, la barre liste l'espace de travail, My Kortix et les agents principaux, les pages partagées (Révision, Toutes les sessions, Drive, Apps, Objectifs) et Personnaliser. Un agent ouvre sa propre barre latérale : Nouvelle session, juste dessous ses réglages (Instructions, Déclencheurs, Connecteurs, Compétences, Plus) et ses sessions."

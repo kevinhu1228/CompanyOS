@@ -1405,6 +1405,10 @@
           "name": "Automatsko spajanje zahteva za izmenu",
           "description": "Zahtev za izmenu agenta koji ima dozvolu `project.config.automerge` spaja se sam umesto da čeka pregled. Kortix ga uključuje, jedan radni prostor po jedan."
         },
+        "change_request_lifecycle": {
+          "name": "Životni ciklus zahteva za izmenu",
+          "description": "Agent ne može da otvori zahtev za izmenu čiji kortix.yaml nije ispravan ili koji je u konfliktu sa osnovnom granom. Agent ispravlja svoju granu i ponovo ga otvara. Kortix ga uključuje, jedan radni prostor po jedan."
+        },
         "agent_rail": {
           "name": "Трака агената",
           "description": "На десктопу трака приказује радни простор, My Kortix и примарне агенте, заједничке странице (Преглед, Све сесије, Drive, Апликације, Циљеви) и Прилагоди. Агент отвара своју бочну траку: Нова сесија, одмах испод његова подешавања (Упутства, Окидачи, Конектори, Вештине, Више) и његове сесије."

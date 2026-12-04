@@ -107,8 +107,9 @@
  * The same state also serves INTERNAL-ONLY surfaces: not offered in Settings,
  * on by the operator default or per project by a Kortix operator on request.
  * Their 403 says "contact Kortix" instead of naming a toggle the caller cannot
- * see (gate.ts). `config_volume` and `change_request_automerge` are hidden today
- * (the Config Volume Plan, `.agents/skills/learnings/work/config-volume/README.md`);
+ * see (gate.ts). `config_volume`, `change_request_automerge` and
+ * `change_request_lifecycle` are hidden today (the Config Volume Plan,
+ * `.agents/skills/learnings/work/config-volume/README.md`);
  * the last one before them, `workspace_volume` (stateless sandboxes), graduated
  * on 2026-11-23.
  */
@@ -781,6 +782,32 @@ const FLAGS: readonly FeatureFlagDef[] = [
       '(projects/change-request-automerge.ts), and giving an agent that action needs a caller who holds it ' +
       '(agent config save and change request merge). Off: none of this runs and responses carry no auto_merge field. ' +
       'The same flag gates auto-merge on the config volume (plan task P4.4) until it graduates.',
+  },
+  {
+    key: 'change_request_lifecycle',
+    name: 'Change request lifecycle',
+    description:
+      'An agent cannot open a change request whose kortix.yaml does not validate or that conflicts with the base branch. The agent fixes its branch and opens it again. Kortix turns it on, one workspace at a time.',
+    stability: 'experimental',
+    available: () => true,
+    // Off everywhere: no environment switch. A project's own choice turns it on.
+    platformDefault: () => false,
+    // Internal-only, never a Settings toggle. A Kortix operator sets one
+    // project's choice (PUT /v1/admin/api/projects/:id/features). Hidden for the
+    // length of the Config Volume Plan (.agents/skills/learnings/work/config-volume/README.md).
+    // The change request rules for agent sessions: a request an agent can fix
+    // itself is refused at create (plan task P1.4). Plan task P1.5 adds one open
+    // request per session and the close after 7 days to the same flag. It
+    // graduates when the rollout of auto-merge ends (P1.10); after that the
+    // rules apply to every workspace.
+    catalogHidden: true,
+    enforcement: 'behavioral',
+    enforcementNote:
+      'BEHAVIORAL. ' + GENERIC_SURFACES_NOTE + ' On: a change request an agent session opens from its own branch is ' +
+      'refused before any row is written when its head conflicts with the base branch (409 MERGE_CONFLICT, ' +
+      '`conflicts`) or its kortix.yaml does not validate (422 MANIFEST_INVALID, `issues`) ' +
+      '(projects/change-request-lifecycle.ts). A check that cannot run lets the request through. A person\'s ' +
+      'create never changes. Off: no create runs these checks.',
   },
   {
     key: 'agent_vault',

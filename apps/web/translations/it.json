@@ -1405,6 +1405,10 @@
           "name": "Unione automatica delle richieste di modifica",
           "description": "Una richiesta di modifica di un agente con il permesso `project.config.automerge` viene unita da sola invece di aspettare una revisione. Kortix la attiva, uno spazio di lavoro alla volta."
         },
+        "change_request_lifecycle": {
+          "name": "Ciclo di vita delle richieste di modifica",
+          "description": "Un agente non può aprire una richiesta di modifica il cui kortix.yaml non è valido o che è in conflitto con il branch di base. L'agente corregge il suo branch e la apre di nuovo. Kortix la attiva, uno spazio di lavoro alla volta."
+        },
         "agent_rail": {
           "name": "Barra degli agenti",
           "description": "Su desktop, la barra elenca il workspace, My Kortix e gli agenti principali, le pagine condivise (Revisione, Tutte le sessioni, Drive, App, Obiettivi) e Personalizza. Un agente apre la propria barra laterale: Nuova sessione, subito sotto le sue impostazioni (Istruzioni, Trigger, Connettori, Skill, Altro) e le sue sessioni."

@@ -1,5 +1,6 @@
 /**
- * An internal-only feature flag (`catalogHidden`: `config_volume`, `change_request_automerge`) is written by a
+ * An internal-only feature flag (`catalogHidden`: `config_volume`, `change_request_automerge`,
+ * `change_request_lifecycle`) is written by a
  * platform operator only: `PATCH /v1/projects/:id/features` answers 403
  * `feature_operator_only` to a project owner. Flows that need a flag set as
  * the operator go through the operator route as the run-scoped platform admin.
