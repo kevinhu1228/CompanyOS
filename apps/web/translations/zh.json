@@ -1405,6 +1405,10 @@
           "name": "变更请求自动合并",
           "description": "拥有 `project.config.automerge` 权限的智能体提交的变更请求会自动合并，无需等待审核。由 Kortix 按工作区逐个开启。"
         },
+        "change_request_lifecycle": {
+          "name": "变更请求生命周期",
+          "description": "当智能体的变更请求中 kortix.yaml 未通过校验，或其分支与基础分支冲突时，Kortix 会拒绝该请求。智能体修复分支后重新打开请求。由 Kortix 按工作区逐个开启。"
+        },
         "agent_rail": {
           "name": "智能体栏",
           "description": "在桌面端，侧栏列出工作区、My Kortix 和主要智能体、共享页面（审阅、所有会话、Drive、应用、目标）以及自定义。点击智能体会打开它自己的侧边栏：新建会话，紧接其下是它的设置（指令、触发器、连接器、技能、更多），然后是它的会话。"

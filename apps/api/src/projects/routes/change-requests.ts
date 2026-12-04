@@ -33,6 +33,7 @@ import {
 } from '../lib/access';
 import { assertAgentScope, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { autoMergeChangeRequest, createAutomergeBudgetMs } from '../change-request-automerge';
+import { changeRequestCreateRefusal } from '../change-request-lifecycle';
 import { resolveFeatureFlag } from '../../feature-flags/registry';
 import { resolveChangeRequestBase, resolveChangeRequestOrigin } from '../change-request-policy';
 import { PROJECT_ACTIONS } from '../../iam';
@@ -187,7 +188,7 @@ export function registerChangeRequestsRoutes(): void {
       tags: ['change-requests'],
       summary: 'Open a change request',
       description:
-        'Open a change request from a branch.',
+        'Open a change request from a branch. A request an agent session opens can be refused before it is written: 409 `MERGE_CONFLICT` (`conflicts`) when the branch conflicts with its base, 422 `MANIFEST_INVALID` (`issues`) when its kortix.yaml does not validate.',
       ...auth,
       request: {
         params: z.object({ workspaceId: z.string() }),
@@ -201,7 +202,7 @@ export function registerChangeRequestsRoutes(): void {
       },
       responses: {
         201: json(ChangeRequestSchema, 'The created change request'),
-        ...errors(400, 403, 404, 422, 500),
+        ...errors(400, 403, 404, 409, 422, 500),
       },
     }),
     async (c) => {
@@ -296,8 +297,9 @@ export function registerChangeRequestsRoutes(): void {
       let baseSha: string | null = null;
       let headSha: string | null = null;
       let headAhead: boolean;
+      let projectForGit: Awaited<ReturnType<typeof withProjectGitAuth>> | null = null;
       try {
-        const projectForGit = await withProjectGitAuth(loaded.row);
+        projectForGit = await withProjectGitAuth(loaded.row);
         const aheadState = await resolveBranchAheadState(projectForGit, baseRef, headRef);
         baseSha = aheadState.baseSha;
         headSha = aheadState.headSha;
@@ -322,22 +324,38 @@ export function registerChangeRequestsRoutes(): void {
         );
       }
 
-      // Auto-merge applies only to a request the session's own credential
-      // opened from the session's own branch while the flag is on: the marker
-      // is that proof. A person who names a session as the origin never gets
-      // it, nor does a request from any other branch (what is on it is not
-      // the session's own work). The run reads the token this request
+      // Auto-merge and the create checks apply only to a request the
+      // session's own credential opened from the session's own branch. A
+      // person who names a session as the origin never gets either, nor does
+      // a request from any other branch (what is on it is not the session's
+      // own work). The auto-merge run reads the token this request
       // authenticated with, by id: never one named in the body.
       const tokenId = (c.get('iamTokenId') as string | undefined) ?? null;
-      const automergeOrigin =
-        actorIsSession &&
-        originSessionId &&
-        tokenId &&
-        sessionBranch !== null &&
-        headRef === sessionBranch &&
-        resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge')
+      const ownSessionRequest =
+        actorIsSession && originSessionId && tokenId && sessionBranch !== null && headRef === sessionBranch
           ? originSessionId
           : null;
+      // The change request rules for agent sessions (change-request-lifecycle.ts):
+      // with the project flag `change_request_lifecycle` on, a head that
+      // conflicts with the base (409 `MERGE_CONFLICT`) or a kortix.yaml that
+      // does not validate (422 `MANIFEST_INVALID`) refuses the request here,
+      // before any row exists and before auto-merge. A check that cannot run
+      // lets the request through.
+      if (
+        ownSessionRequest &&
+        projectForGit &&
+        baseSha &&
+        headSha &&
+        resolveFeatureFlag(loaded.row.metadata, 'change_request_lifecycle')
+      ) {
+        const refused = await changeRequestCreateRefusal({ project: projectForGit, baseRef, headRef, baseSha, headSha });
+        if (refused) return c.json(refused.body, refused.status);
+      }
+      // With `change_request_automerge` on, the row carries the auto-merge
+      // marker: the proof that the session's own credential opened it from
+      // the session's own branch.
+      const automergeOrigin =
+        ownSessionRequest && resolveFeatureFlag(loaded.row.metadata, 'change_request_automerge') ? ownSessionRequest : null;
       // Atomically allocate the next per-project number and insert, retrying
       // on a unique-constraint collision (only happens under racing opens).
       const inserted = await insertChangeRequest({

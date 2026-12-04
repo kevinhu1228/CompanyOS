@@ -14,6 +14,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `GatewayBudgetsResponse.groups`: the account groups a budget manager can cap, empty for anyone
   else. The new fields are optional: an older API does not send them.
 
+### Added (feature flag `change_request_lifecycle`; additive)
+- `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `change_request_lifecycle`: the change-request
+  rules for agent sessions. With it on, a request an agent session opens on its own branch is
+  refused at create when its `kortix.yaml` does not validate (`422 MANIFEST_INVALID`, with
+  `issues`) or when it conflicts with its base (`409 MERGE_CONFLICT`, with `conflicts`). No
+  request is written. A person's create does not change. Operator-only and off by default; the
+  API lists it only while it is on. `KortixProject.experimental.change_request_lifecycle`
+  carries it.
+
 ### Added (feature flags `config_volume` and `change_request_automerge`; additive)
 - `FeatureFlagKey` and `FEATURE_FLAG_KEYS` gain `config_volume`: the workspace config on one
   versioned Platinum volume. Operator-only and off by default; the API lists it only while it is

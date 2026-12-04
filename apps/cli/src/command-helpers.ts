@@ -814,6 +814,22 @@ function issueLines(err: unknown): string {
   return lines.join('');
 }
 
+/** The most conflicting files a refusal prints before it says how many more. */
+const CONFLICT_LINE_LIMIT = 20;
+
+/**
+ * The files a 409 `MERGE_CONFLICT` lists (`conflicts`): one indented line each,
+ * at most `CONFLICT_LINE_LIMIT`, then how many more.
+ */
+function conflictLines(err: unknown): string {
+  const conflicts = (err as { details?: { conflicts?: unknown } } | null)?.details?.conflicts;
+  if (!Array.isArray(conflicts)) return '';
+  const files = conflicts.filter((file): file is string => typeof file === 'string');
+  const lines = files.slice(0, CONFLICT_LINE_LIMIT).map((file) => `    ${file}\n`);
+  if (files.length > CONFLICT_LINE_LIMIT) lines.push(`    … ${files.length - CONFLICT_LINE_LIMIT} more\n`);
+  return lines.join('');
+}
+
 /** True when an API refusal carries `code`, from the CLI client (`.body`) or an SDK handle (`.code`). */
 function hasApiErrorCode(err: unknown, code: string): boolean {
   if (!err || typeof err !== 'object') return false;
@@ -904,6 +920,8 @@ export function surfaceApiError(err: unknown): number {
       // A typed route's 400 says only "Validation failed": the issues name
       // the field and the rule (`models: Too big: expected array to have <=50 items`).
       process.stderr.write(issueLines(err));
+      // A 409 MERGE_CONFLICT names the files to resolve.
+      process.stderr.write(conflictLines(err));
       // A remediation-bearing body (the webhook-secret 409s, e.g.) names the
       // fix — print it, or the status line is all the reader gets and the
       // actual command hides in `--help` prose.

@@ -988,6 +988,163 @@ flow(
 );
 
 /**
+ * CR-19 — an agent session's change request that it can fix itself is refused
+ * at create (Config Volume P1.4). With the project flag
+ * `change_request_lifecycle` on, a request an agent session opens from its own
+ * branch answers 422 `MANIFEST_INVALID` when the kortix.yaml the merge would
+ * land does not validate, and 409 `MERGE_CONFLICT` when the branch conflicts
+ * with main. No request is written. After the fix the same create answers 201.
+ * A person's create never runs these checks, and with the flag off both
+ * mistakes create a request.
+ */
+flow(
+  "CR-19",
+  {
+    domain: "change-requests",
+    requires: ["database"],
+    timeoutMs: 300_000,
+    routes: [
+      ...CR_GUARD_ROUTES,
+      "PUT /v1/admin/api/projects/:id/features",
+      "GET /v1/workspaces/:projectId/change-requests",
+      "POST /v1/workspaces/:projectId/change-requests/:crId/close",
+    ],
+  },
+  async (ctx) => {
+    if (ctx.env.target !== "local") return; // the manifest is committed straight to the bare repository
+    const { writeFile } = await import("node:fs/promises");
+    const w = await crGuardWorld(ctx, "CR-19", { connectors: [] });
+    const cli = new CliSandbox("cr19-cli");
+    const agentEnv = { KORTIX_TOKEN: w.builder.secret, KORTIX_PROJECT_ID: w.project.id, KORTIX_API_URL: ctx.env.apiUrl };
+    const cliOpen = (title: string) => cli.run(["cr", "open", "--head", w.builder.sessionId, "--title", title], { env: agentEnv });
+    const crPath = "/v1/workspaces/:projectId/change-requests";
+    const head = w.builder.sessionId;
+    const manifest = crManifest([]);
+    const invalid = manifest.replace("  kortix: {}", "  kortix:\n    model: 42");
+    type Cr = { cr_id: string; number: number; status: string };
+    type Refusal = { error: string; code: string; issues?: Array<{ path: string; message: string }>; issue_count?: number; conflicts?: string[] };
+    const open = (client: typeof w.builder.client, title: string) => client.post(crPath, { title, head_ref: head }, { params: w.params });
+    /** The change requests the builder's session opened, every status. */
+    const sessionRequests = async () => {
+      const r = await w.world.owner.get(crPath, { params: w.params, query: { origin_session_id: head } });
+      r.status(200);
+      return r.json<{ change_requests: Cr[] }>().change_requests;
+    };
+    const close = async (crId: string) => (await w.world.owner.post(`${crPath}/:crId/close`, {}, { params: { ...w.params, crId } })).status(200);
+    const commitAll = async (message: string) => {
+      await w.agentGit(["add", "-A"]);
+      await w.agentGit(["-c", "user.name=builder", "-c", "user.email=builder@example.test", "commit", "-q", "-m", message]);
+    };
+    let oldMain = "";
+    try {
+      await ctx.step("the platform operator turns change_request_lifecycle on → 200", async () => {
+        const r = await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", true);
+        if (r.enabled !== true) throw new Error(`flag ${JSON.stringify(r)}`);
+      });
+
+      await ctx.step("`builder` pushes a kortix.yaml that does not validate and opens a change request → 422 MANIFEST_INVALID with the issues and the fix; no request is written", async () => {
+        await w.fromMain();
+        oldMain = (await w.agentGit(["rev-parse", "HEAD"])).trim();
+        await writeFile(w.path("kortix.yaml"), invalid);
+        await writeFile(w.path("notes.md"), "one\n");
+        await w.pushBranch("feat: notes and a broken manifest");
+        const before = (await sessionRequests()).length;
+        const r = await open(w.builder.client, "Broken manifest");
+        r.status(422).body().has("$.code", "MANIFEST_INVALID");
+        const body = r.json<Refusal>();
+        if (!body.issues?.some((issue) => issue.path.includes("kortix")) || (body.issue_count ?? 0) < 1) throw new Error(`no issue names the agent: ${JSON.stringify(body)}`);
+        if (!body.error.includes("fix it on your branch, push, and open the change request again")) throw new Error(`no fix in: ${body.error}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` on the same branch exits 1 and prints the sentence and the issue; no request is written", async () => {
+        const before = (await sessionRequests()).length;
+        const res = await cliOpen("Broken manifest");
+        if (res.exitCode !== 1) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        if (!res.stderr.includes("HTTP 422: ") || !res.stderr.includes("fix it on your branch, push, and open the change request again")) throw new Error(`stderr: ${res.stderr}`);
+        if (!/agents\.kortix\.model: /.test(res.stderr)) throw new Error(`no issue line: ${res.stderr}`);
+        if (res.stdout.includes("Opened")) throw new Error(`stdout: ${res.stdout}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("`builder` fixes kortix.yaml, pushes and opens again → 201 open; OWNER merges it → main has notes.md", async () => {
+        await writeFile(w.path("kortix.yaml"), manifest);
+        await w.pushBranch("fix: manifest");
+        const r = await open(w.builder.client, "Notes");
+        r.status(201).body().has("$.status", "open");
+        (await w.merge(w.world.owner, r.json<Cr>().cr_id)).status(200);
+        if ((await w.mainFile("notes.md")) !== "one\n") throw new Error("main lacks notes.md");
+      });
+
+      await ctx.step("`builder` rebuilds its branch from the earlier main with its own notes.md and opens → 409 MERGE_CONFLICT naming notes.md and the fix; no request is written", async () => {
+        await w.agentGit(["reset", "-q", "--hard", oldMain]);
+        await writeFile(w.path("notes.md"), "two\n");
+        await w.pushBranch("docs: notes two");
+        const before = (await sessionRequests()).length;
+        const r = await open(w.builder.client, "Conflict");
+        r.status(409).body().has("$.code", "MERGE_CONFLICT");
+        const body = r.json<Refusal>();
+        if (JSON.stringify(body.conflicts) !== JSON.stringify(["notes.md"])) throw new Error(`conflicts ${JSON.stringify(body)}`);
+        if (!body.error.includes("resolve these files, push, and open the change request again")) throw new Error(`no fix in: ${body.error}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("the real CLI as the agent: `kortix cr open` on the conflicting branch exits 1 and prints the sentence, then notes.md; no request is written", async () => {
+        const before = (await sessionRequests()).length;
+        const res = await cliOpen("Conflict");
+        if (res.exitCode !== 1) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        if (!res.stderr.includes("HTTP 409: ") || !res.stderr.includes("resolve these files, push, and open the change request again")) throw new Error(`stderr: ${res.stderr}`);
+        if (!res.stderr.split("\n").some((line) => line.trim() === "notes.md")) throw new Error(`no file line: ${res.stderr}`);
+        if ((await sessionRequests()).length !== before) throw new Error("a refused create wrote a request");
+      });
+
+      await ctx.step("OWNER opens a change request from the same conflicting branch → 201 open: a person's create runs no check", async () => {
+        const r = await open(w.world.owner, "Person");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+
+      await ctx.step("`builder` merges main into its branch, resolves notes.md, pushes and opens again with the real CLI → exit 0, Opened CR, one open request", async () => {
+        await w.agentGit(["fetch", "-q", "origin", "main"]);
+        await git(["-c", "user.name=builder", "-c", "user.email=builder@example.test", "merge", "origin/main"], { cwd: w.work, expectFailure: true });
+        await writeFile(w.path("notes.md"), "one\ntwo\n");
+        await commitAll("merge main");
+        await w.agentGit(["push", "-q", "origin", `HEAD:refs/heads/${head}`]);
+        const res = await cliOpen("Resolved");
+        if (res.exitCode !== 0 || !res.stdout.includes("Opened CR #")) throw new Error(`exit ${res.exitCode}: ${res.all.slice(0, 500)}`);
+        const resolved = (await sessionRequests()).filter((cr) => cr.status === "open");
+        if (resolved.length !== 1) throw new Error(`open requests ${JSON.stringify(resolved)}`);
+        await close(resolved[0]!.cr_id);
+      });
+
+      await ctx.step("the operator turns the flag off; `builder` opens with a kortix.yaml that does not validate → 201 open", async () => {
+        await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", false);
+        await w.fromMain();
+        await writeFile(w.path("kortix.yaml"), invalid);
+        await writeFile(w.path("notes-off.md"), "flag off\n");
+        await w.pushBranch("feat: broken manifest, flag off");
+        const r = await open(w.builder.client, "Flag off, broken manifest");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+
+      await ctx.step("with the flag off, `builder` opens a branch that conflicts with main → 201 open", async () => {
+        await w.agentGit(["reset", "-q", "--hard", oldMain]);
+        await writeFile(w.path("notes.md"), "three\n");
+        await w.pushBranch("docs: notes three");
+        const r = await open(w.builder.client, "Flag off, conflict");
+        r.status(201).body().has("$.status", "open");
+        await close(r.json<Cr>().cr_id);
+      });
+    } finally {
+      await setFeatureAsOperator(ctx, w.project.id, "change_request_lifecycle", null).catch(() => undefined);
+      cli.dispose();
+      await w.close();
+    }
+  },
+);
+
+/**
  * CR-20 — a merged change request reverts (Config Volume P1.6). The revert
  * adds one commit to the base branch that takes back exactly what the merge
  * brought in, on top of the branch as it is now: a later commit stays. The

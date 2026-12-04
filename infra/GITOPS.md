@@ -101,6 +101,11 @@ value counts as unset. No deployment sets the variable.
 The per-project flag `change_request_automerge` is operator-only and off by default.
 It has no environment switch. No feature code reads it yet.
 
+The per-project flag `change_request_lifecycle` is operator-only and off by default.
+It has no environment switch. On, a change request an agent session opens is
+refused at create when its `kortix.yaml` does not validate or it conflicts with
+its base branch.
+
 ### Stateless sandboxes
 
 Stateless sandboxes are the default since 2026-11-23 (the `workspace_volume`

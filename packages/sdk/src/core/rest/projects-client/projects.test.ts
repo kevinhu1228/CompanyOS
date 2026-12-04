@@ -1054,6 +1054,7 @@ test('FEATURE_FLAG_KEYS lists every flag key exactly once', () => {
     'agent_rail',
     'config_volume',
     'change_request_automerge',
+    'change_request_lifecycle',
     'agent_vault',
     'agent_payments',
   ];
