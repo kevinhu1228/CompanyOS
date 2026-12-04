@@ -2117,6 +2117,11 @@ export const projectSessions = kortixSchema.table(
     spaceId: uuid('space_id'),
     // The session group it is filed in (`session_groups`). null = no group.
     groupId: uuid('group_id'),
+    // When a person other than the creator could first reach the session: its
+    // sharing, a Space, or a session up its chain of starters. Set once by the
+    // API (drives/session-reach.ts), never cleared, never written by a client.
+    // Set: the session never mounts its creator's personal folders again.
+    reachedByOthersAt: timestamp('reached_by_others_at', { withTimezone: true }),
     // Backend-only per-session secrets allowlist (KaaB): a list of project-secret
     // IDENTIFIERS this session may receive. Set ONLY by a backend-origin caller
     // at create; immutable afterward. Semantics are pure NARROWING — the injected

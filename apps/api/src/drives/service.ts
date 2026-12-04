@@ -77,6 +77,9 @@ import {
   type VolumeInfo,
 } from './volumes';
 import { isDriveSyncBox } from './sync';
+import { REACHED_BY_OTHERS, STARTER_DEPTH, STARTER_OF, markReachedSessions, sessionReachLockKey } from './session-reach';
+
+export { SESSION_REACH_LOCK } from './session-reach';
 import { moveFolderGrants } from './queries';
 import {
   PROJECT_FOLDER_DIR,
@@ -958,62 +961,16 @@ export interface SessionFacts {
   origin: string;
   agentName: string;
   metadata: unknown;
-  /** Another person reaches the session through the sessions that started it or a Space (`REACHED_BY_OTHERS`). Absent: no. */
+  /** Another person reaches the session through the sessions that started it or a Space, or did once (`REACHED_BY_OTHERS`). Absent: no. */
   reachedByOthers?: boolean;
+  /** When another person could first reach the session (`reached_by_others_at`, ./session-reach.ts). Set: never personal again. Absent: not marked. */
+  reachedByOthersAt?: Date | string | null;
 }
-
-/** The session that started a session row aliased `a`, or null. */
-const STARTER_OF = (a: string) => `coalesce(${a}.parent_session_id, ${a}.metadata->>'spawned_by_session')`;
-
-/** How many starters up a walk of the started sessions goes: a chain longer than this is never made, and a cycle ends here. */
-const STARTER_DEPTH = 32;
-
-/**
- * SQL over a session row aliased `s`: a person other than the session's
- * creator reaches it through the chain of sessions that started it (the
- * session, its starter, the starter's starter, up to the root):
- * - a session that started it is not private: whoever may prompt that
- *   session prompts its agent, and the agent prompts the sessions it started;
- * - the Space of one of them is seen by another person. A Space shares the
- *   sessions in it, and the sessions they started, with everyone who sees it
- *   (shared/session-group-access.ts): a `project` Space, a Space another
- *   person created, or one shared with another person. Counted whatever
- *   `session_groups` says: a Space that shares nothing while the flag is off
- *   shares again when it is turned on, and nothing follows that flip.
- * The session's own `visibility` is not read here (`isPersonalSession` does).
- */
-const REACHED_BY_OTHERS = sql.raw(`exists (
-  with recursive chain(session_id, starter, visibility, group_id, depth) as (
-    select s.session_id, ${STARTER_OF('s')}, s.visibility::text, s.group_id, 0
-    union all
-    select p.session_id, ${STARTER_OF('p')}, p.visibility::text, p.group_id, c.depth + 1
-      from chain c
-      join kortix.project_sessions p on p.project_id = s.project_id and p.session_id = c.starter
-     where c.depth < ${STARTER_DEPTH})
-  select 1 from chain c
-   where (c.depth > 0 and c.visibility <> 'private')
-      or exists (select 1 from kortix.project_session_groups g
-                  where g.project_id = s.project_id
-                    and g.group_id = c.group_id
-                    and (g.visibility = 'project'
-                         or g.created_by is distinct from s.created_by
-                         or exists (select 1 from kortix.project_session_group_members m
-                                     where m.group_id = g.group_id and m.user_id is distinct from s.created_by))))`);
 
 /** A session row aliased `s`, as {@link SessionFacts}. */
 const SESSION_FACT_COLUMNS = sql.raw(
-  `s.project_id as "projectId", s.created_by as "createdBy", s.visibility, s.origin, s.agent_name as "agentName", s.metadata`,
+  `s.project_id as "projectId", s.created_by as "createdBy", s.visibility, s.origin, s.agent_name as "agentName", s.metadata, s.reached_by_others_at as "reachedByOthersAt"`,
 );
-
-/**
- * Prefix of a project's reach lock, an advisory lock keyed by project. A write
- * that lets more people reach the project's sessions holds it until it commits
- * (`widenSessionReach`), so two such writes never overlap. A mount pass that
- * can add a person's folder to a box waits on it before it reads the session
- * (`sessionFacts`).
- */
-export const SESSION_REACH_LOCK = 'session-reach:';
-const sessionReachLockKey = (projectId: SQL) => sql`hashtextextended(${SESSION_REACH_LOCK} || ${projectId}, 0)`;
 
 /**
  * The session's facts. `lock`: first one statement waits until no write that
@@ -1049,10 +1006,12 @@ const CHAT_SOURCES = new Set(['slack', 'teams', 'bot']);
 
 /**
  * A session a person started for themselves: started by a user (not a
- * trigger, schedule, backend, chat channel or Bot chat), still private, in no
- * Space another person sees, started by no session that is not private or that
- * sits in such a Space, up to the root (`REACHED_BY_OTHERS`), and booted by
- * that same person. Only such a
+ * trigger, schedule, backend, chat channel or Bot chat), still private, never
+ * reached by another person (`reached_by_others_at`, ./session-reach.ts: once
+ * another person could reach it, its folders never come back), in no Space
+ * another person sees, started by no session that is not private, marked or
+ * in such a Space, up to the root (`REACHED_BY_OTHERS`), and booted by that
+ * same person. Only such a
  * session mounts that person's folder and what was shared with them. A child a
  * Bot session starts is never personal either (`botSessionFolder`, checked
  * where the session's Bot is known: `planSessionDrives`, `sessionFilesScopeFor`,
@@ -1061,6 +1020,8 @@ const CHAT_SOURCES = new Set(['slack', 'teams', 'bot']);
 export function isPersonalSession(session: SessionFacts | null, bootingUserId: string | null): boolean {
   if (!session || !session.createdBy) return false;
   if (session.origin !== 'user' || session.visibility !== 'private') return false;
+  // Another person could reach it once: their turn may have left code and files in its box.
+  if (session.reachedByOthersAt) return false;
   if (session.reachedByOthers) return false;
   const source = (session.metadata as Record<string, unknown> | null)?.source;
   if (typeof source === 'string' && CHAT_SOURCES.has(source)) return false;
@@ -2710,6 +2671,8 @@ export type ReachScope = { sessionAndStarted: string; projectId: string } | { gr
 
 /** Rolls back a write that left a box with a person's folders in a session that is no longer that person's own. */
 const KEEPS_PERSONAL_FOLDERS = Symbol('keeps-personal-folders');
+/** Rolls back a write whose sessions go on past `STARTER_DEPTH` down: not all of them can be marked and looked at. */
+const SCOPE_TOO_DEEP = Symbol('scope-too-deep');
 
 /**
  * A write that lets more people reach sessions: a session's sharing, its
@@ -2721,7 +2684,10 @@ const KEEPS_PERSONAL_FOLDERS = Symbol('keeps-personal-folders');
  * person's own has a box that records one of those folders, or that a mount
  * pass changes at this moment, the transaction rolls back: each such box loses
  * the folders under its mount lease (`detachPersonalMounts`), and the write
- * runs again. A pass that adds a folder to a box reads its session after that
+ * runs again. Each session in `scope` that another person now reaches carries
+ * the mark (`markReachedSessions`) from this write on, even after the reach
+ * ends. A write whose sessions go on past `STARTER_DEPTH` down is not made:
+ * null. A pass that adds a folder to a box reads its session after that
  * lock (`sessionFacts`): a pass that took its box after the look reads the
  * write. Two such writes in one project run one after the other, so each one
  * reads the other's result (a Space shared while a session is filed into it).
@@ -2740,11 +2706,15 @@ export async function widenSessionReach<T>(scope: ReachScope, write: () => Promi
       return await withDbTransaction(async () => {
         await db.execute(sql`select pg_advisory_xact_lock(${sessionReachLockKey(projectId)})`);
         const value = await write();
+        if (await scopeGoesTooDeep(scope)) throw SCOPE_TOO_DEEP;
+        // Every session the write lets another person reach carries the mark from now on, after the write too.
+        await markReachedSessions(db, sql`select session_id from reached`, reachScopeCte(scope));
         keeping = await boxesKeepingPersonalFolders(scope);
         if (keeping.length) throw KEEPS_PERSONAL_FOLDERS;
         return { value };
       });
     } catch (err) {
+      if (err === SCOPE_TOO_DEEP) return null;
       if (err !== KEEPS_PERSONAL_FOLDERS) throw err;
     }
     for (const box of keeping) {
@@ -2764,21 +2734,42 @@ const WIDEN_REACH_TRY_MS = 30_000;
 type ReachBox = { sandboxId: string; sessionId: string };
 
 /**
- * In `widenSessionReach`'s transaction, after its write: the boxes of the
- * sessions in `scope` that are no longer their person's own and that record
- * one of that person's folders, or that a mount pass changes now (it may be
- * recording one).
+ * The sessions of `scope` as a `with recursive reached(session_id, depth)`
+ * clause: its roots at depth 0, the sessions each one started below, down to
+ * `STARTER_DEPTH`.
  */
-async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[]> {
+function reachScopeCte(scope: ReachScope): SQL {
   const roots = 'sessionAndStarted' in scope ? sql`r.session_id = ${scope.sessionAndStarted}` : sql`r.group_id = ${scope.groupId}::uuid`;
-  const rows = (await db.execute(sql`
+  return sql`
     with recursive reached(session_id, depth) as (
       select r.session_id, 0 from kortix.project_sessions r where r.project_id = ${scope.projectId}::uuid and ${roots}
       union all
       select c.session_id, t.depth + 1
         from reached t
         join kortix.project_sessions c on c.project_id = ${scope.projectId}::uuid and ${sql.raw(STARTER_OF('c'))} = t.session_id
-       where t.depth < ${STARTER_DEPTH})
+       where t.depth < ${STARTER_DEPTH})`;
+}
+
+/** A session of `scope` at `STARTER_DEPTH` started another session: the walk down did not reach the end. */
+async function scopeGoesTooDeep(scope: ReachScope): Promise<boolean> {
+  const rows = (await db.execute(sql`
+    ${reachScopeCte(scope)}
+    select exists (
+      select 1 from reached t
+        join kortix.project_sessions c on c.project_id = ${scope.projectId}::uuid and ${sql.raw(STARTER_OF('c'))} = t.session_id
+       where t.depth = ${STARTER_DEPTH}) as "tooDeep"`)) as unknown as Array<{ tooDeep: boolean }>;
+  return rows[0]?.tooDeep === true;
+}
+
+/**
+ * In `widenSessionReach`'s transaction, after its write: the boxes of the
+ * sessions in `scope` that are no longer their person's own and that record
+ * one of that person's folders, or that a mount pass changes now (it may be
+ * recording one).
+ */
+async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[]> {
+  const rows = (await db.execute(sql`
+    ${reachScopeCte(scope)}
     select ${SESSION_FACT_COLUMNS}, ${REACHED_BY_OTHERS} as "reachedByOthers", s.session_id as "sessionId",
            b.sandbox_id as "sandboxId", b.metadata as "boxMetadata", ${leaseLiveIn(sql.raw('b.metadata'))} as "passRunning"
       from kortix.project_sessions s
@@ -2797,7 +2788,8 @@ async function boxesKeepingPersonalFolders(scope: ReachScope): Promise<ReachBox[
  * is not written, and the session stays private. Once shared, the session and
  * the sessions it started are no longer personal (`REACHED_BY_OTHERS`: whoever
  * prompts the session prompts its agent, which prompts the sessions it
- * started), and their next boxes mount none of them.
+ * started), and their next boxes mount none of them, even after the share is
+ * withdrawn: each of them carries the mark (./session-reach.ts).
  */
 export async function detachPersonalDrives(projectId: string, sessionId: string, share: () => Promise<void>): Promise<boolean> {
   return (await widenSessionReach({ sessionAndStarted: sessionId, projectId }, share)) !== null;

@@ -15,6 +15,14 @@ import { groupRows } from '../iam/group-read';
 import { resolveAgentRunAttribution } from './session-lifecycle/actor';
 import { triggerSessionAccessToVisibility } from './trigger-session-access-policy';
 
+/**
+ * A shared trigger session carries the reach mark (drives/session-reach.ts):
+ * set once, kept when it is made private again.
+ */
+function markWhenShared(visibility: string) {
+  return visibility === 'private' ? undefined : sql`coalesce(${projectSessions.reachedByOthersAt}, now())`;
+}
+
 export {
   PRIVATE_TRIGGER_SESSION_ACCESS,
   parseTriggerSessionAccess,
@@ -219,6 +227,7 @@ export async function setTriggerSessionAccess(input: {
         .update(projectSessions)
         .set({
           visibility: triggerSessionAccessToVisibility(input.access),
+          reachedByOthersAt: markWhenShared(triggerSessionAccessToVisibility(input.access)),
           updatedAt: new Date(),
         })
         .where(inArray(projectSessions.sessionId, sessionIds));
@@ -335,6 +344,7 @@ export async function applyTriggerSessionAccess(input: {
         metadata: sql`${projectSessions.metadata} || ${JSON.stringify(readerMetadata)}::jsonb`,
         createdBy: serviceAccountId,
         visibility: triggerSessionAccessToVisibility(access),
+        reachedByOthersAt: markWhenShared(triggerSessionAccessToVisibility(access)),
         updatedAt: new Date(),
       })
       .where(eq(projectSessions.sessionId, input.sessionId));

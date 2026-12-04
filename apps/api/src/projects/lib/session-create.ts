@@ -144,6 +144,7 @@ import { childSessionLimitRefusal } from './child-session-limit';
 import type { SessionInvocationSource } from '../session-lifecycle/types';
 import { captureProductEvent } from '../../shared/product-analytics';
 import type { AnalyticsSource } from '../../middleware/analytics-source';
+import { markSessionReachedAtCreate } from '../../drives/session-reach';
 /** Every status a failed create answers with. Routes that create a session
  *  declare these, so the published spec lists them. */
 export const SESSION_CREATE_ERROR_STATUSES = [400, 402, 403, 404, 409, 429, 500, 503] as const;
@@ -1704,6 +1705,10 @@ async function insertSessionAndBindings(
     })
     .returning();
   if (!row) throw new Error('Session insert returned no row');
+  // Same transaction as the insert, before any box boots: a session another
+  // person can reach from birth (shared, in a Space another person sees,
+  // started by a reached session) never mounts its creator's personal folders.
+  row.reachedByOthersAt = await markSessionReachedAtCreate(tx, projectId, sessionId);
   if (typeof body.fork_from_session_id === 'string') {
     await copySessionLog(tx, { sourceId: body.fork_from_session_id, sessionId, projectId, accountId });
   }

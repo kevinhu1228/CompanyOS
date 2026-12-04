@@ -36,6 +36,7 @@ function fakeSessionRow(sessionId: string): ProjectSessionRow {
     initiatorId: null,
     spaceId: null,
     groupId: null,
+    reachedByOthersAt: null,
     secretsAllowlist: null,
     requiredConnectors: null,
     connectorBindingsInheritUnbound: false,

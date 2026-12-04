@@ -23,6 +23,12 @@ describe('sessionFilesScope', () => {
     expect(sessionFilesScope({ ...own, createdBy: null, origin: 'trigger' }, ANA)).toBe('session');
   });
 
+  test('a private session another person could reach once (marked) never uses Files as her again', () => {
+    expect(sessionFilesScope({ ...own, reachedByOthers: false, reachedByOthersAt: new Date('2026-12-04T00:00:00.000Z') }, ANA)).toBe('session');
+    expect(sessionFilesScope({ ...own, reachedByOthers: false, reachedByOthersAt: '2026-12-04T00:00:00.000Z' }, ANA)).toBe('session');
+    expect(sessionFilesScope({ ...own, reachedByOthers: false, reachedByOthersAt: null }, ANA)).toBe('person');
+  });
+
   test('another person prompting her session never gets her folders', () => {
     expect(sessionFilesScope(own, BOB)).toBe('session');
     expect(sessionFilesScope(own, null)).toBe('session');

@@ -431,7 +431,10 @@ export type SessionSharingExecutor = Pick<Database, 'update' | 'delete' | 'inser
 /** Persist a session's sharing: set visibility + replace its grants. `executor`: default `db`. */
 export async function setSessionSharing(sessionId: string, intent: SharingIntent, executor: SessionSharingExecutor = db): Promise<void> {
   const { visibility, grants } = sessionIntentToVisibility(intent);
-  await executor.update(projectSessions).set({ visibility, metadata: sql`${projectSessions.metadata} - 'trigger_session_readers'`, updatedAt: new Date() }).where(eq(projectSessions.sessionId, sessionId));
+  // Shared: another person can reach the session from now on, so it carries the
+  // mark (drives/session-reach.ts). Set once; making it private again keeps it.
+  const reachedByOthersAt = visibility === 'private' ? undefined : sql`coalesce(${projectSessions.reachedByOthersAt}, now())`;
+  await executor.update(projectSessions).set({ visibility, reachedByOthersAt, metadata: sql`${projectSessions.metadata} - 'trigger_session_readers'`, updatedAt: new Date() }).where(eq(projectSessions.sessionId, sessionId));
   await executor.delete(projectSessionGrants).where(eq(projectSessionGrants.sessionId, sessionId));
   if (grants.length > 0) {
     await executor.insert(projectSessionGrants).values(

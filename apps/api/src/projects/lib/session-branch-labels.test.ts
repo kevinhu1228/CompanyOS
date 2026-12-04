@@ -119,6 +119,7 @@ describe('the branch label and the session read resolve the same name', () => {
     initiatorId: null,
     spaceId: null,
     groupId: null,
+    reachedByOthersAt: null,
     secretsAllowlist: null,
     requiredConnectors: null,
     connectorBindingsConfigured: false,
