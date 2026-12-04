@@ -1755,21 +1755,38 @@ export async function followAccessChange(scope: { accountId: string } | { projec
 }
 
 /**
- * A new box was planned from its session's level when its create began, and
- * its row recorded the mounts (`booted`) only when the create ended: at its
+ * A new box was planned from its session when its create began, and its row
+ * recorded the mounts (`booted`) only when the create ended: at its
  * activation, or at its stop when the session stopped during the create. A
- * change that lowered the level in between found no record, so its follow
- * left the box alone. The create path calls this after that row write and
- * waits for it: a box that mounted `/Project` follows the level of now, lower
- * only (`followAccessChange`). A lowering after the write finds the record
- * itself. Without `/Project` in `booted`, nothing is read. Never throws.
+ * change in between found no record, so it left the box alone. The create
+ * path calls this after that row write and waits for it:
+ * - A box that mounted its person's folders (`/drives/me`, shares with that
+ *   person) reads under its mount lease whether the session is still that
+ *   person's own. A share writes the session's sharing under the same lease
+ *   (`detachPersonalDrives`), so the read comes after a share that found no
+ *   record, and a later share finds the record. A share that found no box row
+ *   follows the box after its write. A shared session's box loses those
+ *   folders now; one that stays attached is a pending revocation.
+ * - A box that mounted `/Project` follows the level of now, lower only
+ *   (`followAccessChange`). A lowering after the write finds the record itself.
+ * With neither in `booted`, nothing is read. Never throws.
  */
 export async function followBootedBox(sessionId: string, booted: readonly RecordedDriveMount[]): Promise<void> {
-  if (!booted.some((m) => m.subdir === PROJECT_FOLDER_DIR)) return;
+  const personal = booted.some(isPersonalMount);
+  const projectFolder = booted.some((m) => m.subdir === PROJECT_FOLDER_DIR);
+  if (!personal && !projectFolder) return;
   try {
-    await followAccessChange({ sessionId });
+    // A created box's row has `sandbox_id` = `session_id` (session-sandbox.ts `createOrClaimSessionSandboxRow`).
+    if (personal) {
+      await withMountLease(sessionId, async (box) => {
+        const session = await sessionFacts(sessionId);
+        if (isPersonalSession(session, session?.createdBy ?? null)) return;
+        await detachPersonalMountsOrQueue(sessionId, sessionId, box);
+      });
+    }
+    if (projectFolder) await followAccessChange({ sessionId });
   } catch (err) {
-    logger.error(`[drives] REVOCATION: the new box of session ${sessionId} did not follow its project folder level:`, { error: err instanceof Error ? err.message : String(err) });
+    logger.error(`[drives] REVOCATION: the new box of session ${sessionId} did not follow its session's access:`, { error: err instanceof Error ? err.message : String(err) });
   }
 }
 
@@ -2381,36 +2398,78 @@ export async function authorizedSyncMounts(row: {
   return out;
 }
 
+/** A folder that reached the box through its session's person: their own folder, or a share with them. */
+function isPersonalMount(m: RecordedDriveMount): boolean {
+  return m.role === 'me' || !!m.viaPerson;
+}
+
+/** Under the box's mount lease: its person's folders leave the box and its record. False when one is still attached. */
+async function detachPersonalMounts(sessionId: string, sandboxId: string, box: LeasedBox): Promise<boolean> {
+  const mounts = recordedDriveMounts(box.metadata);
+  const personal = mounts.filter(isPersonalMount);
+  if (personal.length === 0) return true;
+  if (box.provider === 'platinum' && box.externalId) {
+    try {
+      for (const m of personal) await detachSandboxVolume(box.externalId, m.mountPath);
+    } catch (err) {
+      logger.warn(`[drives] detaching personal folders from session ${sessionId} failed:`, { error: err instanceof Error ? err.message : String(err) });
+      return false;
+    }
+  }
+  await writeRecordedMounts(sandboxId, mounts.filter((m) => !personal.includes(m)));
+  void refreshDriveNotes(sessionId);
+  return true;
+}
+
+/** Under the box's mount lease, in a shared session: its person's folders leave the box, or the box is a pending revocation. */
+async function detachPersonalMountsOrQueue(sessionId: string, sandboxId: string, box: LeasedBox): Promise<void> {
+  if (!(await detachPersonalMounts(sessionId, sandboxId, box))) await recordMountRevocation(sandboxId, 'personal folders in a shared session');
+}
+
 /**
  * Before a private session is shared: take every folder that reached it
  * through its person (their own folder, shares with them) out of the running
- * sandbox. False when one is still attached, so the caller keeps the session
- * private. Once shared, the session is no longer personal and its next
- * sandbox mounts none of them. It runs under the box's mount lease, from the
- * record as the lease reads it: a pass that changes the box at this moment
- * finishes first, and this write keeps what that pass recorded.
+ * sandbox, then write the share (`share`). False when one is still attached:
+ * the share is not written, and the session stays private. Once shared, the
+ * session is no longer personal and its next sandbox mounts none of them.
+ * Both run under the box's mount lease, from the record as the lease reads it:
+ * a pass that changes the box at this moment finishes first, and this write
+ * keeps what that pass recorded. A box that is being created has no record
+ * yet; its create reads the session's sharing under the same lease after its
+ * row records the mounts (`followBootedBox`), so it reads this share.
+ * Without a box row, the share is written at once (`followShareOnNewBox`).
  */
-export async function detachPersonalDrives(sessionId: string): Promise<boolean> {
+export async function detachPersonalDrives(sessionId: string, share: () => Promise<void>): Promise<boolean> {
   const row = await sessionSandboxRow(sessionId);
-  if (!row) return true;
   let detached = true;
-  await withMountLease(row.sandboxId, async (box) => {
-    const mounts = recordedDriveMounts(box.metadata);
-    const personal = mounts.filter((m) => m.role === 'me' || m.viaPerson);
-    if (personal.length === 0) return;
-    if (box.provider === 'platinum' && box.externalId) {
-      try {
-        for (const m of personal) await detachSandboxVolume(box.externalId, m.mountPath);
-      } catch (err) {
-        logger.warn(`[drives] detaching personal folders from session ${sessionId} failed:`, { error: err instanceof Error ? err.message : String(err) });
-        detached = false;
-        return;
-      }
-    }
-    await writeRecordedMounts(row.sandboxId, mounts.filter((m) => !personal.includes(m)));
-    void refreshDriveNotes(sessionId);
-  });
-  return detached;
+  const leased =
+    !!row &&
+    (await withMountLease(row.sandboxId, async (box) => {
+      detached = await detachPersonalMounts(sessionId, row.sandboxId, box);
+      if (detached) await share();
+    }));
+  if (leased) return detached;
+  await share();
+  await followShareOnNewBox(sessionId);
+  return true;
+}
+
+/**
+ * After a share that found no box row: a create that began before the share
+ * was written may have planned the person's folders and read the session in
+ * its follow before this write. Its box loses them under its lease now; one
+ * that stays attached is a pending revocation, and the share stands. A box
+ * whose row records no mounts yet reads this share in its own follow. The
+ * cost when no box was created meanwhile: one read. Never throws.
+ */
+async function followShareOnNewBox(sessionId: string): Promise<void> {
+  try {
+    const created = await sessionSandboxRow(sessionId);
+    if (!created) return;
+    await withMountLease(created.sandboxId, (box) => detachPersonalMountsOrQueue(sessionId, created.sandboxId, box));
+  } catch (err) {
+    logger.error(`[drives] REVOCATION: the box of session ${sessionId} did not follow its share:`, { error: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 /**

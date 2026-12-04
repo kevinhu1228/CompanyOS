@@ -18,7 +18,7 @@ import type { AgentGrant } from '@kortix/db';
 import { accountMembers, accounts, iamRoleActions, iamRoles, projectMembers, projectSessions, projects, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { config } from '../../config';
-import { DRIVE_MOUNTS_METADATA_KEY, enforceDriveMounts, ensureProjectDrive, openVolumeFor } from '../../drives/service';
+import { DRIVE_MOUNTS_METADATA_KEY, type RecordedDriveMount, enforceDriveMounts, ensureProjectDrive, openVolumeFor, sessionVolumeMounts } from '../../drives/service';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { db } from '../../shared/db';
 import { insertIntoView } from './compat-views';
@@ -235,4 +235,34 @@ export async function call(key: string, method: string, path: string, body?: unk
     headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+}
+
+/**
+ * A session of `launcher` whose box Platinum creates now (`session`, or a new
+ * one): the create planned the launcher's mounts, and the box row has no
+ * record yet. `activate` is the end of the create: Platinum holds the planned
+ * volumes, and the row records them (the activation write); it answers what
+ * the box booted with.
+ */
+export async function creatingBox(
+  w: World,
+  launcher: Person,
+  session?: { sessionId: string; tokenId: string },
+): Promise<{ box: Box; activate: () => Promise<RecordedDriveMount[]> }> {
+  const { sessionId, tokenId } = session ?? (await startSession(w, launcher));
+  const plan = await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' });
+  expect(plan?.mounts.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: false });
+  await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
+  const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
+  const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
+  const activate = async () => {
+    platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
+    await db
+      .update(sessionSandboxes)
+      .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
+      .where(eq(sessionSandboxes.sandboxId, sessionId));
+    return plan!.mounts;
+  };
+  platinum.reset();
+  return { box, activate };
 }

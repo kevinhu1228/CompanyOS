@@ -15,7 +15,10 @@
  *   the box although the raise took the folder out of the box's record, waits,
  *   and the box ends without the folder.
  * - The share of the session during the raise (`detachPersonalDrives`): the
- *   detach waits, and the record keeps the folder the raise attached.
+ *   detach waits, and the record keeps the folder the raise attached. The
+ *   share is written under the lease: the follow of a box created meanwhile
+ *   waits for it, reads the share, and takes the person's folders out. A
+ *   share that found no box row follows a box created before its write.
  * - A move of the default branch during the raise: the box is queued for the
  *   drive worker although its record lacks the folder, the raise's own pass
  *   does not clear that request (a request already pending is renewed), and
@@ -30,10 +33,11 @@ import { eq, sql } from 'drizzle-orm';
 
 const { driveMountRevocations, roleAssignments, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { detachPersonalDrives, enforceDriveMounts, followAccessChange, reconcileSessionDrives, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
+const { detachPersonalDrives, enforceDriveMounts, followAccessChange, followBootedBox, reconcileSessionDrives, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
 const { bindSessionTurnIdentity } = await import('../projects/lib/on-behalf-of');
 const { cleanupFixtures, platinum } = await import('./helpers/config-import');
-const { MERGER_ACTIONS, READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, world } = await import(
+const { interleave } = await import('./helpers/interleave');
+const { MERGER_ACTIONS, READER_ACTIONS, bindRole, call, creatingBox, customRole, expectReadOnly, installFollowSuite, mountOf, person, projectRequests, recordedProject, runningBox, startSession, world } = await import(
   './helpers/project-folder-follow'
 );
 
@@ -160,15 +164,74 @@ describe('a private session is shared during the raise (detachPersonalDrives)', 
     const raising = turn(launcher);
     await attach.reached;
     const waits = firstLeaseWait();
-    const detaching = detachPersonalDrives(box.sessionId);
+    let shared = false;
+    const detaching = detachPersonalDrives(box.sessionId, async () => {
+      shared = true;
+    });
     expect(await Promise.race([waits, detaching.then(() => 'ran')])).toBe('waits');
     attach.release();
     expect(await raising).toBe(true);
     expect(await detaching).toBe(true);
+    expect(shared).toBe(true);
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
     expect(await recordedMounts(box)).toEqual([expect.objectContaining({ mountPath: '/drives/project', subdir: '/Project', readOnly: false })]);
     expect(await leaseOf(box)).toBeUndefined();
+  });
+});
+
+describe('a private session is shared while its box is created (PUT …/sharing)', () => {
+  test("the share is written under the box's lease: the create's follow waits for it, reads the share, and takes the person's folders out", async () => {
+    const w = await world('share-create');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, activate } = await creatingBox(w, launcher);
+    let following: Promise<void> | undefined;
+    let follow: string | undefined;
+    // The share's write of the session's sharing waits here on the session row, while the box activates.
+    const shared = await interleave(
+      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for update', [box.sessionId]),
+      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' }),
+      'set "visibility"',
+      async () => {
+        const booted = await activate();
+        expect(booted).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+        const waits = firstLeaseWait();
+        following = followBootedBox(box.sessionId, booted);
+        follow = await Promise.race([waits, following.then(() => 'ran')]);
+      },
+    );
+    expect(shared.status).toBe(200);
+    expect(follow).toBe('waits');
+    await following;
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+
+  test("the share found no box row, and a whole create ran before its write: the share follows that box after the write and takes the person's folders out", async () => {
+    const w = await world('share-no-row');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const session = await startSession(w, launcher);
+    let box: Box | undefined;
+    // The share read no box row; its write of the session's sharing waits here while a create
+    // plans, activates and runs its own follow, which still reads the session as private.
+    const shared = await interleave(
+      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for no key update', [session.sessionId]),
+      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${session.sessionId}/sharing`, { mode: 'project' }),
+      'set "visibility"',
+      async () => {
+        const creating = await creatingBox(w, launcher, session);
+        box = creating.box;
+        await followBootedBox(box.sessionId, await creating.activate());
+        expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+      },
+    );
+    expect(shared.status).toBe(200);
+    expect(platinum.sandboxes.get(box!.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box!)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    expect(mountOf(box!)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await leaseOf(box!)).toBeUndefined();
   });
 });
 

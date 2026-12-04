@@ -57,12 +57,13 @@ import type { ForwardRequest, ForwardState } from './context';
 // under its own `mock.module` stubs, so binding the five modules here is what
 // keeps those stubs effective. Binding them in the extracted module instead
 // would cache the real ones for the whole process the first time any test
-// touched it.
+// touched it. Each one is read when it is called, not when this module loads:
+// a suite whose own imports load this module before its stubs still reaches them.
 const REAL_PRE_PROMPT_DEPS: PrePromptEnvSyncDeps = {
-  syncEnv: syncSandboxEnvForPrompt,
-  remintGrant: remintGrantForAgentSwitch,
-  bindTurnIdentity: bindSessionTurnIdentity,
-  generateTitle: generateSessionTitleFromFirstPrompt,
+  syncEnv: (input) => syncSandboxEnvForPrompt(input),
+  remintGrant: (input) => remintGrantForAgentSwitch(input),
+  bindTurnIdentity: (input) => bindSessionTurnIdentity(input),
+  generateTitle: (input) => generateSessionTitleFromFirstPrompt(input),
   claudeSubscriptionMissing: async (input) =>
     missingClaudeSubscription({
       accountId: input.accountId,

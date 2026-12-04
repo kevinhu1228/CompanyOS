@@ -992,15 +992,16 @@ async function recordAttemptBoot(
 }
 
 /**
- * The box's row now records what it mounted. A change that lowered the
- * session's `/Project` level while the box was created found no record: the
- * box follows the level of now (drives/service.ts `followBootedBox`). Never throws.
+ * The box's row now records what it mounted. A change while the box was
+ * created found no record: a lowered `/Project` level, or a share that takes
+ * the person's folders away. The box follows the session of now
+ * (drives/service.ts `followBootedBox`). Never throws.
  */
 async function followBootedDrives(sandboxId: string, boot: AttemptBoxMetadata): Promise<void> {
   if (!boot.mountedDrives.length) return;
   await import('../../drives/service')
     .then(({ followBootedBox }) => followBootedBox(sandboxId, boot.mountedDrives))
-    .catch((err) => logger.error('[drives] the new box did not follow its project folder level', { sandboxId, error: err instanceof Error ? err.message : String(err) }));
+    .catch((err) => logger.error("[drives] the new box did not follow its session's access", { sandboxId, error: err instanceof Error ? err.message : String(err) }));
 }
 
 /** The Files folder mounts a create left out (`metadata.droppedVolumes`). */

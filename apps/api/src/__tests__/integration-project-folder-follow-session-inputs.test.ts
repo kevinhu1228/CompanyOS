@@ -26,13 +26,21 @@
  *   finds no record in the box row. The create path's row write records the
  *   mounts the create planned, and the box follows the level of now
  *   (`followBootedBox`).
+ * - The session is shared while its box is created: the share finds no
+ *   record and answers at once. After the row write the box loses the
+ *   folders of the session's person; a session still private keeps them. A
+ *   folder that does not detach then is a pending revocation: the sync
+ *   routes fence it, and the drive worker takes it out.
+ * - A private session is shared: with no box, the sharing is written and no
+ *   provider call goes out; when the person's folder does not detach from the
+ *   box, the share answers 409 and the session stays private.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 
 const { accountTokens, driveMountRevocations, projectSessions, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { DRIVE_MOUNTS_METADATA_KEY, authorizedSyncMounts, followBootedBox, retryMountRevocations, sessionVolumeMounts } = await import('../drives/service');
+const { authorizedSyncMounts, followBootedBox, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { invalidateProjectMirror } = await import('../projects/git/mirror');
 const { healSupersededSessionToken } = await import('../projects/lib/heal-session-token');
@@ -40,7 +48,7 @@ const { buildLegacyBootstrapDeps } = await import('../projects/lib/legacy-runtim
 const { bindSessionTurnIdentity, clearSessionOnBehalfOfForPrompt } = await import('../projects/lib/on-behalf-of');
 const { cleanupFixtures, platinum } = await import('./helpers/config-import');
 const { interleave } = await import('./helpers/interleave');
-const { READER_ACTIONS, bindRole, call, customRole, expectReadOnly, installFollowSuite, mountOf, person, runningBox, startSession, world } = await import('./helpers/project-folder-follow');
+const { READER_ACTIONS, bindRole, call, creatingBox, customRole, expectReadOnly, installFollowSuite, mountOf, person, runningBox, startSession, world } = await import('./helpers/project-folder-follow');
 const { READER_PERMISSIONS, expectReadWrite, manifest, remintWorld } = await import('./helpers/project-folder-follow-remint');
 
 installFollowSuite('project-folder-follow-session-inputs');
@@ -175,31 +183,6 @@ describe('a live token with a reading grant joins the session', () => {
   });
 });
 
-/**
- * A session of `launcher` whose box Platinum creates now: the create planned
- * the launcher's mounts, and the box row has no record yet. `activate` is the
- * end of the create: Platinum holds the planned volumes, and the row records
- * them (the activation write); it answers what the box booted with.
- */
-async function creatingBox(w: World, launcher: Person) {
-  const { sessionId, tokenId } = await startSession(w, launcher);
-  const plan = await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' });
-  expect(plan?.mounts.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: false });
-  await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
-  const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
-  const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
-  const activate = async () => {
-    platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
-    await db
-      .update(sessionSandboxes)
-      .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
-      .where(eq(sessionSandboxes.sandboxId, sessionId));
-    return plan!.mounts;
-  };
-  platinum.reset();
-  return { box, activate };
-}
-
 describe('the level drops while the box is created (followBootedBox)', () => {
   test("a reader's turn during the create finds no record; after the activation write the box follows: read-only", async () => {
     const w = await world('boot-drop');
@@ -213,12 +196,95 @@ describe('the level drops while the box is created (followBootedBox)', () => {
     await expectReadOnly(box);
   });
 
-  test('a box whose level did not drop keeps what it booted with: no provider call', async () => {
+  test("a private box whose level did not drop keeps what it booted with, its person's folder too: no provider call", async () => {
     const w = await world('boot-same');
     const launcher = await person(w, 'launcher', { projectRole: 'manager' });
     const { box, activate } = await creatingBox(w, launcher);
     await followBootedBox(box.sessionId, await activate());
     expect(platinum.requests).toEqual([]);
     expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+  });
+
+  test("the session is shared during the create (PUT …/sharing): 200 with no provider call; after the activation write the box loses its person's folders", async () => {
+    const w = await world('boot-share');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, activate } = await creatingBox(w, launcher);
+    const shared = await call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' });
+    expect(shared.status).toBe(200);
+    expect(await visibilityOf(box.sessionId)).toBe('project');
+    expect(platinum.requests).toEqual([]);
+    const booted = await activate();
+    expect(booted).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    await followBootedBox(box.sessionId, booted);
+    // The only volume change; the drive notes the box gets after it are not one.
+    expect(platinum.requests.filter((r) => r.includes('/volumes/'))).toEqual([`DELETE /v1/sandboxes/${box.ext}/volumes/${encodeURIComponent('/drives/me')}`]);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    expect(recordedDriveMounts(row?.metadata).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+  });
+
+  test("the person's folder does not detach after the activation write: the box is a pending revocation; the sync routes fence the folder; the drive worker takes it out", async () => {
+    const w = await world('boot-share-refused');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, activate } = await creatingBox(w, launcher);
+    expect((await call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' })).status).toBe(200);
+    const booted = await activate();
+    platinum.onSandboxRequest = async (method, path) => {
+      if (method === 'DELETE' && path.endsWith(encodeURIComponent('/drives/me'))) throw new Error('storage refused the detach');
+    };
+    try {
+      await followBootedBox(box.sessionId, booted);
+    } finally {
+      platinum.onSandboxRequest = null;
+    }
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+    expect(await pendingBoxes(w)).toEqual([box.sessionId]);
+    const [row] = await db.select().from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+    const fenced = await authorizedSyncMounts({ sandboxId: row!.sandboxId, sessionId: row!.sessionId, accountId: w.accountId, projectId: w.projectId, metadata: row!.metadata });
+    expect(fenced.filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    // The drive worker's retry is due once the backoff has passed.
+    await db.update(driveMountRevocations).set({ notBefore: new Date(Date.now() - 1000) }).where(eq(driveMountRevocations.sandboxId, box.sessionId));
+    expect(await retryMountRevocations()).toEqual({ retried: 1, failed: 0 });
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect(await pendingBoxes(w)).toEqual([]);
   });
 });
+
+describe('a private session is shared (PUT …/sharing)', () => {
+  test('a session with no box yet: 200, the sharing is written, no provider call', async () => {
+    const w = await world('share-no-box');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { sessionId } = await startSession(w, launcher);
+    platinum.reset();
+    const shared = await call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${sessionId}/sharing`, { mode: 'project' });
+    expect(shared.status).toBe(200);
+    expect(await visibilityOf(sessionId)).toBe('project');
+    expect(platinum.requests).toEqual([]);
+  });
+
+  test("the box's person's folder does not detach: 409, the session stays private and the box keeps the folder", async () => {
+    const w = await world('share-refused');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const box = await runningBox(w, launcher);
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+    platinum.onSandboxRequest = async (method, path) => {
+      if (method === 'DELETE' && path.endsWith(encodeURIComponent('/drives/me'))) throw new Error('storage refused the detach');
+    };
+    try {
+      const shared = await call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' });
+      expect(shared.status).toBe(409);
+      expect(await shared.json()).toMatchObject({ code: 'PERSONAL_DRIVE_DETACH_FAILED' });
+    } finally {
+      platinum.onSandboxRequest = null;
+    }
+    expect(await visibilityOf(box.sessionId)).toBe('private');
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
+  });
+});
+
+async function visibilityOf(sessionId: string): Promise<string | undefined> {
+  const [row] = await db.select({ visibility: projectSessions.visibility }).from(projectSessions).where(eq(projectSessions.sessionId, sessionId));
+  return row?.visibility;
+}
