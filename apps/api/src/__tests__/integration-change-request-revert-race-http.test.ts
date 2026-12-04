@@ -220,13 +220,12 @@ describe('a revert that landed without its record', () => {
     failingRecordWrites = 1;
     const failed = await post('3/revert');
     expect(failed.status, await failed.text()).toBe(500);
-    // The commit landed; the record did not. The commit was stored before the push.
+    // The commit landed; the record did not.
     const landed = mainTip();
     expect(git(upstream.repoUrl, 'log', '-1', '--format=%B', 'main')).toContain('of change request #3.');
     expect(filesOnMain()).not.toContain('feature-3.txt');
     const before = await rowOf(3);
     expect(before.revertCommitSha).toBeNull();
-    expect(before.revertPendingCommitSha).toBe(landed);
 
     const retry = await post('3/revert');
     const body = (await retry.json()) as { code?: string; error?: string };
@@ -239,7 +238,9 @@ describe('a revert that landed without its record', () => {
     expect(row.revertedBy).toBe(MANAGER);
     expect(row.revertedAt).not.toBeNull();
     expect(row.status).toBe('merged');
-    // The record is the truth from now on: the stored commit is cleared.
+    // The commit was stored before the push. The record is the truth from
+    // then on: its write cleared the stored commit.
+    expect(before.revertPendingCommitSha).toBe(landed);
     expect(row.revertPendingCommitSha).toBeNull();
 
     // The 409's audit row names the revert it recorded late.
