@@ -14,7 +14,9 @@
  * The request keeps `status: 'merged'` and gains its revert record; so does
  * every request the same merge carried. After the commit lands this runs what
  * a moved base branch runs (`afterBaseBranchMoved`), never what only a merge
- * runs: no `change_request.merged` trigger, no goal wake.
+ * runs: no `change_request.merged` trigger, no goal wake. A revert commit that
+ * landed without its record is found by its message on the next revert,
+ * recorded then, and answered 409 `CR_ALREADY_REVERTED`.
  *
  * The route (`routes/change-request-actions.ts`) owns what it owns for a
  * merge: `project.gitops.merge`, the agent scope, the self-merge rule, and a
@@ -245,7 +247,7 @@ async function checkRevertAttempt(
   const built = await buildRevertCommit(projectForGit, repoPath, {
     tipSha,
     record,
-    message: `Revert CR #${cr.number}: ${cr.title}\n\nThis reverts merge ${record.mergeCommit} of change request #${cr.number}.`,
+    message: `Revert CR #${cr.number}: ${cr.title}\n\n${revertMarker(record, cr.number)}`,
   });
   if (built.kind === 'conflict') {
     return refuse(409, 'CR_REVERT_CONFLICT', {
@@ -260,6 +262,9 @@ async function checkRevertAttempt(
     // A revert that raced this one recorded itself meanwhile.
     const now = await getCrById(cr.crId, input.project.projectId);
     if (now?.revertCommitSha) return alreadyRevertedRefusal(now);
+    // A revert of this merge landed without its record.
+    const unrecorded = await landedRevertCommit(repoPath, record, cr.number, tipSha);
+    if (unrecorded) return recordLandedRevert(input, projectForGit, merge, { revertCommitSha: unrecorded, tipSha });
     return refuse(409, 'CR_REVERT_EMPTY', {
       error: `Branch "${cr.baseRef}" no longer holds any change of change request #${cr.number}. Nothing was reverted.`,
       code: 'CR_REVERT_EMPTY',
@@ -304,6 +309,45 @@ async function checkRevertAttempt(
     return refuse(409, error.code, { error: error.message, code: error.code, paths: error.paths.slice(0, 5) });
   }
   return { repoPath, tipSha, commitSha: built.commitSha, change };
+}
+
+/** The line of every revert commit that names the merge it takes back. */
+function revertMarker(record: MergeRecord, crNumber: number): string {
+  return `This reverts merge ${record.mergeCommit} of change request #${crNumber}.`;
+}
+
+/** The newest commit after the merge, up to `tipSha`, whose message carries `revertMarker`; null when none does. */
+async function landedRevertCommit(repoPath: string, record: MergeRecord, crNumber: number, tipSha: string): Promise<string | null> {
+  const listed = await runGit(
+    ['rev-list', '-n', '1', '--fixed-strings', `--grep=${revertMarker(record, crNumber)}`, `${record.mergeCommit}..${tipSha}`],
+    repoPath,
+    false,
+  );
+  return listed.stdout.trim() || null;
+}
+
+/**
+ * A revert commit of this merge is on the base, but its record was never
+ * written: the write failed after the push, or the push failed after the
+ * remote took it. Write the record now, run what a moved base runs (it never
+ * ran for that commit; it reads the base as it is now), and answer as for a
+ * recorded revert. The commit names no person: the caller is recorded.
+ */
+async function recordLandedRevert(
+  input: RevertChangeRequestInput,
+  projectForGit: ProjectForGit,
+  merge: MergeKey,
+  landed: { revertCommitSha: string; tipSha: string },
+): Promise<MergeRefusal> {
+  const { cr } = input;
+  const rows = await recordChangeRequestRevert(merge, { revertCommitSha: landed.revertCommitSha, revertedBy: input.revertedBy });
+  // Empty: another request recorded it first, and ran the rest.
+  if (rows.length > 0) {
+    logger.warn('[cr-revert] recorded a revert that landed without its record', { projectId: input.project.projectId, cr: cr.number });
+    afterBaseBranchMoved(input.project, projectForGit, { baseRef: cr.baseRef, commitSha: landed.tipSha, operation: 'revert' });
+  }
+  const row = rows.find((candidate) => candidate.crId === cr.crId) ?? (await getCrById(cr.crId, input.project.projectId));
+  return alreadyRevertedRefusal({ ...cr, revertCommitSha: row?.revertCommitSha ?? landed.revertCommitSha });
 }
 
 /**

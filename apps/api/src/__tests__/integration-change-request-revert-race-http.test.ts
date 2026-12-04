@@ -10,6 +10,11 @@
  * Real HTTP route, real Postgres, real git: `moveBaseBranch` is wrapped only to
  * push a commit to the upstream's `main` right before it runs, which is the
  * race exactly.
+ *
+ * A revert whose commit landed but whose record write failed: the base holds
+ * the revert commit, so a retry builds nothing. It finds that commit by its
+ * message, writes the record, and answers 409 `CR_ALREADY_REVERTED`.
+ * `recordChangeRequestRevert` is wrapped only to fail once.
  */
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
@@ -41,6 +46,20 @@ mock.module('../projects/git/merge', () => ({
       pushCommit('main', `concurrent-${pushes}.txt`);
     }
     return realMoveBaseBranch(...args);
+  },
+}));
+const realChangeRequests = { ...(await import('../projects/change-requests')) };
+const realRecordRevert = realChangeRequests.recordChangeRequestRevert;
+/** How many of the next record writes fail. */
+let failingRecordWrites = 0;
+mock.module('../projects/change-requests', () => ({
+  ...realChangeRequests,
+  recordChangeRequestRevert: async (...args: Parameters<typeof realRecordRevert>) => {
+    if (failingRecordWrites > 0) {
+      failingRecordWrites -= 1;
+      throw new Error('synthetic record write failure');
+    }
+    return realRecordRevert(...args);
   },
 }));
 const { app } = await import('../index');
@@ -159,5 +178,31 @@ describe('a revert whose base branch moves while it runs', () => {
     expect(git(upstream.repoUrl, 'log', '-1', '--format=%s', 'main').trim()).toBe('add concurrent-4.txt');
     expect(filesOnMain()).toContain('feature-2.txt');
     expect((await rowOf(2)).revertCommitSha).toBeNull();
+  });
+});
+
+describe('a revert that landed without its record', () => {
+  test('the record write fails after the push: a retry finds the revert commit, records it and answers CR_ALREADY_REVERTED', async () => {
+    await mergedRequest(3, 'feature-3.txt');
+    failingRecordWrites = 1;
+    const failed = await post('3/revert');
+    expect(failed.status, await failed.text()).toBe(500);
+    // The commit landed; the record did not.
+    const landed = mainTip();
+    expect(git(upstream.repoUrl, 'log', '-1', '--format=%B', 'main')).toContain('of change request #3.');
+    expect(filesOnMain()).not.toContain('feature-3.txt');
+    expect((await rowOf(3)).revertCommitSha).toBeNull();
+
+    const retry = await post('3/revert');
+    const body = (await retry.json()) as { code?: string; error?: string };
+    expect(retry.status, JSON.stringify(body)).toBe(409);
+    expect(body.code).toBe('CR_ALREADY_REVERTED');
+    expect(body.error).toContain(landed.slice(0, 12));
+    expect(mainTip()).toBe(landed);
+    const row = await rowOf(3);
+    expect(row.revertCommitSha).toBe(landed);
+    expect(row.revertedBy).toBe(MANAGER);
+    expect(row.revertedAt).not.toBeNull();
+    expect(row.status).toBe('merged');
   });
 });
