@@ -34,14 +34,16 @@
  *   written the same way, and the stopped box follows a lowered level.
  * - A private session is shared: with no box, the sharing is written and no
  *   provider call goes out; when the person's folder does not detach from the
- *   box, the share answers 409 and the session stays private.
+ *   box, the share answers 409 and the session stays private. A synced box
+ *   (off Platinum) keeps its own copy of each folder, so the share of a
+ *   session whose synced box records a folder of its person answers 409.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { eq } from 'drizzle-orm';
 
 const { accountTokens, driveMountRevocations, projectSessions, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
-const { DriveMountError, authorizedSyncMounts, recordedDriveMounts, retryMountRevocations } = await import('../drives/service');
+const { DRIVE_MOUNTS_METADATA_KEY, DriveMountError, authorizedSyncMounts, recordedDriveMounts, retryMountRevocations, sessionVolumeMounts } = await import('../drives/service');
 const { createAccountToken } = await import('../repositories/account-tokens');
 const { invalidateProjectMirror } = await import('../projects/git/mirror');
 const { healSupersededSessionToken } = await import('../projects/lib/heal-session-token');
@@ -322,6 +324,33 @@ describe('a private session is shared (PUT …/sharing)', () => {
     expect(await visibilityOf(box.sessionId)).toBe('private');
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
   });
+
+  test("a synced box (off Platinum) that records the person's folder: 409, the session stays private and the record keeps the folder", async () => {
+    const w = await world('share-synced');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { sessionId } = await startSession(w, launcher);
+    const plan = (await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' }))!;
+    // A box off Platinum whose daemon copies its recorded folders in (drives/sync.ts `isDriveSyncBox`).
+    await db.insert(sessionSandboxes).values({
+      sandboxId: sessionId,
+      sessionId,
+      accountId: w.accountId,
+      projectId: w.projectId,
+      provider: 'daytona',
+      externalId: `sbx-sync-${sessionId.slice(0, 8)}`,
+      status: 'active',
+      metadata: { [DRIVE_MOUNTS_METADATA_KEY]: plan.mounts, driveSync: true },
+    });
+    const before = await recordedPersonal({ sessionId });
+    expect(before.map((m) => m.mountPath)).toContain('/drives/me');
+    platinum.reset();
+    const shared = await call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${sessionId}/sharing`, { mode: 'project' });
+    expect(shared.status).toBe(409);
+    expect(await shared.json()).toMatchObject({ code: 'PERSONAL_DRIVE_DETACH_FAILED' });
+    expect(await visibilityOf(sessionId)).toBe('private');
+    expect(await recordedPersonal({ sessionId })).toEqual(before);
+    expect(platinum.requests).toEqual([]);
+  });
 });
 
 async function statusOf(sessionId: string): Promise<string | undefined> {
@@ -330,7 +359,7 @@ async function statusOf(sessionId: string): Promise<string | undefined> {
 }
 
 /** The folders the API recorded for the box that reached it through the session's person. */
-async function recordedPersonal(box: Box) {
+async function recordedPersonal(box: { sessionId: string }) {
   const [row] = await db.select({ metadata: sessionSandboxes.metadata }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
   return recordedDriveMounts(row?.metadata).filter((m) => m.role === 'me' || m.viaPerson);
 }

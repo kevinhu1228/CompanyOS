@@ -2434,11 +2434,23 @@ function isPersonalMount(m: RecordedDriveMount): boolean {
   return m.role === 'me' || !!m.viaPerson;
 }
 
-/** Under the box's mount lease: its person's folders leave the box and its record. False when one is still attached. */
+/**
+ * Under the box's mount lease: its person's folders leave the box and its
+ * record. False when one is still attached. A synced box (off Platinum,
+ * drives/sync.ts `isDriveSyncBox`) holds its own copy of each folder its
+ * record names, and its daemon keeps a copy with unsent changes aside when
+ * the folder leaves the record. Nothing confirms that the copy left the box,
+ * so a synced box that records one of its person's folders is always still
+ * attached.
+ */
 async function detachPersonalMounts(sessionId: string, sandboxId: string, box: LeasedBox): Promise<boolean> {
   const mounts = recordedDriveMounts(box.metadata);
   const personal = mounts.filter(isPersonalMount);
   if (personal.length === 0) return true;
+  if (isDriveSyncBox(box)) {
+    logger.warn(`[drives] session ${sessionId} syncs its person's folders into its box, which cannot confirm it dropped its copy; they stay`);
+    return false;
+  }
   if (box.provider === 'platinum' && box.externalId) {
     try {
       for (const m of personal) await detachSandboxVolume(box.externalId, m.mountPath);
