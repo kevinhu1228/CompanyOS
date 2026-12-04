@@ -2721,18 +2721,6 @@ const catalog = {
     "componentsSessionDiffDialog": {
       "line32JsxTextFileChanges": "File Changes"
     },
-    "componentsSessionExportTranscriptModal": {
-      "line118JsxTextExportTranscript": "Export Transcript",
-      "line121JsxTextExportThisSessionAsAMarkdownFileConfigure": "Export this session as a Markdown file. Configure what to include below.",
-      "line131JsxTextAssistantMetadata": "Assistant metadata",
-      "line131JsxTextAssistantMetadataDescription": "Include agent name, model, and response duration in headers.",
-      "line145JsxTextToolCallDetails": "Tool call details",
-      "line145JsxTextToolCallDetailsDescription": "Include tool inputs, outputs, and errors in collapsible sections.",
-      "line159JsxTextThinkingReasoning": "Thinking / reasoning",
-      "line159JsxTextThinkingReasoningDescription": "Include the model's internal reasoning blocks as quoted text.",
-      "line176JsxTextLoadingMessages": "Loading messages...",
-      "line224JsxTextDownloadMd": "Download .md"
-    },
     "componentsSessionSandboxImage": {
       "line96JsxTextImageUnavailable": "Image unavailable"
     },
@@ -7227,13 +7215,13 @@ const catalog = {
   },
   "sessionOversight": {
     "label": "Admins can open private sessions, channels and folders",
-    "description": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. Every open is in the audit log.",
-    "ownerOnlyDescription": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. Only a workspace owner can change this.",
+    "description": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. They can also manage people's own ChatGPT and Claude logins. Every open is in the audit log.",
+    "ownerOnlyDescription": "Workspace owners and admins can open any session, channel and person's own folder in Files, including private ones. They can also manage people's own ChatGPT and Claude logins. Only a workspace owner can change this.",
     "enableTitle": "Let admins open private work?",
-    "enableDescription": "Workspace owners and admins will be able to open every session, channel and person's own folder in Files, including the ones members kept private. Members see a notice in the share dialog. Each open is recorded in the audit log, and a folder's owner sees which admins opened it.",
+    "enableDescription": "Workspace owners and admins will be able to open every session, channel and person's own folder in Files, including the ones members kept private. They can also manage people's own ChatGPT and Claude logins. Members see a notice in the share dialog. Each open is recorded in the audit log, and a folder's owner sees which admins opened it.",
     "enableConfirm": "Turn on",
     "disableTitle": "Stop admins opening private work?",
-    "disableDescription": "Private sessions, channels and people's own folders go back to their owners and the people they are shared with. Admins keep access only to what is shared with them.",
+    "disableDescription": "Private sessions, channels and people's own folders go back to their owners and the people they are shared with. So do people's own ChatGPT and Claude logins. Admins keep access only to what is shared with them.",
     "disableConfirm": "Turn off",
     "enabledToast": "Admins can now open private sessions, channels and folders",
     "disabledToast": "Private work is owner-only again",

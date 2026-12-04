@@ -3,35 +3,21 @@
  * `src/hooks/use-auto-scroll.ts` to a React Native `FlatList`. Pure; the
  * wiring lives in `components/session/SessionPage.tsx`.
  *
- * FACT 1 — the room. Under the newest turn there is always
- *
- *     spacer = max(BOTTOM_GAP_PX, viewportH − anchorSpanH − topOffset)
- *
- * of empty space, so the newest turn can sit `topOffset` below the top of the
- * list. It is the same while streaming and when idle: nothing moves when an
- * answer finishes.
- *
- * FACT 2 — the end. Because of that room, `contentH − viewportH` IS the newest
- * turn at the top while the answer fits in the room, and the tail of the
- * answer once it has outgrown it. One position; no anchor-vs-follow phases.
+ * Follow the real content end, including measured composer clearance.
  *
  * THE RULE — follow. While `follow` is on, every layout change puts the list
  * back at the end. It turns off on reader intent (a drag, or a foreign scroll
  * away from the end such as the iOS status-bar tap) and on again when the
  * reader comes back to the end, taps the scroll-to-bottom button, or sends.
  *
- * THE MOTION — one per change. A send and a newly reached turn move the list
+ * THE MOTION — one per change. A send moves the list
  * by a whole turn in ONE animated scroll (a glide); a glide whose end moves in
  * flight is re-aimed, never cut short.
  */
 
-/** Distance (pt) between the newest turn's top and the list's top at the end. */
-export const TURN_TOP_OFFSET = 24;
-/** The room's floor (pt): the only gap under a turn taller than the viewport. */
-export const BOTTOM_GAP_PX = 24;
 /** Within this distance of the end the reader counts as AT the end. */
 export const AT_END_PX = 4;
-/** Distance of CONTENT (room excluded) from the end past which the button shows. */
+/** Distance from the end past which the button shows. */
 export const CHEVRON_PX = 120;
 /** A turn-sized move shorter than this is a cut, not a glide. */
 export const GLIDE_MIN_PX = 80;
@@ -82,65 +68,6 @@ export function isAtEnd(distance: number): boolean {
   return distance <= AT_END_PX;
 }
 
-/** The spacer under the anchor turn. `null` span (no anchor) → the whole viewport. */
-export function roomUnderNewestTurn(
-  viewportHeight: number,
-  anchorSpanHeight: number | null,
-  topOffset: number = TURN_TOP_OFFSET,
-): number {
-  if (anchorSpanHeight === null) return viewportHeight;
-  return Math.max(BOTTOM_GAP_PX, viewportHeight - anchorSpanHeight - topOffset);
-}
-
-/**
- * Which turn (by list order) the room is measured from: the newest turn the
- * agent has reached, else the last turn. A reached anchor never falls back to
- * an older turn while it is still in the transcript (web `pickAnchorIndex`).
- */
-export function pickAnchorIndex(
-  count: number,
-  isPending: (index: number) => boolean,
-  previous: { index: number; reached: boolean } | null,
-): number {
-  if (count === 0) return -1;
-  let candidate = count - 1;
-  for (let i = count - 1; i >= 0; i--) {
-    if (!isPending(i)) {
-      candidate = i;
-      break;
-    }
-  }
-  if (previous?.reached && previous.index > candidate && previous.index < count) {
-    return previous.index;
-  }
-  return candidate;
-}
-
-/**
- * Height from the anchor turn's top to the end of the content, spacer
- * excluded: the anchor's height, every later turn's top gap and height, and the
- * footer content above the spacer. `null` when there is no anchor or a turn in
- * that range has not been measured yet.
- */
-export function anchorSpan(input: {
-  anchorIndex: number;
-  count: number;
-  heightAt: (index: number) => number | undefined;
-  gapAt: (index: number) => number;
-  footerHeight: number;
-}): number | null {
-  const { anchorIndex, count } = input;
-  if (anchorIndex < 0 || anchorIndex >= count) return null;
-  let span = input.footerHeight;
-  for (let i = anchorIndex; i < count; i++) {
-    const height = input.heightAt(i);
-    if (height === undefined) return null;
-    span += height;
-    if (i > anchorIndex) span += input.gapAt(i);
-  }
-  return span;
-}
-
 /**
  * Top gap of a turn — web `session-chat.tsx`: `turnIndex === 0 ? '' :
  * lastTurnWorking && pending(turn) && pending(previous turn) ? 'mt-3' : 'mt-12'`.
@@ -160,10 +87,9 @@ export function turnTopGap(input: {
 export function chevronVisible(input: {
   following: boolean;
   distanceFromEnd: number;
-  room: number;
 }): boolean {
   if (input.following) return false;
-  return input.distanceFromEnd - input.room > CHEVRON_PX;
+  return input.distanceFromEnd > CHEVRON_PX;
 }
 
 export type FollowEvent =
@@ -224,14 +150,13 @@ export type SettleMotion = 'none' | 'instant' | 'glide' | 'wait';
  * `settleMotion`, unchanged).
  *
  * - glide in flight: re-aim at a moved end, else let it land ('wait').
- * - a whole-turn move (new anchor, or a send's armed glide) over GLIDE_MIN_PX:
+ * - a whole-turn move (a send's armed glide) over GLIDE_MIN_PX:
  *   glide.
- * - everything else (text streaming under the anchor): instant.
+ * - everything else (streaming content growth): instant.
  */
 export function settleMotion(input: {
   distance: number;
   end: number;
-  anchorChanged: boolean;
   glideArmed: boolean;
   glideTarget: number | null;
   reduceMotion: boolean;
@@ -241,7 +166,7 @@ export function settleMotion(input: {
   }
   if (input.distance <= 0.5) return 'none';
   if (
-    (input.anchorChanged || input.glideArmed) &&
+    input.glideArmed &&
     input.distance > GLIDE_MIN_PX &&
     !input.reduceMotion
   ) {

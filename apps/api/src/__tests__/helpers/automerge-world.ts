@@ -273,7 +273,18 @@ export async function createAutomergeWorld(label: string): Promise<AutomergeWorl
       await db.execute(sql`delete from kortix.role_assignments where account_id = ${project.account_id}`);
       await db.execute(sql`delete from kortix.role_permissions where role_id = ${editorRole}`);
       await db.execute(sql`delete from kortix.roles where role_id = ${editorRole}`);
-      await removeSeeded([project]);
+      // A merge leaves background writes on the project's rows (connector_sync_fences);
+      // the delete's cascade can deadlock with one (40P01, release suite
+      // 2026-12-04). Postgres aborts one side, so a retry waits on the lock instead.
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await removeSeeded([project]);
+          break;
+        } catch (error) {
+          const code = (error as { code?: string; cause?: { code?: string } }).code ?? (error as { cause?: { code?: string } }).cause?.code;
+          if (code !== '40P01' || attempt >= 3) throw error;
+        }
+      }
       for (const id of users) await db.execute(sql`delete from auth.users where id = ${id}::uuid`);
       upstream.remove();
       for (const dir of workDirs) rmSync(dir, { recursive: true, force: true });

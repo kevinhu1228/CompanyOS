@@ -1,7 +1,7 @@
 'use client';
 
 import type { FileNode } from '../../../internal/files/types';
-import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { infiniteQueryOptions, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { type FileListPage, listFiles } from '../api/runtime-files';
 import { useProjectContext } from '../context';
@@ -12,6 +12,33 @@ export const fileListKeys = {
   dir: (projectId: string, ref: string, dirPath: string) =>
     ['project-files', 'list', projectId, ref, dirPath] as const,
 };
+
+/**
+ * The folder listing query of `dirPath` at `ref`: one key and one fetch for
+ * every reader, so the Files tree and the served-store check
+ * (`useConfigVolumeServedAt`) share one request.
+ */
+export function fileListQueryOptions(projectId: string, ref: string, dirPath: string) {
+  return infiniteQueryOptions({
+    queryKey: fileListKeys.dir(projectId, ref, dirPath),
+    queryFn: ({ pageParam }) => listFiles(projectId, ref, dirPath, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last: FileListPage) => last.nextCursor ?? undefined,
+    staleTime: 5_000,
+    gcTime: 2 * 60_000,
+    refetchOnWindowFocus: false,
+    retry: (failureCount, error: Error) => {
+      // `error` is whatever the queryFn rejected with — React Query does not
+      // guarantee it's an `Error` with a string `message`, so guard before
+      // calling `.includes` (a non-string `message` previously crashed here
+      // with `TypeError: t.message.includes is not a function`).
+      const msg = typeof error?.message === 'string' ? error.message : '';
+      if (msg.includes('404') || msg.includes('403')) return false;
+      return failureCount < 3;
+    },
+    retryDelay: (attempt) => Math.min(1000 * Math.pow(2, attempt), 5000),
+  });
+}
 
 /**
  * Fetch the directory listing for a path on the active project.
@@ -29,24 +56,8 @@ export function useFileList(
   const ref = ctx?.ref ?? '';
 
   const query = useInfiniteQuery({
-    queryKey: fileListKeys.dir(projectId, ref, dirPath),
-    queryFn: ({ pageParam }) => listFiles(projectId, ref, dirPath, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.nextCursor ?? undefined,
+    ...fileListQueryOptions(projectId, ref, dirPath),
     enabled: !!projectId && !!ref && !!dirPath && options?.enabled !== false,
-    staleTime: 5_000,
-    gcTime: 2 * 60_000,
-    refetchOnWindowFocus: false,
-    retry: (failureCount, error: Error) => {
-      // `error` is whatever the queryFn rejected with — React Query does not
-      // guarantee it's an `Error` with a string `message`, so guard before
-      // calling `.includes` (a non-string `message` previously crashed here
-      // with `TypeError: t.message.includes is not a function`).
-      const msg = typeof error?.message === 'string' ? error.message : '';
-      if (msg.includes('404') || msg.includes('403')) return false;
-      return failureCount < 3;
-    },
-    retryDelay: (attempt) => Math.min(1000 * Math.pow(2, attempt), 5000),
   });
 
   const data = useMemo(() => query.data?.pages.flatMap((page) => page.nodes), [query.data]);

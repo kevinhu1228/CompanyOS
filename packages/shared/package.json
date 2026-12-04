@@ -52,7 +52,8 @@
     "./session/attachment-tile": "./src/session/attachment-tile.ts",
     "./session/tool-row-text": "./src/session/tool-row-text.ts",
     "./session/session-starter": "./src/session/session-starter.ts",
-    "./session/stop-refusal": "./src/session/stop-refusal.ts"
+    "./session/stop-refusal": "./src/session/stop-refusal.ts",
+    "./session-access": "./src/session-access.ts"
   },
   "scripts": {
     "typecheck": "tsgo --noEmit --incremental --tsBuildInfoFile node_modules/.cache/tsgo.tsbuildinfo",

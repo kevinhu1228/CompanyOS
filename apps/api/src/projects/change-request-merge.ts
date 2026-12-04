@@ -201,6 +201,7 @@ export async function manifestRefusal(
     // so the gate validates what the platform will actually run. A broken
     // import (missing file, duplicate name, cycle) blocks the merge with the
     // same 422 a schema violation gets.
+    // git-only: the manifest this git merge lands (a commit sha); a served workspace refuses a merge that changes config.
     const found = await readManifestFromRepo(project, manifestCandidatePaths(project.manifestPath), change.manifestRef).catch(
       (err: unknown) => {
         if (err instanceof ManifestImportError) return { importError: err.message } as const;

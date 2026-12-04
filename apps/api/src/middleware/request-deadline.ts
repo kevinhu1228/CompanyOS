@@ -223,15 +223,30 @@ export function requestDeadlineMs(c: Context): number | null {
 // the response.
 export const DEADLINE_SERVED_VAR = 'requestDeadlineServed' as const;
 
-export const markDeadlineServed = (c: Context): RequestDeadlineHTTPException => {
-  c.set(DEADLINE_SERVED_VAR, true);
-  return new RequestDeadlineHTTPException();
-};
+/** The `AbortController` of a request the deadline bounds; aborted when the deadline answers. */
+const DEADLINE_ABORT_VAR = 'requestDeadlineAbort' as const;
 
-export const markCompletionDeadlineServed = (c: Context): RequestDeadlineHTTPException => {
+/**
+ * The signal that aborts the moment this request's deadline answers its 503,
+ * with that exception as its reason; undefined when no deadline bounds the
+ * request (exempt, or the guard off). The handler runs on after that answer
+ * with no client: a handler gives the signal to its long reads, so they stop
+ * with the answer and free what they hold.
+ */
+export function requestDeadlineSignal(c: Context): AbortSignal | undefined {
+  return (c.get(DEADLINE_ABORT_VAR) as AbortController | undefined)?.signal;
+}
+
+function served(c: Context, exception: RequestDeadlineHTTPException): RequestDeadlineHTTPException {
   c.set(DEADLINE_SERVED_VAR, true);
-  return new RequestDeadlineHTTPException(Math.max(DEADLINE_MS, COMPLETION_DEADLINE_MS));
-};
+  (c.get(DEADLINE_ABORT_VAR) as AbortController | undefined)?.abort(exception);
+  return exception;
+}
+
+export const markDeadlineServed = (c: Context): RequestDeadlineHTTPException => served(c, new RequestDeadlineHTTPException());
+
+export const markCompletionDeadlineServed = (c: Context): RequestDeadlineHTTPException =>
+  served(c, new RequestDeadlineHTTPException(Math.max(DEADLINE_MS, COMPLETION_DEADLINE_MS)));
 
 // Built once — each duration is constant for the process lifetime.
 const bounded = timeout(Math.max(DEADLINE_MS, 1), markDeadlineServed);
@@ -286,5 +301,6 @@ export async function requestDeadline(c: Context, next: Next): Promise<void | Re
     await next();
     return;
   }
+  c.set(DEADLINE_ABORT_VAR, new AbortController());
   return deadline === DEADLINE_MS ? bounded(c, next) : completionBounded(c, next);
 }

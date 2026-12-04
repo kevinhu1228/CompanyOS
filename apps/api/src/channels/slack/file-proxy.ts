@@ -11,6 +11,7 @@ import { DOWNLOAD_TOO_LARGE, readCapped } from '../core/download';
 import { loadSlackTokenForProject } from '../install-store';
 import { getFileInfo } from '../slack-api';
 import { logger } from '../../lib/logger';
+import { normalizeJsonObject } from '../../shared/json';
 
 const SLACK_API = 'https://slack.com/api';
 // Only ever attach the bot token to Slack's FILE-serving hosts — `url` is
@@ -150,40 +151,95 @@ export async function downloadSlackFile(
   return { ok: true, body, contentType: dl.res.headers.get('content-type') ?? 'application/octet-stream' };
 }
 
-/** Upload a file to Slack (the 3-step external-upload flow), token server-side. */
-export async function uploadSlackFile(
-  projectId: string,
-  args: { channel: string; filename: string; contentBase64: string; comment?: string; threadTs?: string },
-): Promise<{ ok: true; files: unknown } | FileProxyError> {
-  if (!args.channel || !args.filename || !args.contentBase64) {
-    return { ok: false, error: 'channel, filename and content_base64 are required', status: 400 };
+/** At most this many files in one upload post. */
+const MAX_UPLOAD_FILES = 10;
+/** Decoded bytes of one upload post: four 20 MiB files, the factory Done reply's ceiling. */
+const MAX_UPLOAD_BYTES = 80 * 1024 * 1024;
+
+interface SlackUploadFile {
+  filename: string;
+  contentBase64: string;
+  /** Shown above the file in Slack; the filename when absent. */
+  title?: string;
+}
+
+type UploadError = { ok: false; error: string; status: 400 | 404 | 413 | 502 };
+
+/**
+ * The files of an upload body: `files: [{ filename, content_base64, title? }]`
+ * (1 to MAX_UPLOAD_FILES), else the single-file body `filename` + `content_base64`.
+ * Checked before any Slack call.
+ */
+export function readUploadFiles(body: Record<string, unknown>): { ok: true; files: SlackUploadFile[] } | UploadError {
+  const entries = body.files === undefined ? [body] : body.files;
+  if (!Array.isArray(entries) || entries.length === 0 || entries.length > MAX_UPLOAD_FILES) {
+    return { ok: false, error: `files must hold 1 to ${MAX_UPLOAD_FILES} files`, status: 400 };
   }
-  const token = await loadSlackTokenForProject(projectId);
-  if (!token) return { ok: false, error: 'Slack not connected for this workspace', status: 404 };
+  const files: SlackUploadFile[] = [];
+  let bytes = 0;
+  for (const entry of entries.map(normalizeJsonObject)) {
+    const filename = typeof entry.filename === 'string' ? entry.filename : '';
+    const content = entry.content_base64 ?? entry.contentBase64;
+    const contentBase64 = typeof content === 'string' ? content : '';
+    if (!filename || !contentBase64) {
+      return { ok: false, error: 'every file needs filename and content_base64', status: 400 };
+    }
+    bytes += Buffer.byteLength(contentBase64, 'base64');
+    files.push({ filename, contentBase64, ...(typeof entry.title === 'string' && entry.title ? { title: entry.title } : {}) });
+  }
+  if (bytes > MAX_UPLOAD_BYTES) {
+    return { ok: false, error: `the files are larger than ${MAX_UPLOAD_BYTES / (1024 * 1024)} MB in total`, status: 413 };
+  }
+  return { ok: true, files };
+}
 
-  const bytes = Buffer.from(args.contentBase64, 'base64');
-
-  // 1. Reserve an upload URL (form-encoded — Slack's API for this method).
+/** Steps 1 and 2 of Slack's external upload for one file: reserve a URL, send the bytes. */
+async function sendSlackFileBytes(
+  token: string,
+  file: SlackUploadFile,
+): Promise<{ ok: true; posted: { id: string; title: string } } | UploadError> {
+  const bytes = Buffer.from(file.contentBase64, 'base64');
+  // Form-encoded: Slack's API for this method.
   const reserve = (await fetch(`${SLACK_API}/files.getUploadURLExternal`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ filename: args.filename, length: String(bytes.length) }),
+    body: new URLSearchParams({ filename: file.filename, length: String(bytes.length) }),
     signal: AbortSignal.timeout(15_000),
   }).then((r) => r.json())) as { ok?: boolean; error?: string; upload_url?: string; file_id?: string };
   if (!reserve.ok || !reserve.upload_url || !reserve.file_id) {
     return { ok: false, error: reserve.error ?? 'getUploadURLExternal failed', status: 502 };
   }
-
-  // 2. PUT the bytes to the reserved URL (no token — it's pre-signed).
+  // The reserved URL is pre-signed: no token.
   const put = await fetch(reserve.upload_url, { method: 'POST', body: bytes, signal: AbortSignal.timeout(60_000) });
   if (!put.ok) return { ok: false, error: `upload failed: HTTP ${put.status}`, status: 502 };
+  return { ok: true, posted: { id: reserve.file_id, title: file.title ?? file.filename } };
+}
 
-  // 3. Finalize → posts the file into the channel/thread.
+/**
+ * Post files to Slack as ONE message, token server-side: each file is reserved
+ * and uploaded, then one `files.completeUploadExternal` posts them all, in
+ * order, with their titles and `comment` as the message text.
+ */
+export async function uploadSlackFiles(
+  projectId: string,
+  args: { channel: string; files: SlackUploadFile[]; comment?: string; threadTs?: string },
+): Promise<{ ok: true; files: unknown } | UploadError> {
+  if (!args.channel) return { ok: false, error: 'channel is required', status: 400 };
+  const token = await loadSlackTokenForProject(projectId);
+  if (!token) return { ok: false, error: 'Slack not connected for this workspace', status: 404 };
+
+  const sent = await Promise.all(args.files.map((file) => sendSlackFileBytes(token, file)));
+  const posted: Array<{ id: string; title: string }> = [];
+  for (const result of sent) {
+    if (!result.ok) return result;
+    posted.push(result.posted);
+  }
+
   const complete = (await fetch(`${SLACK_API}/files.completeUploadExternal`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      files: [{ id: reserve.file_id, title: args.filename }],
+      files: posted,
       channel_id: args.channel,
       ...(args.comment ? { initial_comment: args.comment } : {}),
       ...(args.threadTs ? { thread_ts: args.threadTs } : {}),

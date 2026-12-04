@@ -10,7 +10,9 @@
  * - A branch name reads the volume head when the workspace is served from its
  *   volume (flag on and a volume head), and git otherwise.
  * - An unknown version id, a workspace with no config volume, and a failed
- *   Platinum read throw. None of them compiles as a project with no manifest.
+ *   Platinum read throw (a volume that is down: `ConfigVolumeUnavailableError`,
+ *   the provider's error as its cause). None of them compiles as a project
+ *   with no manifest.
  * - A short sha is a commit pin: git, with no flag lookup.
  * - One compile reads one version: the head once, every prompt at it.
  * - On the volume, at most 8 prompt reads run at once; a read that never
@@ -31,7 +33,7 @@ const { projectsView } = await import('../workspaces/rows');
 const { fakePlatinum, workspaceWithVolume } = await import('./helpers/fake-config-volume');
 const { createLocalGitUpstream } = await import('./helpers/local-git-upstream');
 const { seedProject } = await import('./helpers/integration-fixtures');
-const { ConfigVersionInvalidError, resetConfigSourceWarnings } = await import('../projects/config-source');
+const { ConfigVersionInvalidError, ConfigVolumeUnavailableError, resetConfigSourceWarnings } = await import('../projects/config-source');
 const { gitConfigSource } = await import('../projects/config-source/git');
 const gitApi = await import('../projects/git');
 const gitFiles = await import('../projects/git/files');
@@ -215,7 +217,9 @@ describe('a version the volume cannot serve throws, never a blank config', () =>
     // left out, but a failed read throws: no compile without its prompt.
     fake.inject(/^content \/agents\/from-volume\.md$/, 503, 'unavailable', 10);
     const err = await resolveCompiledAgentConfigForSession(w.project, V(1)).then(() => null, (e: unknown) => e);
-    expect(err).toBeInstanceOf(DriveStorageError);
+    // The volume is down: the config store's outage error, the provider's error as its cause.
+    expect(err).toBeInstanceOf(ConfigVolumeUnavailableError);
+    expect((err as Error).cause).toBeInstanceOf(DriveStorageError);
   });
 });
 
@@ -379,7 +383,9 @@ describe('a prompt read that fails', () => {
     const from = fake.reads.length;
     try {
       const err = await resolveCompiledAgentConfigForSession(project, V(1)).then(() => null, (e: unknown) => e);
-      expect(err).toBeInstanceOf(DriveStorageError);
+      // The volume client reads a 403 that is no quota refusal as 503: an outage.
+      expect(err).toBeInstanceOf(ConfigVolumeUnavailableError);
+      expect((err as Error).cause).toBeInstanceOf(DriveStorageError);
       // The lanes still in flight finish; give them time, then count.
       for (let i = 0; i < 50; i++) await new Promise((r) => setTimeout(r, 0));
       const prompts = fake.reads.slice(from).filter((read) => read.route === 'content' && read.path.startsWith('/agents/'));

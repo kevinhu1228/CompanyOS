@@ -155,12 +155,14 @@ export function firstOnboardingStep(profile: OnboardingProfile): OnboardingStep 
 
 /** `https://www.Acme.com/about` → `acme.com`. Not a validator: the API keeps any non-empty text. */
 export function normalizeDomain(value: string): string {
-  return value
+  const host = value
     .trim()
     .toLowerCase()
     .replace(/^[a-z]+:\/\//, '')
-    .replace(/^www\./, '')
-    .replace(/[/?#].*$/, '');
+    .replace(/^www\./, '');
+  // Cut at the first path, query or fragment mark: a scan, not `/[/?#].*$/`, which is quadratic on "####…".
+  const cut = host.search(/[/?#]/);
+  return cut === -1 ? host : host.slice(0, cut);
 }
 
 /**

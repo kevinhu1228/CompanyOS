@@ -2,7 +2,7 @@ import type { ParsedManifest } from '../trigger-types';
 import { configSourceFor, configVolumeFlag, type ConfigStoreProject } from '../config-source';
 import { readConfigHead } from '../config-volume';
 import type { ConfigManifestReadOptions } from '../config-source/types';
-import { ConfigVolumeNoManifestError, VOLUME_VERSION_ID } from '../config-source/volume';
+import { ConfigVolumeNoManifestError, VOLUME_VERSION_ID, servableVolumeHead } from '../config-source/volume';
 import { configReferences, isConfigPath, isContentPath, type ConfigPathRules } from '../config-source/config-paths';
 import { ConfigServedFromVolumeError } from '../manifest-io';
 
@@ -25,8 +25,7 @@ import { ConfigServedFromVolumeError } from '../manifest-io';
  */
 export async function servedConfigVolumeHead(project: Pick<ConfigStoreProject, 'projectId'> & { metadata?: unknown }): Promise<string | null> {
   if (!(await configVolumeFlag(project as ConfigStoreProject))) return null;
-  const head = await readConfigHead(project.projectId);
-  return head && VOLUME_VERSION_ID.test(head) ? head : null;
+  return servableVolumeHead(await readConfigHead(project.projectId));
 }
 
 /**

@@ -21,6 +21,7 @@ function toGitCommit(c: ProjectCommit): GitCommit {
     shortHash: c.short_hash,
     author: c.author_name,
     authorEmail: c.author_email,
+    authorKind: c.author_kind,
     date: c.committed_at || c.authored_at,
     timestamp,
     subject: c.subject,

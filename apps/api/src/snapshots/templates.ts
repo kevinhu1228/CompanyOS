@@ -19,8 +19,8 @@ import { db } from '../shared/db';
 import { DEFAULT_CPU, DEFAULT_DISK_GB, DEFAULT_MEMORY_GB } from './build-context';
 import { isWarmBuildSlug, templateSlugFromBuildSlug } from './build-slug';
 import { isReapableTemplatePredecessor } from './predecessor-reap-policy';
-import { readManifest } from '../projects/triggers';
-import { resolveCommitSha, readRepoFile, type GitBackedProject } from '../projects/git';
+import { resolveCommitSha, type GitBackedProject } from '../projects/git';
+import { configReaderAt } from '../projects/surface';
 import { config } from '../config';
 import {
   buildDefaultSandboxTemplate,
@@ -430,12 +430,30 @@ export async function refreshTemplateState(
  */
 export async function projectImageRegion(projectId: string): Promise<string | undefined> {
   if (!projectId) return undefined;
+  return imageRegionOf(projectId, await projectMetadata(projectId));
+}
+
+async function imageRegionOf(projectId: string, metadata: unknown): Promise<string | undefined> {
+  return (await resolveSessionPlacement(projectId, metadata)).location;
+}
+
+/** The project's `metadata` column; null when the row is gone. */
+async function projectMetadata(projectId: string): Promise<unknown> {
   const [row] = await db
     .select({ metadata: projectsView.metadata })
     .from(projectsView)
     .where(eq(projectsView.projectId, projectId))
     .limit(1);
-  return (await resolveSessionPlacement(projectId, row?.metadata ?? null)).location;
+  return row?.metadata ?? null;
+}
+
+/**
+ * `project` with the `metadata` the config store picks a store from
+ * (`configVolumeFlag`). A `GitBackedProject` carries none: the store would
+ * query for it on each read. A caller that reads the row anyway passes it.
+ */
+function withMetadata(project: GitBackedProject, metadata: unknown): GitBackedProject {
+  return 'metadata' in project ? project : ({ ...project, metadata } as GitBackedProject);
 }
 
 export async function computeTemplateIdentity(
@@ -476,10 +494,20 @@ export async function computeTemplateIdentity(
     );
   }
   const runtimeFingerprint = await currentRuntimeArtifactFingerprint();
-  const { dockerfile: userDockerfile, commit } = await resolveUserDockerfile(project, template, deps.freshness);
-  const region = template.isShared
-    ? undefined
-    : await (deps.imageRegion ?? projectImageRegion)(project.projectId);
+  // A project template reads its project's `metadata` once: its image region,
+  // and the config store pick of its Dockerfile read. No second query.
+  const metadata = template.isShared || deps.imageRegion || !project.projectId ? undefined : await projectMetadata(project.projectId);
+  const { dockerfile: userDockerfile, commit } = await resolveUserDockerfile(
+    metadata === undefined ? project : withMetadata(project, metadata),
+    template,
+    deps.freshness,
+  );
+  const regionOf = async (): Promise<string | undefined> => {
+    if (template.isShared) return undefined;
+    if (deps.imageRegion) return deps.imageRegion(project.projectId);
+    return project.projectId ? imageRegionOf(project.projectId, metadata) : undefined;
+  };
+  const region = await regionOf();
   const hashInputs = {
     dockerfile: userDockerfile,
     contextTreeOid: template.isShared ? 'platform-default' : `template:${template.slug}`,
@@ -536,9 +564,12 @@ export async function resolveUserDockerfile(
     // process had not done a full fetch for 60 s, and a tip proof never counts
     // as one. So a project with its own Dockerfile paid a full fetch on nearly
     // every new session, in front of the provider create. One branch at most
-    // now, and the proof the env build shares makes it none.
-    const commitSha = await resolveCommitSha(project, project.defaultBranch, freshness);
-    const bytes = await readRepoFile(project, template.dockerfilePath, commitSha);
+    // now, and the proof the env build shares makes it none. A workspace served
+    // from its config volume reads the volume head, and `commit` is its id.
+    const served = await configReaderAt(project, project.defaultBranch, { gitAuth: 'none' });
+    const commitSha = served.store === 'volume' ? served.version! : await resolveCommitSha(project, project.defaultBranch, freshness);
+    const reader = served.store === 'volume' ? served : await configReaderAt(project, commitSha, { gitAuth: 'none' });
+    const bytes = await reader.readFile(template.dockerfilePath);
     const normalized = normalizeUserDockerfileForSnapshot(bytes);
     if (!normalized.trim()) {
       throw new Error(`Sandbox template "${template.slug}": Dockerfile ${template.dockerfilePath} is empty`);
@@ -802,11 +833,20 @@ function rowToResolved(row: DbSandboxTemplate): ResolvedTemplate {
 /**
  * Upsert the image-building `environments` of the project's kortix.yaml into the DB
  * (one template per environment, slug = its name).
- * Best-effort: a broken manifest never blocks the boot path.
+ * Best-effort: a broken manifest never blocks the boot path. A manifest that
+ * cannot be read changes nothing, so a store outage never clears the
+ * project's default sandbox (`default_sandbox_slug`).
  */
 async function syncManifestTemplatesForProject(project: GitBackedProject): Promise<void> {
   try {
-    const parsed = await readManifest(project);
+    // A project that carries no `metadata` reads it first: the config store
+    // pick and `default_sandbox_slug` below share that one query.
+    const early = 'metadata' in project ? undefined : await projectMetadata(project.projectId);
+    // The config volume head of a workspace served from it, else git
+    // (`configReaderAt`). `rethrowReadErrors`: a failed read throws into the
+    // catch below instead of reading as "no manifest".
+    const reader = await configReaderAt(early === undefined ? project : withMetadata(project, early), project.defaultBranch, { gitAuth: 'none' });
+    const parsed = await reader.readServedManifest({ rethrowReadErrors: true });
     const tomlTemplates = extractSandboxTemplates(parsed?.raw ?? null);
     for (const tpl of tomlTemplates) {
       if (tpl.slug === DEFAULT_SANDBOX_SLUG) continue;
@@ -852,16 +892,12 @@ async function syncManifestTemplatesForProject(project: GitBackedProject): Promi
     // Persist `default_environment` (when it builds an image) → projects.metadata.default_sandbox_slug, so
     // session boot can cheaply pick the project's default template without a
     // git fetch. Only honor a default that names a template we just synced
-    // (else it would point at nothing); clear it otherwise.
+    // (else it would point at nothing); clear it otherwise: the manifest was
+    // read and names no image-building default.
     const wantedDefault = extractSandboxDefault(parsed?.raw ?? null);
     const validDefault =
       wantedDefault && tomlTemplates.some((t) => t.slug === wantedDefault) ? wantedDefault : null;
-    const [projectRow] = await db
-      .select({ metadata: projectsView.metadata })
-      .from(projectsView)
-      .where(eq(projectsView.projectId, project.projectId))
-      .limit(1);
-    const meta = (projectRow?.metadata ?? {}) as Record<string, unknown>;
+    const meta = ((early === undefined ? await projectMetadata(project.projectId) : early) ?? {}) as Record<string, unknown>;
     const current = typeof meta.default_sandbox_slug === 'string' ? meta.default_sandbox_slug : null;
     if (current !== validDefault) {
       // FIX-J: SQL-side atomic merge of ONLY `default_sandbox_slug` (set / delete)

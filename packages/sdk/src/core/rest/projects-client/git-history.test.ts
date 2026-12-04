@@ -6,7 +6,15 @@
  */
 import { beforeEach, expect, mock, test } from 'bun:test';
 import { configureKortix } from '../../http/config';
-import { listWorkspaceBranches, type ProjectBranchSession } from './git-history';
+import {
+  getWorkspaceFileHistory,
+  listWorkspaceBranches,
+  listWorkspaceCommits,
+  type ProjectBranchSession,
+  type WorkspaceCommit,
+  type WorkspaceCommitsResponse,
+  type WorkspaceFileHistoryResponse,
+} from './git-history';
 
 let calls: { url: string }[] = [];
 
@@ -76,4 +84,47 @@ test("a session branch carries its session's label as the API serves it", async 
   const listed = await listWorkspaceBranches('P1');
   expect(listed.branches[0]?.session).toBeUndefined();
   expect(listed.branches[1]?.session).toEqual(label);
+});
+
+test("a config volume version carries its author's kind as the API serves it; a git commit carries none", async () => {
+  const entry = {
+    parents: [],
+    author_email: '',
+    authored_at: '2026-12-04T01:16:35.000Z',
+    committer_email: '',
+    committed_at: '2026-12-04T01:16:35.000Z',
+    body: '',
+  };
+  globalThis.fetch = mock(async () =>
+    new Response(
+      JSON.stringify({
+        path: 'agents/writer.md',
+        ref: 'main',
+        hasMore: false,
+        commits: [
+          { ...entry, hash: `vc_${'0'.repeat(26)}`, short_hash: 'vc_0000000', author_name: 'writer', committer_name: 'writer', subject: 'Add a rule', author_kind: 'agent' },
+          { ...entry, hash: 'a'.repeat(40), short_hash: 'aaaaaaa', author_name: 'Example Person', committer_name: 'Example Person', subject: 'initial' },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ),
+  ) as unknown as typeof fetch;
+  const history = await getWorkspaceFileHistory('P1', 'agents/writer.md');
+  const kinds: Array<WorkspaceCommit['author_kind']> = history.commits.map((commit) => commit.author_kind);
+  expect(kinds).toEqual(['agent', undefined]);
+});
+
+test('a file history and a commit list name the store that answered them as the API serves it; an older API names none', async () => {
+  const answer = (body: object) => {
+    globalThis.fetch = mock(async () =>
+      new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }),
+    ) as unknown as typeof fetch;
+  };
+  answer({ path: 'agents/writer.md', ref: 'main', commits: [], hasMore: false, source: 'config_volume' });
+  const history: WorkspaceFileHistoryResponse['source'] = (await getWorkspaceFileHistory('P1', 'agents/writer.md')).source;
+  answer({ ref: 'main', path: null, commits: [], hasMore: false, source: 'git' });
+  const commits: WorkspaceCommitsResponse['source'] = (await listWorkspaceCommits('P1')).source;
+  answer({ ref: 'main', path: null, commits: [], hasMore: false });
+  const older = (await listWorkspaceCommits('P1')).source;
+  expect([history, commits, older]).toEqual(['config_volume', 'git', undefined]);
 });

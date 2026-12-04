@@ -49,13 +49,33 @@ describe('parseYamlDocument: the yaml library without its quadratic key check', 
     }
   });
 
-  test('a map of 40,000 keys parses in time linear in its length', () => {
-    // The library's own check took 5.7 s for this text (Bun 1.4.3, Apple M-series); the linear pass ~0.15 s.
-    const text = Array.from({ length: 40_000 }, (_, i) => `k${i}: 1`).join('\n') + '\nk7: again\n';
-    const started = performance.now();
-    const doc = parseYamlDocument(text);
-    expect(performance.now() - started).toBeLessThan(2_000);
-    expect(positions(doc.errors)).toEqual([['DUPLICATE_KEY', 40_001, 1]]);
+  test('a map of 40,000 keys does not scan earlier keys for each new key', () => {
+    const count = 40_000;
+    const text = Array.from({ length: count }, (_, i) => `k${i}: 1`).join('\n') + '\nk7: again\n';
+    // yaml's default duplicate check uses items.some for every key. Count
+    // callback visits, not elapsed time; abort a quadratic regression early.
+    const some = Array.prototype.some;
+    let visits = 0;
+    const budget = 4 * (count + 1);
+    Array.prototype.some = function (callback, thisArg) {
+      return some.call(this, (value, index, array) => {
+        if (++visits > budget) throw new Error('YAML key scan exceeded linear operation budget');
+        return callback.call(thisArg, value, index, array);
+      });
+    };
+    let doc: ReturnType<typeof parseYamlDocument>;
+    try {
+      // Calibrate against the upstream path so a library change cannot silently
+      // make this instrumentation stop observing its duplicate-key scans.
+      parseDocument(Array.from({ length: 32 }, (_, i) => `k${i}: 1`).join('\n'));
+      expect(visits).toBeGreaterThanOrEqual((32 * 31) / 2);
+      visits = 0;
+      doc = parseYamlDocument(text);
+    } finally {
+      Array.prototype.some = some;
+    }
+    expect(visits).toBeLessThanOrEqual(budget);
+    expect(positions(doc.errors)).toEqual([['DUPLICATE_KEY', count + 1, 1]]);
   });
 });
 

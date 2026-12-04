@@ -3,7 +3,7 @@
  * built for them (`__tests__/fixtures/test-tree-thread.ts`): a job that never
  * ends, a job that waits on a download, a thread that crashes.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { ConfigArchiveTooLargeError } from './release-tree';
 import type { ReleaseTreeObjects } from './release-tree-git';
@@ -87,12 +87,53 @@ describe('tree threads', () => {
   });
 
   test('the time a job waits for a download the API process runs does not count against it; the wall bound does', async () => {
-    const slowDownload = { ensureObjects: async () => (await Bun.sleep(400), 42) };
-    expect(await start({ jobMillis: 200 }, slowDownload)('p', 'request', { text: 'x' })).toBe(42);
-    await jobs!.close();
-    await expect(start({ jobMillis: 200, wallMillis: 300 }, slowDownload)('p', 'request', { text: 'y' })).rejects.toBeInstanceOf(
-      TreeJobTimeoutError,
-    );
+    jest.useFakeTimers();
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    const advance = (ms: number) => {
+      now += ms;
+      jest.advanceTimersByTime(ms);
+    };
+    const downloadStarted = Promise.withResolvers<void>();
+    const download = Promise.withResolvers<number>();
+    const slowDownload = {
+      ensureObjects: async () => {
+        downloadStarted.resolve();
+        return download.promise;
+      },
+    };
+    try {
+      // Freeze startup time, but keep the real worker and request/response protocol.
+      const result = start({ jobMillis: 200 }, slowDownload)('p', 'request', { text: 'x' });
+      await downloadStarted.promise;
+      advance(400);
+      download.resolve(42);
+      expect(await result).toBe(42);
+      await jobs!.close();
+
+      const wallDownloadStarted = Promise.withResolvers<void>();
+      const wallDownload = Promise.withResolvers<number>();
+      let settled = false;
+      const bounded = start(
+        { jobMillis: 200, wallMillis: 300 },
+        { ensureObjects: async () => (wallDownloadStarted.resolve(), wallDownload.promise) },
+      )('p', 'request', { text: 'y' });
+      const outcome = bounded.catch((error: unknown) => error);
+      void bounded.then(() => { settled = true; }, () => { settled = true; });
+      await wallDownloadStarted.promise;
+      advance(299);
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      advance(1);
+      await Promise.resolve();
+      expect(settled).toBe(true);
+      expect(await outcome).toBeInstanceOf(TreeJobTimeoutError);
+      wallDownload.resolve(42);
+    } finally {
+      await jobs?.close();
+      clock.mockRestore();
+      jest.useRealTimers();
+    }
   });
 
   test('one job per project runs at a time; past the waiting bound a job answers busy; another project runs beside it', async () => {

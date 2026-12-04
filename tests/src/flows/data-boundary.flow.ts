@@ -373,16 +373,21 @@ flow(
     const owner = ctx.client.as(ctx.P.OWNER);
 
     await ctx.step("data_boundary other than 'eu' or null → 400 invalid_data_boundary on both create routes, and no workspace is created", async () => {
-      const before = (await owner.get('/v1/workspaces')).status(200).json<unknown[]>().length;
-      (await owner.post('/v1/workspaces', { name: ctx.fixtures.name('eudb-bad'), data_boundary: 'us' }))
+      // A workspace count is not isolated: OWNER's count moved 9 → 10 under
+      // concurrent flows (release suite 2026-12-04), and every list also claims
+      // pending invites first. The contract is that neither name exists.
+      const fresh = ctx.client.as(await ctx.fixtures.user({ label: 'EUDB-5', noAccount: true }));
+      const rejected = [ctx.fixtures.name('eudb-bad'), ctx.fixtures.name('eudb-bad')];
+      (await fresh.post('/v1/workspaces', { name: rejected[0], data_boundary: 'us' }))
         .status(400)
         .body()
         .has('$.code', 'invalid_data_boundary');
-      (await owner.post('/v1/projects/provision', { name: ctx.fixtures.name('eudb-bad'), new_workspace: true, data_boundary: 'us' }))
+      (await fresh.post('/v1/projects/provision', { name: rejected[1], new_workspace: true, data_boundary: 'us' }))
         .status(400)
         .body()
         .has('$.code', 'invalid_data_boundary');
-      same('workspace count', (await owner.get('/v1/workspaces')).status(200).json<unknown[]>().length, before);
+      const names = (await fresh.get('/v1/workspaces')).status(200).json<Array<{ name: string }>>().map((w) => w.name);
+      same('rejected workspaces listed', names.filter((name) => rejected.includes(name)), []);
     });
 
     await ctx.step("a provision into an existing account (an empty team account) with data_boundary 'eu' → 400 invalid_data_boundary: the switch is never set there, never ignored", async () => {

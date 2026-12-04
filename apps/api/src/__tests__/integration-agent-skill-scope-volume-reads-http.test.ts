@@ -25,6 +25,8 @@
  *   newest earlier version whose imports resolve, names them.
  * - `commits/:sha`, `commits/:sha/diff` (V2 against V1) and `version-diff`
  *   leave out the V1 paths, which V2 deletes.
+ * - `files/archive` at V1 refuses (403) a folder that holds the V1 paths, as
+ *   the git archive refuses one: a zip cannot leave a file out.
  * - A read with no `ref` serves the volume head (V3, where `writer`'s prompt
  *   moved to `private/writer.md`, a path the git branch never names): it hides
  *   the paths the V3 manifest names.
@@ -226,6 +228,21 @@ describe('reads at a config volume version', () => {
     for (const who of ['IN', 'OWNER'] as const) {
       expect(paths((await jsonAs(who, `/files?ref=${V1}`)).body)).toEqual([...out, ...OLD_PATHS].sort());
       expect(paths((await jsonAs(who, `/files/search?q=private&content=1&ref=${V1}`)).body.results)).toEqual(OLD_PATHS);
+    }
+  });
+
+  test('files/archive at V1 refuses a folder that holds the V1 paths of a hidden agent or skill; with no ref, a folder the volume head names', async () => {
+    for (const folder of ['lib/skills/notes', 'prompts']) {
+      expect([folder, (await jsonAs('OUT', `/files/archive?path=${folder}&ref=${V1}`)).status]).toEqual([folder, 403]);
+    }
+    expect((await jsonAs('OUT', '/files/archive?path=private')).status).toBe(403);
+    const docs = await as('OUT', `/files/archive?path=docs&ref=${V1}`);
+    expect(docs.status).toBe(200);
+    expect(Buffer.from(await docs.arrayBuffer()).includes('guide.md')).toBe(true);
+    for (const who of ['IN', 'OWNER'] as const) {
+      const notes = await as(who, `/files/archive?path=lib/skills/notes&ref=${V1}`);
+      expect([who, notes.status, notes.headers.get('Content-Type')]).toEqual([who, 200, 'application/zip']);
+      expect(Buffer.from(await notes.arrayBuffer()).includes('SKILL.md')).toBe(true);
     }
   });
 

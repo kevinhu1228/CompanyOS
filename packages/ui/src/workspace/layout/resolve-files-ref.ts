@@ -15,6 +15,13 @@ export interface ResolveFilesRefInput {
   selectedVersion: string | undefined;
   /** Canonical project meta, once the `qk.project.summary(id)` cache slot has it. */
   project: { default_branch: string } | undefined;
+  /**
+   * The workspace is served from its config volume: the default branch's
+   * root listing names `config_volume` as its store (`useConfigVolumeServedAt`).
+   * Every branch name then reads the volume head and the header offers no
+   * picker, so a selection persisted before is ignored.
+   */
+  servedFromConfigVolume?: boolean;
 }
 
 export interface ResolvedFilesRef {
@@ -30,11 +37,12 @@ export interface ResolvedFilesRef {
 export function resolveFilesRef({
   selectedVersion,
   project,
+  servedFromConfigVolume = false,
 }: ResolveFilesRefInput): ResolvedFilesRef {
   const defaultBranch = project?.default_branch ?? '';
   // `||` not `??`: an empty-string ref is not a usable ref, and treating one as
   // present would leave useFileList disabled forever.
-  const ref = selectedVersion || defaultBranch;
+  const ref = (servedFromConfigVolume ? '' : selectedVersion) || defaultBranch;
 
   return { ref, defaultBranch, ready: ref !== '' };
 }

@@ -26,9 +26,9 @@ import {
   extractConnectors,
   manifestHashForConnector,
 } from '../projects/connectors';
-import { type GitBackedProject, isRepoFileNotFoundError, readRepoFile } from '../projects/git';
+import { type GitBackedProject, isRepoFileNotFoundError } from '../projects/git';
 import { mapWithConcurrency } from '../shared/map-with-concurrency';
-import { MANIFEST_PROJECT_NAME_KEY, metadataMerge, projectNameAction, renameAccountOfSoleProject, withProjectGitAuth } from '../projects/surface';
+import { MANIFEST_PROJECT_NAME_KEY, configReaderAt, configSourceFor, metadataMerge, projectNameAction, renameAccountOfSoleProject, withProjectGitAuth } from '../projects/surface';
 import { extractProjectPolicies } from '../projects/policies';
 import { hideSupersededSlack } from './channel-rules';
 import {
@@ -37,7 +37,7 @@ import {
   getProjectSecretValueForConsumer,
 } from '../projects/secrets';
 import { SecretUndecryptableError } from '../secrets/undecryptable';
-import { type GitTriggerSpec, extractTriggers, readManifest, runtimeManifest } from '../projects/triggers';
+import { type GitTriggerSpec, type ParsedManifest, extractTriggers, runtimeManifest } from '../projects/triggers';
 import { syncDeclaredApps } from '../apps/app-manifest';
 import { reconcileProjectTriggerRuntime } from '../projects/trigger-runtime-catalog';
 import { captureAccountProductEvent } from '../iam/account-analytics';
@@ -542,7 +542,10 @@ async function syncProjectConnectorsFenced(
 ): Promise<SyncResult> {
   const projectId = row.projectId;
   const errors: SyncResult['errors'] = [];
-  let gitProject: GitBackedProject = row;
+  // No credential when it cannot be resolved: the git store then resolves it
+  // itself (`ensureMirrorAccess`). The null token keeps the config source from
+  // resolving it a second time.
+  let gitProject: GitBackedProject = { ...row, gitAuthToken: null };
   try {
     gitProject = await withTimeout(
       withProjectGitAuth(row),
@@ -556,10 +559,11 @@ async function syncProjectConnectorsFenced(
     });
   }
 
-  let manifest: Awaited<ReturnType<typeof readManifest>> = null;
+  let manifest: ParsedManifest | null = null;
   try {
     manifest = await withTimeout(
-      readManifest(gitProject, { reuseAtTip: opts.reuseManifestAtTip }),
+      // The config volume head of a workspace served from it, else git (`configSourceFor`).
+      configSourceFor(gitProject).readManifest({ reuseAtTip: opts.reuseManifestAtTip }),
       connectorManifestTimeoutMs(),
       `read manifest ${projectId}`,
     );
@@ -1622,7 +1626,7 @@ async function loadSourceText(project: GitBackedProject, spec: string): Promise<
     // `resolveCatalog`/`discoverConnectorAuthFromSource` wrappers can surface a
     // clean message (Better Stack `a8d20288…`).
     try {
-      raw = await readRepoFile(project, spec, project.defaultBranch);
+      raw = await (await configReaderAt(project, project.defaultBranch, { gitAuth: 'none' })).readFile(spec);
     } catch (err) {
       if (isRepoFileNotFoundError(err)) {
         throw new Error(`connector spec not found in repository: ${spec}`);
@@ -1750,7 +1754,7 @@ async function loadHttpRoutes(
     // error surfaced as a clean message via the `resolveCatalog` best-effort
     // wrapper, not an unhandled 500 (Better Stack `a8d20288…`).
     try {
-      raw = await readRepoFile(project, spec, project.defaultBranch);
+      raw = await (await configReaderAt(project, project.defaultBranch, { gitAuth: 'none' })).readFile(spec);
     } catch (err) {
       if (isRepoFileNotFoundError(err)) {
         throw new Error(`http routes spec not found in repository: ${spec}`);

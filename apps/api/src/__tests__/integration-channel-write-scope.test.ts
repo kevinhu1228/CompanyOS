@@ -38,11 +38,23 @@ const T_OTHER = '1700000100.000100';
 // A private channel the bot is in and the session's person is not.
 const G_PRIVATE = `G0PRIVATE${RUN}`;
 
-// Slack's membership lists for the private-content check (users.conversations);
+// Slack's membership lists for the private-content check (users.conversations)
+// and its external file upload (every upload call recorded in `slackUploads`);
 // every other request goes out unchanged.
+const slackUploads: Array<{ url: string; body: string }> = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
+  if (url.startsWith('https://slack.com/api/files.') || url.startsWith('https://files.slack.com/upload/')) {
+    const body = typeof init?.body === 'string' || init?.body instanceof URLSearchParams ? String(init.body) : '';
+    slackUploads.push({ url, body });
+    if (url.endsWith('/files.getUploadURLExternal')) {
+      const id = `F_${new URLSearchParams(body).get('filename')}`;
+      return Response.json({ ok: true, upload_url: `https://files.slack.com/upload/v1/${id}`, file_id: id });
+    }
+    if (url.endsWith('/files.completeUploadExternal')) return Response.json({ ok: true, files: JSON.parse(body).files });
+    return new Response('OK');
+  }
   if (url.startsWith('https://slack.com/api/users.conversations')) {
     const asksForPerson = new URLSearchParams(String(init?.body ?? '')).has('user');
     return Response.json({ ok: true, channels: asksForPerson ? [] : [{ id: G_PRIVATE, is_private: true }] });
@@ -253,6 +265,91 @@ describe('the file upload and bind-thread routes', () => {
     const unconnected = await post('file/upload', { ...file, channel: C_NOBODY }, bare, bareToken);
     expect(unconnected.status).toBe(404);
     expect(String((await unconnected.json()).error)).toContain('no Slack install on record');
+  });
+
+  const completeCalls = () =>
+    slackUploads.filter((call) => call.url.endsWith('/files.completeUploadExternal')).map((call) => JSON.parse(call.body));
+  const b64 = (text: string) => Buffer.from(text).toString('base64');
+
+  test('a files body posts every file, in order and with its title, in ONE completeUploadExternal call', async () => {
+    slackUploads.length = 0;
+    const res = await post('file/upload', {
+      channel: C_MINE,
+      thread_ts: T_MINE,
+      comment: 'Done: the fix is live',
+      files: [
+        { filename: 'a.png', content_base64: b64('a'), title: 'After: a' },
+        { filename: 'b.png', content_base64: b64('b'), title: 'After: b' },
+        { filename: 'c.mp4', content_base64: b64('c') },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(completeCalls()).toEqual([
+      {
+        files: [
+          { id: 'F_a.png', title: 'After: a' },
+          { id: 'F_b.png', title: 'After: b' },
+          { id: 'F_c.mp4', title: 'c.mp4' },
+        ],
+        channel_id: C_MINE,
+        thread_ts: T_MINE,
+        initial_comment: 'Done: the fix is live',
+      },
+    ]);
+    // Each file's bytes went to its own reserved URL.
+    expect(slackUploads.filter((call) => call.url.startsWith('https://files.slack.com/upload/')).map((call) => call.url)).toEqual([
+      'https://files.slack.com/upload/v1/F_a.png',
+      'https://files.slack.com/upload/v1/F_b.png',
+      'https://files.slack.com/upload/v1/F_c.mp4',
+    ]);
+  });
+
+  test('the single-file body still posts one file titled with its filename', async () => {
+    slackUploads.length = 0;
+    const res = await post('file/upload', { ...file, channel: C_MINE });
+    expect(res.status).toBe(200);
+    expect(completeCalls()).toEqual([{ files: [{ id: 'F_report.txt', title: 'report.txt' }], channel_id: C_MINE }]);
+  });
+
+  test('an empty files list, 11 files, a file without content_base64 and over 80 MB are refused before any Slack call', async () => {
+    slackUploads.length = 0;
+    const one = { filename: 'a.png', content_base64: b64('a') };
+    const cases: Array<[unknown, number, string]> = [
+      [[], 400, 'files must hold 1 to 10 files'],
+      [Array.from({ length: 11 }, () => one), 400, 'files must hold 1 to 10 files'],
+      [[one, { filename: 'b.png' }], 400, 'every file needs filename and content_base64'],
+      ['a.png', 400, 'files must hold 1 to 10 files'],
+      [
+        [
+          { filename: 'big1.bin', content_base64: 'A'.repeat(56 * 1024 * 1024) },
+          { filename: 'big2.bin', content_base64: 'A'.repeat(56 * 1024 * 1024) },
+        ],
+        413,
+        'the files are larger than 80 MB in total',
+      ],
+    ];
+    for (const [files, status, error] of cases) {
+      const res = await post('file/upload', { channel: C_MINE, files });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ error });
+    }
+    expect(slackUploads).toEqual([]);
+  });
+
+  test('a caller without project.connector.write is a 403, and Slack is never called', async () => {
+    slackUploads.length = 0;
+    const scoped = await createAccountToken({
+      accountId: mine.account_id,
+      userId: OWNER,
+      projectId: mine.project_id,
+      name: 'channel-write-scope-test-no-connector-write',
+      agentGrant: { agent: 'scoped-bot', permissions: ['project.trigger.fire'], connectors: [], env: [] },
+    });
+    tokenIds.push(scoped.tokenId);
+    const res = await post('file/upload', { channel: C_MINE, files: [{ ...file, title: 'After: x' }] }, mine, scoped.secretKey);
+    expect(res.status).toBe(403);
+    expect(JSON.stringify(await res.json())).toContain('project.connector.write');
+    expect(slackUploads).toEqual([]);
   });
 
   test('bind-thread: a foreign workspace is a 400; a thread in any channel of the linked workspace binds', async () => {

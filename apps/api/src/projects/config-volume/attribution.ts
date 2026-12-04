@@ -52,6 +52,17 @@ export function cleanAuthorId(id: string | null | undefined): string | null {
   return name(id, ATTRIBUTION_LIMITS.id);
 }
 
+const AUTHOR_KINDS: ReadonlySet<string> = new Set<ConfigAuthor['kind']>(['person', 'agent', 'system']);
+
+/**
+ * A stored author kind as a reader shows it. Platinum types
+ * `on_behalf_of.kind` as any string: a kind the API does not know is
+ * Kortix's (`system`), as a version that names no author is.
+ */
+export function authorKindOf(kind: string | null | undefined): ConfigAuthor['kind'] {
+  return kind && AUTHOR_KINDS.has(kind) ? (kind as ConfigAuthor['kind']) : 'system';
+}
+
 /** `on_behalf_of` and `message` for a config save by `author`, every value one Platinum accepts. */
 export function configAttribution(author: ConfigAuthor, message: string | null | undefined): VolumeAttribution {
   const kind = name(author.kind, ATTRIBUTION_LIMITS.kind) ?? 'system';

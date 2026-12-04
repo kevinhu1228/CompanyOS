@@ -13,6 +13,7 @@ import { createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { config } from '../../config';
 import { checkedTaskVersion } from './hub';
 import type { EvalTaskRef } from './task-source';
+import { VOLUME_VERSION_ID } from '../config-source/volume';
 
 // replica-local: the derived key per secret value, computed once.
 const keys = new Map<string, Buffer>();
@@ -64,9 +65,10 @@ export function decodeTaskId(projectId: string, taskId: string): { ref: EvalTask
       const task = checkedTaskVersion({ org: fields.o, name: fields.n, content_hash: fields.h, archive_path: fields.a });
       return { ref: { kind: 'package', org: task.org, name: task.name, content_hash: task.content_hash, archive_path: task.archive_path, path: '' }, commit: task.content_hash };
     }
-    if (!safePath(fields.p) || typeof fields.c !== 'string' || !SHA.test(fields.c)) return null;
-    if (fields.k === 'repo') return { ref: { kind: 'repo', path: fields.p }, commit: fields.c };
-    if (fields.k === 'git' && typeof fields.u === 'string') return { ref: { kind: 'git', git_url: fields.u, commit: fields.c, path: fields.p }, commit: fields.c };
+    if (!safePath(fields.p) || typeof fields.c !== 'string') return null;
+    // A repository task is read at the project's git commit, or at its config volume version (a workspace served from its volume).
+    if (fields.k === 'repo' && (SHA.test(fields.c) || VOLUME_VERSION_ID.test(fields.c))) return { ref: { kind: 'repo', path: fields.p }, commit: fields.c };
+    if (fields.k === 'git' && SHA.test(fields.c) && typeof fields.u === 'string') return { ref: { kind: 'git', git_url: fields.u, commit: fields.c, path: fields.p }, commit: fields.c };
     return null;
   } catch {
     return null;

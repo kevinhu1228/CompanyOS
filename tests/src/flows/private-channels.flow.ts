@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import { PrivateChannelListSchema, SpaceListSchema, SpaceMemberListSchema, SpaceSchema } from '@kortix/api-contract';
 import { flow, flowMeta } from '../core/flow';
+import { waitForStatus } from '../core/poll';
 import type { Client } from '../core/client';
 import type { FlowContext, Principal } from '../core/types';
 import { type AgentPrincipalsWorld, hasStorage, openWorld } from '../fixtures/agent-principals';
@@ -24,6 +25,7 @@ import type { Space } from '../fixtures/space';
 const R = {
   list: 'GET /v1/projects/:projectId/spaces',
   privateList: 'GET /v1/projects/:projectId/spaces/private',
+  oversight: 'PATCH /v1/accounts/:workspaceId/iam/session-oversight',
   create: 'POST /v1/projects/:projectId/spaces',
   update: 'PATCH /v1/projects/:projectId/spaces/:spaceId',
   links: 'GET /v1/projects/:projectId/spaces/:spaceId/links',
@@ -58,6 +60,7 @@ const SESSIONS = '/v1/workspaces/:projectId/sessions';
 const LAYER = '/v1/workspaces/:projectId/memory/layers/:layerKey';
 const PAGES = '/v1/workspaces/:projectId/memory/layers/:layerKey/pages';
 const NOTES = '/v1/workspaces/:projectId/memory/layers/:layerKey/notes';
+const PRIVATE_LIST = '/v1/workspaces/:projectId/spaces/private';
 const SEARCH = '/v1/workspaces/:projectId/memory/search';
 const DRIVES = '/v1/drives';
 const FILES = '/v1/drives/:driveId/files';
@@ -118,9 +121,9 @@ const ids = (list: MemberList) => list.members.map((m) => m.user_id).sort();
 
 flow(
   'SPACE-24',
-  flowMeta('spaces', [R.list, R.privateList, R.create, R.links, R.apps, R.members, R.join, R.addMembers, R.features], { timeoutMs: 180_000 }),
+  flowMeta('spaces', [R.list, R.privateList, R.oversight, R.create, R.links, R.apps, R.members, R.join, R.addMembers, R.features], { timeoutMs: 180_000 }),
   async (ctx) => {
-    const { world, people, as, params, p, spaceParams } = await openPrivateChannel(ctx);
+    const { team, world, people, as, params, p, spaceParams } = await openPrivateChannel(ctx);
     try {
       await ctx.step('alice creates a private channel with carol: both list it with visibility private; the creator and carol are its members', async () => {
         for (const who of [people.alice, people.carol]) {
@@ -157,19 +160,36 @@ flow(
         if (rows.length !== 0) throw new Error('bob became a member');
       });
 
-      await ctx.step('the manager outside P finds it in GET /spaces/private (name and member count, no content); bob → 403 forbidden', async () => {
-        const r = (await as(people.manager).get('/v1/workspaces/:projectId/spaces/private', { params })).status(200);
+      await ctx.step('without session oversight the manager outside P gets an empty GET /spaces/private and 404 on its people; alice and bob → 403 forbidden', async () => {
+        const r = (await as(people.manager).get(PRIVATE_LIST, { params })).status(200);
         r.body().schema(PrivateChannelListSchema);
-        const found = r.json<{ channels: { space_id: string; slug: string; member_count: number }[] }>().channels.find((c) => c.space_id === p.space_id);
-        if (found?.slug !== p.slug || found.member_count !== 2) throw new Error(`P in /spaces/private: ${JSON.stringify(found)}`);
-        (await as(people.alice).get('/v1/workspaces/:projectId/spaces/private', { params })).status(403).body().has('$.code', 'forbidden');
-        (await as(people.bob).get('/v1/workspaces/:projectId/spaces/private', { params })).status(403).body().has('$.code', 'forbidden');
+        if (r.json<{ channels: unknown[] }>().channels.length !== 0) throw new Error(`manager lists ${JSON.stringify(r.json())}`);
+        (await as(people.manager).get(MEMBERS, { params: spaceParams })).status(404).body().has('$.code', 'space_not_found');
+        (await as(people.alice).get(PRIVATE_LIST, { params })).status(403).body().has('$.code', 'forbidden');
+        (await as(people.bob).get(PRIVATE_LIST, { params })).status(403).body().has('$.code', 'forbidden');
       });
 
-      // Owner decision 2026-10-26: a manager adds people (never themself), so a channel its last member left is not stuck.
-      await ctx.step('the manager outside P lists its people and may add others (can_add true) but cannot read its links (404)', async () => {
-        (await as(people.manager).get(MEMBERS, { params: spaceParams })).status(200).body().has('$.can_add', true);
-        (await as(people.manager).get(LINKS, { params: spaceParams })).status(404).body().has('$.code', 'space_not_found');
+      // Owner decision 2026-10-26: a channel its last member left is not stuck. Since 2026-12-04 the owner's
+      // session oversight (Security) is what lets an admin outside P reach it.
+      await ctx.step('with session oversight on, the owner outside P finds it in GET /spaces/private (name, member_count 2) and lists its people (can_add true) but not its links (404); off again → empty', async () => {
+        const owner = ctx.client.as(ctx.P.OWNER);
+        const oversight = (enabled: boolean) =>
+          owner.patch('/v1/accounts/:workspaceId/iam/session-oversight', { enabled }, { params: { workspaceId: team.id } });
+        (await oversight(true)).status(200).body().has('$.enabled', true);
+        try {
+          await waitForStatus(() => owner.get(MEMBERS, { params: spaceParams }), 200);
+          const found = (await owner.get(PRIVATE_LIST, { params })).status(200).json<{ channels: { space_id: string; slug: string; member_count: number }[] }>()
+            .channels.find((c) => c.space_id === p.space_id);
+          if (found?.slug !== p.slug || found.member_count !== 2) throw new Error(`P in /spaces/private: ${JSON.stringify(found)}`);
+          (await owner.get(MEMBERS, { params: spaceParams })).status(200).body().has('$.can_add', true);
+          (await owner.get(LINKS, { params: spaceParams })).status(404).body().has('$.code', 'space_not_found');
+        } finally {
+          (await oversight(false)).status(200).body().has('$.enabled', false);
+        }
+        await waitForStatus(() => owner.get(MEMBERS, { params: spaceParams }), 404);
+        if ((await owner.get(PRIVATE_LIST, { params })).status(200).json<{ channels: unknown[] }>().channels.length !== 0) {
+          throw new Error('the owner still lists P with oversight off');
+        }
       });
 
       await ctx.step('bob creating a channel with P’s name → 409 slug_taken with no space_id, archived or can_edit', async () => {

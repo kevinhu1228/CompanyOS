@@ -540,7 +540,7 @@ describe('artifacts follow the one Drive rule', () => {
 describe('a private folder is named by its channel id', () => {
   test('a rename moves nothing, and a new private channel that takes the old name gets its own folder', async () => {
     moves.length = 0;
-    const viewer = { userId: ALICE, manager: false, access: await spaceAccessFor(PROJECT, ALICE, null) };
+    const viewer = { userId: ALICE, manager: false, overseesPrivate: false, access: await spaceAccessFor(PROJECT, ALICE, null) };
     const renamed = await updateChannel(PROJECT, viewer, P, { name: `q4-${P.slice(0, 6)}` });
     expect('space' in renamed && renamed.space.slug).toBe(`q4-${P.slice(0, 6)}`);
     const res = await req('PATCH', `/spaces/${P}`, keys.alice!, { name: SLUG });
@@ -553,7 +553,7 @@ describe('a private folder is named by its channel id', () => {
 });
 
 describe('conversion moves the folder', () => {
-  const viewer = async () => ({ userId: ALICE, manager: false, access: await spaceAccessFor(PROJECT, ALICE, null) });
+  const viewer = async () => ({ userId: ALICE, manager: false, overseesPrivate: false, access: await spaceAccessFor(PROJECT, ALICE, null) });
 
   test('a storage failure refuses the conversion: the channel stays public', async () => {
     moveFails = true;

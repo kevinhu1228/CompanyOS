@@ -1569,7 +1569,14 @@ Each person can see and sign out their own devices under **Settings** → **Secu
 
 ### Admin access to private work
 
-Private sessions, private channels and each person's own folder in Drive are private to their owners, workspace admins included. A workspace owner can turn on **Admins can open private sessions, channels and folders** under **Workspace settings** → **Settings** → **Security**. Then workspace owners and admins can open all of them. It is off by default, and only an owner can change it. Each change and each open is in the audit log.
+Private sessions, private channels and each person's own folder in Drive are private to their owners, workspace admins included. So is a person's own ChatGPT or Claude login, unless they share it. By default an admin:
+
+- does not see a private channel they are not in, its name and its people included;
+- reads the spend of another person's private session in the gateway log, but not its title;
+- reads who did what in another person's private session in the audit log, but not the tool input and output;
+- does not see or change another person's own ChatGPT or Claude login.
+
+A workspace owner can turn on **Admins can open private sessions, channels and folders** under **Workspace settings** → **Settings** → **Security**. Then workspace owners and admins can open all of them and manage people's own logins. It is off by default, and only an owner can change it. Each change and each open is in the audit log.
 
 ### EU data boundary
 

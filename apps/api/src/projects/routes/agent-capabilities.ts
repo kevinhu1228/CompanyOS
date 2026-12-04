@@ -14,9 +14,8 @@ import { buildAgentCapabilities } from '../lib/agent-capabilities';
 import { projectsApp } from '../lib/app';
 import { type HiddenResources, hiddenResourcesForRequest, skillSlugFromPath } from '../lib/project-resources';
 import { featureFlagsEnvValue } from '../lib/feature-flag-env';
-import { withProjectGitAuth } from '../lib/git';
+import { configReaderAt, rethrowConfigVolumeUnavailable } from '../config-source';
 import { enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
-import { readManifest } from '../triggers';
 
 const ToolSchema = z.object({
   id: z.string(),
@@ -63,11 +62,16 @@ async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], proje
   if (!loaded) return { error: { body: { error: 'Not found' }, status: 404 as const } };
   await assertProjectCapability(c, loaded.userId, loaded.row.accountId, projectId, PROJECT_ACTIONS.PROJECT_AGENT_READ);
 
-  const gitProject = await withProjectGitAuth(loaded.row);
-  // `rethrowReadErrors`: a failed git read throws, so only a repository with
+  // The config volume head of a workspace served from it, else git (`configReaderAt`).
+  const reader = await configReaderAt(loaded.row, loaded.row.defaultBranch, { gitAuth: 'eager' });
+  // `rethrowReadErrors`: a failed read throws, so only a repository with
   // no kortix.yaml reads as null. That repository (a linked repo before setup)
   // still has the built-in catalog: Customize › Skills lists it instead of an error.
-  const manifest = await readManifest(gitProject, { rethrowReadErrors: true }).catch(() => undefined);
+  // A config volume that is down answers 503 (http-errors.ts), not "no readable kortix.yaml".
+  const manifest = await reader.readServedManifest({ rethrowReadErrors: true }).catch((err: unknown) => {
+    rethrowConfigVolumeUnavailable(err);
+    return undefined;
+  });
   if (manifest === undefined) {
     return { error: { body: { error: 'The project has no readable kortix.yaml.', code: 'manifest_read' }, status: 400 as const } };
   }
@@ -92,7 +96,7 @@ async function projectCatalog(c: Parameters<typeof loadProjectForUser>[0], proje
 
   const registered = raw.skills;
   // One batched fetch for every SKILL.md, not one per skill (`readProjectSkillDescriptions`, KRTX-4739).
-  const projectSkillDescriptions = await readProjectSkillDescriptions(gitProject, registered, loaded.row.defaultBranch);
+  const projectSkillDescriptions = await readProjectSkillDescriptions(loaded.row, registered, loaded.row.defaultBranch, reader);
   return {
     catalog: buildAgentCapabilities({
       agentName: agentName ?? '',

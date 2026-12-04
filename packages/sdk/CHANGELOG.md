@@ -5,6 +5,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Unreleased
 
+### Added (the store that answered a files listing or a history; additive)
+- `WorkspaceDirectoryListing.source`, `WorkspaceFileHistoryResponse.source` and
+  `WorkspaceCommitsResponse.source`: `'config_volume'` or `'git'`, the store the API read. A
+  workspace with the `config_volume` flag on is served from git until its volume holds a
+  version, so read `source`, not the flag. Optional: an older API does not send it.
+
 ### Added (agent and group gateway budgets; additive)
 - `GatewayBudgetRow.scope` and `SetGatewayBudgetInput.scope` take `'agent'` and `'group'` next to
   `'project'` and `'member'`. An agent budget caps every session that runs the agent

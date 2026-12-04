@@ -1,19 +1,21 @@
-import { View, type ViewStyle } from 'react-native';
+import { ActivityIndicator, View, type ViewStyle } from 'react-native';
 import LottieView from 'lottie-react-native';
 import { useColorScheme } from 'nativewind';
 import { cn } from '@/lib/utils';
+import { THEME } from '@/lib/utils/theme';
 
 interface KortixLoaderProps {
   /**
    * Size preset. `small` is the loader everywhere: lists, pages, sheets,
-   * previews, buttons. `large` is the boot screens only (it matches the 80 pt
-   * native splash mark); `medium` is the session-wake screen only
-   * (`SessionConnecting`). `kortix-loader-size.test.ts` enforces this (KRTX-559).
+   * previews, buttons. `large` is the not-found redirect screen only, `medium`
+   * the session-wake screen only (`SessionConnecting`); both draw the large
+   * native spinner. `kortix-loader-size.test.ts` enforces this (KRTX-559).
    * @default 'small'
    */
   size?: 'small' | 'medium' | 'large';
   /**
-   * Custom size in pixels (overrides size preset)
+   * Custom size in points (overrides the preset): the small spinner, scaled
+   * into a box of this size. For inline status glyphs in rows and tool cards.
    */
   customSize?: number;
   /**
@@ -25,17 +27,56 @@ interface KortixLoaderProps {
    */
   style?: ViewStyle;
   /**
-   * Force a specific color (overrides theme)
-   * Use 'light' or 'dark' to force a specific theme color
+   * Color the spinner for this theme's surface instead of the app's theme
+   * (a loader on an inverted, primary-filled button).
    */
   forceTheme?: 'light' | 'dark';
 }
 
-const SIZE_MAP = {
-  small: 20,
-  medium: 40,
-  large: 80,
-} as const;
+// The native small spinner is 20 pt on iOS and 20 dp on Android.
+const SMALL_SPINNER = 20;
+
+/**
+ * KortixLoader - the app's loading indicator: the platform's own spinner
+ * (`ActivityIndicator`), in the theme's muted foreground (KRTX-5412).
+ *
+ * The animated Kortix mark is `KortixBrandLoader`, for the start-route screen
+ * right after the native splash only.
+ *
+ * @example
+ * ```tsx
+ * <KortixLoader />
+ * <KortixLoader customSize={14} />
+ * ```
+ */
+export function KortixLoader({
+  size = 'small',
+  customSize,
+  className,
+  style,
+  forceTheme,
+}: KortixLoaderProps) {
+  const { colorScheme } = useColorScheme();
+  const theme = forceTheme ?? (colorScheme === 'dark' ? 'dark' : 'light');
+
+  return (
+    <View className={cn('items-center justify-center', className)} style={style}>
+      <ActivityIndicator
+        size={(customSize || size === 'small') ? 'small' : 'large'}
+        color={THEME[theme].mutedForeground}
+        style={
+          customSize
+            ? { width: customSize, height: customSize, transform: [{ scale: customSize / SMALL_SPINNER }] }
+            : undefined
+        }
+      />
+    </View>
+  );
+}
+
+// 80 pt: the width of the native splash mark, so the hand-off from the splash
+// does not jump.
+const BRAND_SIZE = 80;
 
 // The shipped animation is white. Light mode needs a black loader, and
 // lottie-react-native's colorFilters keypath matching is unreliable across
@@ -65,47 +106,24 @@ function recolorLottie(source: unknown, rgb: [number, number, number]) {
 const BLACK_SOURCE = recolorLottie(WHITE_SOURCE, [0, 0, 0]);
 
 /**
- * KortixLoader - A unified loading animation component
- * 
- * Uses the Lottie animation for consistent loading indicators across the app.
- * Automatically adapts to light/dark mode with appropriate colors.
- * Can be used as a replacement for ActivityIndicator with better visual appeal.
- * 
- * **Theme Support:**
- * - Light mode: Black loader
- * - Dark mode: White loader
- * 
- * @example
- * ```tsx
- * // Simple usage (auto-themed)
- * <KortixLoader />
- *
- * // Force dark theme (white loader)
- * <KortixLoader forceTheme="dark" />
- * ```
+ * KortixBrandLoader - the animated Kortix mark (Lottie): white on dark, black
+ * on light. Only the start-route screens draw it, once the native splash has
+ * hidden and while the landing resolves (`app/index.tsx`, `app/welcome.tsx`).
+ * Every other loading state is `KortixLoader`. `kortix-loader-size.test.ts`
+ * enforces both sites (KRTX-5412).
  */
-export function KortixLoader({
-  size = 'small',
-  customSize,
-  className,
-  style,
-  forceTheme,
-}: KortixLoaderProps) {
+export function KortixBrandLoader() {
   const { colorScheme } = useColorScheme();
-  const loaderSize = customSize || SIZE_MAP[size];
-
-  // Determine which theme to use: white loader on dark, black loader on light.
-  const effectiveTheme = forceTheme || colorScheme;
-  const source = effectiveTheme === 'dark' ? WHITE_SOURCE : BLACK_SOURCE;
+  const theme = colorScheme === 'dark' ? 'dark' : 'light';
 
   return (
-    <View className={cn('items-center justify-center', className)} style={style}>
+    <View className="items-center justify-center">
       <LottieView
         // Remount when the theme flips — LottieView doesn't reliably reload
         // a changed `source` in place.
-        key={effectiveTheme}
-        source={source}
-        style={{ width: loaderSize, height: loaderSize }}
+        key={theme}
+        source={theme === 'dark' ? WHITE_SOURCE : BLACK_SOURCE}
+        style={{ width: BRAND_SIZE, height: BRAND_SIZE }}
         autoPlay
         loop
         speed={1.2}
@@ -113,4 +131,3 @@ export function KortixLoader({
     </View>
   );
 }
-

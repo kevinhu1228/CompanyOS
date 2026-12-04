@@ -79,6 +79,11 @@ export interface FileListPage {
    * cannot be paged: an API older than paging cut it at 5,000 entries.
    */
   truncated: boolean;
+  /**
+   * The store that answered: `config_volume` when the workspace is served
+   * from its config volume, else `git`. Absent from an API older than the field.
+   */
+  source?: 'config_volume' | 'git';
 }
 
 /**
@@ -97,7 +102,7 @@ export async function listFiles(
   cursor?: string,
 ): Promise<FileListPage> {
   const relativeDir = toRepoRelative(dirPath);
-  const { entries, truncated, next_cursor } = await listProjectDirectory(projectId, {
+  const { entries, truncated, next_cursor, source } = await listProjectDirectory(projectId, {
     ref,
     path: relativeDir || undefined,
     cursor,
@@ -118,6 +123,7 @@ export async function listFiles(
     ],
     nextCursor: next_cursor ?? null,
     truncated: !!truncated,
+    ...(source ? { source } : {}),
   };
 }
 

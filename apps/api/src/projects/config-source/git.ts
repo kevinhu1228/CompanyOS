@@ -7,7 +7,7 @@
  * git call and no SQL.
  */
 import { manifestCandidatePaths } from '@kortix/manifest-schema';
-import { listRepoFiles, prefetchRepoFiles, readManifestFromRepo, readRepoFile, readRepoFileBytes, resolveCommitSha } from '../git';
+import { listRepoDirectory, listRepoFiles, prefetchRepoFiles, readManifestFromRepo, readRepoFile, readRepoFileBytes, resolveCommitSha } from '../git';
 import { GitFileRevisionConflictError, commitMultipleFilesToBranch } from '../git/commit-writer';
 import { normalizeTreePath } from '../git/mirror';
 import type { GitBackedProject } from '../git/types';
@@ -17,6 +17,7 @@ import { readManifest } from '../manifest-io';
 import {
   ConfigPathInvalidError,
   ConfigVersionInvalidError,
+  type ConfigRefReader,
   type ConfigSource,
   type ConfigWrite,
   type ConfigWriteResult,
@@ -136,6 +137,37 @@ export function gitConfigSource(project: ConfigStoreProject, resolveAuth: AuthRe
       const authed = await git();
       return readManifestFromRepo(authed, manifestCandidatePaths(authed.manifestPath), version, opts);
     },
+  };
+}
+
+/**
+ * The git reads at `ref` (a branch or a commit; undefined: the default
+ * branch), each the git function its caller ran before, with the same `ref`:
+ * a workspace git serves runs the same git processes.
+ */
+export function gitRefReader(
+  project: ConfigStoreProject,
+  ref: string | undefined,
+  resolveAuth: AuthResolver = withProjectGitAuth,
+): ConfigRefReader {
+  const git = lazyGitProject(project, resolveAuth);
+  return {
+    store: 'git',
+    version: ref,
+    readFile: async (path) => readRepoFile(await git(), path, ref),
+    readFileBytes: async (path) => {
+      const bytes = await readRepoFileBytes(await git(), path, ref);
+      return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    },
+    listFiles: async (prefix) => listRepoFiles(await git(), ref, prefix),
+    listFolder: async (path, opts) => (await listRepoDirectory(await git(), ref, path, opts)).entries,
+    prefetchFiles: async (paths) => prefetchRepoFiles(await git(), paths, ref),
+    readManifestFile: async (opts) => {
+      const authed = await git();
+      return readManifestFromRepo(authed, manifestCandidatePaths(authed.manifestPath), ref, opts);
+    },
+    readServedManifest: async (opts) => readManifest(await git(), opts),
+    gitProject: git,
   };
 }
 

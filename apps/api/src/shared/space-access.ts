@@ -271,38 +271,3 @@ export async function sessionsInSpaces(
     .where(and(eq(projectSessions.projectId, projectId), inArray(projectSessions.sessionId, ids), inArray(projectSessions.spaceId, [...hidden])));
   return new Set(rows.map((row) => row.sessionId));
 }
-
-type AuditLikeRow = {
-  projectId: string | null;
-  sessionId: string | null;
-  inputSummary: unknown;
-  outputSummary: unknown;
-  before: unknown;
-  after: unknown;
-};
-
-/**
- * Audit rows of private channels' threads the viewer may not see keep their
- * metadata (who, what action, when, outcome) and lose their content: tool
- * input and output summaries, before and after. With a free-text search the rows go entirely: a match would say what
- * the hidden content holds.
- */
-export async function redactHiddenChannelAuditRows<T extends AuditLikeRow>(
-  rows: T[],
-  viewer: { userId: string; bound: string | null },
-  opts: { searching: boolean },
-): Promise<T[]> {
-  const byProject = new Map<string, string[]>();
-  for (const row of rows) {
-    if (row.projectId && row.sessionId) byProject.set(row.projectId, [...(byProject.get(row.projectId) ?? []), row.sessionId]);
-  }
-  const hiddenSessions = new Set<string>();
-  for (const [projectId, sessionIds] of byProject) {
-    const hidden = await hiddenSpaceIds(projectId, viewer.userId, viewer.bound);
-    for (const id of await sessionsInSpaces(projectId, sessionIds, hidden)) hiddenSessions.add(id);
-  }
-  if (hiddenSessions.size === 0) return rows;
-  const isHidden = (row: T) => row.sessionId !== null && hiddenSessions.has(row.sessionId);
-  if (opts.searching) return rows.filter((row) => !isHidden(row));
-  return rows.map((row) => (isHidden(row) ? { ...row, inputSummary: null, outputSummary: null, before: null, after: null } : row));
-}

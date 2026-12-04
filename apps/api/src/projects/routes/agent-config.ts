@@ -37,7 +37,8 @@ import { extractAgents, agentNotDeclaredError, grantsByAgent } from '../agents';
 import { builtinAgentConfigView, builtinAgentWriteRefusal, enabledBuiltinAgentKey, projectBuiltinAgents } from '../lib/my-kortix-agent';
 import { changedPolicySet } from '../../iam/agent-grant-ceiling';
 import { assertNoGrantEscalation } from '../../middleware/agent-grant-ceiling';
-import { isRepoFileNotFoundError, readRepoFile } from '../git';
+import { isRepoFileNotFoundError } from '../git';
+import { configReaderAt, rethrowConfigVolumeUnavailable, type ConfigRefReader } from '../config-source';
 import { GitFileRevisionConflictError, commitMultipleFilesToBranch } from '../git/branches';
 import { isRemotePushPolicyRejection } from '../git/mirror';
 import {
@@ -178,21 +179,33 @@ function pushPolicyRejectedBody(branch: string) {
   };
 }
 
-/** A v3 agent's prompt file text on `branch`, or null when it names none or the file is absent. */
+/**
+ * A v3 agent's prompt file text, read with `reader`, or null when it names
+ * none or the file is absent.
+ */
+async function promptFileText(reader: ConfigRefReader, block: Record<string, unknown> | null): Promise<string | null> {
+  const path = block?.prompt_file;
+  if (typeof path !== 'string') return null;
+  try {
+    return await reader.readFile(path);
+  } catch (err) {
+    if (isRepoFileNotFoundError(err)) return null;
+    throw err;
+  }
+}
+
+/**
+ * A v3 agent's prompt file text on `branch`, or null when it names none or the
+ * file is absent. A workspace served from its config volume reads the volume
+ * head (`configReaderAt`).
+ */
 async function readPromptFileV3(
   project: Parameters<typeof withProjectGitAuth>[0] | Awaited<ReturnType<typeof withProjectGitAuth>>,
   branch: string,
   block: Record<string, unknown> | null,
 ): Promise<string | null> {
-  const path = block?.prompt_file;
-  if (typeof path !== 'string') return null;
-  const gitProject = 'gitAuthToken' in project ? project : await withProjectGitAuth(project);
-  try {
-    return await readRepoFile(gitProject, path, branch);
-  } catch (err) {
-    if (isRepoFileNotFoundError(err)) return null;
-    throw err;
-  }
+  if (typeof block?.prompt_file !== 'string') return null;
+  return promptFileText(await configReaderAt(project, branch, { gitAuth: 'eager' }), block);
 }
 
 export function registerAgentConfigRoutes(): void {
@@ -220,15 +233,17 @@ export function registerAgentConfigRoutes(): void {
       // another replica, and the editor must read back what was saved. It proves the default branch
       // with one `ls-remote` and fetches only when it moved. The prompt-file read
       // below then uses that just-proven mirror instead of starting a second
-      // fetch, and one git-auth resolve serves both reads.
+      // fetch. One reader serves both reads: on git one git-auth resolve, and
+      // a workspace served from its config volume resolves none.
       allowStaleMirrorReads();
-      let gitProject;
+      let reader;
       let manifest;
       try {
-        gitProject = await withProjectGitAuth(loaded.row);
-        manifest = await loadManifestForEdit(gitProject);
+        reader = await configReaderAt(loaded.row, loaded.row.defaultBranch, { gitAuth: 'eager' });
+        manifest = await loadManifestForEdit(loaded.row, reader);
       } catch (e) {
         rethrowDatabaseError(e);
+        rethrowConfigVolumeUnavailable(e);
         if (isManifestSyntaxError(e)) {
           // Repair mode: My Kortix runs while kortix.yaml is not YAML, and its
           // config is platform-owned. Every other agent names the error.
@@ -275,7 +290,11 @@ export function registerAgentConfigRoutes(): void {
       // One YAML block holds behavior and grants; the prompt is inline or in `prompt_file`.
       let block: Record<string, unknown> | null = null;
       if (read.block) {
-        const promptText = await readPromptFileV3(gitProject, loaded.row.defaultBranch, read.block).catch(() => null);
+        // A prompt file that cannot be read shows as no prompt, unless the config volume is down: that answers 503.
+        const promptText = await promptFileText(reader, read.block).catch((err: unknown) => {
+          rethrowConfigVolumeUnavailable(err);
+          return null;
+        });
         const view = agentConfigViewV3(read.block, promptText);
         block = { ...view.governance, behavior: view.behavior };
       }
