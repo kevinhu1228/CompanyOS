@@ -12,8 +12,11 @@ const supabase = {
 
 interface SpawnRecord {
   cwd: string;
+  command: string[];
   env: Record<string, string>;
 }
+
+const isFakePlatinum = (spawn: SpawnRecord) => spawn.command.some((part) => part.endsWith('fake-platinum-server.ts'));
 
 /**
  * Drives `ensureLocalStack` against a fake process boundary: `fetch` answers
@@ -22,7 +25,7 @@ interface SpawnRecord {
  */
 function stackHarness() {
   const spawns: SpawnRecord[] = [];
-  const up = { api: false, gateway: false };
+  const up = { api: false, gateway: false, platinum: false };
   const fetchStub = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.endsWith('/v1/health')) {
@@ -36,6 +39,10 @@ function stackHarness() {
         headers: { 'x-kortix-local-test-profile': '1' },
       });
     }
+    if (url.endsWith('/__fake/health')) {
+      if (!up.platinum) throw new Error('connect ECONNREFUSED');
+      return new Response('{"ok":true}', { status: 200 });
+    }
     if (url.endsWith('/health/live')) {
       if (!up.gateway) throw new Error('connect ECONNREFUSED');
       return new Response('{}', { status: 200 });
@@ -43,9 +50,12 @@ function stackHarness() {
     throw new Error(`unexpected fetch ${url}`);
   });
   const spawnStub = vi.fn(
-    (_command: string[], options: { cwd: string; env: Record<string, string> }) => {
-      spawns.push({ cwd: options.cwd, env: { ...options.env } });
-      if (options.cwd.endsWith('apps/api')) {
+    (command: string[], options: { cwd: string; env: Record<string, string> }) => {
+      const record = { cwd: options.cwd, command, env: { ...options.env } };
+      spawns.push(record);
+      if (isFakePlatinum(record)) {
+        up.platinum = true;
+      } else if (options.cwd.endsWith('apps/api')) {
         up.api = true;
       } else {
         up.gateway = true;
@@ -57,7 +67,8 @@ function stackHarness() {
   vi.stubGlobal('Bun', { spawn: spawnStub, sleep: () => Promise.resolve() });
   // The LATEST spawn of each half: a respawned half is the one whose token
   // must match the surviving half's env.
-  const apiSpawn = () => spawns.filter((spawn) => spawn.cwd.endsWith('apps/api')).at(-1);
+  const apiSpawn = () => spawns.filter((spawn) => spawn.cwd.endsWith('apps/api') && !isFakePlatinum(spawn)).at(-1);
+  const platinumSpawn = () => spawns.filter(isFakePlatinum).at(-1);
   const gatewaySpawn = () =>
     spawns.filter((spawn) => spawn.cwd.endsWith('apps/llm-gateway')).at(-1);
   return {
@@ -65,6 +76,7 @@ function stackHarness() {
     up,
     apiSpawn,
     gatewaySpawn,
+    platinumSpawn,
     run: () =>
       ensureLocalStack(localTopology('/repo', null), {
         autoStart: true,
@@ -122,5 +134,31 @@ describe('ensureLocalStack gateway internal token', () => {
     expect(harness.apiSpawn()?.env.GATEWAY_INTERNAL_TOKEN).toBe(LOCAL_GATEWAY_INTERNAL_TOKEN);
     expect(harness.gatewaySpawn()?.env.GATEWAY_INTERNAL_TOKEN).toBe(LOCAL_GATEWAY_INTERNAL_TOKEN);
     expect(harness.gatewaySpawn()?.env.GATEWAY_API_TOKEN).toBe(LOCAL_GATEWAY_INTERNAL_TOKEN);
+  });
+});
+
+describe('ensureLocalStack fake Platinum', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('starts the fake Platinum before the API and points the API at it', async () => {
+    const harness = stackHarness();
+    await harness.run();
+    const order = harness.spawns.map((spawn) => (isFakePlatinum(spawn) ? 'platinum' : spawn.cwd.endsWith('apps/api') ? 'api' : 'gateway'));
+    expect(order.slice(0, 2)).toEqual(['platinum', 'api']);
+    // Two above the default gateway port (8090), the port it is told to listen on.
+    expect(harness.platinumSpawn()?.command.at(-1)).toBe('8092');
+    expect(harness.apiSpawn()?.env.PLATINUM_API_URL).toBe('http://127.0.0.1:8092');
+    // It reads the API's config, so it gets the API's environment.
+    expect(harness.platinumSpawn()?.env.DATABASE_URL).toBe(harness.apiSpawn()?.env.DATABASE_URL);
+  });
+
+  it('reuses a fake Platinum that still answers', async () => {
+    const harness = stackHarness();
+    harness.up.platinum = true;
+    await harness.run();
+    expect(harness.platinumSpawn()).toBeUndefined();
+    expect(harness.apiSpawn()?.env.PLATINUM_API_URL).toBe('http://127.0.0.1:8092');
   });
 });

@@ -81,6 +81,8 @@ export function localEnvironmentOverrides(input: LocalProfileInput): Record<stri
     KE2E_CAP_MANAGED_GIT_PUSH: "0",
     KE2E_CAP_FUNDED: "0",
     KE2E_CAP_PROJECT_SNAPSHOTS: "0",
+    // The local stack starts a fake Platinum for config volumes (local-stack.ts).
+    KE2E_CAP_CONFIG_VOLUME: "1",
     KE2E_DEFAULT_FLOW_ATTEMPTS: "1",
     KE2E_API_WORKERS: String(localWorkerCount()),
     KE2E_SANDBOX_WORKERS: "1",

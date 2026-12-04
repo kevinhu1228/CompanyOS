@@ -58,6 +58,12 @@
  * a merge job is about to move the head). `holdCommitAnswer` lands the next
  * commit and holds its answer until the test releases it: a save that landed
  * and has not run its after-save steps yet.
+ *
+ * Served over HTTP (`fake-platinum-server.ts`, the local flow profile): with
+ * `opensByName`, `PUT /v1/volumes/kc-<…>` opens a config volume by name and
+ * creates it on first use, with one empty creation version (no parent), as
+ * `ensureConfigVolume` asks Platinum. `respond` answers one request, or null
+ * for a call that is not about a config volume it holds.
  */
 import { config } from '../../config';
 
@@ -105,6 +111,10 @@ export interface FakePlatinum {
   holdCommitAnswer(): { landed: Promise<string>; release: () => void };
   /** When true, every call takes one macrotask, so calls made at once overlap. */
   slow: boolean;
+  /** True: `PUT /v1/volumes/kc-<…>` opens a config volume by name, created with one empty version on first use. */
+  opensByName: boolean;
+  /** One request as Platinum answers it; null when it is not about a volume this fake holds (or opens by name). */
+  respond(request: Request): Promise<Response | null>;
   /** The most calls in flight at once since `resetInFlight()`. */
   readonly maxInFlight: number;
   resetInFlight(): void;
@@ -181,7 +191,10 @@ export function fakePlatinum(): FakePlatinum {
   /** Upload id → the answer a repeated commit call gets (the upload ended). */
   const ended = new Map<string, () => Response>();
   const commitFaults: Array<{ status: number; code: string; land: boolean; after?: (volumeId: string) => void }> = [];
-  const knobs = { noopWhenUnchanged: false, dropAttribution: false, listsNoMode: false, mergePending: false };
+  const knobs = { noopWhenUnchanged: false, dropAttribution: false, listsNoMode: false, mergePending: false, opensByName: false };
+  /** Volume name → the id `opensByName` gave it. */
+  const named = new Map<string, string>();
+  let createdSeq = 0;
   let commitHold: { landed: (id: string) => void; released: Promise<void> } | null = null;
   let versionSeq = 0;
   let uploadSeq = 0;
@@ -354,6 +367,18 @@ export function fakePlatinum(): FakePlatinum {
     return Response.json({ from_commit_id: ids[at - 1], to_commit_id: to, changes, next_cursor: null });
   }
 
+  /** `PUT /v1/volumes/<name>`: the volume of that name, created with one empty version (its creation commit) on first use. */
+  function openByName(name: string): Response {
+    let id = named.get(name);
+    if (!id) {
+      id = `vol_cfg${++createdSeq}`;
+      named.set(name, id);
+      volumes.set(id, new Map([[`vc_8${String(createdSeq).padStart(25, '0')}`, new Map()]]));
+    }
+    const versions = volumes.get(id)!;
+    return Response.json({ id, type: 'block', head_commit_id: headOf(versions), logical_bytes: 0, file_count: 0, last_commit_at: null });
+  }
+
   async function answer(url: URL, method: string, signal: AbortSignal | undefined, body: unknown): Promise<Response> {
     const [, , , volumeId, ...rest] = url.pathname.split('/').map(decodeURIComponent); // /v1/volumes/<id>/…
     const joined = rest.join('/');
@@ -368,6 +393,7 @@ export function fakePlatinum(): FakePlatinum {
       fault.times--;
       return refuse(fault.status, fault.code);
     }
+    if (knobs.opensByName && method === 'PUT' && rest.length === 0 && volumeId?.startsWith('kc-')) return openByName(volumeId);
     const versions = volumes.get(volumeId ?? '');
     if (!versions) return refuse(404, 'volume_not_found');
     const written = upload(volumeId!, rest, method, body);
@@ -469,6 +495,23 @@ export function fakePlatinum(): FakePlatinum {
     get slow() {
       return state.slow;
     },
+    get opensByName() {
+      return knobs.opensByName;
+    },
+    set opensByName(value: boolean) {
+      knobs.opensByName = value;
+    },
+    async respond(request) {
+      const url = new URL(request.url);
+      const [, v1, segment, volumeId = '', ...rest] = url.pathname.split('/').map(decodeURIComponent);
+      if (v1 !== 'v1' || segment !== 'volumes') return null;
+      const method = request.method.toUpperCase();
+      const opens = knobs.opensByName && method === 'PUT' && rest.length === 0 && volumeId.startsWith('kc-');
+      if (!opens && !volumes.has(volumeId)) return null;
+      const isBlock = method === 'PUT' && rest[0] === 'files' && rest[1] === 'upload' && rest[3] === 'blocks';
+      const body = method === 'GET' || method === 'HEAD' ? undefined : isBlock ? new Uint8Array(await request.arrayBuffer()) : await request.text();
+      return handle(url, method, undefined, body);
+    },
     set slow(value: boolean) {
       state.slow = value;
     },
@@ -519,6 +562,7 @@ export function fakePlatinum(): FakePlatinum {
       knobs.dropAttribution = false;
       knobs.listsNoMode = false;
       knobs.mergePending = false;
+      knobs.opensByName = false;
       commitHold = null;
     },
   };

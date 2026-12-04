@@ -42,6 +42,12 @@ export interface Capabilities {
    * staging and prod do. The local profile and a preview do not.
    */
   projectSnapshots: boolean;
+  /**
+   * The target serves config volumes that a flow may create and leave behind:
+   * the local profile's fake Platinum (`fake-platinum-server.ts`). Off on a
+   * deployed target, where a config volume is a real Platinum volume.
+   */
+  configVolume: boolean;
 }
 
 export interface Env {
@@ -186,6 +192,7 @@ export function loadEnv(): Env {
     funded: pick('KE2E_CAP_FUNDED') === '1',
     appHost: pick('KE2E_CAP_APP_HOST') === '1' || target === 'local',
     projectSnapshots: pick('KE2E_CAP_PROJECT_SNAPSHOTS') !== '0',
+    configVolume: pick('KE2E_CAP_CONFIG_VOLUME') === '1',
   };
 
   cached = {

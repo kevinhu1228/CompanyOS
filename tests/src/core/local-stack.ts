@@ -617,6 +617,8 @@ export function localApiEnvironment(options: {
   gatewayPort: number;
   apiUrl: string;
   supabase: LocalSupabaseEnvironment;
+  /** The fake Platinum of the config volume flows (`localFakePlatinumPort`); without it, Platinum is unreachable. */
+  platinumUrl?: string;
 }): Record<string, string> {
   const { apiPort, webPort, gatewayPort, apiUrl } = options;
   const { DB_URL, API_URL, ANON_KEY, SERVICE_ROLE_KEY, JWT_SECRET, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = options.supabase;
@@ -705,7 +707,9 @@ export function localApiEnvironment(options: {
     KORTIX_BILLING_INTERNAL_ENABLED: "true",
     ALLOWED_SANDBOX_PROVIDERS: "platinum,daytona",
     PLATINUM_API_KEY: "local-test-provider-disabled",
-    PLATINUM_API_URL: "http://127.0.0.1:1",
+    // Config volume calls reach the fake Platinum (CFGV flows); every other
+    // Platinum call fails as from an unreachable host (fake-platinum-server.ts).
+    PLATINUM_API_URL: options.platinumUrl ?? "http://127.0.0.1:1",
     DAYTONA_API_KEY: "local-test-provider-disabled",
     DAYTONA_SERVER_URL: "http://127.0.0.1:1",
     DAYTONA_TARGET: "local-test-provider-disabled",
@@ -840,6 +844,24 @@ export async function ensureLocalWeb(
   };
 }
 
+/**
+ * The port of the fake Platinum the deterministic stack starts beside its API:
+ * two above the gateway's, inside the worktree's port block.
+ */
+export function localFakePlatinumPort(topology: LocalTopology): number {
+  return (topology.marker?.ports.gateway ?? 8090) + 2;
+}
+
+/** Whether the fake Platinum answers on `port`. */
+async function fakePlatinumHealthy(port: number): Promise<boolean> {
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/__fake/health`, { signal: AbortSignal.timeout(2_000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export async function ensureLocalStack(
   topology: LocalTopology,
   options: { autoStart: boolean; supabase: LocalSupabaseEnvironment },
@@ -865,18 +887,44 @@ export async function ensureLocalStack(
   const webPort = topology.marker?.ports.web ?? 3000;
   const gatewayPort = topology.marker?.ports.gateway ?? 8090;
   const owned: Bun.Subprocess[] = [];
+  const platinumPort = localFakePlatinumPort(topology);
+  const apiEnvironment = localApiEnvironment({
+    apiPort,
+    webPort,
+    gatewayPort,
+    apiUrl: topology.apiUrl,
+    supabase: options.supabase,
+    platinumUrl: `http://127.0.0.1:${platinumPort}`,
+  });
+  // The fake Platinum starts before the API that calls it, with the API's own
+  // environment (it reads the API config); one left by an earlier run is reused.
+  if (!apiWasHealthy && !(await fakePlatinumHealthy(platinumPort))) {
+    const platinum = Bun.spawn(["bun", "--no-env-file", "run", "src/__tests__/helpers/fake-platinum-server.ts", String(platinumPort)], {
+      cwd: join(topology.root, "apps/api"),
+      detached: true,
+      env: apiEnvironment,
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "inherit",
+    });
+    owned.push(platinum);
+    try {
+      await waitUntilReady({
+        probe: () => fakePlatinumHealthy(platinumPort),
+        owned,
+        describe: `the fake Platinum did not answer on port ${platinumPort}`,
+      });
+    } catch (error) {
+      await stopOwnedProcesses(owned);
+      throw error;
+    }
+  }
   const api = apiWasHealthy
     ? null
     : Bun.spawn(["bun", "--no-env-file", "run", "src/index.ts"], {
         cwd: join(topology.root, "apps/api"),
         detached: true,
-        env: localApiEnvironment({
-          apiPort,
-          webPort,
-          gatewayPort,
-          apiUrl: topology.apiUrl,
-          supabase: options.supabase,
-        }),
+        env: apiEnvironment,
       });
   if (api) owned.push(api);
   const gateway = gatewayWasHealthy
