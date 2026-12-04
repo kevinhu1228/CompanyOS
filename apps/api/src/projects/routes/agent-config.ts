@@ -364,6 +364,8 @@ export function registerAgentConfigRoutes(): void {
         manifest = await loadManifestForEdit(loaded.row);
       } catch (error) {
         rethrowDatabaseError(error);
+        // A config volume outage answers its 503, never "kortix.yaml cannot be read".
+        rethrowConfigVolumeUnavailable(error);
         return c.json(
           { error: (error as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
@@ -493,6 +495,7 @@ export function registerAgentConfigRoutes(): void {
         manifest = await loadManifestForEdit(loaded.row);
       } catch (e) {
         rethrowDatabaseError(e);
+        rethrowConfigVolumeUnavailable(e);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,

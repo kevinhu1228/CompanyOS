@@ -54,6 +54,7 @@ import {
   findConfigVolume,
   readConfigFileBytes,
   readConfigTree,
+  volumeReadUnavailable,
   type ConfigStoreProject,
 } from '../projects/surface';
 import { mapWithConcurrency } from '../shared/map-with-concurrency';
@@ -249,6 +250,20 @@ const fileMode = (mode: number | undefined) => (mode !== undefined && (mode & 0o
 
 type ListedFile = Awaited<ReturnType<typeof readConfigTree>>[number];
 
+/**
+ * `read`, with a failure a retry can outlast (Platinum down or busy, the volume
+ * gone) thrown as `ConfigVolumeUnavailableError`: the archive route answers it
+ * `503 config_volume_unavailable` with `Retry-After`, as every config read does,
+ * never a 500. An unknown version stays `ConfigVersionInvalidError` (a 404).
+ */
+async function classified<T>(projectId: string, read: Promise<T>): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    throw volumeReadUnavailable(projectId, error) ?? error;
+  }
+}
+
 /** Versions whose listing a process keeps. */
 const MAX_MEMO_LISTINGS = 16;
 /** A listing of more files than this is listed again on its next build rather than kept (about 2 MB at ~100 bytes a file). */
@@ -276,7 +291,7 @@ async function listVersion(project: ConfigStoreProject, version: string) {
   let listed = listings.get(key);
   if (!listed) {
     const leftover = new Set(LEFTOVER_OPENCODE_CONFIGS);
-    listed = readConfigTree(cv, { at: version }).then((entries) => entries.filter((entry) => !leftover.has(entry.path)));
+    listed = classified(project.projectId, readConfigTree(cv, { at: version })).then((entries) => entries.filter((entry) => !leftover.has(entry.path)));
     listings.set(key, listed);
     while (listings.size > MAX_MEMO_LISTINGS) listings.delete(listings.keys().next().value!);
     listed.then(
@@ -302,7 +317,7 @@ async function readTree(project: ConfigStoreProject, version: string): Promise<V
   const { cv, entries } = await listVersion(project, version);
   checkListedSize(version, entries);
   const read = await mapWithConcurrency(entries, VOLUME_READ_CONCURRENCY, async (entry) => {
-    const bytes = Buffer.from(await readConfigFileBytes(cv, entry.path, { at: version }));
+    const bytes = Buffer.from(await classified(project.projectId, readConfigFileBytes(cv, entry.path, { at: version })));
     return { file: [entry.path, fileMode(entry.mode), volumeBlobId(bytes)] as ConfigReleaseFile, bytes };
   });
   const files = new Map<string, { file: ConfigReleaseFile; bytes: Buffer }>();
@@ -383,7 +398,7 @@ export async function readVolumeAgentFiles(
     mapWithConcurrency(
       paths.filter((path) => !bytesOf.has(path)),
       VOLUME_READ_CONCURRENCY,
-      async (path) => void bytesOf.set(path, Buffer.from(await readConfigFileBytes(cv, path, { at: version }))),
+      async (path) => void bytesOf.set(path, Buffer.from(await classified(project.projectId, readConfigFileBytes(cv, path, { at: version })))),
     );
   const view: ReleaseTreeView = {
     memo: volumeMemo,

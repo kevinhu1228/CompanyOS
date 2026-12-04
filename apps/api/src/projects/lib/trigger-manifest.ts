@@ -69,10 +69,17 @@ async function gitAuthOr502<T>(
  * refused (409 `served_from_config_volume`) until the volume takes writes.
  * `reader`: the caller's reader of the default branch, when it reads more
  * files with it (one git-auth resolve for all of them).
+ * `rethrowReadErrors`: a read that failed throws instead of answering the
+ * blank manifest. A reader of rules sets it on a workspace its config volume
+ * serves (`readRulesManifest`): there a failed read is never "no rule".
  */
-export async function loadManifestForEdit(project: ManifestProject, reader?: ConfigRefReader): Promise<ParsedManifest> {
+export async function loadManifestForEdit(
+  project: ManifestProject,
+  reader?: ConfigRefReader,
+  opts?: { rethrowReadErrors?: boolean },
+): Promise<ParsedManifest> {
   const at = reader ?? (await configReaderAt(project, project.defaultBranch, { gitAuth: 'eager' }));
-  const existing = await at.readServedManifest({ forceRefresh: true });
+  const existing = await at.readServedManifest({ forceRefresh: true, ...(opts?.rethrowReadErrors ? { rethrowReadErrors: true } : {}) });
   if (existing) return existing;
   return synthesizeBlankManifest({ name: project.name, manifestPath: project.manifestPath });
 }

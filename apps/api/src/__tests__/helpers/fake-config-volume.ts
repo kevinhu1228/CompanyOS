@@ -15,7 +15,8 @@
  *
  * A request's `signal` acts as on fetch: a request whose signal aborted is
  * never sent (no call is recorded), and a held call fails when its signal
- * aborts, with the signal's reason.
+ * aborts, with the signal's reason. A gate made with `ignoreAbort` holds its
+ * calls past an abort: a read that ignores its signal.
  *
  * A listing names every file, in every version, with one modification time
  * ({@link LISTED_MTIME}): as two saves inside one time tick, or a writer that
@@ -53,8 +54,12 @@ export interface FakePlatinum {
   inject(match: RegExp, status: number, code: string, times?: number): void;
   /** Drop every injected fault. */
   clearFaults(): void;
-  /** Hold every call, or each call `match` matches (`<route> <path>`), until `release()`; `pending()` counts the held ones. */
-  gate(match?: RegExp): { pending: () => number; release: () => void };
+  /**
+   * Hold every call, or each call `match` matches (`<route> <path>`), until
+   * `release()`; `pending()` counts the held ones. `ignoreAbort`: a held call
+   * stays held when its signal aborts.
+   */
+  gate(match?: RegExp, opts?: { ignoreAbort?: boolean }): { pending: () => number; release: () => void };
   install(): void;
   uninstall(): void;
 }
@@ -103,7 +108,7 @@ export function fakePlatinum(): FakePlatinum {
   let maxInFlight = 0;
   const state = { slow: false };
   let faults: Array<{ match: RegExp; status: number; code: string; times: number }> = [];
-  let held: { match: RegExp | null; queue: Array<() => void> } | null = null;
+  let held: { match: RegExp | null; queue: Array<() => void>; ignoreAbort: boolean } | null = null;
   const realFetch = globalThis.fetch;
   const original = { PLATINUM_API_URL: config.PLATINUM_API_URL, PLATINUM_API_KEY: config.PLATINUM_API_KEY };
   const refuse = (status: number, code: string) => Response.json({ error: code, code }, { status });
@@ -146,7 +151,7 @@ export function fakePlatinum(): FakePlatinum {
     const call = `${route} ${path}`;
     calls.push(call);
     reads.push({ route, path, at: url.searchParams.get('at') });
-    if (held && (!held.match || held.match.test(call))) await hold(held.queue, signal);
+    if (held && (!held.match || held.match.test(call))) await hold(held.queue, held.ignoreAbort ? undefined : signal);
     const fault = faults.find((f) => f.times > 0 && f.match.test(call));
     if (fault) {
       fault.times--;
@@ -211,8 +216,8 @@ export function fakePlatinum(): FakePlatinum {
     clearFaults() {
       faults = [];
     },
-    gate(match) {
-      const gate = { match: match ?? null, queue: [] as Array<() => void> };
+    gate(match, opts) {
+      const gate = { match: match ?? null, queue: [] as Array<() => void>, ignoreAbort: opts?.ignoreAbort === true };
       held = gate;
       return {
         pending: () => gate.queue.length,

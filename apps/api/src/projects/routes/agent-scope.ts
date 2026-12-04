@@ -42,6 +42,7 @@ import { isBorrowedSessionPrincipal } from '../../iam/agent-scope';
 import { db } from '../../shared/db';
 import { isValidIdentifier } from '../secrets';
 import { commitManifest, loadManifestForEdit } from '../lib/triggers';
+import { rethrowConfigVolumeUnavailable } from '../config-source';
 import { propagateProjectSecretsToActiveSandboxes } from '../lib/sandbox-env-sync';
 import { eagerlyProvisionAgentIdentities, type AgentIdentity } from '../../accounts/iam/custom-roles';
 import { listAgentServiceAccounts } from '../../repositories/service-accounts';
@@ -191,6 +192,7 @@ export function registerAgentScopeRoutes(): void {
         manifest = await loadManifestForEdit(loaded.row);
       } catch (e) {
         rethrowDatabaseError(e);
+        rethrowConfigVolumeUnavailable(e);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,
@@ -392,6 +394,7 @@ export function registerAgentScopeRoutes(): void {
         manifest = await loadManifestForEdit(loaded.row);
       } catch (e) {
         rethrowDatabaseError(e);
+        rethrowConfigVolumeUnavailable(e);
         return c.json(
           { error: (e as Error).message || 'failed to read manifest', code: 'manifest_read' },
           400,

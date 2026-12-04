@@ -14,9 +14,10 @@ mock.module('../shared/platinum', () => ({
   isPlatinumConfigured: () => true,
   platinumRegionControlPlane: () => null,
   // The outage shape: every call hangs until its caller-provided budget and
-  // then rejects — no response at all.
+  // then rejects — no response at all. platinumFetch names that error
+  // `TimeoutError`; an error of any other kind is a bug, not an outage.
   platinumFetch: async (): Promise<Response> => {
-    throw new Error('platinum GET /v1/volumes/limits timed out after caller-provided budget');
+    throw Object.assign(new Error('platinum GET /v1/volumes/limits timed out after caller-provided budget'), { name: 'TimeoutError' });
   },
 }));
 
