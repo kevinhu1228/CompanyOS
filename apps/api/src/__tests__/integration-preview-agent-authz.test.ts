@@ -131,7 +131,7 @@ const ORIGINAL_FETCH = globalThis.fetch;
 let promptSeq = 0;
 
 /** A turn of `userId` naming `agent`; `fromBox`: the box starts it with its session token, which acts for `userId`. */
-function promptAs(userId: string, agent: string, fromBox = false): Promise<Response> {
+function promptAs(userId: string, agent: string, fromBox = false, contentType = 'application/json'): Promise<Response> {
   promptSeq += 1;
   const payload = JSON.stringify({ agent, parts: [{ type: 'text', text: `p${promptSeq}` }] });
   return forwardToSandbox(
@@ -147,7 +147,7 @@ function promptAs(userId: string, agent: string, fromBox = false): Promise<Respo
     'POST',
     '/session/ses_1/prompt_async',
     '',
-    new Headers({ 'content-type': 'application/json' }),
+    new Headers({ 'content-type': contentType }),
     new TextEncoder().encode(payload).buffer as ArrayBuffer,
     'http://localhost:3000',
   );
@@ -333,6 +333,28 @@ test('a turn the box starts for a member with no grant on the named agent is ref
   expect(remintCalls).toEqual([]);
   expect(envSyncCalls).toBe(0);
   expect(upstreamCalls).toBe(0);
+});
+
+// The runtime parses a turn-start body as JSON whatever its content type says.
+test.each([
+  ['a member', false],
+  ['the box for a member', true],
+])('%s with no grant on the agent a text/plain JSON body names is refused with 403 before any grant work', async (_label, fromBox) => {
+  const response = await promptAs(scopedIn, OTHER_SCOPED_AGENT, fromBox, 'text/plain');
+
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ code: 'AGENT_NOT_AUTHORIZED' });
+  expect(remintCalls).toEqual([]);
+  expect(envSyncCalls).toBe(0);
+  expect(upstreamCalls).toBe(0);
+});
+
+test('the member the agent a text/plain JSON body names IS scoped to switches the session and re-mints for that agent', async () => {
+  const response = await promptAs(scopedOut, OTHER_SCOPED_AGENT, false, 'text/plain');
+
+  expect(response.status).toBe(200);
+  expect(remintCalls).toEqual([OTHER_SCOPED_AGENT]);
+  expect(upstreamCalls).toBe(1);
 });
 
 test('a turn the box starts for the member the named agent IS scoped to switches the session and re-mints', async () => {

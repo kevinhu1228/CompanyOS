@@ -307,14 +307,14 @@ export async function syncEnvBeforeTurnStart(
   providerHeaders: Record<string, string>,
 ): Promise<Response | null> {
   const { record, sandboxId, port, userId, origin, serviceKey, access, incomingHeaders, promptDedupeKey } = req;
-  const requestedAgent = requestedPromptAgent(state.requestBody, incomingHeaders);
+  const requestedAgent = requestedPromptAgent(state.requestBody);
   // Authorization runs before the dedupe claim. Drop only the legacy
   // 'default' sentinel so the runtime resolves the manifest's `default_agent` (the
   // real default the session booted with). A *concrete* requested agent
   // stays on the authorized switch path: the caller's grant decides, and
   // the pre-prompt env sync re-scopes box and token to that agent.
   if (requestedAgent === DEFAULT_AGENT_SENTINEL) {
-    state.requestBody = bodyWithoutPromptAgent(state.requestBody, incomingHeaders);
+    state.requestBody = bodyWithoutPromptAgent(state.requestBody);
   }
   const refusal = await runPrePromptEnvSync(
     {

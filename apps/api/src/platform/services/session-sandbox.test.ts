@@ -421,17 +421,35 @@ mock.module('./workspace-volume', () => ({
 }));
 
 // The drive service: a test sets the mounts the create plans (else the real
-// plan, which mounts nothing here), and the follow of a new box is recorded
-// with the number of row writes before it.
+// plan, which mounts nothing here). A box going live (`activateBootedBox`) and
+// the follow of a stopped new box are recorded with the number of row writes
+// around them; a test sets the mounts the box keeps, or a refusal.
 const realDriveService = await import('../../drives/service');
 // Held before the mock: the mock rewrites the module's live exports.
 const realSessionVolumeMounts = realDriveService.sessionVolumeMounts;
+type BootedMount = { subdir: string };
 let drivePlanForTest: Awaited<ReturnType<typeof realSessionVolumeMounts>> | null = null;
 let bootFollows: Array<{ sessionId: string; subdirs: string[]; writesBefore: number }> = [];
+let bootActivations: Array<{ sessionId: string; externalId: string; subdirs: string[]; writesBefore: number; writesAfter: number }> = [];
+let keptOnActivation: ((booted: readonly BootedMount[]) => readonly BootedMount[]) | null = null;
+let activationRefusal: Error | null = null;
 mock.module('../../drives/service', () => ({
   ...realDriveService,
   sessionVolumeMounts: async (input: Parameters<typeof realSessionVolumeMounts>[0]) => drivePlanForTest ?? realSessionVolumeMounts(input),
-  followBootedBox: async (sessionId: string, booted: ReadonlyArray<{ subdir: string }>) => {
+  activateBootedBox: async <T,>(
+    sessionId: string,
+    box: { externalId: string },
+    booted: readonly BootedMount[],
+    activate: (kept: readonly BootedMount[]) => Promise<T | null>,
+  ): Promise<T | null> => {
+    const entry = { sessionId, externalId: box.externalId, subdirs: booted.map((m) => m.subdir), writesBefore: updateCalls.length, writesAfter: -1 };
+    bootActivations.push(entry);
+    if (activationRefusal) throw activationRefusal;
+    const activated = await activate(keptOnActivation ? keptOnActivation(booted) : booted);
+    entry.writesAfter = updateCalls.length;
+    return activated;
+  },
+  followBootedBox: async (sessionId: string, booted: ReadonlyArray<BootedMount>) => {
     bootFollows.push({ sessionId, subdirs: booted.map((m) => m.subdir), writesBefore: updateCalls.length });
   },
   refreshDriveNotes: async () => {},
@@ -488,6 +506,9 @@ beforeEach(() => {
   workspaceVolumeForTest = null;
   drivePlanForTest = null;
   bootFollows = [];
+  bootActivations = [];
+  keptOnActivation = null;
+  activationRefusal = null;
 });
 
 function baseOpts() {
@@ -1206,10 +1227,12 @@ describe('provisionSessionSandbox — mid-provision delete race', () => {
   });
 });
 
-// A change that lowers the session's /Project level while the box is created
-// finds no record in the row. The box follows the level once the row records
-// what it mounted (drives/service.ts followBootedBox).
-describe('provisionSessionSandbox — a new box follows its /Project level after its row records the mounts', () => {
+// A change while the box is created finds no record in the row: a lowered
+// /Project level, or a share that takes the person's folders away. The box
+// goes live through drives/service.ts activateBootedBox, which follows the
+// session of now; a box whose session stopped meanwhile follows it after its
+// stop write (followBootedBox).
+describe("provisionSessionSandbox — a new box goes live with what its session may use now", () => {
   const projectFolderPlan = {
     volumes: { '/drives/project': { volume: 'kd-synthetic', read_only: false, subdir: '/Project', share: 'node' as const } },
     mounts: [{ driveId: 'drive-synthetic', kind: 'project' as const, mountPath: '/drives/project', readOnly: false, subdir: '/Project' }],
@@ -1220,7 +1243,7 @@ describe('provisionSessionSandbox — a new box follows its /Project level after
   const activationWrite = () => updateCalls.findIndex((c) => c.table === sessionSandboxes && 'externalId' in c.updates && 'config' in c.updates);
   const runningFlip = () => updateCalls.findIndex((c) => c.table === projectSessions && c.updates.status === 'running');
 
-  test('activation: after the activation write records the mounts, before the session reads as running', async () => {
+  test('activation: the activation write runs inside activateBootedBox, before the session reads as running', async () => {
     drivePlanForTest = projectFolderPlan;
     const opened = waitFor((resolve) => {
       onComputeOpened = resolve;
@@ -1228,10 +1251,40 @@ describe('provisionSessionSandbox — a new box follows its /Project level after
     await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
     await opened;
     expect(mergedMetadata(updateCalls[activationWrite()]?.updates)).toMatchObject({ driveMounts: projectFolderPlan.mounts });
-    expect(bootFollows).toHaveLength(1);
-    expect(bootFollows[0]).toMatchObject({ sessionId: SANDBOX_ID, subdirs: ['/Project'] });
-    expect(bootFollows[0]!.writesBefore).toBeGreaterThan(activationWrite());
-    expect(runningFlip()).toBeGreaterThanOrEqual(bootFollows[0]!.writesBefore);
+    expect(bootActivations).toHaveLength(1);
+    expect(bootActivations[0]).toMatchObject({ sessionId: SANDBOX_ID, externalId: 'ext-platinum-1', subdirs: ['/Project'] });
+    expect(activationWrite()).toBeGreaterThanOrEqual(bootActivations[0]!.writesBefore);
+    expect(activationWrite()).toBeLessThan(bootActivations[0]!.writesAfter);
+    expect(runningFlip()).toBeGreaterThanOrEqual(bootActivations[0]!.writesAfter);
+    expect(bootFollows).toEqual([]);
+  });
+
+  test('the activation write records the mounts the box keeps', async () => {
+    drivePlanForTest = projectFolderPlan;
+    keptOnActivation = () => [];
+    const opened = waitFor((resolve) => {
+      onComputeOpened = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await opened;
+    expect(mergedMetadata(updateCalls[activationWrite()]?.updates)).toMatchObject({ driveMounts: [] });
+  });
+
+  test('a box that may not go live with its mounts: no activation write, the create removes the box, and the session fails', async () => {
+    drivePlanForTest = projectFolderPlan;
+    activationRefusal = new realDriveService.DriveMountError('The personal folders could not be removed from the new sandbox.', []);
+    const failed = waitFor((resolve) => {
+      onProviderEvent = resolve;
+    });
+    await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
+    await failed;
+    expect(activationWrite()).toBe(-1);
+    expect(removedIds).toEqual(['ext-platinum-1']);
+    expect(runningFlip()).toBe(-1);
+    expect(updateCalls.find((c) => c.table === projectSessions && c.updates.status === 'failed')?.updates.error).toBe(
+      'The personal folders could not be removed from the new sandbox.',
+    );
+    expect(computeSessionsOpened).toEqual([]);
   });
 
   test('a session stopped during the create: after the stop write records the mounts', async () => {
@@ -1247,15 +1300,17 @@ describe('provisionSessionSandbox — a new box follows its /Project level after
     expect(bootFollows).toHaveLength(1);
     expect(bootFollows[0]).toMatchObject({ sessionId: SANDBOX_ID, subdirs: ['/Project'] });
     expect(bootFollows[0]!.writesBefore).toBeGreaterThan(stopWrite);
+    expect(bootActivations).toEqual([]);
   });
 
-  test('a box that mounted no drive: no follow', async () => {
+  test('a box that mounted no drive goes live through activateBootedBox with none', async () => {
     const opened = waitFor((resolve) => {
       onComputeOpened = resolve;
     });
     await provisionSessionSandbox({ ...baseOpts(), provider: 'platinum' });
     await opened;
     expect(activationWrite()).toBeGreaterThanOrEqual(0);
+    expect(bootActivations).toMatchObject([{ subdirs: [] }]);
     expect(bootFollows).toEqual([]);
   });
 });

@@ -892,7 +892,7 @@ export function registerProjectSessionsRoutes(): void {
     // Others prompt a shared session, and a personal drive is its owner's alone:
     // it leaves the running sandbox first, or the session stays private. The
     // share is written under the box's mount lease, which a box being created
-    // reads it under once its row records the mounts (`followBootedBox`).
+    // reads it under before it goes live (`activateBootedBox`).
     const share = () => setSessionSharing(sessionId, intent);
     if (intent.mode === 'private') {
       await share();

@@ -16,20 +16,23 @@
  *   and the box ends without the folder.
  * - The share of the session during the raise (`detachPersonalDrives`): the
  *   detach waits, and the record keeps the folder the raise attached. The
- *   share is written under the lease: the follow of a box created meanwhile
- *   waits for it, reads the share, and takes the person's folders out. A
- *   share that found no box row follows a box created before its write.
+ *   share is written under the lease: a box created meanwhile waits for it
+ *   before it goes live, reads the share, and goes live without the person's
+ *   folders; a box stopped during its create waits for it too. A share that
+ *   found no box row follows a box that went live before its write.
  * - A move of the default branch during the raise: the box is queued for the
  *   drive worker although its record lacks the folder, the raise's own pass
  *   does not clear that request (a request already pending is renewed), and
  *   the worker remounts the box read-only.
- * - One pass over two boxes: only the box that fails is recorded.
+ * - One pass over two boxes: only the box that fails is recorded. Each box's
+ *   lease reads its own pending revocation, not another box's.
  * - The lease of a holder that died: a pass waits until it expires, then runs.
  *   A resume's pass (`reconcileSessionDrives`) waits for a held lease too. No
  *   pass leaves its lease behind.
  */
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { eq, sql } from 'drizzle-orm';
+import type { RecordedDriveMount } from '../drives/service';
 
 const { driveMountRevocations, roleAssignments, sessionSandboxes } = await import('@kortix/db');
 const { db } = await import('../shared/db');
@@ -181,20 +184,54 @@ describe('a private session is shared during the raise (detachPersonalDrives)', 
 });
 
 describe('a private session is shared while its box is created (PUT …/sharing)', () => {
-  test("the share is written under the box's lease: the create's follow waits for it, reads the share, and takes the person's folders out", async () => {
+  test("the share is written under the box's lease: the box waits for it before it goes live, reads the share, and goes live without the person's folders", async () => {
     const w = await world('share-create');
     const launcher = await person(w, 'launcher', { projectRole: 'manager' });
     const { box, activate } = await creatingBox(w, launcher);
-    let following: Promise<void> | undefined;
-    let follow: string | undefined;
-    // The share's write of the session's sharing waits here on the session row, while the box activates.
+    let activating: Promise<RecordedDriveMount[]> | undefined;
+    let goesLive: string | undefined;
+    let statusAtDetach: string | undefined;
+    platinum.onSandboxRequest = async (method, path) => {
+      if (method !== 'DELETE' || !path.endsWith(encodeURIComponent('/drives/me'))) return;
+      const [row] = await db.select({ status: sessionSandboxes.status }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, box.sessionId));
+      statusAtDetach = row?.status;
+    };
+    // The share's write of the session's sharing waits here on the session row, while the create would go live.
     const shared = await interleave(
       (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for update', [box.sessionId]),
       () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' }),
       'set "visibility"',
       async () => {
-        const booted = await activate();
-        expect(booted).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+        const waits = firstLeaseWait();
+        activating = activate();
+        goesLive = await Promise.race([waits, activating.then(() => 'ran')]);
+      },
+    );
+    expect(shared.status).toBe(200);
+    expect(goesLive).toBe('waits');
+    expect(await activating).toContainEqual(expect.objectContaining({ mountPath: '/drives/me', role: 'me' }));
+    platinum.onSandboxRequest = null;
+    // The folder left the box before the box went live.
+    expect(statusAtDetach).toBe('provisioning');
+    expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
+    expect((await recordedMounts(box)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
+    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
+    expect(await leaseOf(box)).toBeUndefined();
+  });
+
+  test("the session also stopped during the create: the follow of the stopped box waits for the share's lease, reads the share, and takes the person's folders out", async () => {
+    const w = await world('share-stop');
+    const launcher = await person(w, 'launcher', { projectRole: 'manager' });
+    const { box, stop } = await creatingBox(w, launcher);
+    let following: Promise<void> | undefined;
+    let follow: string | undefined;
+    // The share's write of the session's sharing waits here on the session row, while the stopped box follows.
+    const shared = await interleave(
+      (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for update', [box.sessionId]),
+      () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${box.sessionId}/sharing`, { mode: 'project' }),
+      'set "visibility"',
+      async () => {
+        const booted = await stop();
         const waits = firstLeaseWait();
         following = followBootedBox(box.sessionId, booted);
         follow = await Promise.race([waits, following.then(() => 'ran')]);
@@ -205,7 +242,6 @@ describe('a private session is shared while its box is created (PUT …/sharing)
     await following;
     expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(false);
     expect((await recordedMounts(box)).filter((m) => m.role === 'me' || m.viaPerson)).toEqual([]);
-    expect(mountOf(box)).toMatchObject({ read_only: false, subdir: '/Project' });
     expect(await leaseOf(box)).toBeUndefined();
   });
 
@@ -215,7 +251,7 @@ describe('a private session is shared while its box is created (PUT …/sharing)
     const session = await startSession(w, launcher);
     let box: Box | undefined;
     // The share read no box row; its write of the session's sharing waits here while a create
-    // plans, activates and runs its own follow, which still reads the session as private.
+    // plans and goes live, reading the session as still private.
     const shared = await interleave(
       (tx) => tx.query('select 1 from kortix.project_sessions where session_id = $1 for no key update', [session.sessionId]),
       () => call(launcher.key, 'PUT', `/v1/workspaces/${w.projectId}/sessions/${session.sessionId}/sharing`, { mode: 'project' }),
@@ -223,7 +259,7 @@ describe('a private session is shared while its box is created (PUT …/sharing)
       async () => {
         const creating = await creatingBox(w, launcher, session);
         box = creating.box;
-        await followBootedBox(box.sessionId, await creating.activate());
+        await creating.activate();
         expect(platinum.sandboxes.get(box.ext)?.has('/drives/me')).toBe(true);
       },
     );
@@ -291,6 +327,22 @@ describe('one pass over several boxes', () => {
     }
     expect(await pendingBoxes(w.projectId)).toEqual([failing.sessionId]);
     expect(await leaseOf(inLine)).toBeUndefined();
+  });
+
+  test("each box's lease reads its own pending revocation: with a request on two boxes, a pass over one clears that box's request only", async () => {
+    const w = await world('two-requests');
+    const launcher = await person(w, 'launcher');
+    await bindRole(w, { type: 'user', id: launcher.userId }, await customRole(w, 'merger', MERGER_ACTIONS));
+    const passed = await runningBox(w, launcher);
+    const other = await runningBox(w, launcher);
+    const due = Date.now() + 3_600_000;
+    await db.insert(driveMountRevocations).values([
+      { sandboxId: passed.sessionId, lastError: 'an earlier pass failed', notBefore: new Date(due) },
+      { sandboxId: other.sessionId, lastError: 'an earlier pass failed', notBefore: new Date(due + 1_000) },
+    ]);
+    expect(await enforceDriveMounts({ sandboxIds: [passed.sessionId] })).toEqual({ sessions: 1, failed: 0 });
+    expect(await pendingBoxes(w.projectId)).toEqual([other.sessionId]);
+    expect(await leaseOf(passed)).toBeUndefined();
   });
 });
 

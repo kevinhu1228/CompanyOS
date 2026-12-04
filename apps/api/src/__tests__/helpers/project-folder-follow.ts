@@ -18,7 +18,7 @@ import type { AgentGrant } from '@kortix/db';
 import { accountMembers, accounts, iamRoleActions, iamRoles, projectMembers, projectSessions, projects, roleAssignments, serviceAccounts, sessionSandboxes } from '@kortix/db';
 import { eq, sql } from 'drizzle-orm';
 import { config } from '../../config';
-import { DRIVE_MOUNTS_METADATA_KEY, type RecordedDriveMount, enforceDriveMounts, ensureProjectDrive, openVolumeFor, sessionVolumeMounts } from '../../drives/service';
+import { DRIVE_MOUNTS_METADATA_KEY, type RecordedDriveMount, activateBootedBox, enforceDriveMounts, ensureProjectDrive, openVolumeFor, sessionVolumeMounts } from '../../drives/service';
 import { createAccountToken } from '../../repositories/account-tokens';
 import { db } from '../../shared/db';
 import { insertIntoView } from './compat-views';
@@ -241,28 +241,45 @@ export async function call(key: string, method: string, path: string, body?: unk
  * A session of `launcher` whose box Platinum creates now (`session`, or a new
  * one): the create planned the launcher's mounts, and the box row has no
  * record yet. `activate` is the end of the create: Platinum holds the planned
- * volumes, and the row records them (the activation write); it answers what
- * the box booted with.
+ * volumes, and the box goes live through `activateBootedBox` as the create
+ * path does, its activation write recording the mounts it keeps; it answers
+ * what the box booted with. `stop` ends the create of a session stopped
+ * meanwhile: the stopped box's row records every planned mount.
  */
 export async function creatingBox(
   w: World,
   launcher: Person,
   session?: { sessionId: string; tokenId: string },
-): Promise<{ box: Box; activate: () => Promise<RecordedDriveMount[]> }> {
+): Promise<{ box: Box; activate: () => Promise<RecordedDriveMount[]>; stop: () => Promise<RecordedDriveMount[]> }> {
   const { sessionId, tokenId } = session ?? (await startSession(w, launcher));
   const plan = await sessionVolumeMounts({ accountId: w.accountId, projectId: w.projectId, sessionId, bootingUserId: launcher.userId, agentName: 'helper' });
   expect(plan?.mounts.find((m) => m.subdir === '/Project')).toMatchObject({ readOnly: false });
   await db.insert(sessionSandboxes).values({ sandboxId: sessionId, sessionId, accountId: w.accountId, projectId: w.projectId, provider: 'platinum', status: 'provisioning' });
   const ext = `sbx-boot-${sessionId.slice(0, 8)}`;
   const box: Box = { sessionId, ext, tokenId, mountRequest: `/v1/sandboxes/${ext}/volumes/${encodeURIComponent('/drives/project')}` };
-  const activate = async () => {
+  // Platinum created the box with the planned volumes.
+  const holdPlanned = () =>
     platinum.sandboxes.set(ext, new Map(Object.entries(plan!.volumes).map(([path, v]) => [path, { volume: v.volume, read_only: v.read_only === true, subdir: v.subdir ?? '/' }])));
+  const activate = async () => {
+    holdPlanned();
+    await activateBootedBox(sessionId, { provider: 'platinum', externalId: ext }, plan!.mounts, async (kept) => {
+      const [row] = await db
+        .update(sessionSandboxes)
+        .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: kept })}::jsonb` })
+        .where(eq(sessionSandboxes.sandboxId, sessionId))
+        .returning({ sandboxId: sessionSandboxes.sandboxId });
+      return row ?? null;
+    });
+    return plan!.mounts;
+  };
+  const stop = async () => {
+    holdPlanned();
     await db
       .update(sessionSandboxes)
-      .set({ status: 'active', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
+      .set({ status: 'stopped', externalId: ext, metadata: sql`coalesce(${sessionSandboxes.metadata}, '{}'::jsonb) || ${JSON.stringify({ [DRIVE_MOUNTS_METADATA_KEY]: plan!.mounts })}::jsonb` })
       .where(eq(sessionSandboxes.sandboxId, sessionId));
     return plan!.mounts;
   };
   platinum.reset();
-  return { box, activate };
+  return { box, activate, stop };
 }

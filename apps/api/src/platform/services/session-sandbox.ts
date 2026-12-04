@@ -992,10 +992,12 @@ async function recordAttemptBoot(
 }
 
 /**
- * The box's row now records what it mounted. A change while the box was
- * created found no record: a lowered `/Project` level, or a share that takes
- * the person's folders away. The box follows the session of now
- * (drives/service.ts `followBootedBox`). Never throws.
+ * The session stopped during the create, and the stopped box's row now
+ * records what it mounted. A change while the box was created found no
+ * record: a lowered `/Project` level, or a share that takes the person's
+ * folders away. The box follows the session of now (drives/service.ts
+ * `followBootedBox`). A box that goes live follows it before that, in
+ * `activateBootedBox`. Never throws.
  */
 async function followBootedDrives(sandboxId: string, boot: AttemptBoxMetadata): Promise<void> {
   if (!boot.mountedDrives.length) return;
@@ -1301,16 +1303,29 @@ async function activateProvisionedSandbox(
   // provisioning status does not gate this table, and the frontend's own
   // readiness poller validates port 8000. `activate` never leaves
   // `archived`.
-  const finished = await transitionSandbox('activate', sandbox.sandboxId, {
-    columns: {
-      externalId: result.externalId,
-      baseUrl: result.baseUrl || null,
-      // On a quick-tunnel dev stack, the tunnel this box calls back to (platform/dev-tunnel-stamp.ts).
-      config: { serviceKey: sessionToken, ...devTunnelStamp() },
-      lastUsedAt: new Date(),
-    },
-    metadata: sandboxInitMetadataPatch(snapshot, finishMetadata),
-  });
+  //
+  // The box goes live with what its session may use now, and the session
+  // reads as running only after it (drives/service.ts `activateBootedBox`): a
+  // share during the create takes the person's folders out first, and a
+  // lowered `/Project` level is followed. A folder that does not leave the box
+  // throws, and the failure path removes the box.
+  const { activateBootedBox } = await import('../../drives/service');
+  const finished = await activateBootedBox(
+    sandbox.sandboxId,
+    { provider: providerName, externalId: result.externalId },
+    boot.mountedDrives,
+    (kept) =>
+      transitionSandbox('activate', sandbox.sandboxId, {
+        columns: {
+          externalId: result.externalId,
+          baseUrl: result.baseUrl || null,
+          // On a quick-tunnel dev stack, the tunnel this box calls back to (platform/dev-tunnel-stamp.ts).
+          config: { serviceKey: sessionToken, ...devTunnelStamp() },
+          lastUsedAt: new Date(),
+        },
+        metadata: sandboxInitMetadataPatch(snapshot, kept === boot.mountedDrives ? finishMetadata : { ...finishMetadata, driveMounts: kept }),
+      }),
+  );
 
   if (!finished) {
     console.warn(
@@ -1332,8 +1347,6 @@ async function activateProvisionedSandbox(
     });
     return;
   }
-  // Before the session reads as running and a waiting prompt goes on.
-  await followBootedDrives(sandbox.sandboxId, boot);
 
   // Mirror sandbox readiness onto the project_sessions row so the
   // sidebar's status dot stops spinning. session_id == sandbox_id by

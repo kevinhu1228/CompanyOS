@@ -39,7 +39,6 @@ export interface UndeclaredPromptAgentEvent {
 
 export interface DropUndeclaredPromptAgentInput {
   body: ArrayBuffer | undefined;
-  headers: Headers;
   projectId: string;
   sessionId: string;
   sandboxId: string;
@@ -64,7 +63,7 @@ export interface DropUndeclaredPromptAgentResult {
 export async function dropUndeclaredPromptAgent(
   input: DropUndeclaredPromptAgentInput,
 ): Promise<DropUndeclaredPromptAgentResult> {
-  const requestedAgent = requestedPromptAgent(input.body, input.headers);
+  const requestedAgent = requestedPromptAgent(input.body);
   if (
     !requestedAgent ||
     requestedAgent === DEFAULT_AGENT_SENTINEL ||
@@ -94,7 +93,7 @@ export async function dropUndeclaredPromptAgent(
     reason,
   });
   return {
-    body: bodyWithoutPromptAgent(input.body, input.headers),
+    body: bodyWithoutPromptAgent(input.body),
     requestedAgent: null,
     droppedAgent: requestedAgent,
   };

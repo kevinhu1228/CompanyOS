@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { dropUndeclaredPromptAgent } from './undeclared-prompt-agent';
 
-const json = new Headers({ 'content-type': 'application/json' });
 const encode = (value: unknown) =>
   new TextEncoder().encode(JSON.stringify(value)).buffer as ArrayBuffer;
 const decode = (body: ArrayBuffer | undefined) =>
@@ -23,7 +22,6 @@ describe('dropUndeclaredPromptAgent', () => {
     const result = await dropUndeclaredPromptAgent({
       ...context,
       body: encode({ parts: [{ type: 'text', text: 'hi' }], agent: 'foreign-agent', model: 'm' }),
-      headers: json,
       sessionAgent: 'project-agent',
       isLaunchable: async (name) => name === 'project-agent',
       log: (entry) => logged.push(entry),
@@ -46,7 +44,6 @@ describe('dropUndeclaredPromptAgent', () => {
     const result = await dropUndeclaredPromptAgent({
       ...context,
       body,
-      headers: json,
       sessionAgent: 'project-agent',
       isLaunchable: async () => true,
       log: () => {
@@ -68,7 +65,6 @@ describe('dropUndeclaredPromptAgent', () => {
     const same = await dropUndeclaredPromptAgent({
       ...context,
       body: encode({ agent: 'project-agent' }),
-      headers: json,
       sessionAgent: 'project-agent',
       isLaunchable,
       log: () => {},
@@ -76,7 +72,6 @@ describe('dropUndeclaredPromptAgent', () => {
     const none = await dropUndeclaredPromptAgent({
       ...context,
       body: encode({ parts: [] }),
-      headers: json,
       sessionAgent: 'project-agent',
       isLaunchable,
       log: () => {},
@@ -91,7 +86,6 @@ describe('dropUndeclaredPromptAgent', () => {
     const result = await dropUndeclaredPromptAgent({
       ...context,
       body: encode({ agent: 'foreign-agent' }),
-      headers: json,
       sessionAgent: 'project-agent',
       isLaunchable: async () => {
         throw new Error('git mirror unavailable');

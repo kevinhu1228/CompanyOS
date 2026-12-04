@@ -224,7 +224,6 @@ export async function forwardToSandbox(
     const guardProjectId = record.projectId;
     const checked = await dropUndeclaredPromptAgent({
       body: requestBody,
-      headers: incomingHeaders,
       projectId: record.projectId,
       sessionId: record.sessionId,
       sandboxId,
@@ -247,7 +246,7 @@ export async function forwardToSandbox(
   // re-mint and the box's mount plan all follow the agent the body names, so a
   // box runs only an agent the person its token acts for may run.
   if (turnStartEnvSync) {
-    const promptAgent = requestedPromptAgent(requestBody, incomingHeaders);
+    const promptAgent = requestedPromptAgent(requestBody);
     // Authorization FIRST. The connector gate below reads this agent's manifest,
     // and its refusal names the connectors that agent requires — not something a
     // caller who may not run it should be able to enumerate by asking.

@@ -30,6 +30,7 @@ import { SYSTEM_ACTOR, assignRole, revokeAssignment } from '../iam/assignments';
 import { resolvePrincipal } from '../iam/authorize';
 import { config } from '../config';
 import { runAfterCommit } from '../shared/after-commit';
+import { qualifiedColumn } from '../shared/sql-qualified-column';
 import { db, withDbTransaction } from '../shared/db';
 import { driveVolumeName, skippedDrivesMessage } from './access';
 import {
@@ -1573,8 +1574,9 @@ async function applyDriveToRunningSandbox(input: {
 // changes the box over several provider round trips. Two passes that overlap
 // on one box can leave it holding what the older one planned: a raise that
 // lands after a lowering pass found nothing to change. So every pass of a box
-// (`enforceDriveMounts`, `reconcileSessionDrives`, `detachPersonalDrives`) runs
-// under the box's lease, across every API process. The lease lives in the box
+// (`enforceDriveMounts`, `reconcileSessionDrives`, `detachPersonalDrives`, and
+// a create's `activateBootedBox` and `followBootedBox`) runs under the box's
+// lease, across every API process. The lease lives in the box
 // row, next to the record it guards: `metadata.driveMountsLease` holds an id
 // and an expiry in database milliseconds. A pass that finds it held waits for
 // it, then reads the box and the level of its own time. The holder renews it
@@ -1612,7 +1614,7 @@ async function takeMountLease(sandboxId: string, leaseId: string): Promise<Lease
       externalId: sessionSandboxes.externalId,
       status: sessionSandboxes.status,
       metadata: sessionSandboxes.metadata,
-      pendingSince: sql<string | null>`(select ${driveMountRevocations.notBefore}::text from ${driveMountRevocations} where ${driveMountRevocations.sandboxId} = ${sessionSandboxes.sandboxId})`,
+      pendingSince: sql<string | null>`(select ${driveMountRevocations.notBefore}::text from ${driveMountRevocations} where ${driveMountRevocations.sandboxId} = ${qualifiedColumn(sessionSandboxes.sandboxId)})`,
     });
   if (box) return box;
   const [row] = await db.select({ sandboxId: sessionSandboxes.sandboxId }).from(sessionSandboxes).where(eq(sessionSandboxes.sandboxId, sandboxId)).limit(1);
@@ -1756,20 +1758,77 @@ export async function followAccessChange(scope: { accountId: string } | { projec
 
 /**
  * A new box was planned from its session when its create began, and its row
- * recorded the mounts (`booted`) only when the create ended: at its
- * activation, or at its stop when the session stopped during the create. A
- * change in between found no record, so it left the box alone. The create
- * path calls this after that row write and waits for it:
+ * records the mounts (`booted`) only when the create ends. A change in
+ * between finds no record, so it leaves the box alone. The create goes live
+ * through this: `activate` is its write of the row as active, with the mounts
+ * the box keeps (`kept`), and the result is what `activate` answered.
  * - A box that mounted its person's folders (`/drives/me`, shares with that
- *   person) reads under its mount lease whether the session is still that
- *   person's own. A share writes the session's sharing under the same lease
- *   (`detachPersonalDrives`), so the read comes after a share that found no
- *   record, and a later share finds the record. A share that found no box row
- *   follows the box after its write. A shared session's box loses those
- *   folders now; one that stays attached is a pending revocation.
- * - A box that mounted `/Project` follows the level of now, lower only
- *   (`followAccessChange`). A lowering after the write finds the record itself.
- * With neither in `booted`, nothing is read. Never throws.
+ *   person) goes live as a pass under its mount lease, after that pass reads
+ *   whether the session is still that person's own. A share writes the
+ *   session's sharing under the same lease (`detachPersonalDrives`), so the
+ *   read comes after a share that found no record, and a later share finds
+ *   the record. A session that is no longer its person's own loses those
+ *   folders before the box goes live: on Platinum through the provider,
+ *   elsewhere by leaving them out of the record (a synced box receives only
+ *   recorded folders). A folder that does not detach keeps the box from going
+ *   live: this throws a `DriveMountError`, and the create fails and removes
+ *   the box. When the box row is gone (the session was deleted), `activate`
+ *   runs without the lease and finds no row.
+ * - Once live, a box that mounted `/Project` follows the level of now, lower
+ *   only (`followAccessChange`). A lowering after the write finds the record
+ *   itself.
+ * With neither in `booted`, nothing is read.
+ */
+export async function activateBootedBox<T>(
+  sessionId: string,
+  box: { provider: string; externalId: string },
+  booted: readonly RecordedDriveMount[],
+  activate: (kept: readonly RecordedDriveMount[]) => Promise<T | null>,
+): Promise<T | null> {
+  const personal = booted.filter(isPersonalMount);
+  let kept = booted;
+  let activated: T | null = null;
+  // A created box's row has `sandbox_id` = `session_id` (session-sandbox.ts `createOrClaimSessionSandboxRow`).
+  const leased =
+    personal.length > 0 &&
+    (await withMountLease(sessionId, async () => {
+      const session = await sessionFacts(sessionId);
+      if (!isPersonalSession(session, session?.createdBy ?? null)) kept = await withoutPersonalFolders(sessionId, box, booted, personal);
+      activated = await activate(kept);
+    }));
+  if (!leased) activated = await activate(booted);
+  if (activated !== null && kept.some((m) => m.subdir === PROJECT_FOLDER_DIR)) await followAccessChange({ sessionId });
+  return activated;
+}
+
+/** A new box's mounts without its person's folders: on Platinum they leave the box first. Throws when one does not. */
+async function withoutPersonalFolders(
+  sessionId: string,
+  box: { provider: string; externalId: string },
+  booted: readonly RecordedDriveMount[],
+  personal: readonly RecordedDriveMount[],
+): Promise<RecordedDriveMount[]> {
+  if (box.provider === 'platinum') {
+    try {
+      for (const m of personal) await detachSandboxVolume(box.externalId, m.mountPath);
+    } catch (err) {
+      logger.error(`[drives] the personal folders of shared session ${sessionId} did not leave its new box; the box does not start:`, { error: err instanceof Error ? err.message : String(err) });
+      throw new DriveMountError('This session was shared while it started, and its owner’s personal folders could not be removed from its new sandbox, so it did not start. Try again in a moment.', []);
+    }
+  }
+  return booted.filter((m) => !personal.includes(m));
+}
+
+/**
+ * {@link activateBootedBox} for a box whose session stopped during its
+ * create: its row recorded the mounts (`booted`) at its stop, and nothing
+ * reaches the stopped box. The create path calls this after that row write
+ * and waits for it. A box that mounted its person's folders reads under its
+ * mount lease whether the session is still that person's own; a shared
+ * session's box loses those folders now, and one that stays attached is a
+ * pending revocation, which the drive worker takes out. A box that mounted
+ * `/Project` follows the level of now, lower only. With neither in `booted`,
+ * nothing is read. Never throws.
  */
 export async function followBootedBox(sessionId: string, booted: readonly RecordedDriveMount[]): Promise<void> {
   const personal = booted.some(isPersonalMount);
@@ -2435,8 +2494,8 @@ async function detachPersonalMountsOrQueue(sessionId: string, sandboxId: string,
  * Both run under the box's mount lease, from the record as the lease reads it:
  * a pass that changes the box at this moment finishes first, and this write
  * keeps what that pass recorded. A box that is being created has no record
- * yet; its create reads the session's sharing under the same lease after its
- * row records the mounts (`followBootedBox`), so it reads this share.
+ * yet; its create reads the session's sharing under the same lease before
+ * the box goes live (`activateBootedBox`), so it reads this share.
  * Without a box row, the share is written at once (`followShareOnNewBox`).
  */
 export async function detachPersonalDrives(sessionId: string, share: () => Promise<void>): Promise<boolean> {
@@ -2456,11 +2515,11 @@ export async function detachPersonalDrives(sessionId: string, share: () => Promi
 
 /**
  * After a share that found no box row: a create that began before the share
- * was written may have planned the person's folders and read the session in
- * its follow before this write. Its box loses them under its lease now; one
- * that stays attached is a pending revocation, and the share stands. A box
- * whose row records no mounts yet reads this share in its own follow. The
- * cost when no box was created meanwhile: one read. Never throws.
+ * was written may have planned the person's folders and gone live before this
+ * write. Its box loses them under its lease now; one that stays attached is a
+ * pending revocation, and the share stands. A box that is not live yet reads
+ * this share before it goes live (`activateBootedBox`). The cost when no box
+ * was created meanwhile: one read. Never throws.
  */
 async function followShareOnNewBox(sessionId: string): Promise<void> {
   try {
