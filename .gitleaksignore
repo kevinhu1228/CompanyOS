@@ -215,3 +215,6 @@ cd0615ef8c8e28bdb40f25c7baa7a5afff8186a0:apps/api/src/connectors/kortix-agent/se
 019472b88f8e2df1e0811e1c227732ad8e77e6fd:apps/kortix-sandbox-agent-server/src/__tests__/computer-link-endpoint.test.ts:generic-api-key:310
 019472b88f8e2df1e0811e1c227732ad8e77e6fd:apps/kortix-sandbox-agent-server/src/__tests__/computer-link-endpoint.test.ts:generic-api-key:329
 ba2656b2a020a7e1f2262f0fe8528ec3eca20109:tests/src/flows/preview-proxy.flow.ts:generic-api-key:142
+# #14186 moved the same public WebSocket sample nonce in the loopback tests.
+9d8a5e685626f853fe8699145f723aefa1e77b7a:apps/kortix-sandbox-agent-server/src/__tests__/computer-link-endpoint.test.ts:generic-api-key:315
+9d8a5e685626f853fe8699145f723aefa1e77b7a:apps/kortix-sandbox-agent-server/src/__tests__/computer-link-endpoint.test.ts:generic-api-key:340
