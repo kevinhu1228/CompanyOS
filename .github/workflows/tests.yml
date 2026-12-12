@@ -316,6 +316,7 @@ jobs:
   authorization-fixture:
     name: Authorization HTTP shard ${{ matrix.shard }}/4
     if: github.event_name == 'pull_request' && github.base_ref == 'dev' && github.event.action != 'labeled' && !github.event.pull_request.draft
+    # Executes PR-head code. Do not route it onto a configurable runner pool.
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -354,6 +355,7 @@ jobs:
     name: Authorization HTTP fixture
     needs: authorization-fixture
     if: ${{ !cancelled() && needs.authorization-fixture.result != 'skipped' }}
+    # The report also runs a script from the PR head.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

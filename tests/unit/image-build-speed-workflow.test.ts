@@ -17,8 +17,9 @@ const DOCKERFILE: Record<(typeof IMAGES)[number], string> = {
   frontend: 'apps/web/Dockerfile',
 };
 
-// Every Linux job runs on a free GitHub-hosted runner (this repo is public)
-// through a repo-variable switch: `${{ vars.CI_RUNNER_<tier> || '<label>' }}`.
+// Linux jobs default to free GitHub-hosted runners (this repo is public).
+// Unless pinned for a documented reason, a repo-variable switch selects the
+// pool: `${{ vars.CI_RUNNER_<tier> || '<label>' }}`.
 // Setting the variable (e.g. to `blacksmith-8vcpu-ubuntu-2404`) moves that tier
 // to another runner pool with no code change — the only lever that still works
 // when the default pool is what is broken, since a PR needs runners to merge.
@@ -153,9 +154,13 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
     'deploy-prod.yml:attach-capture',
     'deploy-dev.yml:publish-dev-release',
   ]);
-  // Jobs that need a real VM (systemd, a login session). Every sandbox runner
-  // behind a CI_RUNNER_* switch lacks one, so these pin a free GitHub-hosted label.
-  const realVmJobs = new Map([['capture-build.yml:linux-deb', 'ubuntu-22.04']]);
+  // Capture needs systemd. The authorization jobs execute PR-head code, so
+  // keep both off runner pools that repository variables can redirect.
+  const pinnedHostedVmJobs = new Map([
+    ['capture-build.yml:linux-deb', 'ubuntu-22.04'],
+    ['tests.yml:authorization-fixture', 'ubuntu-24.04'],
+    ['tests.yml:authorization-report', 'ubuntu-24.04'],
+  ]);
 
   it.each(workflows)('%s', (name) => {
     const source = read(name);
@@ -164,7 +169,6 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
     const seenGithubHostedRunnerJobs = new Set<string>();
     for (const match of source.matchAll(/^ {4}runs-on: (.+)$/gm)) {
       const value = match[1];
-      if (value === '${{ matrix.runner }}') continue;
       const job = Array.from(source.slice(0, match.index).matchAll(/^ {2}([a-z0-9-]+):$/gm)).at(
         -1,
       )?.[1];
@@ -174,13 +178,17 @@ describe('every Linux job defaults to a free runner behind the runner switch', (
         seenGithubHostedRunnerJobs.add(key);
         continue;
       }
-      if (realVmJobs.has(key)) {
-        expect(value, `runs-on in ${key}`).toBe(realVmJobs.get(key));
+      if (pinnedHostedVmJobs.has(key)) {
+        expect(value, `runs-on in ${key}`).toBe(pinnedHostedVmJobs.get(key));
+        seenGithubHostedRunnerJobs.add(key);
         continue;
       }
+      if (value === '${{ matrix.runner }}') continue;
       expect(value, `runs-on in ${name}`).toMatch(tiered);
     }
-    const expectedHere = new Set([...githubHostedRunnerJobs].filter((key) => key.startsWith(`${name}:`)));
+    const expectedHere = new Set(
+      [...githubHostedRunnerJobs, ...pinnedHostedVmJobs.keys()].filter((key) => key.startsWith(`${name}:`)),
+    );
     expect(seenGithubHostedRunnerJobs).toEqual(expectedHere);
     for (const [, value] of source.matchAll(/^ {12}runner: (.+)$/gm)) {
       // macOS and Windows are GitHub-hosted labels with no tier variable.
