@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { BUTTON_LABEL_MAX_FONT_SCALE, maxFontScaleForBox } from './font-scale';
+import { BUTTON_BOX } from './hit-target';
+import mobileType from './type-scale.json';
 
 describe('maxFontScaleForBox', () => {
   test('scale at which the line fills the box, floored to 0.05', () => {
@@ -18,7 +20,16 @@ describe('maxFontScaleForBox', () => {
 });
 
 describe('BUTTON_LABEL_MAX_FONT_SCALE', () => {
-  test('per Button size', () => {
-    expect(BUTTON_LABEL_MAX_FONT_SCALE).toEqual({ sm: 1.8, default: 2, lg: 1.8, xl: 2 });
+  test.each([
+    ['sm', 20, 1.8],
+    ['default', 20, 2],
+    ['lg', mobileType.body.lineHeight, 2],
+    ['xl', mobileType.body.lineHeight, 2.15],
+  ] as const)('%s keeps the largest supported scale that fits', (size, lineHeight, expected) => {
+    const cap = BUTTON_LABEL_MAX_FONT_SCALE[size];
+    const { height } = BUTTON_BOX[size];
+    expect(cap).toBe(expected);
+    expect(lineHeight * cap).toBeLessThanOrEqual(height);
+    expect(lineHeight * (cap + 0.05)).toBeGreaterThan(height);
   });
 });
