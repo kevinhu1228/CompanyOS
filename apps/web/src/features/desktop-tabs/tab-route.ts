@@ -43,7 +43,8 @@ export type TabRoute =
         | 'memory'
         | 'members'
         | 'review'
-        | 'setup';
+        | 'setup'
+        | 'tasks';
     };
 
 const PAGES = new Set([
@@ -58,6 +59,7 @@ const PAGES = new Set([
   'members',
   'review',
   'setup',
+  'tasks',
 ]);
 
 // A real app path is percent-encoded; a raw control character (a newline)

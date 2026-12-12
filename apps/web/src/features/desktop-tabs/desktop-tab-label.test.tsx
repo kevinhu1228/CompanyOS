@@ -64,6 +64,10 @@ describe('Space tab label', () => {
   });
 });
 
+test('the Tasks tab uses the localized sidebar title instead of the generic page title', () => {
+  expect(text(render(`/workspaces/${P}/tasks?view=scheduled`))).toBe(messages.sidebar.tasks);
+});
+
 describe('App tab label', () => {
   const app = (over: Partial<App>): Partial<App> => ({ app_id: 'app-1', slug: 'pipeline', name: 'Pipeline', icon_url: null, ...over });
 
