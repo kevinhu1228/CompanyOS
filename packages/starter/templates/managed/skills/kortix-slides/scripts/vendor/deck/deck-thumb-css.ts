@@ -179,9 +179,32 @@ export function deckFontCss(
   return { stylesheets, css: faces.join('\n') };
 }
 
+/**
+ * Remove every `<style>` and `<link>` from a slide's markup and return the CSS text of its
+ * `<style>` elements. A slide's own sheet must never sit in the thumbnail's shadow root as is:
+ * the caller parses this text into a constructed sheet (no `@import`) and runs `retargetRules`
+ * over it, like the deck's head sheet. A `<link>` cannot be retargeted, so it is dropped.
+ */
+export function takeSlideStyles(root: ParentNode): string {
+  const css: string[] = [];
+  for (const el of [...root.querySelectorAll('style, link')]) {
+    if (el.localName.toLowerCase() === 'style') css.push(el.textContent ?? '');
+    el.remove();
+  }
+  return css.join('\n');
+}
+
 /** The thumbnail host's box. Written after `all:initial`, which would reset it otherwise. */
 const HOST_BOX =
   'display:block;position:relative;contain:strict;overflow:hidden;pointer-events:none;width:100%;height:100%';
+
+/** Each declaration of `css` with `!important`: a rule from the shadow root never outranks it. */
+const important = (css: string) =>
+  css
+    .split(';')
+    .filter(Boolean)
+    .map((decl) => `${decl}!important;`)
+    .join('');
 
 /**
  * The inline style of a thumbnail host: it cuts the shadow root off from the page, so a slide
@@ -190,9 +213,10 @@ const HOST_BOX =
  * `all:initial` resets them. `all` does not touch custom properties: each page variable in
  * `names` (read from the host's computed style) is set to `initial`, so a deck variable the
  * deck does not define stays undefined, as in the iframe. The deck's own `:root` variables
- * land on `.kx-doc` below the host and win.
+ * land on `.kx-doc` below the host and win. Every declaration is `!important`, so no CSS
+ * from the shadow root can restyle the host.
  */
 export function isolationCss(names: readonly string[]): string {
   const vars = [...new Set(names)].filter((n) => /^--[\w-]+$/.test(n)).map((n) => `${n}:initial;`);
-  return `all:initial;${vars.join('')}${HOST_BOX}`;
+  return important(`all:initial;${vars.join('')}${HOST_BOX}`);
 }
