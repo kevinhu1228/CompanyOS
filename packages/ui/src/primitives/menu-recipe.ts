@@ -106,7 +106,7 @@ export function drawerRow(size: MenuRowSize, tone: MenuRowTone, className?: stri
     MENU_ROW_BASE,
     MENU_ROW_SIZE[size],
     DRAWER_ROW_TONE[tone],
-    'cursor-default text-start disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
+    'text-start disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50',
     className,
   );
 }
