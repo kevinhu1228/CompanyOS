@@ -1506,11 +1506,13 @@ async function enforceCallPolicies(
     };
   }
   if (decision.action === 'require_approval') {
-    // The Kortix connector carries JSON only. Dictation's multipart clip is
-    // never stored, so holding its parameters cannot produce a runnable call.
-    if (isKortix && input.actionPath === 'dictation.transcribe') {
+    // The Kortix connector carries JSON only. These upload bytes are never
+    // held, so their parameters alone cannot produce a runnable call.
+    if (isKortix && (input.actionPath === 'dictation.transcribe' || input.actionPath === 'attachments.chunks.upload')) {
       const reason = 'approval_replay_unsupported';
-      const message = 'Dictation cannot run after approval: the recording is not stored for replay. A person can transcribe it directly, or allow the operation before sending a new clip.';
+      const message = input.actionPath === 'dictation.transcribe'
+        ? 'Dictation cannot run after approval: the recording is not stored for replay. A person can transcribe it directly, or allow the operation before sending a new clip.'
+        : 'Attachment chunks cannot run after approval: the bytes are not stored for replay. A person can upload them directly, or allow the operation before sending a new chunk.';
       await audit(deps, input, connector, 'denied', action.risk, { reason }, requestDigest);
       return { status: 'denied', reason, message };
     }
