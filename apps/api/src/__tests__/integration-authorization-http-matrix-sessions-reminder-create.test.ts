@@ -27,7 +27,10 @@ registerAuthorizationMatrix('sessions-reminder-create', {
     const at = new Date(Date.now() + 86_400_000).toISOString();
     const response = await cell.request(operation, { params: { sessionId }, body: { prompt: 'Synthetic future task', name: 'Local future task', at } });
     let allowed = false;
-    if (cell.sessionCaller && cell.policy === 'deny') {
+    if (cell.caller === 'service-account') {
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({ code: 'reminder_machine_unsupported' });
+    } else if (cell.sessionCaller && cell.policy === 'deny') {
       expect(response.status).toBe(403);
       expect(await response.json()).toMatchObject({ code: 'policy_block', operation });
     } else if (cell.sessionCaller && cell.policy.startsWith('ask')) {
@@ -42,7 +45,7 @@ registerAuthorizationMatrix('sessions-reminder-create', {
         if (allowed) expect(JSON.parse(String(held?.outcome?.output_preview))).toMatchObject({ status: 201 });
       }
     } else {
-      allowed = cell.role !== 'none' || cell.caller === 'service-account';
+      allowed = cell.role !== 'none';
       expect(response.status).toBe(allowed ? 201 : 403);
       const output = await response.json();
       if (allowed) expect(output).toMatchObject({ session_id: sessionId, name: 'Local future task', prompt: 'Synthetic future task',
