@@ -14,7 +14,10 @@ const ENTRY_POINTS = [/^(index|worker)\.ts$/, /^scripts\//];
 function modules(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : modules(path);
+    // The API image removes the root fixture tree; its mock setup is not production code.
+    if (entry.isDirectory()) {
+      return entry.name === 'node_modules' || path === import.meta.dir ? [] : modules(path);
+    }
     return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
   });
 }
