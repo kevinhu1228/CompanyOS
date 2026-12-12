@@ -1412,6 +1412,10 @@
           "name": "Éditeurs d’artefacts",
           "description": "Les documents, feuilles et diapositives s’ouvrent dans un éditeur, avec un chat à côté, et Créer ajoute un document ou une feuille vide. Désactivé, ils s’ouvrent en lecture seule."
         },
+        "canvas": {
+          "name": "Canevas",
+          "description": "Modifiez des plans de travail HTML, des notes adhésives, des formes et des tâches sur un canevas infini. Les agents peuvent le mettre à jour avec kortix canvas."
+        },
         "change_request_lifecycle": {
           "name": "Cycle de vie des demandes de modification",
           "description": "Kortix refuse une demande de modification d'un agent quand son kortix.yaml n'est pas valide ou que sa branche entre en conflit avec la branche de base. Une session d'agent garde une seule demande de modification ouverte : l'ouvrir à nouveau la met à jour, et Kortix la ferme après 7 jours sans activité. Kortix l'active, un espace de travail à la fois."

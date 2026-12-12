@@ -1232,6 +1232,10 @@
           "name": "Artifact editors",
           "description": "Docs, sheets and slides open as editors, with a chat beside them, and Create makes a blank doc or sheet. Off, they open read-only."
         },
+        "canvas": {
+          "name": "Canvas",
+          "description": "Edit HTML artboards, sticky notes, shapes and tasks on an infinite canvas. Agents can update it with kortix canvas."
+        },
         "change_request_lifecycle": {
           "name": "Change request lifecycle",
           "description": "Kortix refuses a change request from an agent when its kortix.yaml does not validate or its branch conflicts with the base branch. An agent session keeps one open change request: opening it again updates it, and Kortix closes it after 7 days without activity. Kortix turns it on, one workspace at a time."

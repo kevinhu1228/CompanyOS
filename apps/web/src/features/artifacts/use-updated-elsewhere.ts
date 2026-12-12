@@ -28,10 +28,11 @@ export function useUpdatedElsewhere(artifactId: string): ElsewhereNotice {
     return createElsewhereNotice({
       durationMs: UPDATED_ELSEWHERE_MS,
       show: (onUndo) => {
-        undoToast(tRef.current('updatedElsewhere'), {
+        const t = tRef.current;
+        undoToast(t('updatedElsewhere'), {
           id,
           duration: UPDATED_ELSEWHERE_MS,
-          undoLabel: tRef.current('undoUpdate'),
+          undoLabel: t('undoUpdate'),
           onUndo,
         });
       },

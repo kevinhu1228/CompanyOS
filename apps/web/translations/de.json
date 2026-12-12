@@ -1412,6 +1412,10 @@
           "name": "Artefakt-Editoren",
           "description": "Dokumente, Tabellen und Folien öffnen sich als Editor mit einem Chat daneben, und Erstellen legt ein leeres Dokument oder eine Tabelle an. Aus: Sie öffnen sich schreibgeschützt."
         },
+        "canvas": {
+          "name": "Canvas",
+          "description": "Bearbeite HTML-Zeichenflächen, Haftnotizen, Formen und Aufgaben auf einer unbegrenzten Arbeitsfläche. Agenten können sie mit kortix canvas ändern."
+        },
         "change_request_lifecycle": {
           "name": "Lebenszyklus von Änderungsanfragen",
           "description": "Kortix lehnt eine Änderungsanfrage eines Agenten ab, wenn ihre kortix.yaml nicht gültig ist oder ihr Branch mit dem Basis-Branch in Konflikt steht. Eine Agentensitzung behält eine offene Änderungsanfrage: Erneutes Öffnen aktualisiert sie, und Kortix schließt sie nach 7 Tagen ohne Aktivität. Kortix schaltet es ein, Workspace für Workspace."

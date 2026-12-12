@@ -58,6 +58,7 @@ export function DeckHeaderControls({ hasSlides }: { hasSlides: boolean }) {
   const propertiesOpen = useDeck((s) => s.propertiesOpen);
   const setPropertiesOpen = useDeck((s) => s.setPropertiesOpen);
   const mod = useModKey();
+  const propertiesShortcut = mod === '⌘' ? '⌥⌘P' : 'Ctrl+Alt+P';
   return (
     <div className="flex items-center gap-1">
       <DropdownMenu modal={false}>
@@ -113,7 +114,7 @@ export function DeckHeaderControls({ hasSlides }: { hasSlides: boolean }) {
           label={
             <span className="flex items-center gap-1.5">
               {t('props.title')}
-              <Kbd>{mod === '⌘' ? '⌥⌘P' : 'Ctrl+Alt+P'}</Kbd>
+              <Kbd>{propertiesShortcut}</Kbd>
             </span>
           }
         >

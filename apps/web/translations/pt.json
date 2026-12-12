@@ -1412,6 +1412,10 @@
           "name": "Editores de artefatos",
           "description": "Documentos, planilhas e slides abrem como editores, com um chat ao lado, e Criar faz um documento ou planilha em branco. Desativado, abrem só para leitura."
         },
+        "canvas": {
+          "name": "Tela",
+          "description": "Edite pranchetas HTML, notas adesivas, formas e tarefas em uma tela infinita. Os agentes podem atualizá-la com kortix canvas."
+        },
         "change_request_lifecycle": {
           "name": "Ciclo de vida das solicitações de alteração",
           "description": "A Kortix recusa uma solicitação de alteração de um agente quando o kortix.yaml dela não é válido ou o branch dela entra em conflito com o branch base. Uma sessão de agente mantém uma única solicitação de alteração aberta: abri-la de novo a atualiza, e a Kortix a fecha após 7 dias sem atividade. A Kortix ativa, um espaço de trabalho por vez."

@@ -1412,6 +1412,10 @@
           "name": "Editores de artefactos",
           "description": "Los documentos, hojas y diapositivas se abren como editores, con un chat al lado, y Crear hace un documento u hoja en blanco. Desactivado, se abren solo para lectura."
         },
+        "canvas": {
+          "name": "Lienzo",
+          "description": "Edita mesas de trabajo HTML, notas adhesivas, formas y tareas en un lienzo infinito. Los agentes pueden actualizarlo con kortix canvas."
+        },
         "change_request_lifecycle": {
           "name": "Ciclo de vida de las solicitudes de cambio",
           "description": "Kortix rechaza una solicitud de cambio de un agente cuando su kortix.yaml no es válido o su rama entra en conflicto con la rama base. Una sesión de agente mantiene una sola solicitud de cambio abierta: abrirla de nuevo la actualiza, y Kortix la cierra tras 7 días sin actividad. Kortix lo activa, un espacio de trabajo a la vez."

@@ -43,13 +43,13 @@ export const COALESCE_MS = 800;
 
 interface Entry {
   html: string;
-  label: string | null;
+  source: 'external' | null;
   join?: string;
 }
 
 export function createHistory(initial: string, { limit = 200, now = Date.now }: HistoryOptions = {}): DeckHistory {
   const max = Math.max(1, limit);
-  let entries: Entry[] = [{ html: initial, label: null }];
+  let entries: Entry[] = [{ html: initial, source: null }];
   let index = 0;
   // The key and time of the last coalescable push. Cleared by any other move.
   let lastKey: string | null = null;
@@ -64,15 +64,15 @@ export function createHistory(initial: string, { limit = 200, now = Date.now }: 
 
   return {
     current: () => entries[index].html,
-    label: () => entries[index].label,
+    label: () => entries[index].source,
     push(html, { coalesce, hold } = {}) {
       if (html === entries[index].html) return;
       const at = now();
       const recent = hold || at - lastAt < COALESCE_MS;
       if (coalesce && coalesce === lastKey && recent && index === entries.length - 1) {
-        entries[index] = { html, label: null };
+        entries[index] = { html, source: null };
       } else {
-        append({ html, label: null });
+        append({ html, source: null });
       }
       lastKey = coalesce ?? null;
       lastAt = at;
@@ -81,11 +81,11 @@ export function createHistory(initial: string, { limit = 200, now = Date.now }: 
       lastKey = null;
       const at = entries[index];
       if (join && at.join === join && index === entries.length - 1 && index > 0) {
-        entries[index] = { html, label: 'external', join };
+        entries[index] = { html, source: 'external', join };
         return;
       }
       if (html === at.html) return;
-      append({ html, label: 'external', ...(join ? { join } : {}) });
+      append({ html, source: 'external', ...(join ? { join } : {}) });
     },
     undo() {
       lastKey = null;

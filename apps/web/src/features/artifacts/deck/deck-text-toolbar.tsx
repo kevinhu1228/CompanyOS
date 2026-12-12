@@ -692,6 +692,8 @@ function ColorMenu({
   );
 }
 
+const HEX_COLOR_FORMAT = '#RRGGBB';
+
 /**
  * The color picker's body: theme swatches (written as `var(--name)`), recent custom colors, a
  * hex field and Default. Shared by the text toolbar and the properties panel. `onPick(null)`:
@@ -755,7 +757,7 @@ export function ColorPanel({
           size="sm"
           value={hex}
           onChange={(e) => setHex(e.target.value.replace(/[^#0-9a-f]/gi, '').slice(0, 7))}
-          placeholder="#RRGGBB"
+          placeholder={HEX_COLOR_FORMAT}
           aria-label={t('text.colorCustom')}
           aria-invalid={hex !== '' && !hexOk}
           spellCheck={false}

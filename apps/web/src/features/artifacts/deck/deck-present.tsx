@@ -177,17 +177,18 @@ export function DeckPresent({
     return store.subscribe((s, prev) => {
       if (s.present.count === prev.present.count) return;
       if (stateRef.current && !stateRef.current.ended) return;
+      const t = tRef.current;
       const ids = presentableSlides(s.slides);
       if (!ids.length) {
-        infoToast(tRef.current('presentAllSkipped'));
+        infoToast(t('presentAllSkipped'));
         return;
       }
       const sid = newSid();
       let popup: Window | null = null;
       if (s.present.withNotes) {
-        popup = openPresenterWindow(sid, tRef.current('presenterTitle', { title }));
+        popup = openPresenterWindow(sid, t('presenterTitle', { title }));
         if (!popup) {
-          warningToast(tRef.current('popupBlocked'));
+          warningToast(t('popupBlocked'));
           return;
         }
       }

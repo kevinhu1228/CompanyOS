@@ -232,8 +232,10 @@ export function wrap(src: HtmlSource, tid: number, as: 'row' | 'column' | 'grid'
   return tidOf(src.doc, box);
 }
 
+const HEADING_TEMPLATE = '<h2 style="margin: 0; font-size: 32px; line-height: 1.2">Heading</h2>';
+
 export const INSERTS = {
-  heading: '<h2 style="margin: 0; font-size: 32px; line-height: 1.2">Heading</h2>',
+  heading: HEADING_TEMPLATE,
   text: '<p style="margin: 0">Body text goes here.</p>',
   button: '<a href="#" style="display: inline-block; padding: 12px 20px; border-radius: 10px; background: #1d1d1b; color: #ffffff; text-decoration: none; font-weight: 600">Button</a>',
   image: '<img src="https://placehold.co/600x400/eeeeec/9a9a95?text=Image" alt="" style="display: block; width: 100%; height: auto; border-radius: 12px">',

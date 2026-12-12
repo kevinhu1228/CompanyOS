@@ -1851,6 +1851,9 @@ function EffectsSection({ reads, write, style, theme }: SectionCtx) {
 
 const BLEND = ['normal', 'multiply', 'screen', 'overlay', 'darken', 'lighten', 'difference', 'luminosity'] as const;
 
+// CSS syntax, not localized copy.
+const TEXT_STROKE_EXAMPLE = '2px #000';
+
 function AdvancedSection({ reads, write, style, each }: SectionCtx) {
   const t = useTranslations('artifacts.deck');
   const num = (prop: string) => reads.map((r) => Number(css(r, prop)) || 0);
@@ -1896,7 +1899,7 @@ function AdvancedSection({ reads, write, style, each }: SectionCtx) {
           onCheckedChange={(on) => write(style({ 'font-variant-numeric': on ? 'tabular-nums' : null }), 'tabular')}
         />
       </Row>
-      {free('-webkit-text-stroke', t('props.textStroke'), '2px #000')}
+      {free('-webkit-text-stroke', t('props.textStroke'), TEXT_STROKE_EXAMPLE)}
       {free('filter', t('props.filter'), 'none')}
       {free('backdrop-filter', t('props.backdropFilter'), 'none')}
       {free('transform', t('props.transform'), 'none')}
