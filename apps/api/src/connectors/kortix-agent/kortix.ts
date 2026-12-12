@@ -16,6 +16,62 @@ import { DESTRUCTIVE, READ, WRITE, ToolInputError, type AgentTool } from './tool
 const IN_PROCESS_ORIGIN = 'http://kortix.in-process';
 /** The longest response body text a tool error repeats. */
 const MAX_ERROR_TEXT = 2_000;
+/** How long a call reads a `text/event-stream` answer: a live tail never ends by itself. */
+export const STREAM_WINDOW_MS = 10_000;
+/** The most stream text a call keeps of a run of frames. */
+export const MAX_STREAM_TEXT = 256_000;
+/**
+ * The largest first event a call still answers whole when it alone passes
+ * MAX_STREAM_TEXT: 4x the event log's 256 KiB data limit, so a legal event fits.
+ */
+export const MAX_EVENT_TEXT = 1_048_576;
+
+/** The text through its last whole frame. */
+const wholeFrames = (text: string) => /^[\s\S]*\n\n/.exec(text)?.[0] ?? '';
+
+/**
+ * What an open stream answers: its whole frames within MAX_STREAM_TEXT. When
+ * those hold no event (`id:`) but an event started, the cap never cuts it: the
+ * frames through that first event, whole, so its id is a cursor to read on
+ * from; null while it still arrives. A first event that ends, or can only end,
+ * past MAX_EVENT_TEXT is a tool error: no answer ever holds more.
+ */
+function openStreamText(text: string): string | null {
+  const capped = wholeFrames(text.slice(0, MAX_STREAM_TEXT));
+  const event = text.search(/^id:/m);
+  if (event === -1 || /^id:/m.test(capped)) return capped;
+  const end = text.indexOf('\n\n', event);
+  // An unended event needs at least one more character (its last newline).
+  if ((end === -1 ? text.length + 1 : end + 2) > MAX_EVENT_TEXT) {
+    throw new ToolInputError(`The stream sent one event of more than ${MAX_EVENT_TEXT} characters, more than a call answers. Read it on the HTTP route (EventSource, \`kortix events tail\`).`);
+  }
+  return end === -1 ? null : text.slice(0, end + 2);
+}
+
+/**
+ * Read an SSE body until it ends, STREAM_WINDOW_MS pass or MAX_STREAM_TEXT
+ * arrive (MAX_EVENT_TEXT for a first event larger than that), then cancel it:
+ * the route's cancel closes its tail.
+ */
+async function readStream(body: ReadableStream<Uint8Array>, sleep: (ms: number) => Promise<void>): Promise<{ text: string; complete: boolean }> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const window = sleep(STREAM_WINDOW_MS).then(() => null);
+  let text = '';
+  try {
+    // Past MAX_STREAM_TEXT, read on only while the first event is unended (openStreamText bounds it).
+    while (text.length < MAX_STREAM_TEXT || openStreamText(text) === null) {
+      const chunk = await Promise.race([reader.read(), window]);
+      if (!chunk) break;
+      if (chunk.done) return { text: text + decoder.decode(), complete: true };
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  // null: the window ended inside the first event, so no event is whole yet.
+  return { text: openStreamText(text) ?? wholeFrames(text.slice(0, MAX_STREAM_TEXT)), complete: false };
+}
 
 /** The tool input: path and query parameters as properties, the JSON body as `body`. */
 export function operationInputSchema(op: CatalogOperation): Record<string, unknown> {
@@ -68,7 +124,7 @@ export function operationRequest(op: CatalogOperation, args: Record<string, unkn
   });
 }
 
-function operationTool(op: CatalogOperation): AgentTool<never> {
+export function operationTool(op: CatalogOperation): AgentTool<never> {
   const { operation } = op;
   const summary = operation.summary ?? operation.id;
   return {
@@ -82,14 +138,28 @@ function operationTool(op: CatalogOperation): AgentTool<never> {
         throw new ToolInputError('The kortix connector acts as its caller: call it with an account token (a session, the CLI, an API key).');
       }
       const response = await runInProcess(operationRequest(op, args), ctx.inProcessCaller);
-      const text = await response.text();
+      const { text, complete } =
+        response.body && response.headers.get('content-type')?.startsWith('text/event-stream')
+          ? await readStream(response.body, ctx.sleep)
+          : { text: await response.text(), complete: true };
+      if (!response.ok) throw new ToolInputError(`${operation.id} answered HTTP ${response.status}: ${text.slice(0, MAX_ERROR_TEXT)}`);
+      if (!complete) {
+        return {
+          status: response.status,
+          data: text,
+          stream: {
+            complete: false,
+            last_event_id: [...text.matchAll(/^id: ?(.*)$/gm)].at(-1)?.[1] ?? null,
+            note: `A live stream: this is what it sent in the first ${STREAM_WINDOW_MS / 1000} s, then the call closed it. Pass last_event_id as the operation's cursor to read on (null: no whole event arrived; call it again with the same cursor).`,
+          },
+        };
+      }
       let data: unknown = text;
       try {
         data = text ? JSON.parse(text) : null;
       } catch {
         // A non-JSON body stays text.
       }
-      if (!response.ok) throw new ToolInputError(`${operation.id} answered HTTP ${response.status}: ${text.slice(0, MAX_ERROR_TEXT)}`);
       return { status: response.status, data };
     },
   };
