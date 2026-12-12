@@ -613,19 +613,21 @@ flow(
       'POST /v1/workspaces/:projectId/cli-token',
       'DELETE /v1/workspaces/:projectId/cli-token/:tokenId',
       'POST /v1/workspaces/:projectId/gateway/keys',
+      'GET /v1/workspaces/:projectId/gateway/keys',
       'DELETE /v1/workspaces/:projectId/gateway/keys/:keyId',
     ],
   },
   async (ctx) => {
     const db = await openDb(ctx);
-    const project = await ctx.fixtures.project();
+    // The approval path reconciles the session grant against the workspace manifest.
+    const project = await ctx.fixtures.project({ managedGit: true });
     const team = await ctx.fixtures.team();
     const policyProject = await team.project();
     const owner = ctx.client.as(ctx.P.OWNER);
     let bound: Awaited<ReturnType<typeof seedBoundSession>> | null = null;
     const minted: string[] = [];
     try {
-      await ctx.step('seed a session-bound credential that carries no agent grant', async () => {
+      await ctx.step('seed a session-bound credential without a stored agent grant', async () => {
         bound = await seedBoundSession(ctx, db, project, 'SCOPE-5');
       });
 
@@ -660,20 +662,32 @@ flow(
         ).status(403);
       });
 
-      await ctx.step('the session-bound credential cannot mint or revoke a gateway key; the owner can → 403 / 200', async () => {
+      await ctx.step('a session cannot mint a gateway key or revoke one without approval; the owner can', async () => {
         const session = ctx.client.withBearer(bound!.token, 'SESSION_TOKEN');
-        (await session.post('/v1/workspaces/:projectId/gateway/keys', { name: 'from-session' }, { params: { projectId: project.id } }))
+        const workspace = { projectId: project.id };
+        (await session.post('/v1/workspaces/:projectId/gateway/keys', { name: 'from-session' }, { params: workspace }))
           .status(403)
           .body()
           .has('$.code', 'agent_human_only_action');
-        const made = await owner.post('/v1/workspaces/:projectId/gateway/keys', { name: 'scope-5' }, { params: { projectId: project.id } });
+        const made = await owner.post('/v1/workspaces/:projectId/gateway/keys', { name: 'scope-5' }, { params: workspace });
         made.status(200).body().exists('$.secret_key');
         const keyId = made.json<{ key_id: string }>().key_id;
-        (await session.del('/v1/workspaces/:projectId/gateway/keys/:keyId', { params: { projectId: project.id, keyId } })).status(403);
-        (await owner.del('/v1/workspaces/:projectId/gateway/keys/:keyId', { params: { projectId: project.id, keyId } }))
+        const params = { ...workspace, keyId };
+        (await session.del('/v1/workspaces/:projectId/gateway/keys/:keyId', { params }))
+          .status(202)
+          .body()
+          .has('$.status', 'pending_approval')
+          .has('$.operation', 'gateway.keys.delete')
+          .exists('$.execution_id');
+        const activeKeys = async () => (await owner.get('/v1/workspaces/:projectId/gateway/keys', { params: workspace }))
+          .status(200)
+          .json<{ keys: { key_id: string; status: string }[] }>().keys;
+        deepStrictEqual((await activeKeys()).find((key) => key.key_id === keyId)?.status, 'active');
+        (await owner.del('/v1/workspaces/:projectId/gateway/keys/:keyId', { params }))
           .status(200)
           .body()
           .has('$.ok', true);
+        deepStrictEqual((await activeKeys()).some((key) => key.key_id === keyId), false);
       });
 
       await ctx.step('an account that requires PAT expiry gives a project CLI token without one the default expiry, at most its 30-day maximum → 201', async () => {
