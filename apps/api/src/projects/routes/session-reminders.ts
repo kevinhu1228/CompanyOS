@@ -12,6 +12,7 @@ import type { AppEnv } from '../../types';
 import { createRoute, z } from '@hono/zod-openapi';
 import { requireFeatureFlag } from '../../feature-flags/gate';
 import { PROJECT_ACTIONS } from '../../iam';
+import { isHumanCaller } from '../../connectors/share';
 import { isBorrowedSessionPrincipal, isProjectSessionPrincipal } from '../../iam/agent-scope';
 import { auth, errors, json, lenientBody } from '../../openapi';
 import { readJsonObject } from '../../shared/http-body';
@@ -89,6 +90,16 @@ export async function authorizeReminderSession(c: Context<AppEnv>, sessionIdOver
 type LoadedProject = NonNullable<Awaited<ReturnType<typeof loadProjectForUser>>>;
 type ReminderAccess = Extract<Awaited<ReturnType<typeof authorizeReminderSession>>, { response: null }>;
 
+/** A standalone machine has no human deferred-prompt identity or bound agent turn. */
+function reminderWriterRefusal(c: Context<AppEnv>, access: ReminderAccess) {
+  const binding = callerKortixSessionId(c);
+  if ((access.agentCaller && binding !== null) || isHumanCaller({ credentialKind: access.loaded.actor.credential.kind, boundSessionId: binding })) return null;
+  return c.json({
+    code: 'reminder_machine_unsupported',
+    error: 'Standalone machine credentials cannot create or run session loops. Use a person or a session-bound agent credential.',
+  }, 403);
+}
+
 /**
  * Every loop (session-target trigger) on a session the caller can open, with
  * that session's name. Visibility runs through `loadVisibleSessionsForList`: one
@@ -119,6 +130,8 @@ export async function createSessionTrigger(
   now: Date,
 ) {
   const { projectId, sessionId, loaded } = access;
+  const refusal = reminderWriterRefusal(c, access);
+  if (refusal) return refusal;
   // Fast refusal; the locked insert below is the authoritative cap.
   if ((await countActiveSessionReminders(projectId, sessionId)) >= REMINDER_MAX_ACTIVE_PER_SESSION) {
     return c.json(
@@ -256,6 +269,8 @@ export async function runReminderResponse(c: Context<AppEnv>, access: ReminderAc
   if (!row) return c.json({ error: 'Loop not found' }, 404);
   const guarded = await goalHeartbeatGuard(c, access, row.slug);
   if (guarded) return guarded;
+  const refusal = reminderWriterRefusal(c, access);
+  if (refusal) return refusal;
   await resolveAndAuthorizeAgent(c, loaded, projectId, null, visible.row.agentName, undefined, visible.row.spaceId);
   const spec = row.scheduleSpec as unknown as GitTriggerSpec;
   const now = new Date();

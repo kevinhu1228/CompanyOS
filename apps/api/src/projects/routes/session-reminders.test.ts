@@ -7,6 +7,7 @@
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import * as realAccess from '../lib/access';
+import { actorForUser } from '../../iam/actor';
 import * as realAgentAccess from '../lib/agent-access';
 import * as realReminders from '../lib/session-reminders';
 import * as realWatchers from '../lib/trigger-watchers';
@@ -28,6 +29,9 @@ mock.module('../lib/access', () => ({
   ...realAccess,
   loadProjectForUser: async (c: { get(key: string): unknown }) => ({
     userId: c.get('userId'),
+    actor: c.get('actor') ?? (c.get('authType') === 'apiKey'
+      ? { ...actorForUser(ACCOUNT_ID, ACCOUNT_ID), credential: { kind: 'sandbox' } }
+      : actorForUser(PERSON_ID, ACCOUNT_ID)),
     row: { projectId: PROJECT_ID, accountId: ACCOUNT_ID, metadata: { experimental: { reminders: true, ...projectFlags } } },
   }),
   assertProjectCapability: async () => undefined,
@@ -104,12 +108,25 @@ describe('a new reminder', () => {
     expect(followed).toEqual([{ accountId: ACCOUNT_ID, projectId: PROJECT_ID, slug: id, userId: PERSON_ID }]);
   });
 
-  test('set by an unattended agent session or an API key, is followed by nobody', async () => {
+  test('set by an unattended agent session, is followed by nobody', async () => {
     credential = { userId: AGENT_USER_ID, authType: 'pat', sessionId: SESSION_ID, onBehalfOfUserId: null };
     expect((await createReminder()).status).toBe(201);
-    credential = { userId: ACCOUNT_ID, authType: 'apiKey' };
-    expect((await createReminder()).status).toBe(201);
+    expect(followed).toEqual([]);
+  });
 
+  test('refuses a standalone API key without storing or following a reminder', async () => {
+    credential = { userId: ACCOUNT_ID, authType: 'apiKey' };
+    expect((await createReminder()).status).toBe(403);
+    expect(inserted).toBe(0);
+    expect(followed).toEqual([]);
+  });
+
+  test('refuses an unbound agent key even when it carries an agent grant', async () => {
+    credential = { userId: AGENT_USER_ID, authType: 'service_account',
+      agentGrant: { agent: 'default', permissions: 'all', connectors: 'all' },
+      actor: { ...actorForUser(AGENT_USER_ID, ACCOUNT_ID), credential: { kind: 'service_account', serviceAccountId: AGENT_USER_ID } } };
+    expect((await createReminder()).status).toBe(403);
+    expect(inserted).toBe(0);
     expect(followed).toEqual([]);
   });
 
