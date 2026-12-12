@@ -12,6 +12,7 @@ import {
   parseBucketMap,
   publicObjectUrl,
   s3BucketName,
+  s3StoreFor,
   safeObjectKey,
   storageBackend,
 } from './bucket-storage';
@@ -28,6 +29,7 @@ const SETTINGS = [
   'KORTIX_STORAGE_S3_ACCESS_KEY_ID',
   'KORTIX_STORAGE_S3_SECRET_ACCESS_KEY',
   'KORTIX_STORAGE_S3_BUCKETS',
+  'KORTIX_STORAGE_S3_BUCKET_CREDENTIALS',
   'SUPABASE_URL',
   'SUPABASE_SERVICE_ROLE_KEY',
 ] as const;
@@ -53,6 +55,7 @@ function useS3(extra: Partial<Record<(typeof SETTINGS)[number], unknown>> = {}) 
     KORTIX_STORAGE_S3_ACCESS_KEY_ID: 'synthetic-access-key',
     KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: 'synthetic-secret-key',
     KORTIX_STORAGE_S3_BUCKETS: '',
+    KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: '',
     ...extra,
   });
 }
@@ -97,6 +100,39 @@ describe('backend selection', () => {
     settings.KORTIX_STORAGE_BACKEND = value;
     expect(storageBackend()).toBe('supabase');
     expect(bucketStorage('staged-files', () => supabaseBucket)).toBe(supabaseBucket);
+  });
+
+  test('scoped keys sign both API and browser requests by logical bucket and fail closed', async () => {
+    const pairs = Object.fromEntries(
+      ['avatars', 'branding', 'staged-files', 'app-artifacts', 'session-attachments', 'app-sites'].map((name) => [
+        name, { accessKeyId: 'test-' + name, secretAccessKey: 'synthetic-secret-' + name },
+      ]),
+    );
+    useS3({
+      KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: JSON.stringify(pairs),
+      KORTIX_STORAGE_S3_ACCESS_KEY_ID: '',
+      KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: '',
+      KORTIX_STORAGE_S3_PUBLIC_ENDPOINT: 'https://public.example.test',
+      KORTIX_STORAGE_S3_BUCKETS: 'avatars=external-avatars,branding=external-branding',
+    });
+    expect(storageBackendProblem(settings)).toBeNull();
+    for (const name of ['avatars', 'branding']) {
+      const store = s3StoreFor(name);
+      for (const client of [store.client(), store.presignClient()]) {
+        const url = new URL(await getSignedUrl(client, new PutObjectCommand({ Bucket: store.bucket, Key: 'logo' })));
+        expect(url.pathname).toBe('/external-' + name + '/logo');
+        expect(url.searchParams.get('X-Amz-Credential')?.split('/')[0]).toBe('test-' + name);
+      }
+    }
+    expect(() => s3StoreFor('external-avatars').client()).toThrow('credential');
+    for (const value of ['{', 'null', '{}', JSON.stringify({ ...pairs, avatars: { accessKeyId: 'incomplete' } })]) {
+      const problem = storageBackendProblem({ ...settings, KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: value });
+      expect(problem?.var).toBe('KORTIX_STORAGE_S3_BUCKET_CREDENTIALS');
+      expect(problem?.message).not.toContain('synthetic-secret');
+    }
+    expect(storageBackendProblem({ ...settings, KORTIX_STORAGE_S3_ACCESS_KEY_ID: 'shared' })?.var).toBe(
+      'KORTIX_STORAGE_S3_BUCKET_CREDENTIALS',
+    );
   });
 
   test('s3 builds the bucket on the object store and never touches Supabase', () => {

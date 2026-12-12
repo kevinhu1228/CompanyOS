@@ -924,6 +924,8 @@ const envSchema = z.object({
   KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: optStr,
   /** `storage-bucket=s3-bucket,...` for buckets whose S3 name differs. Unmapped = same name. */
   KORTIX_STORAGE_S3_BUCKETS: optStr,
+  /** JSON secret keyed by logical bucket, each value containing accessKeyId and secretAccessKey. */
+  KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: optStr,
 
   // ── Kortix Capture (optional) ───────────────────────────────────────────
   // Devices write the Kortix Capture format to this bucket under
@@ -1865,6 +1867,7 @@ export const config = {
   KORTIX_STORAGE_S3_ACCESS_KEY_ID: env.KORTIX_STORAGE_S3_ACCESS_KEY_ID,
   KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: env.KORTIX_STORAGE_S3_SECRET_ACCESS_KEY,
   KORTIX_STORAGE_S3_BUCKETS: env.KORTIX_STORAGE_S3_BUCKETS,
+  KORTIX_STORAGE_S3_BUCKET_CREDENTIALS: env.KORTIX_STORAGE_S3_BUCKET_CREDENTIALS,
   KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES: env.KORTIX_PROJECT_SNAPSHOT_MAX_ARCHIVE_BYTES,
 
   // Sandbox lifecycle intervals (minutes) — see schema comment above.
