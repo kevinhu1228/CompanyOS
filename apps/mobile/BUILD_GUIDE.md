@@ -46,8 +46,11 @@ OTA updates alike: `eas env:list production`. Change them there, never in
 Changes to the TestFlight workflow also trigger it. SDK or shared-package
 changes that affect mobile must include the required mobile version bump,
 which triggers this workflow. The repo-wide lockfile alone does not trigger it.
-Markdown-only and test-only changes do not trigger a build. A running build
-continues. New pushes replace the pending build with the newest commit.
+Markdown-only and test-only changes do not trigger a build. Before building
+an automatic push, CI compares against the previous `dev` commit. If app
+files changed without a newer, synchronized version, it stops before EAS;
+merge a version bump to recover. A running build continues. New pushes replace
+the pending build with the newest commit.
 To retry manually: Actions → Mobile TestFlight → Run workflow → select `dev`.
 Each run consumes EAS iOS build quota and keeps a GitHub runner active while
 waiting. The workflow timeout is 180 minutes.
@@ -114,7 +117,9 @@ the existing `mobile-store.yml` builds on EAS, submits Android to Play productio
 and submits iOS for App Review. JS-only changes also wait for that new binary.
 A mobile task does not authorize a production promotion or a manual submission.
 
-`scripts/set-version.test.ts` fails when the copies disagree. A native change
+`scripts/set-version.test.ts` fails when the copies disagree. Android uses
+Expo’s standard `medium` build worker; `large` requires a paid Expo plan.
+A native change
 (new native module, permission, Expo SDK, anything under `ios/` or `android/`)
 needs a new version and a store build: OTA cannot ship it.
 

@@ -39,6 +39,14 @@ jobs:
         with:
           node-version: 22
 
+      - name: Require a version bump for mobile app changes
+        if: github.event_name == 'push'
+        env:
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$PREVIOUS_SHA"
+          node apps/mobile/scripts/check-testflight-version.mjs "$PREVIOUS_SHA"
+
       - name: Install dependencies and EAS CLI
         run: |
           corepack enable pnpm
