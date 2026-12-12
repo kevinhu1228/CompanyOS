@@ -2,6 +2,7 @@ import { afterEach, describe, expect, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import type { ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import type { PublicArtifactResult } from './artifact/[id]/public-artifact';
 
 // Characterization for the public share chrome: the h-12 bar (logo, title,
 // actions), the rounded sheet under it, and the quiet AuthFrame unavailable
@@ -12,7 +13,7 @@ mock.module('server-only', () => ({}));
 const realServer = await import('next-intl/server');
 mock.module('next-intl/server', () => ({ ...realServer, getLocale: async () => 'en' }));
 
-let artifactResult: Record<string, unknown> = { kind: 'missing' };
+let artifactResult: PublicArtifactResult = { kind: 'missing' };
 let responseResult: Record<string, unknown> = { kind: 'missing' };
 
 mock.module('@/i18n/get-translations', () => ({
@@ -34,11 +35,14 @@ const ResponsePage = (await import('./response/[token]/page')).default;
 const SHARED_ARTIFACT = {
   kind: 'shared',
   artifact: {
+    artifact_id: 'synthetic',
     title: 'Synthetic artifact',
     description: null,
+    type: 'html',
+    updated_at: '2026-01-01T00:00:00.000Z',
     content_url: 'https://cdn.example.test/synthetic.html',
   },
-};
+} satisfies PublicArtifactResult;
 const SHARED_RESPONSE = {
   kind: 'shared',
   response: {
@@ -78,6 +82,7 @@ describe('public share chrome', () => {
       'flex h-12 shrink-0 items-center gap-3 pr-3 pl-4',
     );
     expect(header?.querySelector('h1')?.textContent).toBe('Synthetic artifact');
+    expect(header?.textContent).toContain('Updated ');
     expect(header?.querySelector('a')?.getAttribute('href')).toBe('/');
     const sheet = main?.querySelector('section');
     expect(sheet?.className.replace(/\s+/g, ' ').trim()).toBe(
