@@ -124,14 +124,13 @@ dispatch only; the `preview` label deploys without it) and `tests-release.yml` (
 staging, whose `full suite + quality gates` job is the only required check in
 the repository).
 
-The run is seven lanes in parallel, each natively on one runner
-(`CI_RUNNER_L`, fallback `ubuntu-24.04`, 4 vCPU / 16 GB). Two core lanes
-split the default run without package quality: `core-flows` runs
-`pnpm test -- --core-group=flows` (the REST and CLI flows) and `core-db` runs
-`pnpm test -- --core-group=db` (the DB suites, runner unit tests, route
-coverage, worktree tests, then the SDK). On one runner the flows and the DB
-suites shared 4 vCPU and the lane took 11-12 min. Five package lanes run one slice of package
-quality each: `pnpm test -- --packages-only --package-group=api` (`cli`,
+The contract lanes run in parallel on separate runners (`CI_RUNNER_L`, fallback
+`ubuntu-24.04`, 4 vCPU / 16 GB). `core-flows` runs `pnpm test -- --core-group=flows`.
+`core-db` runs `pnpm test -- --core-group=db` with the first DB shard, the runner
+unit tests, route coverage, worktree tests, and then the SDK. `core-db-2` through
+`core-db-12` run the other DB shards via `pnpm test -- --db-only`. The suite
+runner partitions the complete sorted file list and runs two DB workers per
+shard. Five package lanes run one slice of package quality each: `pnpm test -- --packages-only --package-group=api` (`cli`,
 `kortixd`, `publish`, `rest`). `publish` runs the typecheck, lint, build, pack
 and install smokes of the npm packages (`@kortix/sdk`, `@kortix/ui`,
 `@kortix/llm-catalog`, `@kortix/agent-tunnel`); `rest` holds the repo-wide
