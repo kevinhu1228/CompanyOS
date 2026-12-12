@@ -178,7 +178,8 @@
       "cross-spawn@>=7.0.0 <7.1.1": "7.1.1",
       "ws@>=8.0.0 <8.23.0": "8.23.1",
       "ws@>=7.0.0 <7.5.14": "7.5.14",
-      "terser@>=5.0.0 <5.51.3": "5.51.4"
+      "terser@>=5.0.0 <5.51.3": "5.51.4",
+      "@convex-dev/better-auth@0.13.0>convex-helpers": "0.1.132"
     },
     "patchedDependencies": {
       "blume@1.5.3": "patches/blume@1.5.3.patch",

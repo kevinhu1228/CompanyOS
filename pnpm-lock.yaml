@@ -110,6 +110,7 @@ overrides:
   ws@>=8.0.0 <8.23.0: 8.23.1
   ws@>=7.0.0 <7.5.14: 7.5.14
   terser@>=5.0.0 <5.51.3: 5.51.4
+  '@convex-dev/better-auth@0.13.0>convex-helpers': 0.1.132
 
 patchedDependencies:
   '@electron/asar@3.4.1':
@@ -1516,7 +1517,7 @@ importers:
     dependencies:
       '@convex-dev/better-auth':
         specifier: 0.13.0
-        version: 0.13.0(better-auth@1.7.17)(convex@1.46.0)(react@19.3.0)(typescript@5.9.3)
+        version: 0.13.0(better-auth@1.7.17)(convex@1.48.0)(react@19.3.0)(typescript@5.9.3)
       '@kortix/sdk':
         specifier: workspace:*
         version: link:../../../packages/sdk
@@ -1539,8 +1540,8 @@ importers:
         specifier: 1.7.17
         version: 1.7.17(next@16.4.5)(pg@8.23.0)(react-dom@19.3.0)(react@19.3.0)(vitest@4.1.12)
       convex:
-        specifier: 1.46.0
-        version: 1.46.0(react@19.3.0)
+        specifier: 1.48.0
+        version: 1.48.0(react@19.3.0)
       jszip:
         specifier: 3.10.2
         version: 3.10.2
@@ -1577,7 +1578,7 @@ importers:
         version: 7.0.0-dev.20260707.2
       convex-test:
         specifier: 0.0.60
-        version: 0.0.60(convex@1.46.0)
+        version: 0.0.60(convex@1.48.0)
       happy-dom:
         specifier: ^21.0.4
         version: 21.0.4
@@ -5328,7 +5329,7 @@ packages:
       zod: 4.6.7
     dev: false
 
-  /@convex-dev/better-auth@0.13.0(better-auth@1.7.17)(convex@1.46.0)(react@19.3.0)(typescript@5.9.3):
+  /@convex-dev/better-auth@0.13.0(better-auth@1.7.17)(convex@1.48.0)(react@19.3.0)(typescript@5.9.3):
     resolution: {integrity: sha512-U82uCij3drlk8ktHeo6sUrPP06KIPEo1FCmB2VFKnQb+Xbv10gUf05SGJYKiPH1mmCrG2ylFRfUFku3I9vnCTw==}
     peerDependencies:
       better-auth: '>=1.7.16 <1.8.0'
@@ -5338,8 +5339,8 @@ packages:
       '@better-fetch/fetch': 1.3.3
       better-auth: 1.7.17(next@16.4.5)(pg@8.23.0)(react-dom@19.3.0)(react@19.3.0)(vitest@4.1.12)
       common-tags: 1.8.2
-      convex: 1.46.0(react@19.3.0)
-      convex-helpers: 0.1.128(convex@1.46.0)(react@19.3.0)(typescript@5.9.3)(zod@4.6.7)
+      convex: 1.48.0(react@19.3.0)
+      convex-helpers: 0.1.132(convex@1.48.0)(react@19.3.0)(typescript@5.9.3)(zod@4.6.7)
       jose: 6.2.12
       react: 19.3.0
       semver: 7.8.5
@@ -18021,8 +18022,8 @@ packages:
   /convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
 
-  /convex-helpers@0.1.128(convex@1.46.0)(react@19.3.0)(typescript@5.9.3)(zod@4.6.7):
-    resolution: {integrity: sha512-5n7uKsJrYnnybvuSAWgDQ9d5Avqk4CzFsJ22SXow4tHmVxSUH6qiJCeomWWxcLSfN9t9jpKIXNJiGJrjddS4ng==}
+  /convex-helpers@0.1.132(convex@1.48.0)(react@19.3.0)(typescript@5.9.3)(zod@4.6.7):
+    resolution: {integrity: sha512-h5VZET4cGo7/gN0fkJCD8udIo7Eeks75XsiVyL09H+wK47KAEg1g0JthMYaUERyUfcIjXz9CYZZnipN1dkGPWQ==}
     hasBin: true
     peerDependencies:
       '@standard-schema/spec': ^1.0.0
@@ -18043,22 +18044,22 @@ packages:
       zod:
         optional: true
     dependencies:
-      convex: 1.46.0(react@19.3.0)
+      convex: 1.48.0(react@19.3.0)
       react: 19.3.0
       typescript: 5.9.3
       zod: 4.6.7
     dev: false
 
-  /convex-test@0.0.60(convex@1.46.0):
+  /convex-test@0.0.60(convex@1.48.0):
     resolution: {integrity: sha512-qCAFx+CO6bmpXNc9s1jZvw8NJPS4yM074ib87PUY675FsiaRRW4ALotEB+RbVCYDRMYxh623KMnYZBlrMJIv1Q==}
     peerDependencies:
       convex: ^1.43.0
     dependencies:
-      convex: 1.46.0(react@19.3.0)
+      convex: 1.48.0(react@19.3.0)
     dev: true
 
-  /convex@1.46.0(react@19.3.0):
-    resolution: {integrity: sha512-dhBwDQTZDOhi5SUGAX17EWNehCdNq6/UFrSL0eLZuGfMkdsQbCVWVRZCzbZ5CF+/pgvoGxtApbEoTSipqL4JTw==}
+  /convex@1.48.0(react@19.3.0):
+    resolution: {integrity: sha512-M9jEgTvCN8ziP/VgQQUH+j0ijM7g+NmQd8tFlvETK8/HMC/aaqHZwcu4hBO30X5DV2VIyYK4mOoLQGIb1766ew==}
     engines: {node: '>=20.0.0', npm: '>=7.0.0'}
     hasBin: true
     peerDependencies:
