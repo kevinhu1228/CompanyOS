@@ -1,9 +1,11 @@
 /**
- * Auth-side server endpoints. Two routes today, both gated by `supabaseAuth`:
+ * Auth-side server endpoints:
  *   - GET  /v1/user-roles  → {isAdmin, role} platform role (spec SYS-3)
  *   - POST /v1/auth/logout → server-side logout (audit + session revoke) (AUTH-1)
+ *   - GET and DELETE /v1/me/devices → signed-in devices (AUTH-7)
+ *   - PUT and DELETE /v1/auth/avatar → the signed-in person’s profile image (AUTH-9)
  *
- * See apps/api/src/auth/index.ts (authRouter.use('/*', supabaseAuth)) and
+ * See apps/api/src/auth/index.ts and
  * apps/api/src/index.ts (app.get('/v1/user-roles', supabaseAuth, …)).
  *
  * Use a flow-scoped user: logging out the shared OWNER revokes the identity
@@ -120,6 +122,50 @@ flow(
 
     await ctx.step("ANON → 401", async () => {
       (await ctx.client.as(ctx.P.ANON).get("/v1/me/devices")).status(401);
+    });
+  },
+);
+
+flow(
+  "AUTH-9",
+  { domain: "auth", routes: ["PUT /v1/auth/avatar", "DELETE /v1/auth/avatar"] },
+  async (ctx) => {
+    const person = await ctx.fixtures.user({ label: "AVATAR", noAccount: true });
+    const client = ctx.client.as(person);
+    // A valid 1×1 RGB PNG; the API decodes and re-encodes it on upload.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAADElEQVQImWP4//8/AAX+Av5Y8msOAAAAAElFTkSuQmCC", "base64");
+    let avatarUrl: URL | undefined;
+    try {
+      await ctx.step("upload a profile picture and read the stored PNG", async () => {
+        const upload = await client.put("/v1/auth/avatar", png, {
+          raw: true,
+          headers: { "content-type": "application/octet-stream" },
+        });
+        upload.status(200).body().exists("$.publicUrl");
+        const url = new URL(upload.json<{ publicUrl: string }>().publicUrl);
+        if (!url.pathname.endsWith(`/${person.userId}/profile.png`) || !url.searchParams.get("v")) {
+          throw new Error("Avatar URL must identify the caller’s profile.png and include a version");
+        }
+        avatarUrl = url;
+        const stored = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+        const bytes = Buffer.from(await stored.arrayBuffer());
+        if (!stored.ok || stored.headers.get("content-type") !== "image/png" || !bytes.subarray(0, 8).equals(png.subarray(0, 8))) {
+          throw new Error(`Expected the stored PNG; got HTTP ${stored.status}`);
+        }
+      });
+    } finally {
+      await ctx.step("remove the synthetic caller’s profile picture", async () => {
+        (await client.del("/v1/auth/avatar")).status(200).body().has("$.ok", true);
+      });
+    }
+    await ctx.step("the removed profile picture is no longer served", async () => {
+      if (!avatarUrl) throw new Error("Expected the uploaded avatar URL");
+      avatarUrl.searchParams.set("v", crypto.randomUUID());
+      const removed = await fetch(avatarUrl, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+      await removed.body?.cancel();
+      if (removed.status !== 400 && removed.status !== 404) {
+        throw new Error(`Expected missing avatar; got HTTP ${removed.status}`);
+      }
     });
   },
 );
