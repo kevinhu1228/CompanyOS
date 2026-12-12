@@ -1,10 +1,12 @@
+import { sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { bucketStorage, type BucketStorage } from '../object-store/bucket-storage';
+import { bucketStorage, storageBackend, type BucketStorage } from '../object-store/bucket-storage';
+import { db } from '../shared/db';
 import { getSupabase } from '../shared/supabase';
 
 const avatars = () => bucketStorage('avatars', () => getSupabase().storage.from('avatars'));
 
-export async function deleteAvatarsIn(bucket: BucketStorage, userId: string): Promise<void> {
+async function deleteAvatarsIn(bucket: BucketStorage, userId: string): Promise<void> {
   let previous = '';
   for (;;) {
     const { data, error } = await bucket.list(userId, { limit: 100 });
@@ -18,8 +20,41 @@ export async function deleteAvatarsIn(bucket: BucketStorage, userId: string): Pr
   }
 }
 
-export async function removeAvatar(userId: string) {
-  await deleteAvatarsIn(avatars(), userId);
+// Older mobile clients wrote <uid>-<timestamp>.<ext> at the bucket root.
+// The object key alone does not establish ownership. Only Supabase keeps
+// uploader IDs for these objects. Remove its copy last so retries retain proof.
+async function removeLegacyAvatars(userId: string, target: BucketStorage) {
+  const source = getSupabase().storage.from('avatars');
+  const prefix = userId + '-';
+  const probe = await source.list('', { search: prefix, limit: 1 });
+  if (probe.error) throw probe.error;
+  if (!probe.data?.length) return;
+  const rows = await db.execute<{ name: string; owner_id: string | null }>(sql`
+    SELECT name, owner_id FROM storage.objects
+    WHERE bucket_id = 'avatars' AND starts_with(name, ${prefix})
+  `);
+  const names = rows
+    .filter(row => row.owner_id === userId && row.name.startsWith(prefix)
+      && /^\d{13}\.[a-z0-9]{1,8}$/i.test(row.name.slice(prefix.length)))
+    .map(row => row.name);
+  for (let i = 0; i < names.length; i += 100) {
+    const batch = names.slice(i, i + 100);
+    if (storageBackend() === 's3') {
+      const copy = await target.remove(batch);
+      if (copy.error) throw copy.error;
+    }
+    const original = await source.remove(batch);
+    if (original.error) throw original.error;
+  }
+}
+
+export async function removeAvatar(userId: string, options: { eraseAccount?: boolean } = {}) {
+  const target = avatars();
+  await deleteAvatarsIn(target, userId);
+  if (options.eraseAccount && storageBackend() === 's3') {
+    await deleteAvatarsIn(getSupabase().storage.from('avatars'), userId);
+  }
+  await removeLegacyAvatars(userId, target);
 }
 
 // Never accept a client-supplied path. Re-encode a bounded raster to strip

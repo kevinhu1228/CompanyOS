@@ -109,6 +109,7 @@ let completedRequests: string[] = [];
 let deletedUsers: string[] = [];
 let deleteUserError: Error | null = null;
 let avatarObjects: string[] = [];
+let flatAvatars: { name: string; owner_id: string }[] = [];
 let avatarDeleteError: Error | null = null;
 // The external stores (parked boxes, session files, managed repos) have their
 // own real-DB suite; here they would read the sandbox rows the fake db serves.
@@ -132,13 +133,20 @@ mock.module('../../shared/supabase', () => ({
     } } },
     // Session files: an empty bucket (account erasure lists each project).
     storage: { from: (bucket: string) => ({
-      list: async () => ({ data: bucket === 'avatars' ? avatarObjects.map(name => ({ name })) : [], error: null }),
+      list: async (prefix: string) => ({
+        data: bucket !== 'avatars' ? [] : prefix ? avatarObjects.map(name => ({ name })) : flatAvatars,
+        error: null,
+      }),
       remove: async (paths: string[]) => {
         if (bucket === 'avatars') {
           if (avatarDeleteError) return { error: avatarDeleteError };
           expect(deletedUsers).toEqual([]);
-          expect(paths).toEqual(avatarObjects.map(name => `${ME}/${name}`));
-          avatarObjects = [];
+          if (paths[0]?.startsWith(ME + '/')) {
+            expect(paths).toEqual(avatarObjects.map(name => `${ME}/${name}`));
+            avatarObjects = [];
+          } else {
+            flatAvatars = flatAvatars.filter(file => !paths.includes(file.name));
+          }
         }
         return { error: null };
       },
@@ -169,7 +177,7 @@ mock.module('../../shared/db', () => {
       where: (cond: unknown) => Promise<{ rowCount: number }>;
     };
     transaction: <T>(fn: (tx: FakeDb) => Promise<T>) => Promise<T>;
-    execute: (query: unknown) => Promise<Array<{ n: number }>>;
+    execute: (query: unknown) => Promise<Array<{ n: number } | { name: string; owner_id: string }>>;
   }
   const db: FakeDb = {
     select: () => ({
@@ -217,7 +225,8 @@ mock.module('../../shared/db', () => {
     transaction: <T,>(fn: (tx: FakeDb) => Promise<T>): Promise<T> => fn(db),
     // The bounded chunk deletes run outside the transaction as raw SQL; their
     // real behavior is covered by integration-account-deletion.test.ts.
-    execute: async () => {
+    execute: async (query) => {
+      if (dialect.sqlToQuery(query as SQL).sql.includes('FROM storage.objects')) return flatAvatars;
       chunkDeleteStatements++;
       if (deleteError) throw deleteError;
       return [];
@@ -351,6 +360,7 @@ beforeEach(() => {
   deleteUserError = null;
   avatarObjects = [];
   avatarDeleteError = null;
+  flatAvatars = [];
   notificationDataDeleted = [];
 });
 
@@ -613,9 +623,61 @@ describe('deleteAccountImmediately — account data deletion', () => {
 describe('account deletion — auth lifecycle', () => {
   test('erases stored avatars before deleting the personal identity', async () => {
     avatarObjects = ['old.png', 'older.png'];
+    const untouched = [
+      { name: `${ME}-1700000000001.png`, owner_id: 'other' },
+      { name: `${ME}-1700000000002.png/nested`, owner_id: ME },
+      { name: `${ME}-notes.txt`, owner_id: ME },
+      { name: 'other-1700000000003.png', owner_id: ME },
+    ];
+    flatAvatars = [{ name: `${ME}-1700000000000.jpg`, owner_id: ME }, ...untouched];
     await deleteAccountImmediately(ME, ME);
     expect(avatarObjects).toEqual([]);
+    expect(flatAvatars).toEqual(untouched);
     expect(deletedUsers).toEqual([ME]);
+  });
+
+  test('a rejected S3 delete preserves legacy ownership evidence and login for retry', async () => {
+    const { config } = await import('../../config');
+    const { __resetStorageStoresForTests } = await import('../../object-store/bucket-storage');
+    const name = ME + '-1700000000000.png';
+    flatAvatars = [{ name, owner_id: ME }];
+    const deletes: string[] = [];
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(req) {
+        if (req.method === 'GET') return new Response('<ListBucketResult></ListBucketResult>');
+        deletes.push(await req.text());
+        const entry = deletes.length === 1
+          ? `<Error><Key>${name}</Key><Code>AccessDenied</Code></Error>`
+          : `<Deleted><Key>${name}</Key></Deleted>`;
+        return new Response(`<DeleteResult>${entry}</DeleteResult>`, { headers: { 'content-type': 'application/xml' } });
+      },
+    });
+    const overrides = {
+      KORTIX_STORAGE_BACKEND: 's3',
+      KORTIX_STORAGE_S3_ENDPOINT: server.url.origin,
+      KORTIX_STORAGE_S3_FORCE_PATH_STYLE: true,
+      KORTIX_STORAGE_S3_ACCESS_KEY_ID: 'synthetic-id',
+      KORTIX_STORAGE_S3_SECRET_ACCESS_KEY: 'synthetic-secret',
+    };
+    const saved = Object.fromEntries(Object.keys(overrides).map(key => [key, config[key as keyof typeof config]]));
+    try {
+      Object.assign(config, overrides);
+      __resetStorageStoresForTests();
+      await expect(deleteAccountImmediately(ME, ME)).rejects.toMatchObject({ message: expect.stringContaining('AccessDenied') });
+      expect(flatAvatars).toEqual([{ name, owner_id: ME }]);
+      expect(deletedUsers).toEqual([]);
+      await deleteAccountImmediately(ME, ME);
+      expect(deletes).toHaveLength(2);
+      for (const body of deletes) expect(body).toContain(`<Key>${name}</Key>`);
+      expect(flatAvatars).toEqual([]);
+      expect(deletedUsers).toEqual([ME]);
+    } finally {
+      Object.assign(config, saved);
+      __resetStorageStoresForTests();
+      server.stop(true);
+    }
   });
 
   test('storage failure keeps auth identity and deletion retryable', async () => {

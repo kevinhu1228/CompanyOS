@@ -11,10 +11,13 @@ import type { AuthorizationMatrixCell } from './helpers/authorization-http-matri
 // own browser users at suite teardown, so the double records that last step.
 const supabase = await import('../shared/supabase');
 const deleted: string[] = [];
-const listed: string[] = [];
+const listed: { path: string; limit: number; search?: string }[] = [];
 mock.module('../shared/supabase', () => ({ ...supabase, getSupabase: () => ({
   auth: { admin: { deleteUser: async (id: string) => { deleted.push(id); return { error: null }; } } },
-  storage: { from: () => ({ list: async (id: string) => { listed.push(id); return { data: [], error: null }; } }) },
+  storage: { from: () => ({ list: async (path: string, options: { limit: number; search?: string }) => {
+    listed.push({ path, ...options });
+    return { data: [], error: null };
+  } }) },
 }) }));
 const { registerAuthorizationMatrix } = await import('./helpers/authorization-http-matrix');
 
@@ -67,7 +70,10 @@ registerAuthorizationMatrix('browser-identity-immediate-delete', {
       }
       const deletesLogin = Boolean(browser && cell.role !== 'owner');
       expect(deleted.slice(deletedBefore)).toEqual(deletesLogin ? [cell.userId] : []);
-      expect(listed.slice(listedBefore)).toEqual(deletesLogin ? [cell.userId] : []);
+      expect(listed.slice(listedBefore)).toEqual(deletesLogin ? [
+        { path: cell.userId, limit: 100 },
+        { path: '', search: cell.userId + '-', limit: 1 },
+      ] : []);
     } finally {
       await db.delete(personDeletionRequests).where(eq(personDeletionRequests.userId, cell.userId));
     }

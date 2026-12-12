@@ -3,8 +3,7 @@ import type { AnyPgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { accountDeletionRequests, accountTokens, browserAccountRuns, appDeploymentEvents, appDeployments, appSiteBlobs, apps, changeRequests, connectorCalls, connectorConnections, gatewayRequestLogs, gatewayApiKeys, oauthAccessTokens, oauthAuthorizationCodes, oauthRefreshTokens, scimTokens, serviceAccounts, impersonationGrants, kortixApiKeys, legacySandboxMigrations, platformUserRoles, projectSessionConnectorBindings, projectSessions, projectTriggerExecutions, projectTriggerRuntime, providerEvents, pushDeviceTokens, reviewItems, sandboxes, sandboxComputeSessions, sessionLifecycleCommands, sessionPendingQuestions, sessionSandboxes, sessionTurns, sunaAccountMigrations, tunnelAuditLogs, tunnelConnections, tunnelDeviceAuthRequests, usageEvents } from '@kortix/db';
 import { getSupabase } from '../../shared/supabase';
 import { deleteAccountSiteObjects } from '../../apps/static-site';
-import { deleteAvatarsIn } from '../../auth/avatar';
-import { bucketStorage, storageBackend } from '../../object-store/bucket-storage';
+import { removeAvatar } from '../../auth/avatar';
 import { getStripe } from '../../shared/stripe';
 import { config } from '../../config';
 import { db, withDbTransaction } from '../../shared/db';
@@ -225,7 +224,7 @@ export async function runAccountDeletion(
  * Idempotent: a retry after the auth user is gone succeeds.
  */
 export async function deleteLogin(userId: string): Promise<void> {
-  await deleteUserAvatars(userId);
+  await removeAvatar(userId, { eraseAccount: true });
   await clearAuthUserReferences(userId);
   // A device token is the person's data; it has no foreign key to cascade.
   await db.delete(pushDeviceTokens).where(eq(pushDeviceTokens.userId, userId));
@@ -261,18 +260,6 @@ export async function deleteAccountForPerson(accountId: string): Promise<void> {
   const request = await getActiveDeletionRequest(accountId);
   await runAccountDeletion(accountId, undefined, request);
   if (request) await markDeletionCompleted(request.id);
-}
-
-/**
- * Storage objects must go before GoTrue removes their owner. The web and
- * mobile clients still write avatars to Supabase Storage directly, so on the
- * S3 backend both stores are emptied: the copy and anything written since.
- */
-async function deleteUserAvatars(userId: string): Promise<void> {
-  await deleteAvatarsIn(getSupabase().storage.from('avatars'), userId);
-  if (storageBackend() === 's3') {
-    await deleteAvatarsIn(bucketStorage('avatars', () => getSupabase().storage.from('avatars')), userId);
-  }
 }
 
 /**
