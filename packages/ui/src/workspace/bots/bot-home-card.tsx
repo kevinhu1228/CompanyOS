@@ -12,7 +12,8 @@ import { UiLink as Link } from '../../providers/ui-provider';
 import { useBotOpenIntent } from './bot-sidebar-list';
 import { BOT_NAV_LIST } from './bot-needs-you-section';
 import { BotRunRow } from './bot-sessions-section';
-import { BotMarkTile, BotRowState } from './bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
+import { BotRowState } from './bot-status';
 
 /** A card lists at most this many items per section; the count beside the label says how many there are. */
 const CARD_ROWS = 3;

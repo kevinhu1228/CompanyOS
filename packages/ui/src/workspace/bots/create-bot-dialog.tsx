@@ -24,7 +24,7 @@ import { Modal, ModalContent, ModalDescription, ModalTitle } from '../../primiti
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../primitives/select';
 import { Textarea } from '../../primitives/textarea';
 import { errorToast, successToast } from '../../primitives/toast';
-import { PixelMarkTile } from './bot-status';
+import { PixelMarkTile } from '../../internal/components/bot-mark';
 import { BOT_TEMPLATES, botTemplateMarkSlug, findBotTemplate, matchesBotTemplate, type BotTemplate } from './bot-templates';
 
 /** `BOT_LIMITS` in `@kortix/api-contract` bots.ts. */

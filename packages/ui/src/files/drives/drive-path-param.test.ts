@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 
-import { drivePathFromParam, drivePathToParam, driveUrlWithPath } from './drive-path-param';
+import { driveFolderHref, drivePathFromParam, drivePathToParam, driveUrlWithPath } from './drive-path-param';
 
 const ME = '/Users/ana';
 
 describe('Drive ?path= value', () => {
+  test('an agent folder opens the Drive at the same path from either surface', () => {
+    expect(driveFolderHref('workspace-1', '/Agents/helper')).toBe(
+      '/workspaces/workspace-1/drive?path=Agents/helper',
+    );
+    expect(driveFolderHref('workspace-1', '/')).toBe('/workspaces/workspace-1/drive');
+  });
+
   test('the own folder is ~, and round-trips', () => {
     expect(drivePathToParam('Users/ana/Memory/2026', ME)).toBe('~/Memory/2026');
     expect(drivePathToParam('Users/ana', ME)).toBe('~');

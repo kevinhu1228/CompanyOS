@@ -20,7 +20,7 @@ import { Bubble, BubbleContent } from '../../primitives/bubble';
 import { MESSAGE_TEXT_CLASS } from '../../session/turn/message-row';
 import { focusBotComposer } from './bot-composer';
 import { bubbleCorners } from './bot-conversation-items';
-import { BotMarkTile } from './bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
 import { botTemplateExamples, botTemplateOf } from './bot-templates';
 
 /** The screen fades in once, as one piece (no stagger); reduced motion shows it at once. */

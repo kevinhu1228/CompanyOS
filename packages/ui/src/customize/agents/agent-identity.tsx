@@ -19,7 +19,7 @@ import { SettingsRow, SettingsRowGroup } from '../../primitives/settings-row';
 import { Switch } from '../../primitives/switch';
 import { errorToast } from '../../primitives/toast';
 import { UiLink as Link } from '../../providers/ui-provider';
-import { botDriveHref } from '../../workspace/bots/bot-panel';
+import { driveFolderHref } from '../../files/drives/drive-path-param';
 
 /**
  * The workspace flag each capability ships behind. The flag decides whether
@@ -145,7 +145,7 @@ export function AgentFolderRows({ projectId, bot, readOnly = false }: { projectI
   const update = useUpdateBot(projectId);
   const enabled = bot.drive_enabled !== false;
   const path = bot.drive_path ?? null;
-  const href = path ? botDriveHref(projectId, path) : null;
+  const href = path ? driveFolderHref(projectId, path) : null;
   return (
     <SettingsRowGroup>
       <SettingsRow

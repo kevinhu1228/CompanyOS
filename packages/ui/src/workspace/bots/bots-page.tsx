@@ -37,7 +37,7 @@ import {
 import { useMinuteClock } from './bot-sessions-section';
 import { BotRailActions, BotSidebarList } from './bot-sidebar-list';
 import { BotLoadingShell, BotView } from './bot-view';
-import { PixelMarkTile } from './bot-status';
+import { PixelMarkTile } from '../../internal/components/bot-mark';
 import { BOT_TEMPLATES, BOT_TEMPLATE_SHORTCUTS, botTemplateMarkSlug, findBotTemplate, type BotTemplate } from './bot-templates';
 import { CreateBotDialog } from './create-bot-dialog';
 

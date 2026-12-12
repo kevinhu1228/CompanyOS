@@ -29,7 +29,8 @@ import { useSessionPanelSessionSync } from '../../session/panel/use-session-pane
 import { BotConversation } from './bot-conversation';
 import { BOT_PANEL_TABS, BotPanel, type BotPanelTab } from './bot-panel';
 import { AgentEditorDialog, canOpenAgentEditorDialog, type AgentEditorRow } from '../../customize/agents/agent-editor-dialog';
-import { BotMarkTile, BotStatusDot, useBotStatusLabel } from './bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
+import { BotStatusDot, useBotStatusLabel } from './bot-status';
 import { MOD_KEY } from './tasks/task-model';
 
 /** The panel tab ⌘I and the panel button open on, per browser. */

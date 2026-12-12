@@ -1,16 +1,13 @@
 import type { Bot, BotRun, BotTaskCounts } from '@kortix/sdk';
 import { isMyKortixAgentName, MY_KORTIX_AGENT_NAME } from '@kortix/shared';
 
+import { isMyKortixBot } from '../../lib/bot-identity';
+
 /**
  * The pure rules behind the Bots column and the All bots page: which Bot sits
  * in which tab, how the Needs-you items and the working sessions group, and
  * the short labels they show. No React, no I/O: the tests read them directly.
  */
-
-/** My Kortix: the platform's own Bot. The API marks it `builtin`; older answers name it only by slug. */
-export function isMyKortixBot(bot: Pick<Bot, 'bot_id'> & { builtin?: boolean }): boolean {
-  return bot.builtin === true || isMyKortixAgentName(bot.bot_id);
-}
 
 export type BotsTab = 'personal' | 'team';
 

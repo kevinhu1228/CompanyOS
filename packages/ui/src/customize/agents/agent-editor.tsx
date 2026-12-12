@@ -95,7 +95,7 @@ import { FadedScrollArea } from '../../primitives/faded-scroll-area';
 import { SettingsRow, SettingsRowGroup } from '../../primitives/settings-row';
 import { errorToast, successToast } from '../../primitives/toast';
 import { UiLink as Link, useUiComponents, useUiPathname, useUiRouter, useUiSearchParams, useUiShallowNavigate } from '../../providers/ui-provider';
-import { BotMarkTile } from '../../workspace/bots/bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
 import { AgentConnections } from '../access/agent-connections';
 import type { RulesDraftHost } from '../connectors/detail/connector-tools';
 import { SecretsPage } from '../secrets/secrets-page';

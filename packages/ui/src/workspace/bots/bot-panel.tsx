@@ -4,12 +4,11 @@ import { ApiError, type Bot, type DriveEntry } from '@kortix/sdk';
 import { FileTextIcon, FolderSimpleIcon, GlobeSimpleIcon, TerminalIcon } from '@phosphor-icons/react';
 
 import { useDriveAvailability, useDriveFolder, useProjectDrive } from '../../files/drives/use-drives';
-import { drivePathToParam } from '../../files/drives/drive-path-param';
+import { driveFolderHref } from '../../files/drives/drive-path-param';
 import { useTranslations } from '../../i18n';
 import { SESSION_BAR_CLASS } from '../../internal/layout/panel-chrome';
 import { cn } from '../../lib/utils';
 import { Close } from '../../icons/close';
-import { uiRoutes } from '../../lib/routes';
 import { Button } from '../../primitives/button';
 import { ErrorState } from '../../primitives/error-state';
 import Hint from '../../primitives/hint';
@@ -26,17 +25,6 @@ export const BOT_PANEL_TABS: ReadonlySet<BotPanelTab> = new Set(['tasks', 'folde
 
 /** Most entries the Files tab lists; the rest are one click away in Files. */
 const FILES_MAX = 20;
-
-/**
- * The Files page at one Drive folder (`?path=`), or null when the host serves
- * no Files page. `path` is a Drive path (`/Agents/<slug>`). Pure.
- */
-export function botDriveHref(projectId: string, path: string): string | null {
-  const base = uiRoutes().drive?.(projectId);
-  if (!base) return null;
-  const param = drivePathToParam(path, null);
-  return param ? `${base}${base.includes('?') ? '&' : '?'}path=${param}` : base;
-}
 
 /** The folder an entry sits in, as a Drive path. Pure. */
 function parentPath(path: string): string {
@@ -142,7 +130,7 @@ function BotFiles({ projectId, bot, path }: { projectId: string; bot: Bot; path:
   const drive = useProjectDrive(projectId);
   const driveId = drive.data?.driveId ?? null;
   const folder = useDriveFolder(bot.drive_enabled === false ? null : driveId, path);
-  const openHref = botDriveHref(projectId, path);
+  const openHref = driveFolderHref(projectId, path);
 
   if (bot.drive_enabled === false) {
     return <p className="text-muted-foreground px-5 py-4 text-sm">{t('off', { name: bot.name })}</p>;
@@ -201,7 +189,7 @@ function BotFiles({ projectId, bot, path }: { projectId: string; bot: Bot; path:
 /** One entry on one `h-8` line: a folder or file glyph and the name. */
 function FileRow({ projectId, entry }: { projectId: string; entry: DriveEntry }) {
   const isDir = entry.type === 'dir';
-  const href = botDriveHref(projectId, isDir ? entry.path : parentPath(entry.path));
+  const href = driveFolderHref(projectId, isDir ? entry.path : parentPath(entry.path));
   const Glyph = isDir ? FolderSimpleIcon : FileTextIcon;
   const name = <span className="text-foreground min-w-0 flex-1 truncate text-sm">{entry.name}</span>;
   return (

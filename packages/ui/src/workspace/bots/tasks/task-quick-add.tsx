@@ -20,7 +20,7 @@ import {
 import { InputGroup, InputGroupAddon, InputGroupInput } from '../../../primitives/input-group';
 import { Kbd } from '../../../primitives/kbd';
 import { errorToast } from '../../../primitives/toast';
-import { BotMarkTile } from '../bot-status';
+import { BotMarkTile } from '../../../internal/components/bot-mark';
 import { quickAddTitle, TASK_TITLE_MAX } from './task-model';
 import { useTaskWhen } from './task-status';
 

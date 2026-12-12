@@ -16,8 +16,8 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '../../../p
 import { Tabs, TabsList, TabsTrigger } from '../../../primitives/tabs';
 import { errorToast, infoToast } from '../../../primitives/toast';
 import { useUiParams, useUiPathname, useUiSearchParams, useUiShallowNavigate } from '../../../providers/ui-provider';
-import { isMyKortixBot } from '../bot-nav-model';
-import { BotMarkTile } from '../bot-status';
+import { isMyKortixBot } from '../../../lib/bot-identity';
+import { BotMarkTile } from '../../../internal/components/bot-mark';
 import {
   groupTasks,
   nextAfterRemoval,

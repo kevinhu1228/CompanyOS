@@ -19,7 +19,7 @@ import { InlineMetaTime } from '../../../primitives/inline-meta';
 import { Skeleton } from '../../../primitives/skeleton';
 import { TextShimmer } from '../../../primitives/text-shimmer';
 import { UiLink as Link } from '../../../providers/ui-provider';
-import { BotMarkTile } from '../bot-status';
+import { BotMarkTile } from '../../../internal/components/bot-mark';
 import { rowTime, shortAge } from './task-model';
 import { TaskStatusGlyph, useTaskWhen } from './task-status';
 

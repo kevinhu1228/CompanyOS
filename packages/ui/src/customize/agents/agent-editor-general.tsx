@@ -22,7 +22,7 @@ import { useTranslations } from '../../i18n';
 import { cn } from '../../internal/lib/utils';
 import { Button } from '../../primitives/button';
 import { Input } from '../../primitives/input';
-import { BotMarkTile } from '../../workspace/bots/bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
 import { EditorSectionStyleProvider } from '../sections/view/agent-editor-primitives';
 import type { AgentDraft } from '../sections/view/agent-editor';
 import { AgentColorField, OverviewSettings } from './agent-overview';

@@ -18,7 +18,8 @@ import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useOptionalSidebar } f
 import { UiLink as Link, useUiPathname, useUiRouter } from '../../providers/ui-provider';
 import { createSessionOpenIntent } from '../sidebar/session-open-intent';
 import { botMatches } from './bot-nav-model';
-import { BotMarkTile, BotRowState, useBotRowPreview } from './bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
+import { BotRowState, useBotRowPreview } from './bot-status';
 import { CreateBotDialog } from './create-bot-dialog';
 
 /** Above this many Bots the list gets a search field (the rail panel lists' threshold). */

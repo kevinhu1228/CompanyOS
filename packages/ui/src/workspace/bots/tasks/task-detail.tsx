@@ -33,7 +33,7 @@ import { errorToast, successToast } from '../../../primitives/toast';
 import { UiLink as Link } from '../../../providers/ui-provider';
 import { showFileTypeIcon } from '../../../session/tool/shared/show-helpers';
 import { BotTaskSteps, shownSteps } from '../bot-task-steps';
-import { BotMarkTile } from '../bot-status';
+import { BotMarkTile } from '../../../internal/components/bot-mark';
 import { HIT_STOP_MS } from './task-row';
 import { MOD_KEY, remindPresets, TASK_TITLE_MAX, type RemindPreset } from './task-model';
 import { TaskStatusGlyph, useTaskStatusWord, useTaskWhen } from './task-status';

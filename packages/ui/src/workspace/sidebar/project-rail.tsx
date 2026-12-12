@@ -18,7 +18,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../../primitives/popove
 import { SidebarMenu, useSidebar } from '../../primitives/sidebar';
 import { UiLink as Link, useUiPathname } from '../../providers/ui-provider';
 import { botIdFromPath } from '../bots/bot-sidebar-list';
-import { BotMarkTile } from '../bots/bot-status';
+import { BotMarkTile } from '../../internal/components/bot-mark';
 import { chatSidebarLayout } from '../bots/bot-nav-model';
 import { CountBadge } from '../../primitives/count-badge';
 import { useTasksHref, useTasksNavCount } from './footer/project-tasks-nav';

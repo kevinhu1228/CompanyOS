@@ -20,7 +20,7 @@ import {
 } from '../../primitives/input-group';
 import { Tabs, TabsList, TabsTrigger } from '../../primitives/tabs';
 import { UiLink as Link, useUiRouter } from '../../providers/ui-provider';
-import { PixelMarkTile } from './bot-status';
+import { PixelMarkTile } from '../../internal/components/bot-mark';
 import {
   BOT_TEMPLATE_FEATURED,
   BOT_TEMPLATE_GROUPS,
