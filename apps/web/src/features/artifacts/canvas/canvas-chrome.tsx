@@ -51,6 +51,8 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 
 import { useTranslations } from '@/i18n/use-translations';
 
+import { FLOATING_BAR } from '../floating-bar';
+
 export type CanvasTool = 'select' | 'hand' | 'text' | 'board' | 'sticky' | 'pen' | 'rect' | 'oval' | 'diamond' | 'arrow' | 'line' | 'section' | 'task';
 
 const SHAPES: { tool: CanvasTool; icon: Icon; key: string }[] = [
@@ -67,7 +69,7 @@ const SHAPES: { tool: CanvasTool; icon: Icon; key: string }[] = [
 function Bar({ className, children }: { className?: string; children: ReactNode }) {
   return (
     <div
-      className={`cv-ui bg-popover text-popover-foreground absolute z-10 flex items-center gap-0.5 rounded-xl border p-1 shadow-[0_6px_20px_-8px_rgba(0,0,0,.25)] ${className ?? ''}`}
+      className={`cv-ui absolute z-10 ${FLOATING_BAR} ${className ?? ''}`}
       onPointerDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
     >

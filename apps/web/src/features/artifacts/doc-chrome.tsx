@@ -47,6 +47,7 @@ import { useTranslations } from '@/i18n/use-translations';
 
 import { clearFind, readFind, replaceAll, replaceCurrent, setFind, stepFind } from './doc-find';
 import type { DocTab } from './doc-tabs';
+import { BAR_GLYPH, FLOATING_BAR } from './floating-bar';
 
 export type DocMode = 'editing' | 'viewing';
 export type DocZoom = number | 'fit';
@@ -396,7 +397,7 @@ export function DocToolbar({
       <div
         role="toolbar"
         aria-label={t('toolbar')}
-        className="bg-popover pointer-events-auto flex max-w-full items-center gap-0.5 overflow-x-auto rounded-xl border p-1 shadow-xs"
+        className={`pointer-events-auto max-w-full overflow-x-auto ${FLOATING_BAR}`}
       >
         {toolGroups(onPickMedia).map((group, index) => (
               <Fragment key={index}>
@@ -419,7 +420,7 @@ export function DocToolbar({
 }
 
 export function Divider() {
-  return <span aria-hidden className="bg-border mx-1 h-4 w-px shrink-0" />;
+  return <span aria-hidden className="bg-border mx-1 h-5 w-px shrink-0" />;
 }
 
 export function ToolButton({
@@ -446,7 +447,7 @@ export function ToolButton({
         onClick={onClick}
         className="aria-pressed:bg-accent"
       >
-        <Glyph aria-hidden />
+        <Glyph aria-hidden className={BAR_GLYPH} />
       </Button>
     </Hint>
   );

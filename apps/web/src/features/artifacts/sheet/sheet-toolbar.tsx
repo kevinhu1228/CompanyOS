@@ -26,12 +26,12 @@ import {
   ArrowElbowDownLeftIcon,
   ArrowsMergeIcon,
   CaretDownIcon,
+  ChatTeardropTextIcon,
   DotsThreeIcon,
   EraserIcon,
   GridNineIcon,
   PaintBucketIcon,
   SnowflakeIcon,
-  SparkleIcon,
   TextAlignCenterIcon,
   TextAlignLeftIcon,
   TextAlignRightIcon,
@@ -47,6 +47,7 @@ import { useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslations } from '@/i18n/use-translations';
 
 import { Divider, ToolButton } from '../doc-chrome';
+import { BAR_GLYPH, FLOATING_BAR } from '../floating-bar';
 import { clampToUsed, selectionRef, type SheetFormat } from './sheet-chrome';
 import type { SheetAskRequest } from './sheet-editor';
 
@@ -149,7 +150,7 @@ function ToolMenu({
       <Hint label={label} side="top">
         <DropdownMenuTrigger asChild>
           <Button size="icon" variant="ghost" aria-label={label}>
-            <Glyph aria-hidden />
+            <Glyph aria-hidden className={BAR_GLYPH} />
           </Button>
         </DropdownMenuTrigger>
       </Hint>
@@ -184,7 +185,7 @@ function ColorTool({
       <Hint label={label} side="top">
         <PopoverTrigger asChild>
           <Button size="icon" variant="ghost" aria-label={label} className="relative">
-            <Glyph aria-hidden />
+            <Glyph aria-hidden className={BAR_GLYPH} />
             <span
               aria-hidden
               className="absolute inset-x-1.5 bottom-1 h-0.5 rounded-full"
@@ -239,7 +240,7 @@ export function SheetToolbar({
       <div
         role="toolbar"
         aria-label={t('toolbar')}
-        className="bg-popover pointer-events-auto flex items-center gap-0.5 rounded-xl border p-1 shadow-xs"
+        className={`pointer-events-auto ${FLOATING_BAR}`}
       >
         {ask}
       </div>
@@ -306,7 +307,7 @@ export function SheetToolbar({
     <div
       role="toolbar"
       aria-label={t('toolbar')}
-      className="bg-popover pointer-events-auto flex max-w-full items-center gap-0.5 rounded-xl border p-1 shadow-xs"
+      className={`pointer-events-auto max-w-full ${FLOATING_BAR}`}
     >
       {/* On a narrow screen the format tools scroll; Ask stays in view at the end. */}
       <div className="scrollbar-hide flex min-w-0 items-center gap-0.5 overflow-x-auto">
@@ -500,9 +501,9 @@ export function SheetToolbar({
 function SheetAskButton({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const t = useTranslations('artifacts.sheet');
   return (
-    <Button variant="ghost" aria-expanded={open} onClick={() => onOpenChange(!open)}>
-      <SparkleIcon weight="fill" aria-hidden />
-      {t('ask')}
+    <Button variant="ghost" className="gap-1.5 px-2.5" aria-expanded={open} onClick={() => onOpenChange(!open)}>
+      <ChatTeardropTextIcon aria-hidden className={BAR_GLYPH} />
+      {t('askKortix')}
     </Button>
   );
 }
@@ -535,8 +536,9 @@ export function SheetAskBar({
     <form
       onSubmit={submit}
       aria-label={t('ask')}
-      className="bg-popover motion-safe:animate-in motion-safe:fade-in-0 focus-within:border-ring/50 pointer-events-auto flex w-full min-w-72 items-center gap-2 rounded-2xl border py-2.5 ps-4 pe-3 shadow-xs transition-colors"
+      className={`motion-safe:animate-in motion-safe:fade-in-0 focus-within:border-ring/50 pointer-events-auto w-full min-w-72 pe-2 transition-colors ${FLOATING_BAR}`}
     >
+      <ChatTeardropTextIcon aria-hidden className={`text-muted-foreground ms-2 shrink-0 ${BAR_GLYPH}`} />
       <input
         autoFocus
         aria-label={t('ask')}
@@ -551,7 +553,7 @@ export function SheetAskBar({
           if (!text.trim()) onClose();
         }}
         placeholder={range ? t('askAboutRange', { range }) : t('askAboutSheet')}
-        className="placeholder:text-muted-foreground w-0 min-w-0 flex-1 bg-transparent text-sm outline-none max-sm:text-base"
+        className="placeholder:text-muted-foreground h-8 w-0 min-w-0 flex-1 bg-transparent px-1 text-sm outline-none max-sm:text-base"
       />
       <ArrowElbowDownLeftIcon aria-hidden className="text-muted-foreground size-4 shrink-0" />
     </form>

@@ -60,6 +60,7 @@ import {
 import { useTranslations } from '@/i18n/use-translations';
 
 import { ToolButton } from '../doc-chrome';
+import { BAR_GLYPH } from '../floating-bar';
 import {
   ACCEPT,
   assetPath,
@@ -389,8 +390,8 @@ function MenuTool({
     <DropdownMenu modal={false}>
       <Hint label={label} side="top">
         <DropdownMenuTrigger asChild>
-          <Button size="icon-sm" variant="ghost" aria-label={label} data-testid={testId}>
-            <Glyph aria-hidden />
+          <Button size="icon" variant="ghost" aria-label={label} data-testid={testId}>
+            <Glyph aria-hidden className={BAR_GLYPH} />
           </Button>
         </DropdownMenuTrigger>
       </Hint>
