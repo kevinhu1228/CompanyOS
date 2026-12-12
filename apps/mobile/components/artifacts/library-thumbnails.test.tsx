@@ -158,6 +158,7 @@ mock.module('@/lib/icons', () => ({
   DotsThreeIcon: icon('dots'),
   FilePdfIcon: icon('pdf'),
   FileTextIcon: icon('doc'),
+  HashIcon: icon('canvas'),
   PresentationChartIcon: icon('slides'),
   TableIcon: icon('sheet'),
   XIcon: icon('x'),
@@ -245,11 +246,12 @@ async function post(label: string, data: string) {
 }
 
 test('every row leads with a fixed tile holding its kind glyph, and off-screen rows load nothing', async () => {
+  artifacts.push({ ...view('canvas-1', 'Planning canvas'), type: 'canvas' });
   await mount();
-  const glyphs = ['index.md', 'index.html', 'report.pdf', 'Synthetic app'].map((label) =>
+  const glyphs = ['index.md', 'index.html', 'report.pdf', 'Planning canvas', 'Synthetic app'].map((label) =>
     glyph(tile(label))
   );
-  expect(glyphs).toEqual(['doc', 'page', 'pdf', 'app']);
+  expect(glyphs).toEqual(['doc', 'page', 'pdf', 'canvas', 'app']);
   expect(tile('index.md').props.style).toEqual({ width: 56, aspectRatio: 1.6 });
   expect(tree.root.findAll((node) => node.props.testID === 'frame')).toHaveLength(0);
 });
