@@ -55,7 +55,13 @@ mock.module('../lib/access', () => ({
     projectRole: 'owner',
     effectiveRole: 'owner',
   }),
-  assertProjectCapability: async () => {},
+}));
+
+// The synthetic owner is admitted; this fixture tests Git reads, not IAM.
+const realProjectAccess = await import('../lib/http-project-access');
+mock.module('../lib/http-project-access', () => ({
+  ...realProjectAccess,
+  assertConfigRead: async () => ({ fileRead: true }),
 }));
 
 const realGitLib = await import('../lib/git');
